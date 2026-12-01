@@ -5,6 +5,7 @@ import * as DesktopLocalLauncher from "../../shell/DesktopLocalLauncher.ts";
 import {
   copyLocalPath,
   openLocalPath,
+  openLocalProfile,
   openLocalTerminal,
   probeLocalEditors,
 } from "./localLauncher.ts";
@@ -52,6 +53,26 @@ describe("localLauncher IPC methods", () => {
           code: "command-not-found",
           message: "No supported local terminal emulator was found on PATH.",
         });
+
+        const profileOpened = yield* openLocalProfile.handler({
+          path: "/work/project/index.ts",
+          profileId: "emacs",
+          isFile: true,
+        });
+
+        assert.deepStrictEqual(profileOpened, { ok: true });
+
+        const profileMissing = yield* openLocalProfile.handler({
+          path: "/work/project/index.ts",
+          profileId: "unknown",
+        });
+
+        assert.deepStrictEqual(profileMissing, {
+          ok: false,
+          code: "profile-not-found",
+          message:
+            "Custom terminal or editor profile 'unknown' was not found in local Desktop settings.",
+        });
       }).pipe(
         Effect.provideService(DesktopLocalLauncher.DesktopLocalLauncher, {
           probeEditors: Effect.succeed(["vscode", "file-manager"] as const),
@@ -63,6 +84,14 @@ describe("localLauncher IPC methods", () => {
                   }),
                 )
               : Effect.void,
+          openProfile: (input) =>
+            input.profileId === "emacs"
+              ? Effect.void
+              : Effect.fail(
+                  new DesktopLocalLauncher.DesktopLocalLauncherProfileNotFoundError({
+                    profileId: input.profileId,
+                  }),
+                ),
           copyPath: (targetPath) =>
             targetPath.startsWith("/")
               ? Effect.void

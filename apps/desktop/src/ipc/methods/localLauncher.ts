@@ -1,6 +1,7 @@
 import {
   DesktopLocalLauncherResultSchema,
   DesktopOpenLocalPathInputSchema,
+  DesktopOpenLocalProfileInputSchema,
   DesktopOpenLocalTerminalInputSchema,
   EditorId,
   TrimmedNonEmptyString,
@@ -35,6 +36,12 @@ const mapLauncherErrors = <R>(
         Effect.succeed<DesktopLocalLauncherResult>({
           ok: false,
           code: "command-not-found",
+          message: error.message,
+        }),
+      DesktopLocalLauncherProfileNotFoundError: (error) =>
+        Effect.succeed<DesktopLocalLauncherResult>({
+          ok: false,
+          code: "profile-not-found",
           message: error.message,
         }),
       DesktopLocalLauncherUnsupportedEditorError: (error) =>
@@ -77,6 +84,17 @@ export const openLocalPath = DesktopIpc.makeIpcMethod({
     const launcher = yield* DesktopLocalLauncher.DesktopLocalLauncher;
 
     return yield* mapLauncherErrors(launcher.openPath(input));
+  }),
+});
+
+export const openLocalProfile = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.LOCAL_LAUNCHER_OPEN_PROFILE_CHANNEL,
+  payload: DesktopOpenLocalProfileInputSchema,
+  result: DesktopLocalLauncherResultSchema,
+  handler: Effect.fn("desktop.ipc.localLauncher.openProfile")(function* (input) {
+    const launcher = yield* DesktopLocalLauncher.DesktopLocalLauncher;
+
+    return yield* mapLauncherErrors(launcher.openProfile(input));
   }),
 });
 

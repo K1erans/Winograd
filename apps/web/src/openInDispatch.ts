@@ -7,12 +7,16 @@ import {
   AuthFilesystemReadScope,
   AuthOrchestrationOperateScope,
   buildRemoteOpenUrl,
+  dedupeCustomOpenProfiles,
   EditorId,
   EnvironmentAuthorizationError,
+  type CustomOpenProfile,
+  type CustomOpenProfileId,
   type DesktopLocalLauncherBridge,
   type DesktopLocalMirrorBridge,
   type DesktopLocalMirrorMaterializeFileInput,
   type DesktopOpenLocalPathInput,
+  type DesktopOpenLocalProfileInput,
   type EnvironmentId,
   type LaunchEditorInput,
 } from "@t3tools/contracts";
@@ -147,6 +151,15 @@ export type OpenInDispatchRequest =
       readonly transport?: OpenInDispatchTransport;
     }
   | {
+      readonly action: "open-profile";
+      readonly targetPath: string;
+      readonly profileId: CustomOpenProfileId;
+      readonly isFile?: boolean;
+      readonly projectRoot?: string;
+      readonly workspaceRoot?: string;
+      readonly transport?: "desktop-local" | "local-mirror";
+    }
+  | {
       readonly action: "open-terminal";
       readonly targetPath: string;
       readonly isFile?: boolean;
@@ -277,6 +290,24 @@ export function resolveOpenInAvailableEditors(input: {
         ? input.serverAvailableEditors
         : [];
   }
+}
+
+export function resolveAvailableCustomOpenProfiles(input: {
+  readonly mode: OpenInDispatchMode;
+  readonly hasDesktopLocalLauncher: boolean;
+  readonly customProfiles: ReadonlyArray<CustomOpenProfile>;
+}): ReadonlyArray<CustomOpenProfile> {
+  if (!input.hasDesktopLocalLauncher) return [];
+
+  if (
+    input.mode.kind !== "local-exec" &&
+    input.mode.kind !== "desktop-local" &&
+    input.mode.kind !== "local-mirror"
+  ) {
+    return [];
+  }
+
+  return dedupeCustomOpenProfiles(input.customProfiles);
 }
 
 interface OpenInTargetPosition {
@@ -415,7 +446,11 @@ export async function executeOpenInDispatch<ServerError>(
   request: OpenInDispatchRequest,
   executor: OpenInDispatchExecutor<ServerError>,
 ): Promise<AtomCommandResult<OpenInDispatchSucceededMode, OpenInDispatchError | ServerError>> {
-  if (request.action === "open-terminal" || request.action === "copy-local-path") {
+  if (
+    request.action === "open-profile" ||
+    request.action === "open-terminal" ||
+    request.action === "copy-local-path"
+  ) {
     const launcher = executor.desktopLocalLauncher;
 
     if (launcher === undefined) {
@@ -429,7 +464,8 @@ export async function executeOpenInDispatch<ServerError>(
       );
     }
 
-    let resolvedLocalPath = request.targetPath;
+    const parsed = parseOpenInTargetPath(request.targetPath);
+    let resolvedLocalPath = parsed.path;
     let succeededMode: OpenInDispatchSucceededMode = "desktop-local";
 
     const mirrorRoot = request.workspaceRoot ?? request.projectRoot;
@@ -444,8 +480,6 @@ export async function executeOpenInDispatch<ServerError>(
       executor.desktopLocalMirror !== undefined;
 
     if (shouldMaterialize) {
-      const parsed = parseOpenInTargetPath(request.targetPath);
-
       const materialized = await materializeRemoteSingleFile({
         executor,
         targetPath: request.targetPath,
@@ -458,10 +492,22 @@ export async function executeOpenInDispatch<ServerError>(
       succeededMode = "local-mirror";
     }
 
-    const result =
-      request.action === "open-terminal"
-        ? await launcher.openInTerminal({ path: resolvedLocalPath })
-        : await launcher.copyPath(resolvedLocalPath);
+    let result;
+
+    if (request.action === "open-profile") {
+      const profileInput: Types.Mutable<DesktopOpenLocalProfileInput> = {
+        path: resolvedLocalPath,
+        profileId: request.profileId,
+      };
+
+      if (request.isFile !== undefined) profileInput.isFile = request.isFile;
+
+      result = await launcher.openProfile(profileInput);
+    } else if (request.action === "open-terminal") {
+      result = await launcher.openInTerminal({ path: resolvedLocalPath });
+    } else {
+      result = await launcher.copyPath(resolvedLocalPath);
+    }
 
     return result.ok
       ? AsyncResult.success(succeededMode)
@@ -698,11 +744,19 @@ export function getDesktopLocalMirrorBridge(): DesktopLocalMirrorBridge | undefi
   return typeof window !== "undefined" ? window.desktopBridge?.localMirror : undefined;
 }
 
+export interface UseOpenInDispatchConfig {
+  readonly transport?: OpenInDispatchTransport;
+  readonly isFileTarget?: boolean;
+}
+
 export function useOpenInDispatch(
   environmentId: EnvironmentId | null,
   options?: string | Omit<AtomCommandOptions, "signal">,
-  config?: { readonly isFileTarget?: boolean },
+  config?: UseOpenInDispatchConfig,
 ) {
+  const transport = config?.transport;
+  const isFileTarget = config?.isFileTarget;
+
   const remoteOpen = useRemoteOpenResolution(environmentId);
   const canOperateHost = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const canReadRemoteFiles = useEnvironmentScope(environmentId, AuthFilesystemReadScope);
@@ -711,6 +765,7 @@ export function useOpenInDispatch(
   const openInServerEditor = useAtomCommand(shellEnvironment.openInEditor, options);
   const desktopLocalLauncher = getDesktopLocalLauncherBridge();
   const desktopLocalMirror = getDesktopLocalMirrorBridge();
+  const hasDesktopLocalLauncher = desktopLocalLauncher !== undefined;
   const serverSupportsLocalMirror = remoteOpen.serverSupportsLocalMirror === true;
   const environmentLabel = remoteOpen.environmentLabel ?? null;
 
@@ -720,13 +775,15 @@ export function useOpenInDispatch(
     canOperateHost,
     canReadRemoteFiles,
     serverSupportsLocalMirror,
-    hasDesktopLocalLauncher: desktopLocalLauncher !== undefined,
+    hasDesktopLocalLauncher,
     hasDesktopLocalMirror: desktopLocalMirror !== undefined,
   };
 
-  if (config?.isFileTarget === true) {
+  if (isFileTarget === true) {
     modeInput.isFileTarget = true;
   }
+
+  if (transport !== undefined) modeInput.transport = transport;
 
   const mode = resolveOpenInDispatchMode(modeInput);
 
@@ -765,6 +822,7 @@ export function useOpenInDispatch(
     canOperateHost,
     canReadRemoteFiles,
     serverSupportsLocalMirror,
+    hasDesktopLocalLauncher,
     remoteCapableEditors,
     desktopLocalEditors,
     dispatch,

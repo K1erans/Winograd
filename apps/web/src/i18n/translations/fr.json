@@ -8394,6 +8394,58 @@
   "b1137657751dd7f0": "Copier depuis…",
   "5bcce79726ce6ad8": "Aucune option personnalisée. La zone de saisie utilise les options par défaut du fournisseur.",
   "b584f8e39d1179c7": "Option personnalisée",
+  "9eb3462cbf4930d9": "Custom terminals & editors",
+  "8101bb8e3c7427bf": "Monter {name}",
+  "bdedd5c7764a77a0": "Descendre {name}",
+  "34901bb929deb832": "Supprimer {name}",
+  "e07b04470b953ef2": "{count, plural, one {Argv preview ({count} arg)} other {Argv preview ({count} args)}}",
+  "3b6d6a39e1905299": "Enter a profile name.",
+  "44a776cb9205cc45": "Profile names must be {max} characters or fewer.",
+  "eb642334074c916b": "Enter an executable name or path.",
+  "7c89b5b676314532": "Command cannot contain line breaks or control characters.",
+  "78f00ed7f326b4b9": "Profiles can include at most {max} arguments.",
+  "c586219e8c24ab10": "Arguments cannot contain null bytes or exceed the maximum length.",
+  "093c68324c1b1280": "Ajouter un profil",
+  "9032b121da1c0d55": "Local launch profiles",
+  "f92c5912dd5e4146": [
+    "Launch local folders and mirrors in terminal editors or shells. Stored on this device only and run without a shell using",
+    " ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "{path}"
+    },
+    " and",
+    " ",
+    {
+      "t": "code",
+      "i": 2,
+      "c": "{dir}"
+    },
+    "."
+  ],
+  "a6c875ab31ea4b8c": "No custom profiles yet. Add one for Emacs, Neovim, Helix, or a custom shell to show it in the Open in menu and file context menus.",
+  "c30fb4f0a65cceb1": "Edit profile",
+  "f256d224089a7086": "New profile",
+  "884de2e3d3471a3a": "Examples:",
+  "d57ea23193345f66": "Profile name",
+  "5772a96c29d1b1e0": "Arguments",
+  "8266753019f92435": [
+    "One argument per line. Use ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "{path}"
+    },
+    " for the target file or folder, or ",
+    {
+      "t": "code",
+      "i": 2,
+      "c": "{dir}"
+    },
+    " for its folder."
+  ],
+  "8c30ddf6dd76a319": "Save profile",
   "3e90738d0ff19a29": "Base de données",
   "9e28cb72cb075933": "Récupérer l’espace libéré de la base de données",
   "881b21a84162fe36": "Ces bases de données occupent encore l’espace libéré par le nettoyage de l’historique.",
@@ -8847,7 +8899,6 @@
       "i": 1
     }
   ],
-  "093c68324c1b1280": "Ajouter un profil",
   "1f404c456e5b2a0b": "Profil vierge",
   "d7671e975097e9e4": "Vous avez atteint la limite de profils",
   "a56f001b70acbcf6": "Importer depuis",
@@ -9165,8 +9216,6 @@
   "e09686bd65886c10": "Redémarrer et activer",
   "b8c82ba62b34f0e4": "Microphones, par ordre de préférence",
   "9fe08946d6dbd618": "Microphone enregistré",
-  "8101bb8e3c7427bf": "Monter {name}",
-  "bdedd5c7764a77a0": "Descendre {name}",
   "acae74b37388b9ba": "Oublier {name}",
   "e78e2b3c49707388": "Non connecté",
   "5d06c2a13becb19a": "Le test du microphone n’est pas disponible dans ce navigateur. Utilisez HTTPS ou l’app de bureau.",
@@ -11711,7 +11760,6 @@
   "8ee326cccca4ffe0": "{percent} % téléchargé",
   "f36b40c99b8c221f": "Annuler le téléchargement de {name}",
   "53b05fd56e4de55b": "Cesser d’utiliser votre fichier {name} ; le fichier reste sur le disque",
-  "34901bb929deb832": "Supprimer {name}",
   "58d9cedba566716c": "Ajoutez des mots, séparés par des virgules",
   "8ce2d4078f890b77": "Ajouter un mot ou une expression au {label}",
   "6f40d219fdbe4ae9": "Alias de {term}",
@@ -12070,6 +12118,7 @@
   "53390c9ebb75f5d3": "demander avant fil second clic action en ligne",
   "a26bd55959bfa3d3": "demander avant fil historique de discussion",
   "de504407a9dfe3bd": "confirmation app de bureau quitter direct maintenir double clic appuyer deux fois",
+  "d3cef9ee8ea8dec0": "emacs nvim neovim hx helix vim ghostty kitty alacritty wezterm shell terminal editor profile open locally command args",
   "a8a6da6439b8333e": "titres de fils générés gestion de versions contenu fournisseur par défaut",
   "0c5fc3b5e41e1956": "titres de fils générés prompt style personnalisé nommage renommer régénérer",
   "a83570bcb45d8fa1": "à propos rechercher des mises à jour télécharger installer mettre à niveau version",

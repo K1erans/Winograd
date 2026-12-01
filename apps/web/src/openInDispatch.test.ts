@@ -16,6 +16,7 @@ import {
   OpenInDispatchFailedError,
   OpenInDispatchUnavailableError,
   OpenInEnvironmentRequiredError,
+  resolveAvailableCustomOpenProfiles,
   resolveOpenInAvailableEditors,
   resolveOpenInDispatchMode,
   type OpenInDispatchExecutor,
@@ -287,10 +288,11 @@ describe("executeOpenInDispatch", () => {
     expect(Cause.squash(refused.cause)).toBeInstanceOf(OpenInDispatchFailedError);
   });
 
-  it("dispatches desktop-local openPath, openInTerminal, and copyPath via DesktopLocalLauncherBridge", async () => {
+  it("dispatches desktop-local openPath, openProfile, openInTerminal, and copyPath via DesktopLocalLauncherBridge", async () => {
     const desktopLocalLauncher: DesktopLocalLauncherBridge = {
       probeEditors: vi.fn(async () => ["vscode", "file-manager"] as const),
       openPath: vi.fn(async () => ({ ok: true as const })),
+      openProfile: vi.fn(async () => ({ ok: true as const })),
       copyPath: vi.fn(async () => ({ ok: true as const })),
       openInTerminal: vi.fn(async () => ({ ok: true as const })),
     };
@@ -312,6 +314,16 @@ describe("executeOpenInDispatch", () => {
       executor,
     );
 
+    const profiled = await executeOpenInDispatch(
+      {
+        action: "open-profile",
+        targetPath: "file:///Users/me/Caches/Winograd/f/repo/foo%24(evil).ts",
+        profileId: "emacs",
+        isFile: true,
+      },
+      executor,
+    );
+
     const term = await executeOpenInDispatch(
       { action: "open-terminal", targetPath: "/Users/me/Caches/Winograd/m/repo" },
       executor,
@@ -323,6 +335,7 @@ describe("executeOpenInDispatch", () => {
     );
 
     assert(AsyncResult.isSuccess(opened));
+    assert(AsyncResult.isSuccess(profiled));
     assert(AsyncResult.isSuccess(term));
     assert(AsyncResult.isSuccess(copied));
     expect(openInServerEditor).not.toHaveBeenCalled();
@@ -330,12 +343,71 @@ describe("executeOpenInDispatch", () => {
       path: "/Users/me/Caches/Winograd/m/repo/file.ts",
       editor: "cursor",
     });
+    expect(desktopLocalLauncher.openProfile).toHaveBeenCalledExactlyOnceWith({
+      path: "/Users/me/Caches/Winograd/f/repo/foo$(evil).ts",
+      profileId: "emacs",
+      isFile: true,
+    });
     expect(desktopLocalLauncher.openInTerminal).toHaveBeenCalledExactlyOnceWith({
       path: "/Users/me/Caches/Winograd/m/repo",
     });
     expect(desktopLocalLauncher.copyPath).toHaveBeenCalledExactlyOnceWith(
       "/Users/me/Caches/Winograd/m/repo/file.ts",
     );
+
+    vi.mocked(desktopLocalLauncher.openProfile).mockResolvedValueOnce({
+      ok: false,
+      code: "profile-not-found",
+      message: "Custom profile missing.",
+    });
+
+    const missingProfile = await executeOpenInDispatch(
+      { action: "open-profile", targetPath: "/Users/me/repo", profileId: "gone" },
+      executor,
+    );
+
+    assert(Predicate.isTagged(missingProfile, "Failure"));
+    expect(Cause.squash(missingProfile.cause)).toBeInstanceOf(OpenInDispatchFailedError);
+  });
+
+  it("exposes custom profiles only for local-exec and desktop-local modes with a desktop launcher", () => {
+    const profiles = [
+      { id: "emacs", name: "Emacs", command: "ghostty", args: ["-e", "emacs", "-nw", "{path}"] },
+      { id: "emacs", name: "Duplicate", command: "kitty", args: ["{path}"] },
+      { id: "nvim", name: "Neovim", command: "ghostty", args: ["-e", "nvim", "{path}"] },
+    ];
+
+    expect(
+      resolveAvailableCustomOpenProfiles({
+        mode: { kind: "local-exec" },
+        hasDesktopLocalLauncher: true,
+        customProfiles: profiles,
+      }).map((profile) => profile.id),
+    ).toEqual(["emacs", "nvim"]);
+
+    expect(
+      resolveAvailableCustomOpenProfiles({
+        mode: { kind: "desktop-local" },
+        hasDesktopLocalLauncher: true,
+        customProfiles: profiles,
+      }).map((profile) => profile.id),
+    ).toEqual(["emacs", "nvim"]);
+
+    expect(
+      resolveAvailableCustomOpenProfiles({
+        mode: { kind: "local-exec" },
+        hasDesktopLocalLauncher: false,
+        customProfiles: profiles,
+      }),
+    ).toEqual([]);
+
+    expect(
+      resolveAvailableCustomOpenProfiles({
+        mode: { kind: "remote-ssh", host: { kind: "ssh-alias", host: "box" } },
+        hasDesktopLocalLauncher: true,
+        customProfiles: profiles,
+      }),
+    ).toEqual([]);
   });
 
   it("returns typed unavailable errors when no environment or route is available", async () => {
@@ -360,6 +432,7 @@ describe("executeOpenInDispatch", () => {
     const desktopLocalLauncher: DesktopLocalLauncherBridge = {
       probeEditors: vi.fn(async () => ["vscode", "file-manager"] as const),
       openPath: vi.fn(async () => ({ ok: true as const })),
+      openProfile: vi.fn(async () => ({ ok: true as const })),
       copyPath: vi.fn(async () => ({ ok: true as const })),
       openInTerminal: vi.fn(async () => ({ ok: true as const })),
     };

@@ -1,24 +1,58 @@
-import { AuthOrchestrationOperateScope, EnvironmentId, type EditorId } from "@t3tools/contracts";
+import {
+  AuthOrchestrationOperateScope,
+  DEFAULT_CLIENT_SETTINGS,
+  EnvironmentId,
+  type CustomOpenProfile,
+  type DesktopLocalLauncherBridge,
+  type EditorId,
+} from "@t3tools/contracts";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import { Cause } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { act, fakeTimers, render as renderUi } from "../../../test/render";
+import type { OpenInDispatchTransport } from "../../openInDispatch";
 import type { RemoteOpenState } from "../../remoteOpen";
 
-const state = vi.hoisted(() => ({
-  allowed: new Set<string>(),
-  // SAFETY: widens the literal to the full union so tests can switch remote modes.
-  remote: { mode: "local-exec" } as RemoteOpenState,
-  // SAFETY: widens the literal to the editor id union so tests can swap editors.
-  clientEditors: ["vscode"] as readonly EditorId[],
-  run: vi.fn(),
-  openUrl: vi.fn(),
-  setPreferred: vi.fn(),
-  markHintSeen: vi.fn(),
-  listeners: new Set<() => void>(),
-}));
+const state = vi.hoisted(() => {
+  const customProfiles: CustomOpenProfile[] = [];
+
+  return {
+    allowed: new Set<string>(),
+    // SAFETY: widens the literal to the full union so tests can switch remote modes.
+    remote: { mode: "local-exec" } as RemoteOpenState,
+    // SAFETY: widens the literal to the editor id union so tests can swap editors.
+    clientEditors: ["vscode"] as readonly EditorId[],
+    customProfiles,
+    run: vi.fn(),
+    openUrl: vi.fn(),
+    setPreferred: vi.fn(),
+    markHintSeen: vi.fn(),
+    listeners: new Set<() => void>(),
+  };
+});
+
+vi.mock(import("../../hooks/useSettings"), async (importOriginal) => {
+  const actual = await importOriginal();
+
+  const useClientSettingsStub = <T = typeof DEFAULT_CLIENT_SETTINGS,>(
+    selector?: (settings: typeof DEFAULT_CLIENT_SETTINGS) => T,
+  ) => {
+    const settings = {
+      ...DEFAULT_CLIENT_SETTINGS,
+      customOpenProfiles: [...state.customProfiles],
+    };
+
+    return selector ? selector(settings) : settings;
+  };
+
+  return {
+    ...actual,
+    // SAFETY: stub implements both overloads of useClientSettings for test fixtures.
+    useClientSettings: useClientSettingsStub as typeof actual.useClientSettings,
+  };
+});
 
 vi.mock(import("../../state/session"), async (importOriginal) => {
   const { useSyncExternalStore } = await import("react");
@@ -70,6 +104,19 @@ vi.mock(import("../../editorPreferences"), async (importOriginal) => {
 
       return [preferred, recordPreferred] as const;
     },
+    usePreferredOpenTarget: (
+      available: readonly EditorId[],
+      customProfiles: readonly CustomOpenProfile[],
+    ) => {
+      const [preferred, setPreferred] = actual.usePreferredOpenTarget(available, customProfiles);
+
+      const recordPreferred: typeof setPreferred = (target) => {
+        state.setPreferred(target);
+        setPreferred(target);
+      };
+
+      return [preferred, recordPreferred] as const;
+    },
   };
 });
 
@@ -97,6 +144,7 @@ async function setup() {
   state.allowed.clear();
   state.remote = { mode: "local-exec" };
   state.clientEditors = editors;
+  state.customProfiles = [];
   state.run.mockReset().mockResolvedValue(AsyncResult.success(undefined));
   state.openUrl.mockReset().mockResolvedValue(true);
   state.setPreferred.mockReset();
@@ -118,7 +166,12 @@ async function setup() {
     availableEditors: readonly EditorId[] = editors,
     panel = false,
     // SAFETY: widens the default to the FileManagerAction union so callers can pass either action.
-    { openInCwd = "/work/project", fileManagerAction = "open" as FileManagerAction } = {},
+    {
+      openInCwd = "/work/project",
+      openInCwdIsFile = false,
+      fileManagerAction = "open" as FileManagerAction,
+      transport = undefined as OpenInDispatchTransport | undefined,
+    } = {},
   ) {
     await act(async () => {
       for (const listener of state.listeners) listener();
@@ -129,9 +182,11 @@ async function setup() {
           keybindings={DEFAULT_RESOLVED_KEYBINDINGS}
           availableEditors={availableEditors}
           openInCwd={openInCwd}
+          openInCwdIsFile={openInCwdIsFile}
           fileManagerAction={fileManagerAction}
           displayMode={panel ? "panel" : "toolbar"}
           compact={!panel}
+          {...(transport !== undefined ? { transport } : {})}
         />
       );
 
@@ -311,5 +366,97 @@ describe("open in editor announcement", () => {
     expect(await spoken()).toBe("");
     await pressOpenFavorite();
     expect(await spoken()).toBe("Opened in VS Code");
+  });
+});
+
+describe("custom terminal and editor profiles", () => {
+  it("renders configured custom profiles as selectable targets and launches via desktop localLauncher", async () => {
+    await using fixture = await setup();
+    const { renderPicker, byLabel, primaryButton, menuItems, click } = fixture;
+
+    const openProfile = vi.fn(async () => ({ ok: true as const }));
+
+    const localLauncher: DesktopLocalLauncherBridge = {
+      probeEditors: vi.fn(async () => []),
+      openPath: vi.fn(async () => ({ ok: true as const })),
+      openProfile,
+      copyPath: vi.fn(async () => ({ ok: true as const })),
+      openInTerminal: vi.fn(async () => ({ ok: true as const })),
+    };
+
+    const previousDesktopBridge = window.desktopBridge;
+
+    Object.defineProperty(window, "desktopBridge", {
+      configurable: true,
+      value: { localLauncher },
+    });
+
+    try {
+      state.allowed.add(selected);
+      state.customProfiles = [
+        {
+          id: "emacs",
+          name: "Emacs",
+          command: "ghostty",
+          args: ["-e", "emacs", "-nw", "{path}"],
+        },
+        {
+          id: "nvim",
+          name: "Neovim",
+          command: "ghostty",
+          args: ["-e", "nvim", "{path}"],
+        },
+      ];
+
+      await renderPicker(["vscode"], true);
+      await click(byLabel("Choose editor"));
+      await vi.waitFor(() =>
+        expect(menuItems().map((item) => item.textContent)).toEqual([
+          expect.stringContaining("VS Code"),
+          "Emacs",
+          "Neovim",
+        ]),
+      );
+
+      // Select Emacs as preferred target and launch via primary button.
+      await click(menuItems()[1]!);
+      await click(byLabel("Open in Emacs"));
+      expect(openProfile).toHaveBeenCalledExactlyOnceWith({
+        path: "/work/project",
+        profileId: "emacs",
+        isFile: false,
+      });
+      expect(state.run).not.toHaveBeenCalled();
+
+      // Local Mirror / On-Demand Local File via desktop-local transport works even with no built-in editors.
+      openProfile.mockClear();
+      state.remote = { mode: "remote-unavailable" };
+      await renderPicker([], false, {
+        openInCwd: "/Users/me/Caches/Winograd/f/repo/foo$(evil).ts",
+        openInCwdIsFile: true,
+        transport: "desktop-local",
+      });
+      expect(primaryButton().disabled).toBe(false);
+      await click(primaryButton());
+      expect(openProfile).toHaveBeenCalledExactlyOnceWith({
+        path: "/Users/me/Caches/Winograd/f/repo/foo$(evil).ts",
+        profileId: "emacs",
+        isFile: true,
+      });
+
+      // Remote SSH without a local mirror must not render local custom profiles.
+      state.remote = { mode: "remote-links", host: { kind: "ssh-alias", host: "sol" } };
+      await renderPicker(["vscode"], false);
+      await click(byLabel("Choose editor"));
+      await vi.waitFor(() =>
+        expect(menuItems().some((item) => item.textContent?.includes("VS Code"))).toBe(true),
+      );
+      expect(menuItems().some((item) => item.textContent?.includes("Emacs"))).toBe(false);
+    } finally {
+      Object.defineProperty(window, "desktopBridge", {
+        configurable: true,
+        value: previousDesktopBridge,
+      });
+    }
   });
 });

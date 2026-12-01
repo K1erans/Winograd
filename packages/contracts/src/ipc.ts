@@ -21,6 +21,7 @@ import { AdvertisedEndpoint } from "./remoteAccess.ts";
 import { ExecutionEnvironmentDescriptor } from "./environment.ts";
 import { type ClientSettings, type QuitConfirmationMode, SnapShotShortcut } from "./settings.ts";
 import { EditorId } from "./editor.ts";
+import { CustomOpenProfileId } from "./customOpenProfile.ts";
 import { KeybindingShortcut, type PreviewForwardedShortcut } from "./keybindings.ts";
 
 import type {
@@ -1167,6 +1168,14 @@ export const DesktopOpenLocalTerminalInputSchema = Schema.Struct({
 
 export type DesktopOpenLocalTerminalInput = typeof DesktopOpenLocalTerminalInputSchema.Type;
 
+export const DesktopOpenLocalProfileInputSchema = Schema.Struct({
+  path: TrimmedNonEmptyString,
+  profileId: CustomOpenProfileId,
+  isFile: Schema.optional(Schema.Boolean),
+});
+
+export type DesktopOpenLocalProfileInput = typeof DesktopOpenLocalProfileInputSchema.Type;
+
 export const DesktopLocalLauncherResultSchema = Schema.Union([
   Schema.Struct({ ok: Schema.Literal(true) }),
   Schema.Struct({
@@ -1175,6 +1184,7 @@ export const DesktopLocalLauncherResultSchema = Schema.Union([
       "invalid-path",
       "missing-target",
       "command-not-found",
+      "profile-not-found",
       "unsupported-editor",
       "unsupported-target",
       "launch-failed",
@@ -1188,6 +1198,7 @@ export type DesktopLocalLauncherResult = typeof DesktopLocalLauncherResultSchema
 export interface DesktopLocalLauncherBridge {
   probeEditors: () => Promise<readonly EditorId[]>;
   openPath: (input: DesktopOpenLocalPathInput) => Promise<DesktopLocalLauncherResult>;
+  openProfile: (input: DesktopOpenLocalProfileInput) => Promise<DesktopLocalLauncherResult>;
   copyPath: (path: string) => Promise<DesktopLocalLauncherResult>;
   openInTerminal: (input: DesktopOpenLocalTerminalInput) => Promise<DesktopLocalLauncherResult>;
 }

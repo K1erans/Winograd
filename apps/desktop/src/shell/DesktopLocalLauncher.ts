@@ -1,7 +1,11 @@
 import {
+  CustomOpenProfileId,
   EDITORS,
   EditorId,
+  findCustomOpenProfile,
+  type CustomOpenProfile,
   type DesktopOpenLocalPathInput,
+  type DesktopOpenLocalProfileInput,
   type DesktopOpenLocalTerminalInput,
 } from "@t3tools/contracts";
 import { resolveEditorCommand } from "@t3tools/shared/editor";
@@ -19,6 +23,7 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as ElectronShell from "../electron/ElectronShell.ts";
+import * as DesktopClientSettings from "../settings/DesktopClientSettings.ts";
 import * as DesktopShellEnvironment from "./DesktopShellEnvironment.ts";
 
 type EditorDefinition = (typeof EDITORS)[number];
@@ -53,7 +58,13 @@ export interface LocalSpawnSpec {
 
 export type LocalLaunchBuildResult =
   | { readonly ok: true; readonly spec: LocalSpawnSpec }
-  | { readonly ok: false; readonly reason: "unsafe-windows-shim-arg" | "terminal-not-found" };
+  | {
+      readonly ok: false;
+      readonly reason:
+        | "unsafe-windows-shim-arg"
+        | "terminal-not-found"
+        | "windows-batch-shim-unsupported";
+    };
 
 export class DesktopLocalLauncherInvalidPathError extends Schema.TaggedError<DesktopLocalLauncherInvalidPathError>()(
   "DesktopLocalLauncherInvalidPathError",
@@ -76,21 +87,26 @@ export class DesktopLocalLauncherInvalidPathError extends Schema.TaggedError<Des
 export class DesktopLocalLauncherTargetMissingError extends Schema.TaggedError<DesktopLocalLauncherTargetMissingError>()(
   "DesktopLocalLauncherTargetMissingError",
   {
-    targetKind: Schema.Literals(["file-manager", "terminal"]),
+    targetKind: Schema.Literals(["file-manager", "terminal", "profile"]),
   },
 ) {
   override get message(): string {
-    return this.targetKind === "terminal"
-      ? "Cannot open terminal because the local path does not exist."
-      : "No local file or folder exists at the requested path.";
+    switch (this.targetKind) {
+      case "terminal":
+        return "Cannot open terminal because the local path does not exist.";
+      case "file-manager":
+      case "profile":
+        return "No local file or folder exists at the requested path.";
+    }
   }
 }
 
 export class DesktopLocalLauncherCommandNotFoundError extends Schema.TaggedError<DesktopLocalLauncherCommandNotFoundError>()(
   "DesktopLocalLauncherCommandNotFoundError",
   {
-    targetKind: Schema.Literals(["editor", "terminal"]),
+    targetKind: Schema.Literals(["editor", "terminal", "profile"]),
     editor: Schema.optional(EditorId),
+    profileId: Schema.optional(CustomOpenProfileId),
   },
 ) {
   override get message(): string {
@@ -98,9 +114,26 @@ export class DesktopLocalLauncherCommandNotFoundError extends Schema.TaggedError
       return "No supported local terminal emulator was found on PATH.";
     }
 
+    if (this.targetKind === "profile") {
+      return this.profileId === undefined
+        ? "Custom profile executable was not found on PATH."
+        : `Executable for custom profile '${this.profileId}' was not found on PATH.`;
+    }
+
     return this.editor === undefined
       ? "Editor executable was not found on PATH."
       : `Editor '${this.editor}' is not installed or could not be found on PATH.`;
+  }
+}
+
+export class DesktopLocalLauncherProfileNotFoundError extends Schema.TaggedError<DesktopLocalLauncherProfileNotFoundError>()(
+  "DesktopLocalLauncherProfileNotFoundError",
+  {
+    profileId: CustomOpenProfileId,
+  },
+) {
+  override get message(): string {
+    return `Custom terminal or editor profile '${this.profileId}' was not found in local Desktop settings.`;
   }
 }
 
@@ -118,22 +151,29 @@ export class DesktopLocalLauncherUnsupportedEditorError extends Schema.TaggedErr
 export class DesktopLocalLauncherUnsupportedTargetError extends Schema.TaggedError<DesktopLocalLauncherUnsupportedTargetError>()(
   "DesktopLocalLauncherUnsupportedTargetError",
   {
-    targetKind: Schema.Literals(["editor", "terminal"]),
+    targetKind: Schema.Literals(["editor", "terminal", "profile"]),
     editor: Schema.optional(EditorId),
+    profileId: Schema.optional(CustomOpenProfileId),
   },
 ) {
   override get message(): string {
-    return this.targetKind === "terminal"
-      ? "Cannot open local terminal for a path containing line breaks or double quotes."
-      : "Cannot launch editor for a path containing line breaks or double quotes.";
+    switch (this.targetKind) {
+      case "terminal":
+        return "Cannot open local terminal for a path containing line breaks or double quotes.";
+      case "profile":
+        return "Custom profiles cannot launch Windows .cmd or .bat scripts without a shell; configure a direct executable instead.";
+      case "editor":
+        return "Cannot launch editor for a path containing line breaks or double quotes.";
+    }
   }
 }
 
 export class DesktopLocalLauncherSpawnError extends Schema.TaggedError<DesktopLocalLauncherSpawnError>()(
   "DesktopLocalLauncherSpawnError",
   {
-    targetKind: Schema.Literals(["editor", "file-manager", "terminal"]),
+    targetKind: Schema.Literals(["editor", "file-manager", "terminal", "profile"]),
     editor: Schema.optional(EditorId),
+    profileId: Schema.optional(CustomOpenProfileId),
     cause: Schema.Defect(),
   },
 ) {
@@ -143,6 +183,10 @@ export class DesktopLocalLauncherSpawnError extends Schema.TaggedError<DesktopLo
         return "Failed to open local path in the OS file manager.";
       case "terminal":
         return "Failed to launch the local terminal.";
+      case "profile":
+        return this.profileId === undefined
+          ? "Failed to launch custom terminal or editor profile."
+          : `Failed to launch custom profile '${this.profileId}'.`;
       case "editor":
         return this.editor === undefined
           ? "Failed to launch local editor."
@@ -155,6 +199,7 @@ export const DesktopLocalLauncherError = Schema.Union([
   DesktopLocalLauncherInvalidPathError,
   DesktopLocalLauncherTargetMissingError,
   DesktopLocalLauncherCommandNotFoundError,
+  DesktopLocalLauncherProfileNotFoundError,
   DesktopLocalLauncherUnsupportedEditorError,
   DesktopLocalLauncherUnsupportedTargetError,
   DesktopLocalLauncherSpawnError,
@@ -396,6 +441,41 @@ export function buildLocalTerminalLaunchCommand(input: {
   };
 }
 
+const PROFILE_PLACEHOLDER_PATTERN = /\{(path|dir)\}/gu;
+
+export interface BuildLocalProfileLaunchCommandInput {
+  readonly profile: CustomOpenProfile;
+  readonly resolvedCommand: string;
+  readonly targetPath: string;
+  readonly targetDirectory: string;
+  readonly platform: NodeJS.Platform;
+}
+
+export function buildLocalProfileLaunchCommand(
+  input: BuildLocalProfileLaunchCommandInput,
+): LocalLaunchBuildResult {
+  // Custom profiles never fall back to cmd.exe /c so remote filenames cannot execute shell syntax.
+  if (input.platform === "win32" && isWindowsBatchShim(input.resolvedCommand)) {
+    return { ok: false, reason: "windows-batch-shim-unsupported" };
+  }
+
+  const args = input.profile.args.map((arg) =>
+    arg.replace(PROFILE_PLACEHOLDER_PATTERN, (_match, token: string) =>
+      token === "path" ? input.targetPath : input.targetDirectory,
+    ),
+  );
+
+  return {
+    ok: true,
+    spec: {
+      command: input.resolvedCommand,
+      args,
+      cwd: input.targetDirectory,
+      shell: false,
+    },
+  };
+}
+
 function expandHome(rawPath: string, homeDirectory: string): string {
   if (rawPath === "~") return homeDirectory;
 
@@ -443,6 +523,9 @@ export class DesktopLocalLauncher extends Context.Service<
     readonly openPath: (
       input: DesktopOpenLocalPathInput,
     ) => Effect.Effect<void, DesktopLocalLauncherError>;
+    readonly openProfile: (
+      input: DesktopOpenLocalProfileInput,
+    ) => Effect.Effect<void, DesktopLocalLauncherError>;
     readonly copyPath: (
       targetPath: string,
     ) => Effect.Effect<void, DesktopLocalLauncherInvalidPathError>;
@@ -455,19 +538,20 @@ export class DesktopLocalLauncher extends Context.Service<
 const make = Effect.gen(function* () {
   const electronShell = yield* ElectronShell.ElectronShell;
   const shellEnvironment = yield* DesktopShellEnvironment.DesktopShellEnvironment;
+  const clientSettings = yield* DesktopClientSettings.DesktopClientSettings;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
 
   const spawnDetached = Effect.fnUntraced(function* (
     spec: LocalSpawnSpec,
-    targetKind: "editor" | "terminal",
-    editor?: EditorId,
+    targetKind: "editor" | "terminal" | "profile",
+    options?: { readonly editor?: EditorId; readonly profileId?: CustomOpenProfileId },
   ) {
     // Inherited ELECTRON_RUN_AS_NODE makes Electron-based editors exit immediately as Node.
     const { ELECTRON_RUN_AS_NODE: _runAsNode, ...env } = yield* HostProcess.Environment;
 
-    const options: Types.Mutable<ChildProcess.CommandOptions> = {
+    const spawnOptions: Types.Mutable<ChildProcess.CommandOptions> = {
       detached: true,
       shell: false,
       env,
@@ -477,19 +561,33 @@ const make = Effect.gen(function* () {
       stderr: "ignore",
     };
 
-    if (spec.cwd !== undefined) options.cwd = spec.cwd;
+    if (spec.cwd !== undefined) spawnOptions.cwd = spec.cwd;
 
-    const command = ChildProcess.make(spec.command, spec.args, options);
+    const command = ChildProcess.make(spec.command, spec.args, spawnOptions);
 
     yield* spawner.spawn(command).pipe(
       Effect.flatMap((handle) => handle.unref),
       Effect.asVoid,
       Effect.scoped,
-      Effect.mapError((cause) =>
-        editor === undefined
-          ? new DesktopLocalLauncherSpawnError({ targetKind, cause })
-          : new DesktopLocalLauncherSpawnError({ targetKind, editor, cause }),
-      ),
+      Effect.mapError((cause) => {
+        if (options?.editor !== undefined) {
+          return new DesktopLocalLauncherSpawnError({
+            targetKind,
+            editor: options.editor,
+            cause,
+          });
+        }
+
+        if (options?.profileId !== undefined) {
+          return new DesktopLocalLauncherSpawnError({
+            targetKind,
+            profileId: options.profileId,
+            cause,
+          });
+        }
+
+        return new DesktopLocalLauncherSpawnError({ targetKind, cause });
+      }),
     );
   });
 
@@ -616,7 +714,72 @@ const make = Effect.gen(function* () {
       });
     }
 
-    yield* spawnDetached(built.spec, "editor", editorDef.id);
+    yield* spawnDetached(built.spec, "editor", { editor: editorDef.id });
+  });
+
+  const openProfile = Effect.fn("DesktopLocalLauncher.openProfile")(function* (
+    input: DesktopOpenLocalProfileInput,
+  ) {
+    const target = yield* resolveValidatedLocalPath(input.path);
+
+    const persisted = yield* clientSettings.get.pipe(
+      Effect.mapError(
+        (cause) =>
+          new DesktopLocalLauncherSpawnError({
+            targetKind: "profile",
+            profileId: input.profileId,
+            cause,
+          }),
+      ),
+    );
+
+    const profile = Option.isSome(persisted)
+      ? findCustomOpenProfile(persisted.value.customOpenProfiles, input.profileId)
+      : undefined;
+
+    if (profile === undefined) {
+      return yield* new DesktopLocalLauncherProfileNotFoundError({ profileId: input.profileId });
+    }
+
+    const stat = yield* fileSystem
+      .stat(target)
+      .pipe(
+        Effect.mapError(
+          () => new DesktopLocalLauncherTargetMissingError({ targetKind: "profile" }),
+        ),
+      );
+
+    const targetDirectory = stat.type === "Directory" ? target : path.dirname(target);
+    yield* shellEnvironment.awaitDiscovery;
+    const platform = yield* HostProcess.Platform;
+    const env = yield* HostProcess.Environment;
+    const home = yield* HostProcess.HomeDirectory;
+    const candidateCommand = expandHome(profile.command, home);
+    const resolvedCommand = yield* provideFsAndPath(resolveCommandPath(candidateCommand, { env }));
+
+    if (resolvedCommand === null) {
+      return yield* new DesktopLocalLauncherCommandNotFoundError({
+        targetKind: "profile",
+        profileId: profile.id,
+      });
+    }
+
+    const built = buildLocalProfileLaunchCommand({
+      profile,
+      resolvedCommand,
+      targetPath: target,
+      targetDirectory,
+      platform,
+    });
+
+    if (!built.ok) {
+      return yield* new DesktopLocalLauncherUnsupportedTargetError({
+        targetKind: "profile",
+        profileId: profile.id,
+      });
+    }
+
+    yield* spawnDetached(built.spec, "profile", { profileId: profile.id });
   });
 
   const copyPath = Effect.fn("DesktopLocalLauncher.copyPath")(function* (rawPath: string) {
@@ -690,6 +853,7 @@ const make = Effect.gen(function* () {
   return DesktopLocalLauncher.of({
     probeEditors: probeEditors(),
     openPath,
+    openProfile,
     copyPath,
     openInTerminal,
   });

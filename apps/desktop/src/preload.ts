@@ -326,6 +326,8 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     probeEditors: () =>
       ipcRenderer.invoke(IpcChannels.LOCAL_LAUNCHER_PROBE_EDITORS_CHANNEL, undefined),
     openPath: (input) => ipcRenderer.invoke(IpcChannels.LOCAL_LAUNCHER_OPEN_PATH_CHANNEL, input),
+    openProfile: (input) =>
+      ipcRenderer.invoke(IpcChannels.LOCAL_LAUNCHER_OPEN_PROFILE_CHANNEL, input),
     copyPath: (targetPath) =>
       ipcRenderer.invoke(IpcChannels.LOCAL_LAUNCHER_COPY_PATH_CHANNEL, targetPath),
     openInTerminal: (input) =>

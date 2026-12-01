@@ -1,23 +1,37 @@
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
-import { EditorId, type EnvironmentId, type ResolvedKeybindingsConfig } from "@t3tools/contracts";
+import {
+  EditorId,
+  findCustomOpenProfile,
+  type EnvironmentId,
+  type ResolvedKeybindingsConfig,
+} from "@t3tools/contracts";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { memo, use, useRef } from "react";
 import { BackgroundThreadContext } from "./backgroundThread";
 import { shortcutLabelForCommand } from "../../keybindings";
 import type { FileManagerAction } from "./OpenInPicker.logic";
 import { OPEN_FAVORITE_EDITOR_ATTRIBUTE } from "./OpenInPickerShortcut";
-import { usePreferredEditor } from "../../editorPreferences";
-import { editorLabelForPlatform } from "../../editorLabels";
-import type { MessageResolver } from "../../i18n/messages";
-import type * as Types from "effect/Types";
 import {
+  parseCustomOpenProfileTargetId,
+  toCustomOpenProfileTargetId,
+  usePreferredOpenTarget,
+  type OpenInTargetId,
+} from "../../editorPreferences";
+import { editorLabelForPlatform } from "../../editorLabels";
+import { useClientSettings } from "../../hooks/useSettings";
+import type { MessageResolver } from "../../i18n/messages";
+import {
+  resolveAvailableCustomOpenProfiles,
   resolveOpenInAvailableEditors,
   useOpenInDispatch,
   type OpenInDispatchRequest,
+  type OpenInDispatchTransport,
+  type UseOpenInDispatchConfig,
 } from "../../openInDispatch";
+import type * as Types from "effect/Types";
 import { useRemoteOpenHint } from "../../remoteOpen";
 import { useEnvironment } from "../../state/environments";
-import { ChevronDownIcon, SquareArrowOutUpRightIcon } from "lucide-react";
+import { ChevronDownIcon, SquareArrowOutUpRightIcon, TerminalIcon } from "lucide-react";
 
 import { Group, GroupSeparator } from "../ui/group";
 import {
@@ -25,6 +39,7 @@ import {
   MenuItem,
   MenuItemLabel,
   MenuPopup,
+  MenuSeparator,
   MenuShortcut,
   MenuSub,
   MenuSubTrigger,
@@ -70,6 +85,7 @@ export const OpenInPicker = memo(function OpenInPicker({
   environmentId,
   keybindings,
   availableEditors,
+  desktopLocalEditors,
   openInCwd,
   openInCwdIsFile = false,
   openInWorkspaceRoot = null,
@@ -78,10 +94,12 @@ export const OpenInPicker = memo(function OpenInPicker({
   enableShortcut = true,
   displayMode = "toolbar",
   fileManagerAction = "open",
+  transport,
 }: {
   environmentId: EnvironmentId;
   keybindings: ResolvedKeybindingsConfig;
   availableEditors: ReadonlyArray<EditorId>;
+  desktopLocalEditors?: ReadonlyArray<EditorId>;
   openInCwd: string | null;
   openInCwdIsFile?: boolean;
   openInWorkspaceRoot?: string | null;
@@ -90,6 +108,7 @@ export const OpenInPicker = memo(function OpenInPicker({
   enableShortcut?: boolean;
   displayMode?: "toolbar" | "panel";
   fileManagerAction?: FileManagerAction;
+  transport?: OpenInDispatchTransport;
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -97,9 +116,16 @@ export const OpenInPicker = memo(function OpenInPicker({
   const ActionGroup = isPanel ? "div" : Group;
   const panelAnchorRef = useRef<HTMLDivElement | null>(null);
 
-  const openIn = useOpenInDispatch(environmentId, "open in editor", {
+  const dispatchConfig: Types.Mutable<UseOpenInDispatchConfig> = {
     isFileTarget: openInCwdIsFile,
-  });
+  };
+
+  if (transport !== undefined) {
+    dispatchConfig.transport = transport;
+  }
+
+  const openIn = useOpenInDispatch(environmentId, "open in editor", dispatchConfig);
+  const configuredProfiles = useClientSettings((settings) => settings.customOpenProfiles);
 
   const isHostEditorDenied =
     openIn.mode.kind === "unavailable" && openIn.mode.reason === "unauthorized";
@@ -114,44 +140,83 @@ export const OpenInPicker = memo(function OpenInPicker({
     mode: openIn.mode,
     serverAvailableEditors: availableEditors,
     remoteCapableEditors: openIn.remoteCapableEditors,
-    desktopLocalEditors: openIn.desktopLocalEditors,
+    desktopLocalEditors:
+      desktopLocalEditors ??
+      (openIn.mode.kind === "local-mirror" ? openIn.desktopLocalEditors : availableEditors),
     includeWhenUnauthorized: true,
   });
 
-  const [preferredEditor, setPreferredEditor] = usePreferredEditor(effectiveEditors);
+  const customProfiles = resolveAvailableCustomOpenProfiles({
+    mode: openIn.mode,
+    hasDesktopLocalLauncher: openIn.hasDesktopLocalLauncher,
+    customProfiles: configuredProfiles,
+  });
 
-  const isEditorUnavailable = (editor: EditorId | null) =>
-    editor === "file-manager" && fileManagerAction === "unavailable";
+  const [preferredTarget, setPreferredTarget] = usePreferredOpenTarget(
+    effectiveEditors,
+    customProfiles,
+  );
 
-  const openInEditor = async (editorId: EditorId | null): Promise<boolean> => {
+  const isTargetUnavailable = (target: OpenInTargetId | null) =>
+    target === "file-manager" && fileManagerAction === "unavailable";
+
+  const openInTarget = async (targetId: OpenInTargetId | null): Promise<boolean> => {
     if (!openInCwd) return false;
-    const editor = editorId ?? preferredEditor;
+    const target = targetId ?? preferredTarget;
 
-    if (!editor || isEditorUnavailable(editor)) return false;
+    if (!target || isTargetUnavailable(target)) return false;
 
     const workspaceRoot =
       openInWorkspaceRoot !== null && openInWorkspaceRoot.length > 0
         ? openInWorkspaceRoot
         : undefined;
 
-    const request: Types.Mutable<
-      Extract<OpenInDispatchRequest, { readonly action: "open-editor" }>
-    > = {
-      action: "open-editor",
-      targetPath: openInCwd,
-      editor,
-      isFile: openInCwdIsFile,
-    };
+    const profileId = parseCustomOpenProfileTargetId(target);
 
-    if (workspaceRoot !== undefined) {
-      request.workspaceRoot = workspaceRoot;
+    let result;
+
+    if (profileId !== null) {
+      const profileRequest: Types.Mutable<
+        Extract<OpenInDispatchRequest, { readonly action: "open-profile" }>
+      > = {
+        action: "open-profile",
+        targetPath: openInCwd,
+        profileId,
+        isFile: openInCwdIsFile,
+      };
+
+      if (workspaceRoot !== undefined) {
+        profileRequest.workspaceRoot = workspaceRoot;
+      }
+
+      result = await openIn.dispatch(profileRequest);
+    } else {
+      // SAFETY: target is not a custom profile id, so it is a built-in EditorId.
+      const editor = target as EditorId;
+
+      const request: Types.Mutable<
+        Extract<OpenInDispatchRequest, { readonly action: "open-editor" }>
+      > = {
+        action: "open-editor",
+        targetPath: openInCwd,
+        editor,
+        isFile: openInCwdIsFile,
+      };
+
+      if (workspaceRoot !== undefined) {
+        request.workspaceRoot = workspaceRoot;
+      }
+
+      if (fileManagerAction === "reveal" && editor === "file-manager") {
+        request.reveal = true;
+      }
+
+      if (transport !== undefined) {
+        request.transport = transport;
+      }
+
+      result = await openIn.dispatch(request);
     }
-
-    if (fileManagerAction === "reveal" && editor === "file-manager") {
-      request.reveal = true;
-    }
-
-    const result = await openIn.dispatch(request);
 
     if (!Predicate.isTagged(result, "Success")) return false;
 
@@ -159,7 +224,7 @@ export const OpenInPicker = memo(function OpenInPicker({
       markRemoteHintSeen();
     }
 
-    setPreferredEditor(editor);
+    setPreferredTarget(target);
 
     return true;
   };
@@ -171,7 +236,28 @@ export const OpenInPicker = memo(function OpenInPicker({
 
   const backgroundThread = use(BackgroundThreadContext);
   const options = resolveOpenInOptions(navigator.platform, effectiveEditors, messages);
-  const primaryOption = options.find(({ value }) => value === preferredEditor) ?? null;
+  const preferredProfileId = parseCustomOpenProfileTargetId(preferredTarget);
+
+  const preferredProfile =
+    preferredProfileId !== null
+      ? findCustomOpenProfile(customProfiles, preferredProfileId)
+      : undefined;
+
+  const primaryBuiltInOption =
+    preferredProfile === undefined
+      ? (options.find(({ value }) => value === preferredTarget) ?? null)
+      : null;
+
+  const primaryOption: {
+    readonly label: string;
+    readonly Icon: OpenInOption["Icon"] | typeof TerminalIcon;
+    readonly kind: OpenInOption["kind"];
+  } | null =
+    preferredProfile !== undefined
+      ? { label: preferredProfile.name, Icon: TerminalIcon, kind: "generic" }
+      : primaryBuiltInOption;
+
+  const hasAnyTargets = options.length > 0 || customProfiles.length > 0;
 
   const primaryLabel = isPanel
     ? primaryOption
@@ -192,7 +278,7 @@ export const OpenInPicker = memo(function OpenInPicker({
           ? environmentLabel !== null
             ? gt("No SSH route to {environment}", { environment: environmentLabel })
             : gt("No SSH route to this machine")
-          : openIn.mode.kind === "remote-ssh" && options.length === 0
+          : openIn.mode.kind === "remote-ssh" && !hasAnyTargets
             ? environmentLabel !== null
               ? gt("Open from a computer to edit on {environment}", {
                   environment: environmentLabel,
@@ -208,7 +294,7 @@ export const OpenInPicker = memo(function OpenInPicker({
         </MenuItem>
       ) : (
         <>
-          {options.length === 0 && (
+          {!hasAnyTargets && (
             <MenuItem density={presentation === "menu" ? "touch" : "default"} disabled>
               <T>No installed editors found</T>
             </MenuItem>
@@ -219,24 +305,49 @@ export const OpenInPicker = memo(function OpenInPicker({
               disabled={
                 !openInCwd ||
                 !canOpenEditor ||
-                (presentation === "menu" && isEditorUnavailable(value))
+                (presentation === "menu" && isTargetUnavailable(value))
               }
               key={value}
               onClick={() => {
                 if (presentation === "menu") {
-                  void openInEditor(value);
+                  void openInTarget(value);
                 } else {
-                  setPreferredEditor(value);
+                  setPreferredTarget(value);
                 }
               }}
             >
               <Icon aria-hidden="true" className={getOpenInIconClass(kind)} />
               <MenuItemLabel>{label}</MenuItemLabel>
-              {value === preferredEditor && openFavoriteEditorShortcutLabel && (
+              {value === preferredTarget && openFavoriteEditorShortcutLabel && (
                 <MenuShortcut>{openFavoriteEditorShortcutLabel}</MenuShortcut>
               )}
             </MenuItem>
           ))}
+          {options.length > 0 && customProfiles.length > 0 ? <MenuSeparator /> : null}
+          {customProfiles.map((profile) => {
+            const targetId = toCustomOpenProfileTargetId(profile.id);
+
+            return (
+              <MenuItem
+                density={presentation === "menu" ? "touch" : "default"}
+                disabled={!openInCwd || !canOpenEditor}
+                key={targetId}
+                onClick={() => {
+                  if (presentation === "menu") {
+                    void openInTarget(targetId);
+                  } else {
+                    setPreferredTarget(targetId);
+                  }
+                }}
+              >
+                <TerminalIcon aria-hidden="true" className="text-muted-foreground" />
+                <MenuItemLabel>{profile.name}</MenuItemLabel>
+                {targetId === preferredTarget && openFavoriteEditorShortcutLabel && (
+                  <MenuShortcut>{openFavoriteEditorShortcutLabel}</MenuShortcut>
+                )}
+              </MenuItem>
+            );
+          })}
           {openIn.mode.kind === "remote-ssh" && !remoteHintSeen && (
             <MenuItem density={presentation === "menu" ? "touch" : "default"} disabled>
               {environmentLabel !== null
@@ -257,8 +368,8 @@ export const OpenInPicker = memo(function OpenInPicker({
         {primaryOption && (
           <MenuItem
             density={presentation === "menu" ? "touch" : "default"}
-            disabled={!openInCwd || !canOpenEditor || isEditorUnavailable(preferredEditor)}
-            onClick={() => openInEditor(preferredEditor)}
+            disabled={!openInCwd || !canOpenEditor || isTargetUnavailable(preferredTarget)}
+            onClick={() => openInTarget(preferredTarget)}
           >
             <primaryOption.Icon className={cn("size-4", getOpenInIconClass(primaryOption.kind))} />
             <MenuItemLabel>
@@ -296,13 +407,22 @@ export const OpenInPicker = memo(function OpenInPicker({
       part="primary"
       panel={isPanel}
       disabled={
-        !preferredEditor || !openInCwd || !canOpenEditor || isEditorUnavailable(preferredEditor)
+        !preferredTarget || !openInCwd || !canOpenEditor || isTargetUnavailable(preferredTarget)
       }
       {...(enableShortcut && !backgroundThread ? { [OPEN_FAVORITE_EDITOR_ATTRIBUTE]: "" } : {})}
       onClick={() => {
-        if (!preferredEditor) return;
-        const label = editorLabelForPlatform(preferredEditor, navigator.platform);
-        void openInEditor(preferredEditor).then((opened) => {
+        if (!preferredTarget) return;
+
+        const label =
+          preferredProfile !== undefined
+            ? preferredProfile.name
+            : editorLabelForPlatform(
+                // SAFETY: preferredTarget is not a custom profile id, so it is a built-in EditorId.
+                preferredTarget as EditorId,
+                navigator.platform,
+              );
+
+        void openInTarget(preferredTarget).then((opened) => {
           if (opened) announce(gt("Opened in {editor}", { editor: label }));
         });
       }}

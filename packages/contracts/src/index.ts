@@ -106,6 +106,8 @@ export * from "./t3ProjectFile.ts";
 
 export * from "./editor.ts";
 
+export * from "./customOpenProfile.ts";
+
 export * from "./project.ts";
 
 export * from "./workspaceFolders.ts";

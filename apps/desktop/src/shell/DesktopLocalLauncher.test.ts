@@ -1,6 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { EDITORS } from "@t3tools/contracts";
+import { DEFAULT_CLIENT_SETTINGS, EDITORS, type CustomOpenProfile } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -8,6 +8,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Predicate from "effect/Predicate";
 import * as Sink from "effect/Sink";
@@ -15,6 +16,7 @@ import * as Stream from "effect/Stream";
 import { vi } from "vite-plus/test";
 
 import * as ElectronShell from "../electron/ElectronShell.ts";
+import * as DesktopClientSettings from "../settings/DesktopClientSettings.ts";
 import * as DesktopShellEnvironment from "./DesktopShellEnvironment.ts";
 import * as DesktopLocalLauncher from "./DesktopLocalLauncher.ts";
 
@@ -341,6 +343,114 @@ describe("buildLocalTerminalLaunchCommand", () => {
   });
 });
 
+describe("buildLocalProfileLaunchCommand", () => {
+  it("substitutes {path} and {dir} as literal argv tokens with shell: false and preserves shell metacharacters", () => {
+    const profile: CustomOpenProfile = {
+      id: "emacs",
+      name: "Emacs",
+      command: "ghostty",
+      args: ["--working-directory={dir}", "-e", "emacs", "-nw", "{path}"],
+    };
+
+    const maliciousPath = '/tmp/mirror/my repo/foo$(evil)`id`;rm -rf \'/"bar".ts';
+    const targetDir = "/tmp/mirror/my repo";
+
+    assert.deepStrictEqual(
+      DesktopLocalLauncher.buildLocalProfileLaunchCommand({
+        profile,
+        resolvedCommand: "/usr/bin/ghostty",
+        targetPath: maliciousPath,
+        targetDirectory: targetDir,
+        platform: "linux",
+      }),
+      {
+        ok: true,
+        spec: {
+          command: "/usr/bin/ghostty",
+          args: ["--working-directory=/tmp/mirror/my repo", "-e", "emacs", "-nw", maliciousPath],
+          cwd: targetDir,
+          shell: false,
+        },
+      },
+    );
+
+    // Single-pass substitution must never re-expand {dir} or {path} inside an untrusted filename.
+    assert.deepStrictEqual(
+      DesktopLocalLauncher.buildLocalProfileLaunchCommand({
+        profile,
+        resolvedCommand: "/usr/bin/ghostty",
+        targetPath: "/tmp/mirror/{dir}/file-{path}.ts",
+        targetDirectory: "/tmp/mirror/{dir}",
+        platform: "linux",
+      }),
+      {
+        ok: true,
+        spec: {
+          command: "/usr/bin/ghostty",
+          args: [
+            "--working-directory=/tmp/mirror/{dir}",
+            "-e",
+            "emacs",
+            "-nw",
+            "/tmp/mirror/{dir}/file-{path}.ts",
+          ],
+          cwd: "/tmp/mirror/{dir}",
+          shell: false,
+        },
+      },
+    );
+
+    // Windows .exe spawns directly with shell: false; .cmd/.bat shims are rejected instead of invoking cmd.exe /c.
+    assert.deepStrictEqual(
+      DesktopLocalLauncher.buildLocalProfileLaunchCommand({
+        profile: {
+          id: "nvim",
+          name: "Neovim",
+          command: "wt.exe",
+          args: ["-d", "{dir}", "nvim", "{path}"],
+        },
+        resolvedCommand: String.raw`C:\Users\me\AppData\Local\Microsoft\WindowsApps\wt.exe`,
+        targetPath: String.raw`C:\Users\me\repo\foo$(evil).ts`,
+        targetDirectory: String.raw`C:\Users\me\repo`,
+        platform: "win32",
+      }),
+      {
+        ok: true,
+        spec: {
+          command: String.raw`C:\Users\me\AppData\Local\Microsoft\WindowsApps\wt.exe`,
+          args: [
+            "-d",
+            String.raw`C:\Users\me\repo`,
+            "nvim",
+            String.raw`C:\Users\me\repo\foo$(evil).ts`,
+          ],
+          cwd: String.raw`C:\Users\me\repo`,
+          shell: false,
+        },
+      },
+    );
+
+    assert.deepStrictEqual(
+      DesktopLocalLauncher.buildLocalProfileLaunchCommand({
+        profile: {
+          id: "shim",
+          name: "Shim",
+          command: "editor.cmd",
+          args: ["{path}"],
+        },
+        resolvedCommand: String.raw`C:\Tools\editor.cmd`,
+        targetPath: String.raw`C:\Users\me\repo\a&calc.ts`,
+        targetDirectory: String.raw`C:\Users\me\repo`,
+        platform: "win32",
+      }),
+      {
+        ok: false,
+        reason: "windows-batch-shim-unsupported",
+      },
+    );
+  });
+});
+
 describe("DesktopLocalLauncher service", () => {
   const makeTestHarness = (
     options: {
@@ -349,6 +459,7 @@ describe("DesktopLocalLauncher service", () => {
       readonly homeDirectory?: string;
       readonly onAwaitDiscovery?: () => void;
       readonly openPathResult?: string;
+      readonly customOpenProfiles?: ReadonlyArray<CustomOpenProfile>;
     } = {},
   ) => {
     const spawned: Array<ChildProcess.StandardCommand> = [];
@@ -398,11 +509,21 @@ describe("DesktopLocalLauncher service", () => {
       updates: Stream.empty,
     });
 
+    const clientSettingsLayer = DesktopClientSettings.layerTest(
+      options.customOpenProfiles === undefined
+        ? Option.none()
+        : Option.some({
+            ...DEFAULT_CLIENT_SETTINGS,
+            customOpenProfiles: [...options.customOpenProfiles],
+          }),
+    );
+
     const baseLayer = Layer.mergeAll(
       NodeServices.layer,
       Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, fakeSpawner),
       shellLayer,
       shellEnvLayer,
+      clientSettingsLayer,
       Layer.succeed(HostProcess.Platform, options.platform ?? "linux"),
       Layer.succeed(HostProcess.Environment, options.env ?? {}),
       Layer.succeed(HostProcess.HomeDirectory, options.homeDirectory ?? "/home/tester"),
@@ -559,6 +680,104 @@ describe("DesktopLocalLauncher service", () => {
 
       assert.isTrue(Exit.isFailure(relativeExit));
       assert.isTrue(Exit.isFailure(missingExit));
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "resolves custom profiles strictly from local DesktopClientSettings and launches with shell: false",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-local-launcher-profile-" });
+        const binDir = path.join(root, "bin");
+        const repoDir = path.join(root, "repo");
+        const trickyFile = path.join(repoDir, "foo$(evil);rm -rf.ts");
+        yield* fs.makeDirectory(binDir, { recursive: true });
+        yield* fs.makeDirectory(repoDir, { recursive: true });
+        yield* fs.writeFileString(trickyFile, "export {};\n");
+        const ghosttyBin = path.join(binDir, "ghostty");
+        yield* fs.writeFileString(ghosttyBin, "#!/bin/sh\n");
+        yield* fs.chmod(ghosttyBin, 0o755);
+
+        const { layer, spawned } = makeTestHarness({
+          platform: "linux",
+          env: { HOME: root, PATH: binDir, ELECTRON_RUN_AS_NODE: "1" },
+          homeDirectory: root,
+          customOpenProfiles: [
+            {
+              id: "emacs",
+              name: "Emacs",
+              command: "ghostty",
+              args: ["--working-directory={dir}", "-e", "emacs", "-nw", "{path}"],
+            },
+          ],
+        });
+
+        yield* Effect.gen(function* () {
+          const launcher = yield* DesktopLocalLauncher.DesktopLocalLauncher;
+          yield* launcher.openProfile({ path: trickyFile, profileId: "emacs", isFile: true });
+          yield* launcher.openProfile({ path: repoDir, profileId: "emacs", isFile: false });
+        }).pipe(Effect.provide(layer));
+
+        assert.strictEqual(spawned.length, 2);
+        assert.strictEqual(spawned[0]!.command, ghosttyBin);
+        assert.deepStrictEqual(spawned[0]!.args, [
+          `--working-directory=${repoDir}`,
+          "-e",
+          "emacs",
+          "-nw",
+          trickyFile,
+        ]);
+        assert.strictEqual(spawned[0]!.options.cwd, repoDir);
+        assert.strictEqual(spawned[0]!.options.shell, false);
+        assert.isUndefined(spawned[0]!.options.env?.ELECTRON_RUN_AS_NODE);
+
+        assert.deepStrictEqual(spawned[1]!.args, [
+          `--working-directory=${repoDir}`,
+          "-e",
+          "emacs",
+          "-nw",
+          repoDir,
+        ]);
+        assert.strictEqual(spawned[1]!.options.cwd, repoDir);
+        assert.strictEqual(spawned[1]!.options.shell, false);
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("rejects unknown profile ids and missing profile commands cleanly", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-local-launcher-profile-err-" });
+      const repoDir = path.join(root, "repo");
+      yield* fs.makeDirectory(repoDir, { recursive: true });
+
+      const { layer } = makeTestHarness({
+        platform: "linux",
+        env: { HOME: root, PATH: "" },
+        homeDirectory: root,
+        customOpenProfiles: [
+          {
+            id: "missing-bin",
+            name: "Missing Binary",
+            command: "definitely-not-installed-binary",
+            args: ["{path}"],
+          },
+        ],
+      });
+
+      const [unknownProfileExit, missingCmdExit] = yield* Effect.gen(function* () {
+        const launcher = yield* DesktopLocalLauncher.DesktopLocalLauncher;
+
+        return [
+          yield* Effect.exit(launcher.openProfile({ path: repoDir, profileId: "does-not-exist" })),
+          yield* Effect.exit(launcher.openProfile({ path: repoDir, profileId: "missing-bin" })),
+        ] as const;
+      }).pipe(Effect.provide(layer));
+
+      assert.isTrue(Exit.isFailure(unknownProfileExit));
+      assert.isTrue(Exit.isFailure(missingCmdExit));
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 });

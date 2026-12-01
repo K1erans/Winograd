@@ -8392,6 +8392,58 @@
   "b1137657751dd7f0": "Копировать из…",
   "5bcce79726ce6ad8": "Нет своих параметров. Поле ввода использует параметры провайдера по умолчанию.",
   "b584f8e39d1179c7": "Свой параметр",
+  "9eb3462cbf4930d9": "Custom terminals & editors",
+  "8101bb8e3c7427bf": "Переместить {name} вверх",
+  "bdedd5c7764a77a0": "Переместить {name} вниз",
+  "34901bb929deb832": "Удалить {name}",
+  "e07b04470b953ef2": "{count, plural, one {Argv preview ({count} arg)} other {Argv preview ({count} args)}}",
+  "3b6d6a39e1905299": "Enter a profile name.",
+  "44a776cb9205cc45": "Profile names must be {max} characters or fewer.",
+  "eb642334074c916b": "Enter an executable name or path.",
+  "7c89b5b676314532": "Command cannot contain line breaks or control characters.",
+  "78f00ed7f326b4b9": "Profiles can include at most {max} arguments.",
+  "c586219e8c24ab10": "Arguments cannot contain null bytes or exceed the maximum length.",
+  "093c68324c1b1280": "Добавить профиль",
+  "9032b121da1c0d55": "Local launch profiles",
+  "f92c5912dd5e4146": [
+    "Launch local folders and mirrors in terminal editors or shells. Stored on this device only and run without a shell using",
+    " ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "{path}"
+    },
+    " and",
+    " ",
+    {
+      "t": "code",
+      "i": 2,
+      "c": "{dir}"
+    },
+    "."
+  ],
+  "a6c875ab31ea4b8c": "No custom profiles yet. Add one for Emacs, Neovim, Helix, or a custom shell to show it in the Open in menu and file context menus.",
+  "c30fb4f0a65cceb1": "Edit profile",
+  "f256d224089a7086": "New profile",
+  "884de2e3d3471a3a": "Examples:",
+  "d57ea23193345f66": "Profile name",
+  "5772a96c29d1b1e0": "Arguments",
+  "8266753019f92435": [
+    "One argument per line. Use ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "{path}"
+    },
+    " for the target file or folder, or ",
+    {
+      "t": "code",
+      "i": 2,
+      "c": "{dir}"
+    },
+    " for its folder."
+  ],
+  "8c30ddf6dd76a319": "Save profile",
   "3e90738d0ff19a29": "База данных",
   "9e28cb72cb075933": "Освободить место в базе данных",
   "881b21a84162fe36": "В этих базах данных ещё занято место, освобождённое очисткой истории.",
@@ -8847,7 +8899,6 @@
       "i": 1
     }
   ],
-  "093c68324c1b1280": "Добавить профиль",
   "1f404c456e5b2a0b": "Пустой профиль",
   "d7671e975097e9e4": "Достигнут лимит профилей",
   "a56f001b70acbcf6": "Импортировать из",
@@ -9164,8 +9215,6 @@
   "e09686bd65886c10": "Перезапустить и включить",
   "b8c82ba62b34f0e4": "Микрофоны, предпочтительные первыми",
   "9fe08946d6dbd618": "Сохранённый микрофон",
-  "8101bb8e3c7427bf": "Переместить {name} вверх",
-  "bdedd5c7764a77a0": "Переместить {name} вниз",
   "acae74b37388b9ba": "Забыть {name}",
   "e78e2b3c49707388": "Не подключено",
   "5d06c2a13becb19a": "Проверка микрофона недоступна в этом браузере. Используйте HTTPS или десктопное приложение.",
@@ -11711,7 +11760,6 @@
   "8ee326cccca4ffe0": "Загружено {percent}%",
   "f36b40c99b8c221f": "Отменить загрузку {name}",
   "53b05fd56e4de55b": "Перестать использовать файл {name}; файл останется на диске",
-  "34901bb929deb832": "Удалить {name}",
   "58d9cedba566716c": "Добавьте слова через запятую",
   "8ce2d4078f890b77": "Добавить слово или фразу в {label}",
   "6f40d219fdbe4ae9": "Псевдоним для {term}",
@@ -12070,6 +12118,7 @@
   "53390c9ebb75f5d3": "спрашивать перед тред повторное нажатие кнопка в строке",
   "a26bd55959bfa3d3": "спрашивать перед тред история чата",
   "de504407a9dfe3bd": "подтверждение десктоп приложение выход одно нажатие удержание двойное нажатие нажать дважды",
+  "d3cef9ee8ea8dec0": "emacs nvim neovim hx helix vim ghostty kitty alacritty wezterm shell terminal editor profile open locally command args",
   "a8a6da6439b8333e": "генерируемые заголовки тредов контроль версий содержимое провайдер по умолчанию",
   "0c5fc3b5e41e1956": "генерируемые заголовки тредов промпт свой стиль именование переименовать сгенерировать заново",
   "a83570bcb45d8fa1": "о приложении проверить обновления скачать установить обновить релиз",
