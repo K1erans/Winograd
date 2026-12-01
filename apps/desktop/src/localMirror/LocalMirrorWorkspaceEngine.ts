@@ -47,11 +47,11 @@ import {
   type LocalMirrorFileSnapshot,
   type ThreeWayConflictReason,
 } from "@t3tools/shared/localMirrorReconcile";
-import {
-  createFsWorkspaceWatcher,
-  type WorkspaceWatchEvent,
-  type WorkspaceWatchHandle,
-  type WorkspaceWatcher,
+import { createNativeOrFallbackWorkspaceWatcher } from "@t3tools/shared/localMirrorNativeHelper";
+import type {
+  WorkspaceWatchEvent,
+  WorkspaceWatchHandle,
+  WorkspaceWatcher,
 } from "@t3tools/shared/localMirrorWatcher";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
@@ -438,7 +438,7 @@ async function scanLocalMirrorTree(
 
 export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEngineOptions) {
   const platform = options.platform ?? HostProcess.Platform.defaultValue();
-  const watcher = options.watcher ?? createFsWorkspaceWatcher();
+  const watcher = options.watcher ?? createNativeOrFallbackWorkspaceWatcher();
   const fetchFn = options.fetchFn ?? ((input, init) => globalThis.fetch(input, init));
   const createWebSocket = options.createWebSocket ?? wrapNativeWebSocket;
 

@@ -13,11 +13,11 @@ import {
   isExcludedLocalMirrorPath,
 } from "@t3tools/shared/localMirrorFilter";
 import { isIgnoredLocalMirrorFileName } from "@t3tools/shared/localMirrorPath";
-import {
-  createFsWorkspaceWatcher,
-  type WorkspaceWatchEvent,
-  type WorkspaceWatchHandle,
-  type WorkspaceWatcher,
+import { createNativeOrFallbackWorkspaceWatcher } from "@t3tools/shared/localMirrorNativeHelper";
+import type {
+  WorkspaceWatchEvent,
+  WorkspaceWatchHandle,
+  WorkspaceWatcher,
 } from "@t3tools/shared/localMirrorWatcher";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -101,7 +101,7 @@ const make = Effect.fn("WorkspaceWatchService.make")(function* (
 ) {
   const path = yield* Path.Path;
   const fence = yield* LocalMirrorWorkspaceFence.LocalMirrorWorkspaceFence;
-  const watcher = options?.watcher ?? createFsWorkspaceWatcher();
+  const watcher = options?.watcher ?? createNativeOrFallbackWorkspaceWatcher();
   const inlineDeltaMaxBytes = options?.inlineDeltaMaxBytes ?? LOCAL_MIRROR_INLINE_DELTA_MAX_BYTES;
   const maxQueuedEvents = options?.maxQueuedEvents ?? LOCAL_MIRROR_WATCH_MAX_QUEUED_EVENTS;
   const maxQueuedBytes = options?.maxQueuedBytes ?? LOCAL_MIRROR_WATCH_MAX_QUEUED_BYTES;
@@ -333,39 +333,43 @@ const make = Effect.fn("WorkspaceWatchService.make")(function* (
       const attachDirWatcher = (dirPath: string, trackedFiles: Map<string, string> | null) => {
         if (activeHandles.has(dirPath)) return;
 
-        const handle = watcher.watchDirectory(dirPath, (event: WorkspaceWatchEvent) => {
-          if (event.kind === "overflow") {
-            Queue.offerUnsafe(rawQueue, { kind: "overflow", reason: event.reason });
+        const handle = watcher.watchDirectory(
+          dirPath,
+          (event: WorkspaceWatchEvent) => {
+            if (event.kind === "overflow") {
+              Queue.offerUnsafe(rawQueue, { kind: "overflow", reason: event.reason });
 
-            return;
-          }
+              return;
+            }
 
-          const baseName = path.basename(event.fileName);
+            const baseName = path.basename(event.fileName);
 
-          if (isIgnoredLocalMirrorFileName(baseName)) return;
+            if (isIgnoredLocalMirrorFileName(baseName)) return;
 
-          if (trackedFiles !== null) {
-            const matchedRelative = trackedFiles.get(baseName);
+            if (trackedFiles !== null) {
+              const matchedRelative = trackedFiles.get(baseName);
 
-            if (matchedRelative === undefined) return;
-            Queue.offerUnsafe(rawQueue, { kind: "file", relativePath: matchedRelative });
+              if (matchedRelative === undefined) return;
+              Queue.offerUnsafe(rawQueue, { kind: "file", relativePath: matchedRelative });
 
-            return;
-          }
+              return;
+            }
 
-          const candidateAbs = path.join(dirPath, event.fileName);
+            const candidateAbs = path.join(dirPath, event.fileName);
 
-          const rel = path
-            .relative(authorized.realWorkspaceRoot, candidateAbs)
-            .replace(/\\/g, "/")
-            .normalize("NFC");
+            const rel = path
+              .relative(authorized.realWorkspaceRoot, candidateAbs)
+              .replace(/\\/g, "/")
+              .normalize("NFC");
 
-          if (rel.length === 0 || rel.startsWith("../") || rel === "..") return;
+            if (rel.length === 0 || rel.startsWith("../") || rel === "..") return;
 
-          if (isExcludedLocalMirrorPath(rel)) return;
+            if (isExcludedLocalMirrorPath(rel)) return;
 
-          Queue.offerUnsafe(rawQueue, { kind: "file", relativePath: rel });
-        });
+            Queue.offerUnsafe(rawQueue, { kind: "file", relativePath: rel });
+          },
+          { recursive: false },
+        );
 
         activeHandles.set(dirPath, handle);
       };
