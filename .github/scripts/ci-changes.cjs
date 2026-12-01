@@ -31,7 +31,7 @@ const EXTRA_OWNERS = [
   [/^docs\/user\/t3-connect-troubleshooting\.md$/, ["t3"]],
 ];
 
-const RUST = /^native\/(resource-monitor|kde-snap-shot|hyprland-snap-shot)\//;
+const RUST = /^native\/(resource-monitor|kde-snap-shot|hyprland-snap-shot|local-mirror-fs)\//;
 
 // These tests read other packages without declaring dependencies.
 const TEST_ONLY_DEPS = {

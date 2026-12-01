@@ -21,11 +21,11 @@ import {
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { isIgnoredLocalMirrorFileName } from "@t3tools/shared/localMirrorPath";
-import {
-  createFsWorkspaceWatcher,
-  type WorkspaceWatchEvent,
-  type WorkspaceWatchHandle,
-  type WorkspaceWatcher,
+import { createNativeOrFallbackWorkspaceWatcher } from "@t3tools/shared/localMirrorNativeHelper";
+import type {
+  WorkspaceWatchEvent,
+  WorkspaceWatchHandle,
+  WorkspaceWatcher,
 } from "@t3tools/shared/localMirrorWatcher";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
@@ -317,7 +317,8 @@ async function readLocalFileState(
 
 export function createLocalMirrorSingleFileEngine(options: LocalMirrorSingleFileEngineOptions) {
   const platform = options.platform ?? HostProcess.Platform.defaultValue();
-  const watcher = options.watcher ?? createFsWorkspaceWatcher();
+  const ownedWatcher = options.watcher ? null : createNativeOrFallbackWorkspaceWatcher();
+  const watcher = options.watcher ?? ownedWatcher!;
   const fetchFn = options.fetchFn ?? ((input, init) => globalThis.fetch(input, init));
   const createWebSocket = options.createWebSocket ?? wrapNativeWebSocket;
 
@@ -1037,6 +1038,7 @@ export function createLocalMirrorSingleFileEngine(options: LocalMirrorSingleFile
 
     envSockets.clear();
     trackedFiles.clear();
+    await ownedWatcher?.dispose();
   };
 
   return {

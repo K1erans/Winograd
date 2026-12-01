@@ -702,6 +702,10 @@
     "./localMirrorWatcher": {
       "types": "./src/localMirrorWatcher.ts",
       "import": "./src/localMirrorWatcher.ts"
+    },
+    "./localMirrorNativeHelper": {
+      "types": "./src/localMirrorNativeHelper.ts",
+      "import": "./src/localMirrorNativeHelper.ts"
     }
   },
   "scripts": {
