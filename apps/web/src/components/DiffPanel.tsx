@@ -1092,7 +1092,7 @@ export default function DiffPanel({
       repositoryRoot: repositoryFile ? undefined : diffPathRepositoryRoot,
       openInEditor: (targetPath) => {
         void (async () => {
-          const result = await openInPreferredEditor(targetPath);
+          const result = await openInPreferredEditor(targetPath, { isFile: true });
 
           if (Predicate.isTagged(result, "Failure") && !isAtomCommandInterrupted(result)) {
             console.warn(

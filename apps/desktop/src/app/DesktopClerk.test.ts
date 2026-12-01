@@ -64,6 +64,8 @@ const layerDesktopClerk = (
   }),
   shell: ElectronShell.ElectronShell["Service"] = {
     openExternal: () => Effect.succeed(true),
+    openPath: () => Effect.succeed(""),
+    showItemInFolder: () => Effect.void,
     openSystemSettings: () => Effect.succeed(false),
     copyText: () => Effect.void,
   },
@@ -435,6 +437,8 @@ it.effect.each(["startup", "open-url", "early-second-instance"] as const)(
 
             return true;
           }),
+        openPath: () => Effect.succeed(""),
+        showItemInFolder: () => Effect.void,
         openSystemSettings: () => Effect.succeed(false),
         copyText: () => Effect.void,
       });

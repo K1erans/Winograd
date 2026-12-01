@@ -7,9 +7,15 @@ import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import { assert, beforeEach, expect, it, vi } from "vite-plus/test";
 
+import type { RemoteOpenResolution } from "./remoteOpen";
+
 const state = vi.hoisted(() => ({
   allowed: new Set<string>(),
+  // SAFETY: widens the literal so tests can switch remote open modes.
+  remoteOpen: { state: { mode: "local-exec" }, isResolved: true } as RemoteOpenResolution,
+  remoteCapableEditors: ["vscode"] as const,
   run: vi.fn(),
+  openRemoteUrl: vi.fn(),
   getPreference: vi.fn(),
   setPreference: vi.fn(),
 }));
@@ -23,6 +29,13 @@ vi.mock("./state/use-atom-command", () => ({ useAtomCommand: () => state.run }))
 vi.mock("./state/session", () => ({
   readEnvironmentScope: (environmentId: string, scope: string) =>
     scope === AuthOrchestrationOperateScope && state.allowed.has(environmentId),
+  useEnvironmentScope: () => true,
+}));
+
+vi.mock("./remoteOpen", () => ({
+  readRemoteOpenResolution: () => state.remoteOpen,
+  readRemoteCapableEditors: () => state.remoteCapableEditors,
+  openRemoteEditorUrl: state.openRemoteUrl,
 }));
 
 vi.mock("./hooks/useLocalStorage", () => ({
@@ -39,7 +52,9 @@ const secondary = EnvironmentId.make("secondary");
 
 beforeEach(() => {
   state.allowed.clear();
+  state.remoteOpen = { state: { mode: "local-exec" }, isResolved: true };
   state.run.mockReset().mockResolvedValue(AsyncResult.success(undefined));
+  state.openRemoteUrl.mockReset().mockResolvedValue(true);
   state.getPreference.mockReset().mockReturnValue(null);
   state.setPreference.mockReset();
 });
@@ -116,3 +131,20 @@ it.each([
     });
   },
 );
+
+it("routes remote SSH environments through remote editor links instead of server openInEditor", async () => {
+  state.remoteOpen = {
+    state: { mode: "remote-links", host: { kind: "ssh-alias", host: "box", username: "dev" } },
+    isResolved: true,
+  };
+
+  const open = useOpenInPreferredEditor(secondary, []);
+  const result = await open("/work/project/src/index.ts", { isFile: true });
+
+  assert(AsyncResult.isSuccess(result));
+  expect(result.value).toBe("vscode");
+  expect(state.run).not.toHaveBeenCalled();
+  expect(state.openRemoteUrl).toHaveBeenCalledExactlyOnceWith(
+    "vscode://vscode-remote/ssh-remote+dev%40box/work/project/src/index.ts:1:1",
+  );
+});

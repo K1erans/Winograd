@@ -1,11 +1,5 @@
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
-import {
-  AuthOrchestrationOperateScope,
-  buildRemoteOpenUrl,
-  EditorId,
-  type EnvironmentId,
-  type ResolvedKeybindingsConfig,
-} from "@t3tools/contracts";
+import { EditorId, type EnvironmentId, type ResolvedKeybindingsConfig } from "@t3tools/contracts";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { memo, use, useRef } from "react";
 import { BackgroundThreadContext } from "./backgroundThread";
@@ -15,12 +9,8 @@ import { OPEN_FAVORITE_EDITOR_ATTRIBUTE } from "./OpenInPickerShortcut";
 import { usePreferredEditor } from "../../editorPreferences";
 import { editorLabelForPlatform } from "../../editorLabels";
 import type { MessageResolver } from "../../i18n/messages";
-import {
-  openRemoteEditorUrl,
-  useRemoteCapableEditors,
-  useRemoteOpenHint,
-  useRemoteOpenState,
-} from "../../remoteOpen";
+import { resolveOpenInAvailableEditors, useOpenInDispatch } from "../../openInDispatch";
+import { useRemoteOpenHint } from "../../remoteOpen";
 import { useEnvironment } from "../../state/environments";
 import { ChevronDownIcon, SquareArrowOutUpRightIcon } from "lucide-react";
 
@@ -40,8 +30,6 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { type EditorIconOption, editorIconOptions } from "../editorIcons";
 import { announce } from "~/lib/announce";
 import { cn } from "~/lib/utils";
-import { shellEnvironment } from "~/state/shell";
-import { useAtomCommand } from "~/state/use-atom-command";
 import {
   THREAD_DETAILS_PANEL_CHEVRON_CLASS,
   THREAD_DETAILS_PANEL_ICON_CLASS,
@@ -49,7 +37,6 @@ import {
   THREAD_DETAILS_PANEL_SPLIT_GROUP_CLASS,
   THREAD_DETAILS_PANEL_SPLIT_SEPARATOR_CLASS,
 } from "./threadDetailsPanelStyles";
-import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
 import { useComposerMenuState } from "./useComposerMenuState";
 import { Predicate } from "effect";
 
@@ -102,17 +89,24 @@ export const OpenInPicker = memo(function OpenInPicker({
   const isPanel = displayMode === "panel";
   const ActionGroup = isPanel ? "div" : Group;
   const panelAnchorRef = useRef<HTMLDivElement | null>(null);
-  const openInEditorMutation = useAtomCommand(shellEnvironment.openInEditor, "open in editor");
-  const remote = useRemoteOpenState(environmentId);
-  const canOperateHost = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
-  const isHostEditorDenied = remote.mode === "local-exec" && !canOperateHost;
-  const canOpenEditor = remote.mode !== "remote-unavailable" && !isHostEditorDenied;
+  const openIn = useOpenInDispatch(environmentId, "open in editor");
+
+  const isHostEditorDenied =
+    openIn.mode.kind === "unavailable" && openIn.mode.reason === "unauthorized";
+
+  const canOpenEditor = openIn.mode.kind !== "unavailable";
   const [menuOpen, setMenuOpen] = useComposerMenuState(isHostEditorDenied);
-  const remoteCapableEditors = useRemoteCapableEditors();
   const [remoteHintSeen, markRemoteHintSeen] = useRemoteOpenHint();
   const environmentLabel = useEnvironment(environmentId)?.label ?? null;
+
   // Remote editors run on the viewing machine; only desktop can probe that PATH.
-  const effectiveEditors = remote.mode === "local-exec" ? availableEditors : remoteCapableEditors;
+  const effectiveEditors = resolveOpenInAvailableEditors({
+    mode: openIn.mode,
+    serverAvailableEditors: availableEditors,
+    remoteCapableEditors: openIn.remoteCapableEditors,
+    includeWhenUnauthorized: true,
+  });
+
   const [preferredEditor, setPreferredEditor] = usePreferredEditor(effectiveEditors);
 
   const isEditorUnavailable = (editor: EditorId | null) =>
@@ -124,41 +118,33 @@ export const OpenInPicker = memo(function OpenInPicker({
 
     if (!editor || isEditorUnavailable(editor)) return false;
 
-    if (remote.mode === "remote-unavailable") return false;
+    const request =
+      fileManagerAction === "reveal" && editor === "file-manager"
+        ? {
+            action: "open-editor" as const,
+            targetPath: openInCwd,
+            editor,
+            isFile: openInCwdIsFile,
+            reveal: true,
+          }
+        : {
+            action: "open-editor" as const,
+            targetPath: openInCwd,
+            editor,
+            isFile: openInCwdIsFile,
+          };
 
-    if (remote.mode === "remote-links") {
-      const url = buildRemoteOpenUrl({
-        editor,
-        ...remote.host,
-        absolutePath: openInCwd,
-        isFile: openInCwdIsFile,
-      });
+    const result = await openIn.dispatch(request);
 
-      if (url === undefined) return false;
-      // Only record hint-seen/preferred when the shell actually accepted
-      // the URL (an older desktop build can refuse the editor scheme).
-      const opened = await openRemoteEditorUrl(url);
+    if (!Predicate.isTagged(result, "Success")) return false;
 
-      if (!opened) return false;
+    if (result.value === "remote-ssh") {
       markRemoteHintSeen();
-      setPreferredEditor(editor);
-
-      return true;
     }
-
-    if (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) return false;
-
-    const result = openInEditorMutation({
-      environmentId,
-      input:
-        fileManagerAction === "reveal" && editor === "file-manager"
-          ? { cwd: openInCwd, editor, reveal: true }
-          : { cwd: openInCwd, editor },
-    });
 
     setPreferredEditor(editor);
 
-    return Predicate.isTagged(await result, "Success");
+    return true;
   };
 
   const openFavoriteEditorShortcutLabel = shortcutLabelForCommand(
@@ -177,11 +163,11 @@ export const OpenInPicker = memo(function OpenInPicker({
     : gt("Open", { $context: "verb, opens the project in the preferred editor" });
 
   const unavailableReason =
-    remote.mode === "remote-unavailable"
+    openIn.mode.kind === "unavailable" && openIn.mode.reason === "no-route"
       ? environmentLabel !== null
         ? gt("No SSH route to {environment}", { environment: environmentLabel })
         : gt("No SSH route to this machine")
-      : remote.mode === "remote-links" && options.length === 0
+      : openIn.mode.kind === "remote-ssh" && options.length === 0
         ? environmentLabel !== null
           ? gt("Open from a computer to edit on {environment}", { environment: environmentLabel })
           : gt("Open from a computer to edit on this machine")
@@ -224,7 +210,7 @@ export const OpenInPicker = memo(function OpenInPicker({
               )}
             </MenuItem>
           ))}
-          {remote.mode === "remote-links" && !remoteHintSeen && (
+          {openIn.mode.kind === "remote-ssh" && !remoteHintSeen && (
             <MenuItem density={presentation === "menu" ? "touch" : "default"} disabled>
               {environmentLabel !== null
                 ? gt("Opens over SSH. Needs your key on {environment}", {

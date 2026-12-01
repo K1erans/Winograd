@@ -1,0 +1,337 @@
+import {
+  AuthOrchestrationOperateScope,
+  EnvironmentAuthorizationError,
+  EnvironmentId,
+  type DesktopLocalLauncherBridge,
+} from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
+import type * as Types from "effect/Types";
+import { AsyncResult } from "effect/reactivity";
+import { Predicate } from "effect";
+import { assert, describe, expect, it, vi } from "vite-plus/test";
+
+import {
+  executeOpenInDispatch,
+  OpenInDispatchFailedError,
+  OpenInDispatchUnavailableError,
+  OpenInEnvironmentRequiredError,
+  resolveOpenInAvailableEditors,
+  resolveOpenInDispatchMode,
+  type OpenInDispatchExecutor,
+} from "./openInDispatch";
+import type { RemoteOpenResolution } from "./remoteOpen";
+
+const envId = EnvironmentId.make("environment-1");
+
+const LOCAL_RESOLVED: RemoteOpenResolution = { state: { mode: "local-exec" }, isResolved: true };
+const UNRESOLVED: RemoteOpenResolution = { state: { mode: "local-exec" }, isResolved: false };
+
+const REMOTE_SSH_RESOLVED: RemoteOpenResolution = {
+  state: { mode: "remote-links", host: { kind: "ssh-alias", host: "box", username: "dev" } },
+  isResolved: true,
+};
+
+const REMOTE_UNAVAILABLE: RemoteOpenResolution = {
+  state: { mode: "remote-unavailable" },
+  isResolved: true,
+};
+
+describe("resolveOpenInDispatchMode", () => {
+  it("selects local-exec, remote-ssh, desktop-local, and unavailable modes consistently", () => {
+    expect(
+      resolveOpenInDispatchMode({
+        environmentId: envId,
+        remoteOpen: LOCAL_RESOLVED,
+        canOperateHost: true,
+      }),
+    ).toEqual({ kind: "local-exec" });
+
+    expect(
+      resolveOpenInDispatchMode({
+        environmentId: envId,
+        remoteOpen: LOCAL_RESOLVED,
+        canOperateHost: false,
+      }),
+    ).toEqual({ kind: "unavailable", reason: "unauthorized" });
+
+    expect(
+      resolveOpenInDispatchMode({
+        environmentId: envId,
+        remoteOpen: REMOTE_SSH_RESOLVED,
+        canOperateHost: false,
+      }),
+    ).toEqual({
+      kind: "remote-ssh",
+      host: { kind: "ssh-alias", host: "box", username: "dev" },
+    });
+
+    expect(
+      resolveOpenInDispatchMode({
+        environmentId: envId,
+        remoteOpen: REMOTE_UNAVAILABLE,
+        canOperateHost: true,
+      }),
+    ).toEqual({ kind: "unavailable", reason: "no-route" });
+
+    expect(
+      resolveOpenInDispatchMode({
+        environmentId: envId,
+        remoteOpen: UNRESOLVED,
+        canOperateHost: true,
+      }),
+    ).toEqual({ kind: "unavailable", reason: "unresolved" });
+
+    expect(
+      resolveOpenInDispatchMode({
+        environmentId: null,
+        remoteOpen: LOCAL_RESOLVED,
+        canOperateHost: true,
+      }),
+    ).toEqual({ kind: "unavailable", reason: "no-environment" });
+
+    expect(
+      resolveOpenInDispatchMode({
+        environmentId: null,
+        remoteOpen: REMOTE_UNAVAILABLE,
+        canOperateHost: false,
+        transport: "desktop-local",
+        hasDesktopLocalLauncher: true,
+      }),
+    ).toEqual({ kind: "desktop-local" });
+
+    expect(
+      resolveOpenInDispatchMode({
+        environmentId: envId,
+        remoteOpen: LOCAL_RESOLVED,
+        canOperateHost: true,
+        transport: "remote-ssh",
+      }),
+    ).toEqual({ kind: "unavailable", reason: "no-route" });
+  });
+});
+
+describe("resolveOpenInAvailableEditors", () => {
+  it("picks the matching editor list for each dispatch mode", () => {
+    expect(
+      resolveOpenInAvailableEditors({
+        mode: { kind: "local-exec" },
+        serverAvailableEditors: ["cursor", "file-manager"],
+        remoteCapableEditors: ["vscode"],
+        desktopLocalEditors: ["zed", "file-manager"],
+      }),
+    ).toEqual(["cursor", "file-manager"]);
+
+    expect(
+      resolveOpenInAvailableEditors({
+        mode: { kind: "remote-ssh", host: { kind: "ssh-alias", host: "box" } },
+        serverAvailableEditors: ["cursor", "file-manager"],
+        remoteCapableEditors: ["vscode"],
+      }),
+    ).toEqual(["vscode"]);
+
+    expect(
+      resolveOpenInAvailableEditors({
+        mode: { kind: "desktop-local" },
+        serverAvailableEditors: ["cursor"],
+        remoteCapableEditors: ["vscode"],
+        desktopLocalEditors: ["zed", "file-manager"],
+      }),
+    ).toEqual(["zed", "file-manager"]);
+
+    expect(
+      resolveOpenInAvailableEditors({
+        mode: { kind: "unavailable", reason: "unauthorized" },
+        serverAvailableEditors: ["cursor"],
+        remoteCapableEditors: ["vscode"],
+        includeWhenUnauthorized: true,
+      }),
+    ).toEqual(["cursor"]);
+
+    expect(
+      resolveOpenInAvailableEditors({
+        mode: { kind: "unavailable", reason: "no-route" },
+        serverAvailableEditors: ["cursor"],
+        remoteCapableEditors: ["vscode"],
+      }),
+    ).toEqual([]);
+  });
+});
+
+describe("executeOpenInDispatch", () => {
+  const makeExecutor = (
+    overrides: {
+      readonly environmentId?: EnvironmentId | null;
+      readonly remoteOpen?: RemoteOpenResolution;
+      readonly checkHostScope?: (id: EnvironmentId) => boolean;
+      readonly desktopLocalLauncher?: DesktopLocalLauncherBridge;
+    } = {},
+  ) => {
+    const openInServerEditor = vi.fn(async () => AsyncResult.success(undefined));
+    const openRemoteUrl = vi.fn(async () => true);
+
+    const executor: Types.Mutable<OpenInDispatchExecutor<never>> = {
+      environmentId: "environmentId" in overrides ? (overrides.environmentId ?? null) : envId,
+      remoteOpen: overrides.remoteOpen ?? LOCAL_RESOLVED,
+      checkHostScope: overrides.checkHostScope ?? (() => true),
+      openInServerEditor,
+      openRemoteUrl,
+    };
+
+    if (overrides.desktopLocalLauncher !== undefined) {
+      executor.desktopLocalLauncher = overrides.desktopLocalLauncher;
+    }
+
+    return {
+      openInServerEditor,
+      openRemoteUrl,
+      executor,
+    };
+  };
+
+  it("dispatches local-exec with file:// position decoding and execution-time scope enforcement", async () => {
+    let allowed = true;
+
+    const { executor, openInServerEditor } = makeExecutor({
+      checkHostScope: () => allowed,
+    });
+
+    const ok = await executeOpenInDispatch(
+      {
+        action: "open-editor",
+        targetPath: "file:///work/read%20me.md#L12C4",
+        editor: "vscode",
+        projectRoot: "/work",
+      },
+      executor,
+    );
+
+    assert(AsyncResult.isSuccess(ok));
+    expect(ok.value).toBe("local-exec");
+    expect(openInServerEditor).toHaveBeenCalledExactlyOnceWith({
+      environmentId: envId,
+      input: {
+        cwd: "/work/read me.md",
+        editor: "vscode",
+        position: { line: 12, column: 4 },
+        projectRoot: "/work",
+      },
+    });
+
+    allowed = false;
+    openInServerEditor.mockClear();
+
+    const denied = await executeOpenInDispatch(
+      { action: "open-editor", targetPath: "/work/a.ts", editor: "vscode" },
+      executor,
+    );
+
+    assert(Predicate.isTagged(denied, "Failure"));
+    const error = Cause.squash(denied.cause);
+    expect(error).toBeInstanceOf(EnvironmentAuthorizationError);
+    expect(error).toMatchObject({ requiredScope: AuthOrchestrationOperateScope });
+    expect(openInServerEditor).not.toHaveBeenCalled();
+  });
+
+  it("dispatches remote-ssh via buildRemoteOpenUrl without calling server openInEditor", async () => {
+    const { executor, openInServerEditor, openRemoteUrl } = makeExecutor({
+      remoteOpen: REMOTE_SSH_RESOLVED,
+      checkHostScope: () => false,
+    });
+
+    const opened = await executeOpenInDispatch(
+      {
+        action: "open-editor",
+        targetPath: "/work/project/src/index.ts",
+        editor: "vscode",
+        isFile: true,
+      },
+      executor,
+    );
+
+    assert(AsyncResult.isSuccess(opened));
+    expect(opened.value).toBe("remote-ssh");
+    expect(openInServerEditor).not.toHaveBeenCalled();
+    expect(openRemoteUrl).toHaveBeenCalledExactlyOnceWith(
+      "vscode://vscode-remote/ssh-remote+dev%40box/work/project/src/index.ts:1:1",
+    );
+
+    openRemoteUrl.mockResolvedValueOnce(false);
+
+    const refused = await executeOpenInDispatch(
+      { action: "open-editor", targetPath: "/work/project", editor: "vscode" },
+      executor,
+    );
+
+    assert(Predicate.isTagged(refused, "Failure"));
+    expect(Cause.squash(refused.cause)).toBeInstanceOf(OpenInDispatchFailedError);
+  });
+
+  it("dispatches desktop-local openPath, openInTerminal, and copyPath via DesktopLocalLauncherBridge", async () => {
+    const desktopLocalLauncher: DesktopLocalLauncherBridge = {
+      probeEditors: vi.fn(async () => ["vscode", "file-manager"] as const),
+      openPath: vi.fn(async () => ({ ok: true as const })),
+      copyPath: vi.fn(async () => ({ ok: true as const })),
+      openInTerminal: vi.fn(async () => ({ ok: true as const })),
+    };
+
+    const { executor, openInServerEditor } = makeExecutor({
+      environmentId: null,
+      remoteOpen: REMOTE_UNAVAILABLE,
+      desktopLocalLauncher,
+    });
+
+    const opened = await executeOpenInDispatch(
+      {
+        action: "open-editor",
+        targetPath: "/Users/me/Caches/Winograd/m/repo/file.ts",
+        editor: "cursor",
+        reveal: false,
+        transport: "desktop-local",
+      },
+      executor,
+    );
+
+    const term = await executeOpenInDispatch(
+      { action: "open-terminal", targetPath: "/Users/me/Caches/Winograd/m/repo" },
+      executor,
+    );
+
+    const copied = await executeOpenInDispatch(
+      { action: "copy-local-path", targetPath: "/Users/me/Caches/Winograd/m/repo/file.ts" },
+      executor,
+    );
+
+    assert(AsyncResult.isSuccess(opened));
+    assert(AsyncResult.isSuccess(term));
+    assert(AsyncResult.isSuccess(copied));
+    expect(openInServerEditor).not.toHaveBeenCalled();
+    expect(desktopLocalLauncher.openPath).toHaveBeenCalledExactlyOnceWith({
+      path: "/Users/me/Caches/Winograd/m/repo/file.ts",
+      editor: "cursor",
+    });
+    expect(desktopLocalLauncher.openInTerminal).toHaveBeenCalledExactlyOnceWith({
+      path: "/Users/me/Caches/Winograd/m/repo",
+    });
+    expect(desktopLocalLauncher.copyPath).toHaveBeenCalledExactlyOnceWith(
+      "/Users/me/Caches/Winograd/m/repo/file.ts",
+    );
+  });
+
+  it("returns typed unavailable errors when no environment or route is available", async () => {
+    const missingEnv = await executeOpenInDispatch(
+      { action: "open-editor", targetPath: "/work/a.ts", editor: "vscode" },
+      makeExecutor({ environmentId: null }).executor,
+    );
+
+    assert(Predicate.isTagged(missingEnv, "Failure"));
+    expect(Cause.squash(missingEnv.cause)).toBeInstanceOf(OpenInEnvironmentRequiredError);
+
+    const noRoute = await executeOpenInDispatch(
+      { action: "open-editor", targetPath: "/work/a.ts", editor: "vscode" },
+      makeExecutor({ remoteOpen: REMOTE_UNAVAILABLE }).executor,
+    );
+
+    assert(Predicate.isTagged(noRoute, "Failure"));
+    expect(Cause.squash(noRoute.cause)).toBeInstanceOf(OpenInDispatchUnavailableError);
+  });
+});
