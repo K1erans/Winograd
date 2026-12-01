@@ -42,6 +42,7 @@ import {
   type AuthEnvironmentScope,
   ProviderDriverKind,
   type ScheduledTaskListResult,
+  SERVER_LOCAL_MIRROR_CAPABILITY,
   WorkflowRequestError,
   AuthSessionId,
   ClientConnectionMethod,
@@ -2255,6 +2256,7 @@ export const layerWsRpc = (
           secretProviderSettings: true,
           secretReferences: true,
           secretRequestReferences: true,
+          localMirror: SERVER_LOCAL_MIRROR_CAPABILITY,
           featureFlags: {
             secretProviders: featureFlags.secretProviders,
             tanstackSource: featureFlags.tanstackSource,

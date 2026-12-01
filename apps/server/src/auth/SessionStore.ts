@@ -70,6 +70,7 @@ export interface VerifiedSession {
 
 export interface VerifiedWebSocketTicket extends VerifiedSession {
   readonly audience?: AuthWebSocketTicketUse;
+  readonly requireTls?: boolean;
 }
 
 export type SessionCredentialChange =
@@ -454,6 +455,7 @@ export class SessionStore extends Context.Service<
         readonly ttl?: Duration.Duration;
         readonly audience?: AuthWebSocketTicketUse;
         readonly proofKeyThumbprint?: string;
+        readonly requireTls?: boolean;
       },
     ) => Effect.Effect<
       {
@@ -522,6 +524,8 @@ const WebSocketClaims = Schema.Struct({
   sid: AuthSessionId,
   aud: Schema.optionalKey(AuthWebSocketTicketUse),
   jkt: Schema.optionalKey(Schema.String),
+  /** Signed when issued over HTTPS so the ticket cannot be downgraded to plaintext HTTP. */
+  tls: Schema.optionalKey(Schema.Literal(1)),
   iat: Schema.Number,
   exp: Schema.Number,
 });
@@ -1181,6 +1185,8 @@ const make = Effect.gen(function* () {
 
     if (input?.proofKeyThumbprint) claims.jkt = input.proofKeyThumbprint;
 
+    if (input?.requireTls) claims.tls = 1;
+
     const encodedPayload = yield* encodeWsClaims(claims).pipe(
       Effect.map(base64UrlEncode),
       Effect.mapError(
@@ -1283,6 +1289,8 @@ const make = Effect.gen(function* () {
     if (claims.aud) ticket.audience = claims.aud;
 
     if (claims.jkt) ticket.proofKeyThumbprint = claims.jkt;
+
+    if (claims.tls === 1) ticket.requireTls = true;
 
     return ticket;
   });

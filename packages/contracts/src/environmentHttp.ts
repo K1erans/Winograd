@@ -652,7 +652,7 @@ class EnvironmentAuthHttpApi extends HttpApiGroup.make("auth")
       headers: OptionalBearerHeaders,
       params: AuthWebSocketTicketParams,
       success: AuthWebSocketTicketResult,
-      error: [EnvironmentInternalError],
+      error: [EnvironmentInternalError, EnvironmentScopeRequiredError],
     }).middleware(EnvironmentAuthenticatedAuth),
   )
   .add(
