@@ -3,6 +3,8 @@ import { GitPreparePullRequestThreadInput, GitRunStackedActionInput } from "./gi
 import {
   AuthAccessWriteScope,
   AuthEnvironmentMaintainScope,
+  AuthFilesystemReadScope,
+  AuthFilesystemWriteScope,
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   AuthPreviewOperateScope,
@@ -152,4 +154,22 @@ export function clientRpcRequiredScopes<Input>(
   const scope = CLIENT_GUARDED_RPC_SCOPE_MAP.get(method);
 
   return scope === undefined ? [] : [scope];
+}
+
+/** Shared client/server authorization map for Local Mirror HTTP and WebSocket sync operations. */
+export const LOCAL_MIRROR_REQUIRED_SCOPES = {
+  pack: AuthFilesystemReadScope,
+  worktreeDelta: AuthFilesystemReadScope,
+  manifest: AuthFilesystemReadScope,
+  readFile: AuthFilesystemReadScope,
+  watch: AuthFilesystemReadScope,
+  writeFile: AuthFilesystemWriteScope,
+  deleteFile: AuthFilesystemWriteScope,
+  applyOps: AuthFilesystemWriteScope,
+} as const satisfies Record<string, AuthEnvironmentScope>;
+
+export type LocalMirrorOperation = keyof typeof LOCAL_MIRROR_REQUIRED_SCOPES;
+
+export function localMirrorRequiredScope(operation: LocalMirrorOperation): AuthEnvironmentScope {
+  return LOCAL_MIRROR_REQUIRED_SCOPES[operation];
 }

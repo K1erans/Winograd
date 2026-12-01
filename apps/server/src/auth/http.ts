@@ -2,6 +2,7 @@ import {
   authScopeRequiredResponse,
   AuthAccessTokenType,
   AuthAccessWriteScope,
+  AuthFilesystemReadScope,
   AuthStandardClientScopes,
   AuthGrantScope,
   EnvironmentAuthInvalidError,
@@ -19,6 +20,8 @@ import {
   EnvironmentScopeRequiredError,
   EnvironmentAuthenticatedAuth,
   EnvironmentAuthenticatedPrincipal,
+  localMirrorRequiredScope,
+  type LocalMirrorOperation,
   mcpClientScopes,
 } from "@t3tools/contracts";
 import type {
@@ -33,6 +36,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import type * as Types from "effect/Types";
 import * as Layer from "effect/Layer";
 import * as Cookies from "effect/http/Cookies";
@@ -68,7 +72,8 @@ const appendDpopChallengeOnUnauthorized =
 
     const usesDpop =
       (request.originalUrl.startsWith("/oauth/token") && request.headers.dpop !== undefined) ||
-      /^DPoP /i.test(request.headers.authorization ?? "");
+      /^DPoP /i.test(request.headers.authorization ?? "") ||
+      error.dpopFailureReason !== undefined;
 
     if (usesDpop) {
       yield* appendDpopChallengeHeader;
@@ -200,6 +205,82 @@ export const authenticateMediaRequest =
 
     return session;
   });
+
+/**
+ * Authenticates a Local Mirror HTTP or WebSocket request using the dedicated `local-mirror`
+ * ticket audience (or a full session credential) and enforces `filesystem:read` / `filesystem:write`.
+ */
+export const authenticateLocalMirrorRequest =
+  /* Request instrumentation already owns the span; keep this helper in that context. */
+  Effect.fnUntraced(function* (operation: LocalMirrorOperation) {
+    const request = yield* HttpServerRequest.HttpServerRequest;
+    const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+    const requiredScope = localMirrorRequiredScope(operation);
+
+    const session = yield* serverAuth.authenticateWebSocketUpgrade(request, "local-mirror").pipe(
+      Effect.catch((error) =>
+        Effect.gen(function* () {
+          if (EnvironmentAuth.isServerAuthCredentialError(error)) {
+            return yield* failEnvironmentAuthInvalid(
+              EnvironmentAuth.serverAuthCredentialReason(error),
+              EnvironmentAuth.serverAuthDpopFailureReason(error),
+            );
+          }
+
+          return yield* failEnvironmentInternal("internal_error", error);
+        }),
+      ),
+      Effect.catchTags({ EnvironmentAuthInvalidError: appendDpopChallengeOnUnauthorized }),
+    );
+
+    if (!session.scopes.includes(requiredScope)) {
+      return yield* failEnvironmentScopeRequired(requiredScope);
+    }
+
+    return session;
+  });
+
+/**
+ * Races a long-lived session-bound effect (such as a `/ws/local-mirror` connection) against
+ * `SessionStore.awaitInvalidation` so revoking or expiring the session tears it down immediately.
+ */
+export const runUntilSessionInvalidated = <A, E, R, B>(
+  session: Pick<EnvironmentAuth.AuthenticatedSession, "sessionId" | "proofKeyThumbprint">,
+  effect: Effect.Effect<A, E, R>,
+  onInvalidated: Effect.Effect<B, E, R>,
+): Effect.Effect<A | B, E | EnvironmentInternalError, R | SessionStore.SessionStore> =>
+  Effect.flatMap(SessionStore.SessionStore, (sessions) =>
+    Effect.raceFirst(
+      effect,
+      sessions.awaitInvalidation(session.sessionId, session.proofKeyThumbprint).pipe(
+        Effect.catchTags({
+          SessionCredentialVerificationError: (error) =>
+            failEnvironmentInternal("internal_error", error),
+        }),
+        Effect.andThen(onInvalidated),
+      ),
+    ),
+  );
+
+/** Interrupts a live subscription stream as soon as its session is invalidated or revoked. */
+export const interruptStreamOnSessionInvalidation = <A, E, R>(
+  session: Pick<EnvironmentAuth.AuthenticatedSession, "sessionId" | "proofKeyThumbprint">,
+  stream: Stream.Stream<A, E, R>,
+): Stream.Stream<A, E | EnvironmentInternalError, R | SessionStore.SessionStore> =>
+  Stream.unwrap(
+    Effect.map(SessionStore.SessionStore, (sessions) =>
+      stream.pipe(
+        Stream.interruptWhen(
+          sessions.awaitInvalidation(session.sessionId, session.proofKeyThumbprint).pipe(
+            Effect.catchTags({
+              SessionCredentialVerificationError: (error) =>
+                failEnvironmentInternal("internal_error", error),
+            }),
+          ),
+        ),
+      ),
+    ),
+  );
 
 export const failEnvironmentInternal =
   /* Request instrumentation already owns the span; keep this helper in that context. */
@@ -526,10 +607,24 @@ export const layer = HttpApiBuilder.group(
         Effect.fn("environment.auth.webSocketTicketFor")(
           function* (args) {
             yield* annotateEnvironmentRequest(args.endpoint.name);
-            const session = yield* EnvironmentAuthenticatedPrincipal;
+            const request = yield* HttpServerRequest.HttpServerRequest;
+
+            const session =
+              args.params.use === "local-mirror"
+                ? yield* requireEnvironmentScope(AuthFilesystemReadScope)
+                : yield* EnvironmentAuthenticatedPrincipal;
+
             yield* appendCredentialResponseHeaders;
 
-            return yield* serverAuth.issueWebSocketTicket(session, { use: args.params.use });
+            const requireTls = Option.exists(
+              requestUrl(request),
+              (url) => url.protocol === "https:",
+            );
+
+            return yield* serverAuth.issueWebSocketTicket(
+              session,
+              requireTls ? { use: args.params.use, requireTls: true } : { use: args.params.use },
+            );
           },
           Effect.catchIf(EnvironmentAuth.isServerAuthInternalError, (error) =>
             failEnvironmentInternal("websocket_ticket_issuance_failed", error),
