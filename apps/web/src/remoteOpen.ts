@@ -18,6 +18,7 @@ import { browserClientOs, type BrowserIdentity } from "~/connection/clientMetada
 import { isDesktopLocalConnectionTarget } from "~/connection/desktopLocal";
 import { isLoopbackHostname } from "~/environments/primary/target";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { environmentPresentations } from "~/state/presentation";
 import { hostEnvironmentIdAtom } from "~/state/primaryEnvironment";
 import { Predicate } from "effect";
@@ -173,6 +174,14 @@ export function useRemoteOpenResolution(environmentId: EnvironmentId | null): Re
   );
 }
 
+export function readRemoteOpenResolution(
+  environmentId: EnvironmentId | null,
+): RemoteOpenResolution {
+  return environmentId === null
+    ? UNRESOLVED_REMOTE_OPEN
+    : appAtomRegistry.get(remoteOpenResolutionAtom(environmentId));
+}
+
 export function useRemoteOpenState(environmentId: EnvironmentId | null): RemoteOpenState {
   return useRemoteOpenResolution(environmentId).state;
 }
@@ -203,6 +212,10 @@ const remoteCapableEditorsAtom = Atom.make((get): ReadonlyArray<EditorId> => {
 
 export function useRemoteCapableEditors(): ReadonlyArray<EditorId> {
   return useAtomValue(remoteCapableEditorsAtom);
+}
+
+export function readRemoteCapableEditors(): ReadonlyArray<EditorId> {
+  return appAtomRegistry.get(remoteCapableEditorsAtom);
 }
 
 /** Resolves false when the desktop refuses the URL, including unsupported editor schemes. */

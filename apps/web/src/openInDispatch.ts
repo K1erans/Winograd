@@ -1,0 +1,474 @@
+import {
+  mapAtomCommandResult,
+  type AtomCommandOptions,
+  type AtomCommandResult,
+} from "@t3tools/client-runtime/state/runtime";
+import {
+  AuthOrchestrationOperateScope,
+  buildRemoteOpenUrl,
+  EditorId,
+  EnvironmentAuthorizationError,
+  type DesktopLocalLauncherBridge,
+  type DesktopOpenLocalPathInput,
+  type EnvironmentId,
+  type LaunchEditorInput,
+} from "@t3tools/contracts";
+import { parseFileUrlHref, splitFilePathPosition } from "@t3tools/shared/fileLinks";
+import { safeDecodeURIComponent } from "@t3tools/shared/markdownLinks";
+import * as Cause from "effect/Cause";
+import * as Schema from "effect/Schema";
+import type * as Types from "effect/Types";
+import { AsyncResult } from "effect/reactivity";
+import { msg } from "gt-react";
+
+import { m } from "./i18n/messages";
+import {
+  openRemoteEditorUrl,
+  useRemoteCapableEditors,
+  useRemoteOpenResolution,
+  type RemoteOpenHost,
+  type RemoteOpenResolution,
+} from "./remoteOpen";
+import { readEnvironmentScope, useEnvironmentScope } from "./state/session";
+import { shellEnvironment } from "./state/shell";
+import { useAtomCommand } from "./state/use-atom-command";
+
+export type OpenInDispatchTransport = "auto" | "remote-ssh" | "desktop-local";
+
+export type OpenInDispatchUnavailableReason =
+  | "no-environment"
+  | "unresolved"
+  | "unauthorized"
+  | "no-route";
+
+export type OpenInDispatchMode =
+  | { readonly kind: "local-exec" }
+  | { readonly kind: "remote-ssh"; readonly host: RemoteOpenHost }
+  | { readonly kind: "desktop-local" }
+  | { readonly kind: "unavailable"; readonly reason: OpenInDispatchUnavailableReason };
+
+export type OpenInDispatchSucceededMode = Exclude<OpenInDispatchMode["kind"], "unavailable">;
+
+export interface ResolveOpenInDispatchModeInput {
+  readonly environmentId: EnvironmentId | null;
+  readonly remoteOpen: RemoteOpenResolution;
+  readonly canOperateHost: boolean;
+  readonly transport?: OpenInDispatchTransport;
+  readonly hasDesktopLocalLauncher?: boolean;
+}
+
+export class OpenInEnvironmentRequiredError extends Schema.TaggedError<OpenInEnvironmentRequiredError>()(
+  "OpenInEnvironmentRequiredError",
+  {
+    targetPath: Schema.String,
+  },
+) {
+  override get message(): string {
+    return m(
+      msg("Cannot open {targetPath} because no environment is selected.", {
+        targetPath: this.targetPath,
+      }),
+    );
+  }
+}
+
+export class OpenInDispatchUnavailableError extends Schema.TaggedError<OpenInDispatchUnavailableError>()(
+  "OpenInDispatchUnavailableError",
+  {
+    targetPath: Schema.String,
+    reason: Schema.Literals(["unresolved", "no-route"]),
+  },
+) {
+  override get message(): string {
+    return this.reason === "unresolved"
+      ? `Cannot open ${this.targetPath} before the environment connection is resolved.`
+      : `Cannot open ${this.targetPath} because no open route is available.`;
+  }
+}
+
+export class OpenInDispatchFailedError extends Schema.TaggedError<OpenInDispatchFailedError>()(
+  "OpenInDispatchFailedError",
+  {
+    targetPath: Schema.String,
+    editor: Schema.optional(EditorId),
+    detail: Schema.optional(Schema.String),
+  },
+) {
+  override get message(): string {
+    if (this.detail !== undefined && this.detail.length > 0) {
+      return this.detail;
+    }
+
+    return this.editor === undefined
+      ? `Failed to open ${this.targetPath}.`
+      : `Failed to open ${this.targetPath} in ${this.editor}.`;
+  }
+}
+
+export type OpenInDispatchError =
+  | OpenInEnvironmentRequiredError
+  | OpenInDispatchUnavailableError
+  | OpenInDispatchFailedError
+  | EnvironmentAuthorizationError;
+
+export type OpenInDispatchRequest =
+  | {
+      readonly action: "open-editor";
+      readonly targetPath: string;
+      readonly editor: EditorId;
+      readonly isFile?: boolean;
+      readonly projectRoot?: string;
+      readonly reveal?: boolean;
+      readonly transport?: OpenInDispatchTransport;
+    }
+  | {
+      readonly action: "open-terminal";
+      readonly targetPath: string;
+      readonly transport?: "desktop-local";
+    }
+  | {
+      readonly action: "copy-local-path";
+      readonly targetPath: string;
+      readonly transport?: "desktop-local";
+    };
+
+export interface OpenInDispatchExecutor<ServerError = unknown> {
+  readonly environmentId: EnvironmentId | null;
+  readonly remoteOpen: RemoteOpenResolution;
+  readonly checkHostScope: (environmentId: EnvironmentId) => boolean;
+  readonly openInServerEditor: (payload: {
+    readonly environmentId: EnvironmentId;
+    readonly input: LaunchEditorInput;
+  }) => Promise<AtomCommandResult<void, ServerError>>;
+  readonly openRemoteUrl: (url: string) => Promise<boolean>;
+  readonly desktopLocalLauncher?: DesktopLocalLauncherBridge;
+}
+
+const LOCAL_EXEC_MODE: OpenInDispatchMode = { kind: "local-exec" };
+const DESKTOP_LOCAL_MODE: OpenInDispatchMode = { kind: "desktop-local" };
+
+export function resolveOpenInDispatchMode(
+  input: ResolveOpenInDispatchModeInput,
+): OpenInDispatchMode {
+  const transport = input.transport ?? "auto";
+
+  if (transport === "desktop-local") {
+    return input.hasDesktopLocalLauncher === true
+      ? DESKTOP_LOCAL_MODE
+      : { kind: "unavailable", reason: "no-route" };
+  }
+
+  if (input.environmentId === null) {
+    return { kind: "unavailable", reason: "no-environment" };
+  }
+
+  if (!input.remoteOpen.isResolved) {
+    return { kind: "unavailable", reason: "unresolved" };
+  }
+
+  if (transport === "remote-ssh") {
+    return input.remoteOpen.state.mode === "remote-links"
+      ? { kind: "remote-ssh", host: input.remoteOpen.state.host }
+      : { kind: "unavailable", reason: "no-route" };
+  }
+
+  switch (input.remoteOpen.state.mode) {
+    case "local-exec":
+      return input.canOperateHost
+        ? LOCAL_EXEC_MODE
+        : { kind: "unavailable", reason: "unauthorized" };
+    case "remote-links":
+      return { kind: "remote-ssh", host: input.remoteOpen.state.host };
+    case "remote-unavailable":
+      return { kind: "unavailable", reason: "no-route" };
+  }
+}
+
+export function resolveOpenInAvailableEditors(input: {
+  readonly mode: OpenInDispatchMode;
+  readonly serverAvailableEditors: ReadonlyArray<EditorId>;
+  readonly remoteCapableEditors: ReadonlyArray<EditorId>;
+  readonly desktopLocalEditors?: ReadonlyArray<EditorId>;
+  readonly includeWhenUnauthorized?: boolean;
+}): ReadonlyArray<EditorId> {
+  switch (input.mode.kind) {
+    case "local-exec":
+      return input.serverAvailableEditors;
+    case "remote-ssh":
+      return input.remoteCapableEditors;
+    case "desktop-local":
+      return input.desktopLocalEditors ?? [];
+    case "unavailable":
+      return input.mode.reason === "unauthorized" && input.includeWhenUnauthorized === true
+        ? input.serverAvailableEditors
+        : [];
+  }
+}
+
+interface OpenInTargetPosition {
+  readonly line?: number;
+  readonly column?: number;
+}
+
+interface ParsedOpenInTarget {
+  readonly path: string;
+  readonly position?: OpenInTargetPosition;
+}
+
+function parseOpenInTargetPath(rawTarget: string): ParsedOpenInTarget {
+  const uri = /^file:\/\//iu.test(rawTarget) ? parseFileUrlHref(rawTarget) : null;
+
+  if (uri === null) {
+    return { path: rawTarget };
+  }
+
+  const { line, column } = splitFilePathPosition("", uri.hash);
+  const position: Types.Mutable<OpenInTargetPosition> = {};
+
+  if (line !== undefined) position.line = line;
+
+  if (column !== undefined) position.column = column;
+
+  return {
+    path: safeDecodeURIComponent(uri.path),
+    position,
+  };
+}
+
+function unauthorizedFailure(reveal?: boolean) {
+  return AsyncResult.failure<OpenInDispatchSucceededMode, EnvironmentAuthorizationError>(
+    Cause.fail(
+      new EnvironmentAuthorizationError({
+        requiredScope: AuthOrchestrationOperateScope,
+        message:
+          reveal === true
+            ? m(msg("This connection cannot reveal files on this environment."))
+            : m(msg("This connection cannot open an editor on this environment.")),
+      }),
+    ),
+  );
+}
+
+export async function executeOpenInDispatch<ServerError>(
+  request: OpenInDispatchRequest,
+  executor: OpenInDispatchExecutor<ServerError>,
+): Promise<AtomCommandResult<OpenInDispatchSucceededMode, OpenInDispatchError | ServerError>> {
+  if (request.action === "open-terminal" || request.action === "copy-local-path") {
+    const launcher = executor.desktopLocalLauncher;
+
+    if (launcher === undefined) {
+      return AsyncResult.failure(
+        Cause.fail(
+          new OpenInDispatchUnavailableError({
+            targetPath: request.targetPath,
+            reason: "no-route",
+          }),
+        ),
+      );
+    }
+
+    const result =
+      request.action === "open-terminal"
+        ? await launcher.openInTerminal({ path: request.targetPath })
+        : await launcher.copyPath(request.targetPath);
+
+    return result.ok
+      ? AsyncResult.success("desktop-local")
+      : AsyncResult.failure(
+          Cause.fail(
+            new OpenInDispatchFailedError({
+              targetPath: request.targetPath,
+              detail: result.message,
+            }),
+          ),
+        );
+  }
+
+  const canOperateHost =
+    executor.environmentId !== null && executor.checkHostScope(executor.environmentId);
+
+  const modeInput: Types.Mutable<ResolveOpenInDispatchModeInput> = {
+    environmentId: executor.environmentId,
+    remoteOpen: executor.remoteOpen,
+    canOperateHost,
+    hasDesktopLocalLauncher: executor.desktopLocalLauncher !== undefined,
+  };
+
+  if (request.transport !== undefined) modeInput.transport = request.transport;
+
+  const mode = resolveOpenInDispatchMode(modeInput);
+
+  if (mode.kind === "unavailable") {
+    if (mode.reason === "no-environment") {
+      return AsyncResult.failure(
+        Cause.fail(new OpenInEnvironmentRequiredError({ targetPath: request.targetPath })),
+      );
+    }
+
+    if (mode.reason === "unauthorized") {
+      return unauthorizedFailure(request.reveal);
+    }
+
+    return AsyncResult.failure(
+      Cause.fail(
+        new OpenInDispatchUnavailableError({
+          targetPath: request.targetPath,
+          reason: mode.reason,
+        }),
+      ),
+    );
+  }
+
+  const parsed = parseOpenInTargetPath(request.targetPath);
+
+  if (mode.kind === "desktop-local") {
+    const launcher = executor.desktopLocalLauncher;
+
+    if (launcher === undefined) {
+      return AsyncResult.failure(
+        Cause.fail(
+          new OpenInDispatchUnavailableError({
+            targetPath: request.targetPath,
+            reason: "no-route",
+          }),
+        ),
+      );
+    }
+
+    const openPathInput: Types.Mutable<DesktopOpenLocalPathInput> = {
+      path: parsed.path,
+      editor: request.editor,
+    };
+
+    if (parsed.position !== undefined) openPathInput.position = parsed.position;
+
+    if (request.projectRoot !== undefined) openPathInput.projectRoot = request.projectRoot;
+
+    if (request.reveal === true) openPathInput.reveal = true;
+
+    const result = await launcher.openPath(openPathInput);
+
+    return result.ok
+      ? AsyncResult.success("desktop-local")
+      : AsyncResult.failure(
+          Cause.fail(
+            new OpenInDispatchFailedError({
+              targetPath: request.targetPath,
+              editor: request.editor,
+              detail: result.message,
+            }),
+          ),
+        );
+  }
+
+  if (mode.kind === "remote-ssh") {
+    const remoteInput: Types.Mutable<Parameters<typeof buildRemoteOpenUrl>[0]> = {
+      editor: request.editor,
+      ...mode.host,
+      absolutePath: parsed.path,
+    };
+
+    if (request.isFile !== undefined) remoteInput.isFile = request.isFile;
+
+    const url = buildRemoteOpenUrl(remoteInput);
+
+    if (url === undefined) {
+      return AsyncResult.failure(
+        Cause.fail(
+          new OpenInDispatchFailedError({
+            targetPath: request.targetPath,
+            editor: request.editor,
+          }),
+        ),
+      );
+    }
+
+    const opened = await executor.openRemoteUrl(url);
+
+    return opened
+      ? AsyncResult.success("remote-ssh")
+      : AsyncResult.failure(
+          Cause.fail(
+            new OpenInDispatchFailedError({
+              targetPath: request.targetPath,
+              editor: request.editor,
+            }),
+          ),
+        );
+  }
+
+  const environmentId = executor.environmentId;
+
+  if (environmentId === null) {
+    return AsyncResult.failure(
+      Cause.fail(new OpenInEnvironmentRequiredError({ targetPath: request.targetPath })),
+    );
+  }
+
+  const input: Types.Mutable<LaunchEditorInput> = {
+    cwd: parsed.path,
+    editor: request.editor,
+  };
+
+  if (parsed.position !== undefined) input.position = parsed.position;
+
+  if (request.projectRoot !== undefined) input.projectRoot = request.projectRoot;
+
+  if (request.reveal === true) input.reveal = true;
+
+  const result = await executor.openInServerEditor({ environmentId, input });
+
+  return mapAtomCommandResult(result, () => "local-exec" as const);
+}
+
+export function getDesktopLocalLauncherBridge(): DesktopLocalLauncherBridge | undefined {
+  return typeof window !== "undefined" ? window.desktopBridge?.localLauncher : undefined;
+}
+
+export function useOpenInDispatch(
+  environmentId: EnvironmentId | null,
+  options?: string | Omit<AtomCommandOptions, "signal">,
+) {
+  const remoteOpen = useRemoteOpenResolution(environmentId);
+  const canOperateHost = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const remoteCapableEditors = useRemoteCapableEditors();
+  const openInServerEditor = useAtomCommand(shellEnvironment.openInEditor, options);
+  const desktopLocalLauncher = getDesktopLocalLauncherBridge();
+
+  const mode = resolveOpenInDispatchMode({
+    environmentId,
+    remoteOpen,
+    canOperateHost,
+    hasDesktopLocalLauncher: desktopLocalLauncher !== undefined,
+  });
+
+  const dispatch = (request: OpenInDispatchRequest) => {
+    const executor: Types.Mutable<
+      OpenInDispatchExecutor<
+        Awaited<ReturnType<typeof openInServerEditor>> extends AtomCommandResult<void, infer E>
+          ? E
+          : never
+      >
+    > = {
+      environmentId,
+      remoteOpen,
+      checkHostScope: (id) => readEnvironmentScope(id, AuthOrchestrationOperateScope),
+      openInServerEditor,
+      openRemoteUrl: openRemoteEditorUrl,
+    };
+
+    if (desktopLocalLauncher !== undefined) {
+      executor.desktopLocalLauncher = desktopLocalLauncher;
+    }
+
+    return executeOpenInDispatch(request, executor);
+  };
+
+  return {
+    mode,
+    remoteOpen,
+    canOperateHost,
+    remoteCapableEditors,
+    dispatch,
+  };
+}

@@ -3,7 +3,7 @@ import type { DatabaseMigrationProgress } from "./server.ts";
 import type { PreviewCaptureFailureEncoded } from "./previewCapture.ts";
 
 import { SnapShotSource } from "./chatAttachment.ts";
-import { EnvironmentId, PortSchema, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { EnvironmentId, PortSchema, PositiveInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { BrowserProfileId } from "./browserProfile.ts";
 import type {
   BrowserImportResult,
@@ -14,7 +14,7 @@ import { AuthAccessTokenResult, AuthSessionState } from "./auth.ts";
 import { AdvertisedEndpoint } from "./remoteAccess.ts";
 import { ExecutionEnvironmentDescriptor } from "./environment.ts";
 import { type ClientSettings, type QuitConfirmationMode, SnapShotShortcut } from "./settings.ts";
-import type { EditorId } from "./editor.ts";
+import { EditorId } from "./editor.ts";
 import { KeybindingShortcut, type PreviewForwardedShortcut } from "./keybindings.ts";
 
 import type {
@@ -1140,6 +1140,52 @@ export const SystemSettingsPaneSchema = Schema.Literals(["full-disk-access"]);
 
 export type SystemSettingsPane = typeof SystemSettingsPaneSchema.Type;
 
+export const DesktopOpenLocalPathInputSchema = Schema.Struct({
+  path: TrimmedNonEmptyString,
+  editor: EditorId,
+  position: Schema.optional(
+    Schema.Struct({
+      line: Schema.optional(PositiveInt),
+      column: Schema.optional(PositiveInt),
+    }),
+  ),
+  projectRoot: Schema.optional(TrimmedNonEmptyString),
+  reveal: Schema.optional(Schema.Boolean),
+});
+
+export type DesktopOpenLocalPathInput = typeof DesktopOpenLocalPathInputSchema.Type;
+
+export const DesktopOpenLocalTerminalInputSchema = Schema.Struct({
+  path: TrimmedNonEmptyString,
+});
+
+export type DesktopOpenLocalTerminalInput = typeof DesktopOpenLocalTerminalInputSchema.Type;
+
+export const DesktopLocalLauncherResultSchema = Schema.Union([
+  Schema.Struct({ ok: Schema.Literal(true) }),
+  Schema.Struct({
+    ok: Schema.Literal(false),
+    code: Schema.Literals([
+      "invalid-path",
+      "missing-target",
+      "command-not-found",
+      "unsupported-editor",
+      "unsupported-target",
+      "launch-failed",
+    ]),
+    message: Schema.String,
+  }),
+]);
+
+export type DesktopLocalLauncherResult = typeof DesktopLocalLauncherResultSchema.Type;
+
+export interface DesktopLocalLauncherBridge {
+  probeEditors: () => Promise<readonly EditorId[]>;
+  openPath: (input: DesktopOpenLocalPathInput) => Promise<DesktopLocalLauncherResult>;
+  copyPath: (path: string) => Promise<DesktopLocalLauncherResult>;
+  openInTerminal: (input: DesktopOpenLocalTerminalInput) => Promise<DesktopLocalLauncherResult>;
+}
+
 export interface DesktopBridge {
   getAppBranding: () => DesktopAppBranding | null;
   getDatabaseMigrationProgress?: () => Promise<DatabaseMigrationProgress | null>;
@@ -1278,6 +1324,8 @@ export interface DesktopBridge {
     onRequest: (listener: (request: DesktopAppActivationRequest) => void) => () => void;
   };
   preview: DesktopPreviewBridge;
+  /** Main-process launcher for real local paths; works even when local server hosting is off. */
+  localLauncher?: DesktopLocalLauncherBridge;
   /** On-device dictation through macOS 26 SpeechAnalyzer; absent in older desktop builds. */
   appleSpeech?: {
     supportedLocales: () => Promise<readonly string[]>;

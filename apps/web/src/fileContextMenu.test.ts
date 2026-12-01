@@ -32,6 +32,7 @@ vi.mock("gt-react", async (importOriginal) => ({
 
 vi.mock(import("./state/session"), async (original) => ({
   ...(await original()),
+  readEnvironmentScope: () => true,
   useEnvironmentScope: () => true,
 }));
 

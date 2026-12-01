@@ -126,11 +126,7 @@ import { Button } from "./ui/button";
 import { stackedThreadToast, toastManager } from "./ui/toast";
 import { recordVisitForThread } from "../browserHistoryStore";
 import { contextMenuSourceOf, openContextMenuFromKeyboard } from "../contextMenuSource";
-import {
-  PreferredEditorEnvironmentRequiredError,
-  useOpenInPreferredEditor,
-  usePreferredEditor,
-} from "../editorPreferences";
+import { useOpenInPreferredEditor, usePreferredEditor } from "../editorPreferences";
 import { openInEditorMenuLabel } from "../editorLabels";
 import { resolveDiffThemeName } from "../lib/diffRendering";
 import { RenderErrorBoundary } from "./RenderErrorBoundary";
@@ -154,14 +150,14 @@ import { readLocalApi } from "../localApi";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { hostEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { cn } from "../lib/utils";
-import { resolveRemoteOpenState, useRemoteOpenResolution } from "../remoteOpen";
+import { resolveOpenInAvailableEditors, useOpenInDispatch } from "../openInDispatch";
+import { resolveRemoteOpenState } from "../remoteOpen";
 import { rightPanelHostRef, useRightPanelStore } from "../rightPanelStore";
 import { useOpenIssueLink } from "../lib/openIssueLink";
 import { issueTrackerEnvironment } from "../state/issueTrackers";
 import { useEnvironmentQuery } from "../state/query";
 import { readThreadShell, useProjects } from "../state/entities";
 import { serverEnvironment } from "../state/server";
-import { shellEnvironment } from "../state/shell";
 import { assetEnvironment } from "../state/assets";
 import {
   readEnvironmentScope,
@@ -229,7 +225,6 @@ import {
 } from "./chat/ChatMarkdownMedia";
 import { MarkdownExternalLinkContent } from "./chat/MarkdownExternalLink";
 import { MarkdownFileLink } from "./chat/MarkdownFileLink";
-import { canUseMarkdownFileShellActions } from "./chat/MarkdownFileLink.logic";
 import { handleMarkdownFragmentClick } from "./chat/markdownFragments";
 import { hastHasText, hastPlainTextDeep, plainHastText } from "./chat/markdownHast.logic";
 import {
@@ -720,12 +715,8 @@ function useChatMarkdownState(
   const canOperateHost = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const canOperatePreview = useEnvironmentScope(environmentId, AuthPreviewOperateScope);
   const isClientHost = useAtomValue(clientHostEnvironmentAtom(environmentId));
-  const remoteOpen = useRemoteOpenResolution(environmentId);
+  const openIn = useOpenInDispatch(environmentId, { reportFailure: false });
   const downloadFile = useFileDownload(environmentId);
-
-  const canUseShellActions =
-    canOperateHost &&
-    canUseMarkdownFileShellActions(environmentId, remoteOpen.state.mode, remoteOpen.isResolved);
 
   const openMarkdownMedia = (
     source: string,
@@ -823,36 +814,28 @@ function useChatMarkdownState(
         : null,
     ).data ?? undefined;
 
-  const [preferredEditor] = usePreferredEditor(availableEditors);
+  const effectiveEditors = resolveOpenInAvailableEditors({
+    mode: openIn.mode,
+    serverAvailableEditors: availableEditors,
+    remoteCapableEditors: openIn.remoteCapableEditors,
+  });
+
+  const canOpenFileInEditor =
+    openIn.mode.kind === "local-exec" ||
+    (openIn.mode.kind === "remote-ssh" && effectiveEditors.length > 0);
+
+  const canRevealFile = openIn.mode.kind === "local-exec" && revealInFileManagerLabel !== undefined;
+  const [preferredEditor] = usePreferredEditor(effectiveEditors);
   const preferredEditorMenuLabel = openInEditorMenuLabel(preferredEditor, messages);
   const openInPreferredEditor = useOpenInPreferredEditor(environmentId, availableEditors, cwd);
 
-  const openInEditor = useAtomCommand(shellEnvironment.openInEditor, {
-    reportFailure: false,
-  });
-
-  const revealFileInFileManager = (filePath: string) => {
-    if (environmentId === null) {
-      return Promise.resolve(
-        AsyncResult.failure<void, PreferredEditorEnvironmentRequiredError>(
-          Cause.fail(new PreferredEditorEnvironmentRequiredError({ targetPath: filePath })),
-        ),
-      );
-    }
-
-    if (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) {
-      return Promise.resolve(
-        AsyncResult.failure<void, Error>(
-          Cause.fail(new Error(gt("This connection cannot reveal files on this environment."))),
-        ),
-      );
-    }
-
-    return openInEditor({
-      environmentId,
-      input: { cwd: filePath, editor: "file-manager", reveal: true },
+  const revealFileInFileManager = (filePath: string) =>
+    openIn.dispatch({
+      action: "open-editor",
+      targetPath: filePath,
+      editor: "file-manager",
+      reveal: true,
     });
-  };
 
   const diffThemeName = resolveDiffThemeName(resolvedTheme);
 
@@ -1151,10 +1134,9 @@ function useChatMarkdownState(
     const isAppBundle = isMacOS && fileLinkMeta.filePath.endsWith(".app");
 
     const canOpenApp =
-      environmentId !== null &&
       isAppBundle &&
       isClientHost &&
-      canOperateHost &&
+      openIn.mode.kind === "local-exec" &&
       availableEditors.includes("file-manager");
 
     const mediaPath = mediaSource ?? fileLinkMeta.filePath;
@@ -1197,14 +1179,16 @@ function useChatMarkdownState(
         onOpen={
           canOpenApp
             ? async () =>
-                openInEditor({
-                  environmentId,
-                  input: { cwd: (await resolveHostPath()).absolutePath, editor: "file-manager" },
+                openIn.dispatch({
+                  action: "open-editor",
+                  targetPath: (await resolveHostPath()).absolutePath,
+                  editor: "file-manager",
                 })
-            : canUseShellActions
+            : canOpenFileInEditor
               ? async () =>
                   openInPreferredEditor(
                     markdownFileEditorTarget(fileLinkMeta, await resolveHostPath()),
+                    { isFile: true },
                   )
               : undefined
         }
@@ -1222,7 +1206,7 @@ function useChatMarkdownState(
         }
         openInEditorMenuLabel={canOpenApp ? gt("Open app") : preferredEditorMenuLabel}
         onReveal={
-          canUseShellActions && revealInFileManagerLabel !== undefined
+          canRevealFile
             ? async () => revealFileInFileManager((await resolveHostPath()).absolutePath)
             : undefined
         }

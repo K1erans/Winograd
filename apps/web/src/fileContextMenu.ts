@@ -1,6 +1,4 @@
 import {
-  AuthOrchestrationOperateScope,
-  buildRemoteOpenUrl,
   EDITORS,
   type ContextMenuItem,
   type EditorId,
@@ -16,15 +14,8 @@ import {
 } from "~/components/preview/fileExplorerLabel";
 import { useEditorMenuIcons } from "./editorMenuIcons";
 import { readLocalApi } from "./localApi";
-import {
-  openRemoteEditorUrl,
-  useRemoteCapableEditors,
-  useRemoteOpenResolution,
-} from "./remoteOpen";
+import { resolveOpenInAvailableEditors, useOpenInDispatch } from "./openInDispatch";
 import { serverEnvironment } from "./state/server";
-import { useEnvironmentScope } from "./state/session";
-import { shellEnvironment } from "./state/shell";
-import { useAtomCommand } from "./state/use-atom-command";
 import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
 import { toastManager } from "./components/ui/toast";
 import { useAtomValue } from "@effect/atom-react";
@@ -127,23 +118,17 @@ function buildFileContextMenuItems(input: {
 }
 
 export function useFileContextMenu(environmentId: EnvironmentId | null) {
-  const openInEditor = useAtomCommand(shellEnvironment.openInEditor, { reportFailure: false });
+  const openIn = useOpenInDispatch(environmentId, { reportFailure: false });
   const serverConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));
   const resolve = useMessages();
 
-  const remoteOpen = useRemoteOpenResolution(environmentId);
-  const remoteCapableEditors = useRemoteCapableEditors();
-  const mode = environmentId !== null && remoteOpen.isResolved ? remoteOpen.state.mode : null;
-  // Shell actions run on the server host, which is the viewer's machine only in local-exec.
-  const canOperateHost = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
-  const isLocalExec = mode === "local-exec" && canOperateHost;
-  const remoteHost = remoteOpen.state.mode === "remote-links" ? remoteOpen.state.host : null;
+  const isLocalExec = openIn.mode.kind === "local-exec";
 
-  const availableEditors = isLocalExec
-    ? (serverConfig?.availableEditors ?? [])
-    : mode === "remote-links"
-      ? remoteCapableEditors
-      : [];
+  const availableEditors = resolveOpenInAvailableEditors({
+    mode: openIn.mode,
+    serverAvailableEditors: serverConfig?.availableEditors ?? [],
+    remoteCapableEditors: openIn.remoteCapableEditors,
+  });
 
   const capabilities: FileContextMenuCapabilities = {
     // WSL can reveal in Windows Explorer despite reporting Linux; use server wording.
@@ -190,28 +175,22 @@ export function useFileContextMenu(environmentId: EnvironmentId | null) {
 
     if (action !== "open" && !reveal && !capabilities.editorIds.includes(editor)) return;
 
-    if (remoteHost !== null) {
-      const url = buildRemoteOpenUrl({
-        editor,
-        ...remoteHost,
-        absolutePath,
-        isFile: target.isDirectory !== true,
-      });
+    const request = reveal
+      ? {
+          action: "open-editor" as const,
+          targetPath: absolutePath,
+          editor,
+          isFile: target.isDirectory !== true,
+          reveal: true,
+        }
+      : {
+          action: "open-editor" as const,
+          targetPath: absolutePath,
+          editor,
+          isFile: target.isDirectory !== true,
+        };
 
-      if (url !== undefined && (await openRemoteEditorUrl(url))) return;
-      toastManager.add({
-        type: "error",
-        title: editorFailureTitle(editor),
-        description: absolutePath,
-      });
-
-      return;
-    }
-
-    const result = await openInEditor({
-      environmentId,
-      input: reveal ? { cwd: absolutePath, editor, reveal: true } : { cwd: absolutePath, editor },
-    });
+    const result = await openIn.dispatch(request);
 
     if (!Predicate.isTagged(result, "Failure")) return;
     toastManager.add({

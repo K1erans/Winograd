@@ -101,6 +101,8 @@ vi.mock(import("../remoteOpen"), async (original) => ({
   ...(await original()),
   // SAFETY: ChatMarkdown reads only the resolution mode and isResolved.
   useRemoteOpenResolution: () => ({ state: { mode: "local-exec" }, isResolved: true }) as never,
+  // SAFETY: imperative open-in dispatch reads the same resolved local-exec state.
+  readRemoteOpenResolution: () => ({ state: { mode: "local-exec" }, isResolved: true }) as never,
 }));
 
 vi.mock(import("../hooks/useLocalStorage"), async (original) => ({

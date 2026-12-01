@@ -17,6 +17,12 @@ import {
   setLocalEnvironmentEnabled,
 } from "./methods/localEnvironment.ts";
 import {
+  copyLocalPath,
+  openLocalPath,
+  openLocalTerminal,
+  probeLocalEditors,
+} from "./methods/localLauncher.ts";
+import {
   getAdvertisedEndpoints,
   getServerExposureState,
   setServerExposureMode,
@@ -175,6 +181,10 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
   yield* ipc.handle(revealWindow);
   yield* ipc.handle(syncHtmlFullscreen);
   yield* ipc.handle(probeRemoteEditors);
+  yield* ipc.handle(probeLocalEditors);
+  yield* ipc.handle(openLocalPath);
+  yield* ipc.handle(copyLocalPath);
+  yield* ipc.handle(openLocalTerminal);
   yield* ipc.handle(getUpdateState);
   yield* ipc.handle(setUpdateChannel);
   yield* ipc.handle(downloadUpdate);

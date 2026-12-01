@@ -322,6 +322,15 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   openSystemSettings: (pane: string) =>
     ipcRenderer.invoke(IpcChannels.OPEN_SYSTEM_SETTINGS_CHANNEL, pane),
   probeRemoteEditors: () => ipcRenderer.invoke(IpcChannels.PROBE_REMOTE_EDITORS_CHANNEL, undefined),
+  localLauncher: {
+    probeEditors: () =>
+      ipcRenderer.invoke(IpcChannels.LOCAL_LAUNCHER_PROBE_EDITORS_CHANNEL, undefined),
+    openPath: (input) => ipcRenderer.invoke(IpcChannels.LOCAL_LAUNCHER_OPEN_PATH_CHANNEL, input),
+    copyPath: (targetPath) =>
+      ipcRenderer.invoke(IpcChannels.LOCAL_LAUNCHER_COPY_PATH_CHANNEL, targetPath),
+    openInTerminal: (input) =>
+      ipcRenderer.invoke(IpcChannels.LOCAL_LAUNCHER_OPEN_TERMINAL_CHANNEL, input),
+  },
   pasteAsText: () => ipcRenderer.invoke(IpcChannels.PASTE_AS_TEXT_CHANNEL, undefined),
   onMenuAction: (listener) => {
     const wrappedListener = (_event: Electron.IpcRendererEvent, action: unknown) => {

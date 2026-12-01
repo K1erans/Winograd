@@ -2,14 +2,18 @@ import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { beforeEach, vi } from "vite-plus/test";
 
-const { openExternalMock, writeTextMock } = vi.hoisted(() => ({
+const { openExternalMock, openPathMock, showItemInFolderMock, writeTextMock } = vi.hoisted(() => ({
   openExternalMock: vi.fn(),
+  openPathMock: vi.fn(),
+  showItemInFolderMock: vi.fn(),
   writeTextMock: vi.fn(),
 }));
 
 vi.mock("electron", () => ({
   shell: {
     openExternal: openExternalMock,
+    openPath: openPathMock,
+    showItemInFolder: showItemInFolderMock,
   },
   clipboard: {
     writeText: writeTextMock,
@@ -21,6 +25,8 @@ import * as ElectronShell from "./ElectronShell.ts";
 describe("ElectronShell", () => {
   beforeEach(() => {
     openExternalMock.mockReset();
+    openPathMock.mockReset();
+    showItemInFolderMock.mockReset();
     writeTextMock.mockReset();
   });
 
@@ -195,6 +201,21 @@ describe("ElectronShell", () => {
 
       assert.equal(result, false);
       assert.equal(openExternalMock.mock.calls.length, 0);
+    }).pipe(Effect.provide(ElectronShell.layer)),
+  );
+
+  it.effect("opens local paths and reveals items in the OS file manager", () =>
+    Effect.gen(function* () {
+      openPathMock.mockResolvedValueOnce("").mockResolvedValueOnce("No handler");
+
+      const electronShell = yield* ElectronShell.ElectronShell;
+
+      assert.equal(yield* electronShell.openPath("/work/project"), "");
+      assert.equal(yield* electronShell.openPath("/work/missing"), "No handler");
+      yield* electronShell.showItemInFolder("/work/project/README.md");
+
+      assert.deepEqual(openPathMock.mock.calls, [["/work/project"], ["/work/missing"]]);
+      assert.deepEqual(showItemInFolderMock.mock.calls, [["/work/project/README.md"]]);
     }).pipe(Effect.provide(ElectronShell.layer)),
   );
 });

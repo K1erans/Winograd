@@ -163,3 +163,8 @@ export const COMPLETE_LEGACY_LOCAL_STORAGE_CHANNEL = "desktop:complete-legacy-lo
 export const RESTART_AUDIO_SERVICE_CHANNEL = "desktop:restart-audio-service";
 
 export const START_FILE_DRAG_CHANNEL = "desktop:start-file-drag";
+
+export const LOCAL_LAUNCHER_PROBE_EDITORS_CHANNEL = "desktop:local-launcher-probe-editors";
+export const LOCAL_LAUNCHER_OPEN_PATH_CHANNEL = "desktop:local-launcher-open-path";
+export const LOCAL_LAUNCHER_COPY_PATH_CHANNEL = "desktop:local-launcher-copy-path";
+export const LOCAL_LAUNCHER_OPEN_TERMINAL_CHANNEL = "desktop:local-launcher-open-terminal";
