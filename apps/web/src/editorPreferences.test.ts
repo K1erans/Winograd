@@ -1,7 +1,10 @@
 import {
   AuthOrchestrationOperateScope,
+  DEFAULT_CLIENT_SETTINGS,
   EnvironmentAuthorizationError,
   EnvironmentId,
+  type CustomOpenProfile,
+  type DesktopLocalLauncherBridge,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
@@ -9,15 +12,27 @@ import { assert, beforeEach, expect, it, vi } from "vite-plus/test";
 
 import type { RemoteOpenResolution } from "./remoteOpen";
 
-const state = vi.hoisted(() => ({
-  allowed: new Set<string>(),
-  // SAFETY: widens the literal so tests can switch remote open modes.
-  remoteOpen: { state: { mode: "local-exec" }, isResolved: true } as RemoteOpenResolution,
-  remoteCapableEditors: ["vscode"] as const,
-  run: vi.fn(),
-  openRemoteUrl: vi.fn(),
-  getPreference: vi.fn(),
-  setPreference: vi.fn(),
+const state = vi.hoisted(() => {
+  const customOpenProfiles: CustomOpenProfile[] = [];
+
+  return {
+    allowed: new Set<string>(),
+    // SAFETY: widens the literal so tests can switch remote open modes.
+    remoteOpen: { state: { mode: "local-exec" }, isResolved: true } as RemoteOpenResolution,
+    remoteCapableEditors: ["vscode"] as const,
+    customOpenProfiles,
+    run: vi.fn(),
+    openRemoteUrl: vi.fn(),
+    getPreference: vi.fn(),
+    setPreference: vi.fn(),
+  };
+});
+
+vi.mock("./hooks/useSettings", () => ({
+  getClientSettings: () => ({
+    ...DEFAULT_CLIENT_SETTINGS,
+    customOpenProfiles: state.customOpenProfiles,
+  }),
 }));
 
 vi.mock("react", () => ({ useCallback: <T>(callback: T) => callback }));
@@ -53,6 +68,7 @@ const secondary = EnvironmentId.make("secondary");
 beforeEach(() => {
   state.allowed.clear();
   state.remoteOpen = { state: { mode: "local-exec" }, isResolved: true };
+  state.customOpenProfiles = [];
   state.run.mockReset().mockResolvedValue(AsyncResult.success(undefined));
   state.openRemoteUrl.mockReset().mockResolvedValue(true);
   state.getPreference.mockReset().mockReturnValue(null);
@@ -147,4 +163,48 @@ it("routes remote SSH environments through remote editor links instead of server
   expect(state.openRemoteUrl).toHaveBeenCalledExactlyOnceWith(
     "vscode://vscode-remote/ssh-remote+dev%40box/work/project/src/index.ts:1:1",
   );
+});
+
+it("dispatches a preferred custom profile through desktop localLauncher", async () => {
+  const openProfile = vi.fn(async () => ({ ok: true as const }));
+
+  const localLauncher: DesktopLocalLauncherBridge = {
+    probeEditors: vi.fn(async () => []),
+    openPath: vi.fn(async () => ({ ok: true as const })),
+    openProfile,
+    copyPath: vi.fn(async () => ({ ok: true as const })),
+    openInTerminal: vi.fn(async () => ({ ok: true as const })),
+  };
+
+  const previousWindow = globalThis.window;
+
+  Object.defineProperty(globalThis, "window", {
+    configurable: true,
+    value: { desktopBridge: { localLauncher } },
+  });
+
+  try {
+    state.allowed.add(secondary);
+    state.customOpenProfiles = [
+      { id: "emacs", name: "Emacs", command: "ghostty", args: ["-e", "emacs", "-nw", "{path}"] },
+    ];
+    state.getPreference.mockReturnValue("profile:emacs");
+
+    const open = useOpenInPreferredEditor(secondary, ["vscode"]);
+    const result = await open("/work/project/src/index.ts", { isFile: true });
+
+    assert(AsyncResult.isSuccess(result));
+    expect(result.value).toBe("profile:emacs");
+    expect(state.run).not.toHaveBeenCalled();
+    expect(openProfile).toHaveBeenCalledExactlyOnceWith({
+      path: "/work/project/src/index.ts",
+      profileId: "emacs",
+      isFile: true,
+    });
+  } finally {
+    Object.defineProperty(globalThis, "window", {
+      configurable: true,
+      value: previousWindow,
+    });
+  }
 });

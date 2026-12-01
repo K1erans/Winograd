@@ -1,4 +1,5 @@
 import {
+  findCustomOpenProfile,
   type EditorId,
   type EnvironmentId,
   type ResolvedKeybindingsConfig,
@@ -6,12 +7,17 @@ import {
 import { msg } from "gt-react";
 import { useEffect } from "react";
 
-import { usePreferredEditor } from "../../editorPreferences";
+import { parseCustomOpenProfileTargetId, usePreferredOpenTarget } from "../../editorPreferences";
 import { editorLabelForPlatform } from "../../editorLabels";
+import { useClientSettings } from "../../hooks/useSettings";
 import { isOpenFavoriteEditorShortcut } from "../../keybindings";
 import { m } from "../../i18n/messages";
 import { announce } from "../../lib/announce";
-import { resolveOpenInAvailableEditors, useOpenInDispatch } from "../../openInDispatch";
+import {
+  resolveAvailableCustomOpenProfiles,
+  resolveOpenInAvailableEditors,
+  useOpenInDispatch,
+} from "../../openInDispatch";
 import { registerCommands } from "../../shortcuts/dispatcher";
 import { Predicate } from "effect";
 
@@ -56,14 +62,22 @@ export function useOpenFavoriteEditorShortcut({
   openInCwd: string | null;
 }) {
   const openIn = useOpenInDispatch(environmentId, "open in editor");
+  const configuredProfiles = useClientSettings((settings) => settings.customOpenProfiles);
+
+  const customProfiles = resolveAvailableCustomOpenProfiles({
+    mode: openIn.mode,
+    hasDesktopLocalLauncher: openIn.hasDesktopLocalLauncher,
+    customProfiles: configuredProfiles,
+  });
 
   // Matches the picker: remote editors run on the viewing machine.
-  const [preferredEditor] = usePreferredEditor(
+  const [preferredTarget] = usePreferredOpenTarget(
     resolveOpenInAvailableEditors({
       mode: openIn.mode,
       serverAvailableEditors: availableEditors,
       remoteCapableEditors: openIn.remoteCapableEditors,
     }),
+    customProfiles,
   );
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes a window keydown listener for the open-in-editor shortcut while enabled
@@ -78,16 +92,39 @@ export function useOpenFavoriteEditorShortcut({
       )
         return;
 
-      if (!openInCwd || !preferredEditor) return;
+      if (!openInCwd || !preferredTarget) return;
 
       event.preventDefault();
-      const label = editorLabelForPlatform(preferredEditor, navigator.platform);
+      const profileId = parseCustomOpenProfileTargetId(preferredTarget);
+
+      if (profileId !== null) {
+        const profile = findCustomOpenProfile(customProfiles, profileId);
+
+        if (profile === undefined) return;
+
+        void openIn
+          .dispatch({
+            action: "open-profile",
+            targetPath: openInCwd,
+            profileId: profile.id,
+          })
+          .then((result) => {
+            if (Predicate.isTagged(result, "Success"))
+              announce(m(msg("Opened in {editor}", { editor: profile.name })));
+          });
+
+        return;
+      }
+
+      // SAFETY: preferredTarget is not a custom profile id, so it is a built-in EditorId.
+      const editor = preferredTarget as EditorId;
+      const label = editorLabelForPlatform(editor, navigator.platform);
 
       void openIn
         .dispatch({
           action: "open-editor",
           targetPath: openInCwd,
-          editor: preferredEditor,
+          editor,
         })
         .then((result) => {
           if (Predicate.isTagged(result, "Success"))
@@ -98,5 +135,5 @@ export function useOpenFavoriteEditorShortcut({
     window.addEventListener("keydown", handler);
 
     return () => window.removeEventListener("keydown", handler);
-  }, [enabled, keybindings, openIn, openInCwd, preferredEditor]);
+  }, [customProfiles, enabled, keybindings, openIn, openInCwd, preferredTarget]);
 }

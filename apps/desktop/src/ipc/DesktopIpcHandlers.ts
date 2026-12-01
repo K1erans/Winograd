@@ -19,6 +19,7 @@ import {
 import {
   copyLocalPath,
   openLocalPath,
+  openLocalProfile,
   openLocalTerminal,
   probeLocalEditors,
 } from "./methods/localLauncher.ts";
@@ -183,6 +184,7 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
   yield* ipc.handle(probeRemoteEditors);
   yield* ipc.handle(probeLocalEditors);
   yield* ipc.handle(openLocalPath);
+  yield* ipc.handle(openLocalProfile);
   yield* ipc.handle(copyLocalPath);
   yield* ipc.handle(openLocalTerminal);
   yield* ipc.handle(getUpdateState);

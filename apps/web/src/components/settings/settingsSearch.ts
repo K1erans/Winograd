@@ -973,6 +973,18 @@ export const SETTINGS_SEARCH_ITEMS = [
     desktopOnly: true,
   },
   {
+    id: "custom-open-profiles",
+    title: msg("Custom terminals & editors"),
+    to: "/settings/general",
+    targetId: "custom-open-profiles",
+    searchTerms: [
+      msg(
+        "emacs nvim neovim hx helix vim ghostty kitty alacritty wezterm shell terminal editor profile open locally command args",
+      ),
+    ],
+    desktopOnly: true,
+  },
+  {
     id: "text-generation-model",
     title: msg("Text generation model"),
     to: "/settings/threads",

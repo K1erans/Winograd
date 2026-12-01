@@ -1357,7 +1357,6 @@
   "54f1a9e3c9e146cd": "편집기",
   "c3b46a31a4d3999b": "편집기에서 열기",
   "2efbbd9bb89efd31": "{editor}에서 열기",
-  "67fd3c00f56c013d": "선택된 환경이 없어 {targetPath}을(를) 열 수 없습니다.",
   "f683a9f4ff08d092": "환경 {environmentId}에서 {targetPath}을(를) 열 수 있는 편집기가 없습니다.",
   "a9b663922945a4fa": "이 연결로는 이 환경에서 편집기를 열 수 없습니다.",
   "0e573160f73e19bc": "파일을 사용할 수 없습니다.",
@@ -1368,6 +1367,8 @@
   "1d1bbe5b700afe63": "파일 위치를 표시할 수 없습니다",
   "31dc19d033af2774": "링크를 열 수 없습니다.",
   "029d8d0201aed231": "시스템 설정을 열 수 없습니다.",
+  "67fd3c00f56c013d": "선택된 환경이 없어 {targetPath}을(를) 열 수 없습니다.",
+  "a4d43351599654ca": "이 연결로는 이 환경의 파일 위치를 표시할 수 없습니다.",
   "9af3083226778d3c": "Open VSX에서 잘못된 형식의 테마 정보를 반환했습니다.",
   "b42cb65fd27d4d34": "Open VSX의 응답이 너무 오래 걸렸습니다.",
   "6521de72c1ad5528": "지금은 Open VSX 검색을 사용할 수 없습니다.",
@@ -1762,7 +1763,6 @@
   "eb4aa3f32da2bac8": "파일을 불러올 수 없습니다. 이동되었거나 삭제되었을 수 있습니다.",
   "09fc00e945452096": "{machine}의 {path}에서 파일을 찾을 수 없습니다.",
   "489ad5b6df027e0d": "미디어를 사용할 수 없음",
-  "a4d43351599654ca": "이 연결로는 이 환경의 파일 위치를 표시할 수 없습니다.",
   "086ecbb6f4c2e959": "브라우저에서 열 수 없습니다",
   "2b06a4b6f5369ae2": "이 클라이언트에서는 미리 보기 액세스를 사용할 수 없습니다.",
   "fca9c023f4f870b1": "브라우저에서 링크를 열 수 없습니다",
@@ -3445,7 +3445,7 @@
   "6d66186eedd8009b": "메시지를 보내려면 설정에서 제공자를 사용하도록 설정하세요",
   "98e9e63a4e9bdd45": "제안된 프롬프트 사용",
   "977ead973131917d": "실시간 받아쓰기",
-  "412187d16dc11adf": [
+  "8260b80501b07b13": [
     {
       "i": 1,
       "k": "_gt_value_1",
@@ -5579,8 +5579,8 @@
   "9ee41ab9bd4f0d86": "이벤트 로그",
   "ea2c2eef08b6ce84": "아직 이벤트가 없습니다.",
   "48d7d2bee4c40a5a": "스크린샷을 캡처하지 못했습니다. 다시 시도하세요.",
-  "d48deeb7c5f630c2": "예기치 않은 Android 접기 응답입니다.",
   "f32c20d2aab69630": "접기 명령에 실패했습니다({status}).",
+  "d48deeb7c5f630c2": "예기치 않은 Android 접기 응답입니다.",
   "c05ae9b20227f416": "댓글 삭제",
   "e8c281b1a85ac547": "댓글 추가…",
   "f2160b630793c7b4": "{rangeLabel}행에 댓글 달기",
@@ -8350,6 +8350,58 @@
   "b1137657751dd7f0": "복사할 위치…",
   "5bcce79726ce6ad8": "사용자 지정 옵션이 없습니다. 입력창은 제공자의 기본 옵션을 사용합니다.",
   "b584f8e39d1179c7": "사용자 지정 옵션",
+  "9eb3462cbf4930d9": "Custom terminals & editors",
+  "8101bb8e3c7427bf": "{name} 위로 이동",
+  "bdedd5c7764a77a0": "{name} 아래로 이동",
+  "34901bb929deb832": "{name} 삭제",
+  "e07b04470b953ef2": "{count, plural, one {Argv preview ({count} arg)} other {Argv preview ({count} args)}}",
+  "3b6d6a39e1905299": "Enter a profile name.",
+  "44a776cb9205cc45": "Profile names must be {max} characters or fewer.",
+  "eb642334074c916b": "Enter an executable name or path.",
+  "7c89b5b676314532": "Command cannot contain line breaks or control characters.",
+  "78f00ed7f326b4b9": "Profiles can include at most {max} arguments.",
+  "c586219e8c24ab10": "Arguments cannot contain null bytes or exceed the maximum length.",
+  "093c68324c1b1280": "프로필 추가",
+  "9032b121da1c0d55": "Local launch profiles",
+  "f92c5912dd5e4146": [
+    "Launch local folders and mirrors in terminal editors or shells. Stored on this device only and run without a shell using",
+    " ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "{path}"
+    },
+    " and",
+    " ",
+    {
+      "t": "code",
+      "i": 2,
+      "c": "{dir}"
+    },
+    "."
+  ],
+  "a6c875ab31ea4b8c": "No custom profiles yet. Add one for Emacs, Neovim, Helix, or a custom shell to show it in the Open in menu and file context menus.",
+  "c30fb4f0a65cceb1": "Edit profile",
+  "f256d224089a7086": "New profile",
+  "884de2e3d3471a3a": "Examples:",
+  "d57ea23193345f66": "Profile name",
+  "5772a96c29d1b1e0": "Arguments",
+  "8266753019f92435": [
+    "One argument per line. Use ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "{path}"
+    },
+    " for the target file or folder, or ",
+    {
+      "t": "code",
+      "i": 2,
+      "c": "{dir}"
+    },
+    " for its folder."
+  ],
+  "8c30ddf6dd76a319": "Save profile",
   "3e90738d0ff19a29": "데이터베이스",
   "9e28cb72cb075933": "확보된 데이터베이스 공간 회수",
   "881b21a84162fe36": "이 데이터베이스에는 기록 정리로 확보된 공간이 아직 남아 있습니다.",
@@ -8801,7 +8853,6 @@
       "i": 1
     }
   ],
-  "093c68324c1b1280": "프로필 추가",
   "1f404c456e5b2a0b": "빈 프로필",
   "d7671e975097e9e4": "프로필 한도에 도달했습니다",
   "a56f001b70acbcf6": "가져올 위치",
@@ -9118,8 +9169,6 @@
   "e09686bd65886c10": "다시 시작하고 켜기",
   "b8c82ba62b34f0e4": "마이크, 우선순위 순",
   "9fe08946d6dbd618": "저장된 마이크",
-  "8101bb8e3c7427bf": "{name} 위로 이동",
-  "bdedd5c7764a77a0": "{name} 아래로 이동",
   "acae74b37388b9ba": "{name} 삭제",
   "e78e2b3c49707388": "연결되지 않음",
   "5d06c2a13becb19a": "이 브라우저에서는 마이크 테스트를 사용할 수 없습니다. HTTPS 또는 데스크톱 앱을 사용하세요.",
@@ -11618,14 +11667,6 @@
   "1c266579b2e53889": "여기에서는 이 앱의 업데이트가 꺼져 있으므로 전환하려면 직접 다시 설치하세요.",
   "cac12d80ae0ac058": "다시 시작한 후 Winograd가 다시 열리지 않으면 직접 여세요.",
   "13ac42dfcb138399": "{label}(으)로 전환",
-  "8260b80501b07b13": [
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    "(으)로 전환"
-  ],
   "39f64d971ba424b5": "구성된 사용량 소스가 없습니다.",
   "dbd877abdc2c7c81": "HTTP 할당량 소스",
   "4cf6a373a7535324": "{name} · 사용 안 함",
@@ -11660,7 +11701,6 @@
   "8ee326cccca4ffe0": "{percent}% 다운로드됨",
   "f36b40c99b8c221f": "{name} 다운로드 취소",
   "53b05fd56e4de55b": "{name} 파일 사용 중지. 파일은 디스크에 남습니다",
-  "34901bb929deb832": "{name} 삭제",
   "58d9cedba566716c": "쉼표로 구분해 단어 추가",
   "8ce2d4078f890b77": "{label}에 단어나 구문 추가",
   "6f40d219fdbe4ae9": "{term}의 별칭",
@@ -12019,6 +12059,7 @@
   "53390c9ebb75f5d3": "스레드 확인 요청 두 번 클릭 인라인 작업",
   "a26bd55959bfa3d3": "스레드 확인 요청 채팅 기록",
   "de504407a9dfe3bd": "확인 데스크톱 앱 종료 바로 길게 누르기 두 번 클릭 두 번 누르기",
+  "d3cef9ee8ea8dec0": "emacs nvim neovim hx helix vim ghostty kitty alacritty wezterm shell terminal editor profile open locally command args",
   "a8a6da6439b8333e": "생성된 스레드 제목 소스 제어 콘텐츠 기본 제공자",
   "0c5fc3b5e41e1956": "생성된 스레드 제목 프롬프트 사용자 지정 스타일 이름 지정 이름 바꾸기 다시 생성",
   "a83570bcb45d8fa1": "정보 업데이트 확인 다운로드 설치 업그레이드 릴리스",
