@@ -447,9 +447,20 @@ describe("executeOpenInDispatch", () => {
       })),
       closeFile: vi.fn(async () => undefined),
       listStatus: vi.fn(async () => []),
+      openWorkspace: vi.fn(async () => ({
+        ok: true as const,
+        localPath: "/cache/winograd/m/box-1234/repo-abcd",
+        syncedFiles: 12,
+        skippedLargeFiles: 0,
+        conflictCount: 0,
+      })),
+      stopMirror: vi.fn(async () => undefined),
+      getMirrorState: vi.fn(async () => null),
+      listMirrors: vi.fn(async () => []),
       onAccessRequest: vi.fn(() => () => undefined),
       resolveAccess: vi.fn(async () => undefined),
       onStatusChange: vi.fn(() => () => undefined),
+      onMirrorStateChange: vi.fn(() => () => undefined),
     };
 
     const { executor, openInServerEditor, openRemoteUrl } = makeExecutor({
@@ -548,5 +559,146 @@ describe("executeOpenInDispatch", () => {
         canReadRemoteFiles: true,
       }),
     ).toEqual({ kind: "unavailable", reason: "desktop-required" });
+  });
+
+  it("defaults remote workspaces to local-mirror on Desktop even when an SSH route exists, while honoring preferSshOpen and explicit remote-ssh", async () => {
+    expect(
+      resolveOpenInDispatchMode({
+        environmentId: envId,
+        remoteOpen: REMOTE_SSH_RESOLVED,
+        canOperateHost: false,
+        hasDesktopLocalLauncher: true,
+        hasDesktopLocalMirror: true,
+        serverSupportsLocalMirror: true,
+        canReadRemoteFiles: true,
+      }),
+    ).toEqual({ kind: "local-mirror" });
+
+    expect(
+      resolveOpenInDispatchMode({
+        environmentId: envId,
+        remoteOpen: REMOTE_SSH_RESOLVED,
+        canOperateHost: false,
+        hasDesktopLocalLauncher: true,
+        hasDesktopLocalMirror: true,
+        serverSupportsLocalMirror: true,
+        canReadRemoteFiles: true,
+        preferSshOpen: true,
+      }),
+    ).toEqual({
+      kind: "remote-ssh",
+      host: { kind: "ssh-alias", host: "box", username: "dev" },
+    });
+
+    expect(
+      resolveOpenInDispatchMode({
+        environmentId: envId,
+        remoteOpen: REMOTE_SSH_RESOLVED,
+        canOperateHost: false,
+        hasDesktopLocalLauncher: true,
+        hasDesktopLocalMirror: true,
+        serverSupportsLocalMirror: true,
+        canReadRemoteFiles: true,
+        transport: "remote-ssh",
+      }),
+    ).toEqual({
+      kind: "remote-ssh",
+      host: { kind: "ssh-alias", host: "box", username: "dev" },
+    });
+
+    const desktopLocalLauncher: DesktopLocalLauncherBridge = {
+      probeEditors: vi.fn(async () => ["cursor", "file-manager"] as const),
+      openPath: vi.fn(async () => ({ ok: true as const })),
+      openProfile: vi.fn(async () => ({ ok: true as const })),
+      copyPath: vi.fn(async () => ({ ok: true as const })),
+      openInTerminal: vi.fn(async () => ({ ok: true as const })),
+    };
+
+    const desktopLocalMirror: DesktopLocalMirrorBridge = {
+      materializeFile: vi.fn(async () => ({
+        ok: true as const,
+        localPath: "/cache/winograd/m/box-1234/repo-abcd/README.md",
+        sha256: "a".repeat(64),
+        executable: false,
+        sizeBytes: 10,
+      })),
+      closeFile: vi.fn(async () => undefined),
+      listStatus: vi.fn(async () => []),
+      openWorkspace: vi.fn(async () => ({
+        ok: true as const,
+        localPath: "/cache/winograd/m/box-1234/repo-abcd",
+        syncedFiles: 42,
+        skippedLargeFiles: 0,
+        conflictCount: 0,
+      })),
+      stopMirror: vi.fn(async () => undefined),
+      getMirrorState: vi.fn(async () => null),
+      listMirrors: vi.fn(async () => []),
+      onAccessRequest: vi.fn(() => () => undefined),
+      resolveAccess: vi.fn(async () => undefined),
+      onStatusChange: vi.fn(() => () => undefined),
+      onMirrorStateChange: vi.fn(() => () => undefined),
+    };
+
+    const { executor, openRemoteUrl } = makeExecutor({
+      remoteOpen: REMOTE_SSH_RESOLVED,
+      environmentLabel: "Prod Box",
+      desktopLocalLauncher,
+      desktopLocalMirror,
+      serverSupportsLocalMirror: true,
+      canReadRemoteFiles: true,
+    });
+
+    const openedEditor = await executeOpenInDispatch(
+      { action: "open-editor", targetPath: "/srv/repo", editor: "cursor" },
+      executor,
+    );
+
+    assert(AsyncResult.isSuccess(openedEditor));
+    expect(openedEditor.value).toBe("local-mirror");
+    expect(openRemoteUrl).not.toHaveBeenCalled();
+    expect(desktopLocalMirror.openWorkspace).toHaveBeenCalledWith({
+      environmentId: envId,
+      environmentLabel: "Prod Box",
+      workspaceRoot: "/srv/repo",
+    });
+    expect(desktopLocalLauncher.openPath).toHaveBeenCalledWith({
+      path: "/cache/winograd/m/box-1234/repo-abcd",
+      editor: "cursor",
+    });
+
+    const openedTerm = await executeOpenInDispatch(
+      { action: "open-terminal", targetPath: "/srv/repo" },
+      executor,
+    );
+
+    assert(AsyncResult.isSuccess(openedTerm));
+    expect(openedTerm.value).toBe("local-mirror");
+    expect(desktopLocalLauncher.openInTerminal).toHaveBeenCalledWith({
+      path: "/cache/winograd/m/box-1234/repo-abcd",
+    });
+
+    const copiedPath = await executeOpenInDispatch(
+      { action: "copy-local-path", targetPath: "/srv/repo" },
+      executor,
+    );
+
+    assert(AsyncResult.isSuccess(copiedPath));
+    expect(copiedPath.value).toBe("local-mirror");
+    expect(desktopLocalLauncher.copyPath).toHaveBeenCalledWith(
+      "/cache/winograd/m/box-1234/repo-abcd",
+    );
+
+    const openedProfile = await executeOpenInDispatch(
+      { action: "open-profile", targetPath: "/srv/repo", profileId: "emacs" },
+      executor,
+    );
+
+    assert(AsyncResult.isSuccess(openedProfile));
+    expect(openedProfile.value).toBe("local-mirror");
+    expect(desktopLocalLauncher.openProfile).toHaveBeenCalledWith({
+      path: "/cache/winograd/m/box-1234/repo-abcd",
+      profileId: "emacs",
+    });
   });
 });

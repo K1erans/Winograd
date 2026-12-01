@@ -7,8 +7,13 @@ import type {
   DesktopLocalMirrorAccessRequest,
   DesktopLocalMirrorCloseFileInput,
   DesktopLocalMirrorFileStatus,
+  DesktopLocalMirrorGetMirrorStateInput,
   DesktopLocalMirrorMaterializeFileInput,
   DesktopLocalMirrorMaterializeFileResult,
+  DesktopLocalMirrorOpenWorkspaceInput,
+  DesktopLocalMirrorOpenWorkspaceResult,
+  DesktopLocalMirrorStopMirrorInput,
+  DesktopLocalMirrorWorkspaceStatus,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -29,6 +34,7 @@ import type {
 
 const ACCESS_TIMEOUT = "15 seconds";
 const RPC_TIMEOUT = "30 seconds";
+const WORKSPACE_OPEN_TIMEOUT = "120 seconds";
 
 function postToWorker(proc: Electron.UtilityProcess, message: LocalMirrorMainToWorkerMessage) {
   // oxlint-disable-next-line unicorn/require-post-message-target-origin -- Electron UtilityProcess IPC does not take a window targetOrigin.
@@ -43,6 +49,14 @@ export class DesktopLocalMirror extends Context.Service<
     ) => Effect.Effect<DesktopLocalMirrorMaterializeFileResult>;
     readonly closeFile: (input: DesktopLocalMirrorCloseFileInput) => Effect.Effect<void>;
     readonly listStatus: () => Effect.Effect<readonly DesktopLocalMirrorFileStatus[]>;
+    readonly openWorkspace: (
+      input: DesktopLocalMirrorOpenWorkspaceInput,
+    ) => Effect.Effect<DesktopLocalMirrorOpenWorkspaceResult>;
+    readonly stopMirror: (input: DesktopLocalMirrorStopMirrorInput) => Effect.Effect<void>;
+    readonly getMirrorState: (
+      input: DesktopLocalMirrorGetMirrorStateInput,
+    ) => Effect.Effect<DesktopLocalMirrorWorkspaceStatus | null>;
+    readonly listMirrors: () => Effect.Effect<readonly DesktopLocalMirrorWorkspaceStatus[]>;
     readonly resolveAccess: (
       requestId: string,
       access: DesktopLocalMirrorAccessCredentials | null,
@@ -64,6 +78,7 @@ const make = Effect.gen(function* () {
 
   let worker: Electron.UtilityProcess | null = null;
   let lastStatuses: readonly DesktopLocalMirrorFileStatus[] = [];
+  let lastMirrors: readonly DesktopLocalMirrorWorkspaceStatus[] = [];
 
   const pendingMaterialize = new Map<
     string,
@@ -73,6 +88,23 @@ const make = Effect.gen(function* () {
   const pendingClose = new Map<string, Deferred.Deferred<void>>();
 
   const pendingList = new Map<string, Deferred.Deferred<readonly DesktopLocalMirrorFileStatus[]>>();
+
+  const pendingOpenWorkspace = new Map<
+    string,
+    Deferred.Deferred<DesktopLocalMirrorOpenWorkspaceResult>
+  >();
+
+  const pendingStopMirror = new Map<string, Deferred.Deferred<void>>();
+
+  const pendingGetMirrorState = new Map<
+    string,
+    Deferred.Deferred<DesktopLocalMirrorWorkspaceStatus | null>
+  >();
+
+  const pendingListMirrors = new Map<
+    string,
+    Deferred.Deferred<readonly DesktopLocalMirrorWorkspaceStatus[]>
+  >();
 
   const pendingAccess = new Map<
     string,
@@ -104,6 +136,37 @@ const make = Effect.gen(function* () {
     }
 
     pendingList.clear();
+
+    for (const deferred of pendingOpenWorkspace.values()) {
+      Deferred.doneUnsafe(
+        deferred,
+        Exit.succeed<DesktopLocalMirrorOpenWorkspaceResult>({
+          ok: false,
+          code: "sync-failed",
+          message: "Local Mirror worker exited unexpectedly.",
+        }),
+      );
+    }
+
+    pendingOpenWorkspace.clear();
+
+    for (const deferred of pendingStopMirror.values()) {
+      Deferred.doneUnsafe(deferred, Exit.void);
+    }
+
+    pendingStopMirror.clear();
+
+    for (const deferred of pendingGetMirrorState.values()) {
+      Deferred.doneUnsafe(deferred, Exit.succeed(null));
+    }
+
+    pendingGetMirrorState.clear();
+
+    for (const deferred of pendingListMirrors.values()) {
+      Deferred.doneUnsafe(deferred, Exit.succeed(lastMirrors));
+    }
+
+    pendingListMirrors.clear();
   };
 
   const handleWorkerMessage = (message: LocalMirrorWorkerToMainMessage) => {
@@ -140,11 +203,66 @@ const make = Effect.gen(function* () {
       return;
     }
 
+    if (message.type === "open-workspace-result") {
+      const deferred = pendingOpenWorkspace.get(message.rpcId);
+
+      if (deferred) {
+        pendingOpenWorkspace.delete(message.rpcId);
+        Deferred.doneUnsafe(deferred, Exit.succeed(message.result));
+      }
+
+      return;
+    }
+
+    if (message.type === "stop-mirror-result") {
+      const deferred = pendingStopMirror.get(message.rpcId);
+
+      if (deferred) {
+        pendingStopMirror.delete(message.rpcId);
+        Deferred.doneUnsafe(deferred, Exit.void);
+      }
+
+      return;
+    }
+
+    if (message.type === "get-mirror-state-result") {
+      const deferred = pendingGetMirrorState.get(message.rpcId);
+
+      if (deferred) {
+        pendingGetMirrorState.delete(message.rpcId);
+        Deferred.doneUnsafe(deferred, Exit.succeed(message.mirror));
+      }
+
+      return;
+    }
+
+    if (message.type === "list-mirrors-result") {
+      const deferred = pendingListMirrors.get(message.rpcId);
+
+      if (deferred) {
+        pendingListMirrors.delete(message.rpcId);
+        Deferred.doneUnsafe(deferred, Exit.succeed(message.mirrors));
+      }
+
+      return;
+    }
+
     if (message.type === "status-change") {
       lastStatuses = message.statuses;
       runFork(
         electronWindow
           .sendAll(IpcChannels.LOCAL_MIRROR_STATUS_CHANGE_CHANNEL, message.statuses)
+          .pipe(Effect.ignoreCause),
+      );
+
+      return;
+    }
+
+    if (message.type === "mirror-state-change") {
+      lastMirrors = message.mirrors;
+      runFork(
+        electronWindow
+          .sendAll(IpcChannels.LOCAL_MIRROR_MIRROR_STATE_CHANGE_CHANNEL, message.mirrors)
           .pipe(Effect.ignoreCause),
       );
 
@@ -305,6 +423,105 @@ const make = Effect.gen(function* () {
     return Option.getOrElse(result, () => lastStatuses);
   });
 
+  const openWorkspace: DesktopLocalMirror["Service"]["openWorkspace"] = Effect.fn(
+    "DesktopLocalMirror.openWorkspace",
+  )(function* (input) {
+    const proc = yield* ensureWorker;
+    const rpcId = yield* random.uuidV4();
+    const deferred = yield* Deferred.make<DesktopLocalMirrorOpenWorkspaceResult>();
+    pendingOpenWorkspace.set(rpcId, deferred);
+
+    postToWorker(proc, {
+      type: "open-workspace",
+      rpcId,
+      input,
+    });
+
+    const result = yield* Deferred.await(deferred).pipe(
+      Effect.timeoutOption(WORKSPACE_OPEN_TIMEOUT),
+      Effect.ensuring(Effect.sync(() => pendingOpenWorkspace.delete(rpcId))),
+    );
+
+    return Option.getOrElse(result, (): DesktopLocalMirrorOpenWorkspaceResult => ({
+      ok: false,
+      code: "sync-failed",
+      message: "Timed out waiting for Local Mirror workspace sync.",
+    }));
+  });
+
+  const stopMirror: DesktopLocalMirror["Service"]["stopMirror"] = Effect.fn(
+    "DesktopLocalMirror.stopMirror",
+  )(function* (input) {
+    if (worker === null) return;
+    const proc = worker;
+    const rpcId = yield* random.uuidV4();
+    const deferred = yield* Deferred.make<void>();
+    pendingStopMirror.set(rpcId, deferred);
+
+    postToWorker(proc, {
+      type: "stop-mirror",
+      rpcId,
+      input,
+    });
+
+    yield* Deferred.await(deferred).pipe(
+      Effect.timeoutOption(RPC_TIMEOUT),
+      Effect.ensuring(Effect.sync(() => pendingStopMirror.delete(rpcId))),
+    );
+  });
+
+  const getMirrorState: DesktopLocalMirror["Service"]["getMirrorState"] = Effect.fn(
+    "DesktopLocalMirror.getMirrorState",
+  )(function* (input) {
+    if (worker === null) {
+      return (
+        lastMirrors.find(
+          (m) => m.environmentId === input.environmentId && m.workspaceRoot === input.workspaceRoot,
+        ) ?? null
+      );
+    }
+
+    const proc = worker;
+    const rpcId = yield* random.uuidV4();
+    const deferred = yield* Deferred.make<DesktopLocalMirrorWorkspaceStatus | null>();
+    pendingGetMirrorState.set(rpcId, deferred);
+
+    postToWorker(proc, {
+      type: "get-mirror-state",
+      rpcId,
+      input,
+    });
+
+    const result = yield* Deferred.await(deferred).pipe(
+      Effect.timeoutOption(RPC_TIMEOUT),
+      Effect.ensuring(Effect.sync(() => pendingGetMirrorState.delete(rpcId))),
+    );
+
+    return Option.getOrNull(result);
+  });
+
+  const listMirrors: DesktopLocalMirror["Service"]["listMirrors"] = Effect.fn(
+    "DesktopLocalMirror.listMirrors",
+  )(function* () {
+    if (worker === null) return lastMirrors;
+    const proc = worker;
+    const rpcId = yield* random.uuidV4();
+    const deferred = yield* Deferred.make<readonly DesktopLocalMirrorWorkspaceStatus[]>();
+    pendingListMirrors.set(rpcId, deferred);
+
+    postToWorker(proc, {
+      type: "list-mirrors",
+      rpcId,
+    });
+
+    const result = yield* Deferred.await(deferred).pipe(
+      Effect.timeoutOption(RPC_TIMEOUT),
+      Effect.ensuring(Effect.sync(() => pendingListMirrors.delete(rpcId))),
+    );
+
+    return Option.getOrElse(result, () => lastMirrors);
+  });
+
   const resolveAccess: DesktopLocalMirror["Service"]["resolveAccess"] = Effect.fn(
     "DesktopLocalMirror.resolveAccess",
   )(function* (requestId, access) {
@@ -320,6 +537,10 @@ const make = Effect.gen(function* () {
     materializeFile,
     closeFile,
     listStatus,
+    openWorkspace,
+    stopMirror,
+    getMirrorState,
+    listMirrors,
     resolveAccess,
   });
 });

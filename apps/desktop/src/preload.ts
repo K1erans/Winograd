@@ -672,6 +672,12 @@ contextBridge.exposeInMainWorld("desktopBridge", {
       ipcRenderer.invoke(IpcChannels.LOCAL_MIRROR_MATERIALIZE_FILE_CHANNEL, input),
     closeFile: (input) => ipcRenderer.invoke(IpcChannels.LOCAL_MIRROR_CLOSE_FILE_CHANNEL, input),
     listStatus: () => ipcRenderer.invoke(IpcChannels.LOCAL_MIRROR_LIST_STATUS_CHANNEL),
+    openWorkspace: (input) =>
+      ipcRenderer.invoke(IpcChannels.LOCAL_MIRROR_OPEN_WORKSPACE_CHANNEL, input),
+    stopMirror: (input) => ipcRenderer.invoke(IpcChannels.LOCAL_MIRROR_STOP_MIRROR_CHANNEL, input),
+    getMirrorState: (input) =>
+      ipcRenderer.invoke(IpcChannels.LOCAL_MIRROR_GET_MIRROR_STATE_CHANNEL, input),
+    listMirrors: () => ipcRenderer.invoke(IpcChannels.LOCAL_MIRROR_LIST_MIRRORS_CHANNEL),
     onAccessRequest: (listener) => {
       const wrappedListener = (_event: Electron.IpcRendererEvent, request: unknown) => {
         if (typeof request !== "object" || request === null) return;
@@ -700,6 +706,21 @@ contextBridge.exposeInMainWorld("desktopBridge", {
 
       return () =>
         ipcRenderer.removeListener(IpcChannels.LOCAL_MIRROR_STATUS_CHANGE_CHANNEL, wrappedListener);
+    },
+    onMirrorStateChange: (listener) => {
+      const wrappedListener = (_event: Electron.IpcRendererEvent, mirrors: unknown) => {
+        if (!Array.isArray(mirrors)) return;
+        // SAFETY: the main process only sends DesktopLocalMirrorWorkspaceStatus[] on this channel.
+        listener(mirrors as Parameters<typeof listener>[0]);
+      };
+
+      ipcRenderer.on(IpcChannels.LOCAL_MIRROR_MIRROR_STATE_CHANGE_CHANNEL, wrappedListener);
+
+      return () =>
+        ipcRenderer.removeListener(
+          IpcChannels.LOCAL_MIRROR_MIRROR_STATE_CHANGE_CHANNEL,
+          wrappedListener,
+        );
     },
   },
 } satisfies DesktopBridge);

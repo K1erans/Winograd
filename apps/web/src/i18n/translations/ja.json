@@ -4021,6 +4021,7 @@
   "893bb44a7b9c9094": "更新",
   "9c1ae7fa9c9b2d0d": "以前のステップは表示されていません。",
   "19074843c7d134dc": "トランスクリプトはまだありません。",
+  "2c58a09e72c37909": "ローカルパスをコピーしました",
   "e1ae6781c12a346b": "開く",
   "29289ccea47676d9": "Update Winograd server on {environment} to enable Open Locally",
   "35c551fa9463a28c": "Update Winograd server to enable Open Locally",
@@ -4035,6 +4036,10 @@
   "392611fdc89f2809": "{editor} で開きました",
   "3dc681f293a3d077": "エディターを選択",
   "a034c6eed75c3256": "インストール済みのエディターが見つかりません",
+  "39ce2a154e198bcc": "ターミナルで開く",
+  "0f08a51ca474111b": "ローカルパスをコピー",
+  "384bf34e5448ae99": "SSH で開く",
+  "829f3aed27fe17fb": "ローカルで開く",
   "dafffd8aabbe22d2": [
     {
       "i": 1,

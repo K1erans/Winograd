@@ -8,12 +8,18 @@ import {
   EnvironmentScopeRequiredError,
   LOCAL_MIRROR_EXECUTABLE_HEADER,
   LOCAL_MIRROR_FILE_ROUTE,
+  LOCAL_MIRROR_MANIFEST_ROUTE,
   LOCAL_MIRROR_MAX_SINGLE_FILE_BYTES,
   LOCAL_MIRROR_MTIME_HEADER,
+  LOCAL_MIRROR_OPS_ROUTE,
+  LOCAL_MIRROR_PACK_ROUTE,
   LOCAL_MIRROR_SHA256_HEADER,
   LOCAL_MIRROR_SIZE_HEADER,
   LOCAL_MIRROR_WS_ROUTE,
   LocalMirrorIfMatch,
+  LocalMirrorManifestRequestSchema,
+  LocalMirrorOpsRequestSchema,
+  LocalMirrorPackEncodingName,
   LocalMirrorWatchClientMessageSchema,
   type LocalMirrorConflictResponse,
   type LocalMirrorWatchServerMessage,
@@ -44,6 +50,9 @@ const SEND_HIGH_WATER_BYTES = 1024 * 1024;
 const textDecoder = new TextDecoder();
 
 const decodeIfMatch = Schema.decodeUnknownOption(LocalMirrorIfMatch);
+const decodeManifestRequest = Schema.decodeUnknownOption(LocalMirrorManifestRequestSchema);
+const decodeOpsRequest = Schema.decodeUnknownOption(LocalMirrorOpsRequestSchema);
+const decodePackEncoding = Schema.decodeUnknownOption(LocalMirrorPackEncodingName);
 
 const decodeWatchClientMessage = Schema.decodeUnknownOption(
   Schema.fromJsonString(LocalMirrorWatchClientMessageSchema),
@@ -413,8 +422,198 @@ const handleWatchWs = Effect.gen(function* () {
   );
 });
 
+const handleDeleteFile = Effect.gen(function* () {
+  const request = yield* HttpServerRequest.HttpServerRequest;
+
+  const authExit = yield* AuthHttp.authenticateLocalMirrorRequest("deleteFile").pipe(
+    Effect.as(null),
+    Effect.catch((error) => Effect.succeed(mapAuthFailureResponse(error))),
+  );
+
+  if (authExit !== null) return authExit;
+
+  const target = readQueryPaths(request);
+
+  if (target === null) {
+    return HttpServerResponse.jsonUnsafe(
+      {
+        error: "invalid_request",
+        message: "Missing workspaceRoot or relativePath query parameter.",
+      },
+      { status: 400 },
+    );
+  }
+
+  const rawIfMatch = request.headers["if-match"]?.trim().replace(/^"|"$/g, "");
+  const parsedIfMatch = rawIfMatch !== undefined ? decodeIfMatch(rawIfMatch) : Option.none();
+
+  if (Option.isNone(parsedIfMatch)) {
+    return HttpServerResponse.jsonUnsafe(
+      {
+        error: "invalid_request",
+        message: "Missing or invalid If-Match header (expected 64-char sha256 hex or NONE).",
+      },
+      { status: 400 },
+    );
+  }
+
+  const fileService = yield* LocalMirrorFileService.LocalMirrorFileService;
+
+  return yield* fileService
+    .deleteFile({
+      workspaceRoot: target.workspaceRoot,
+      relativePath: target.relativePath,
+      ifMatch: parsedIfMatch.value,
+    })
+    .pipe(
+      Effect.map((result) =>
+        HttpServerResponse.jsonUnsafe(result, {
+          status: 200,
+          headers: { "Cache-Control": "no-store" },
+        }),
+      ),
+      Effect.catch((error) => Effect.succeed(mapFileServiceErrorResponse(error))),
+    );
+});
+
+const handlePostManifest = Effect.gen(function* () {
+  const request = yield* HttpServerRequest.HttpServerRequest;
+
+  const authExit = yield* AuthHttp.authenticateLocalMirrorRequest("manifest").pipe(
+    Effect.as(null),
+    Effect.catch((error) => Effect.succeed(mapAuthFailureResponse(error))),
+  );
+
+  if (authExit !== null) return authExit;
+
+  const rawBody = yield* request.json.pipe(Effect.orElseSucceed(() => null));
+  const parsed = decodeManifestRequest(rawBody);
+
+  if (Option.isNone(parsed)) {
+    return HttpServerResponse.jsonUnsafe(
+      { error: "invalid_request", message: "Invalid Local Mirror manifest request body." },
+      { status: 400 },
+    );
+  }
+
+  const fileService = yield* LocalMirrorFileService.LocalMirrorFileService;
+
+  return yield* fileService.scanManifest(parsed.value).pipe(
+    Effect.map((manifest) =>
+      HttpServerResponse.jsonUnsafe(manifest, {
+        status: 200,
+        headers: { "Cache-Control": "no-store" },
+      }),
+    ),
+    Effect.catch((error) => Effect.succeed(mapFileServiceErrorResponse(error))),
+  );
+});
+
+const handleGetPack = Effect.gen(function* () {
+  const request = yield* HttpServerRequest.HttpServerRequest;
+
+  const authExit = yield* AuthHttp.authenticateLocalMirrorRequest("pack").pipe(
+    Effect.as(null),
+    Effect.catch((error) => Effect.succeed(mapAuthFailureResponse(error))),
+  );
+
+  if (authExit !== null) return authExit;
+
+  const parsedUrl = Option.getOrUndefined(requestUrl(request));
+  const workspaceRoot = parsedUrl?.searchParams.get("workspaceRoot")?.trim() ?? "";
+
+  if (workspaceRoot.length === 0) {
+    return HttpServerResponse.jsonUnsafe(
+      { error: "invalid_request", message: "Missing workspaceRoot query parameter." },
+      { status: 400 },
+    );
+  }
+
+  const rawEncoding = parsedUrl?.searchParams.get("encoding")?.trim().toLowerCase();
+
+  const encodingOption = rawEncoding
+    ? decodePackEncoding(rawEncoding)
+    : Option.some("zstd" as const);
+
+  if (Option.isNone(encodingOption)) {
+    return HttpServerResponse.jsonUnsafe(
+      { error: "invalid_request", message: "Unsupported pack encoding (expected zstd or gzip)." },
+      { status: 400 },
+    );
+  }
+
+  const rawMaxBytes = parsedUrl?.searchParams.get("maxBulkFileBytes")?.trim();
+
+  const parsedMaxBytes =
+    rawMaxBytes !== undefined && /^\d+$/.test(rawMaxBytes) ? Number(rawMaxBytes) : undefined;
+
+  const packInput: Types.Mutable<
+    Parameters<LocalMirrorFileService.LocalMirrorFileService["Service"]["streamPack"]>[0]
+  > = {
+    workspaceRoot,
+    encoding: encodingOption.value,
+  };
+
+  if (parsedMaxBytes !== undefined && Number.isSafeInteger(parsedMaxBytes) && parsedMaxBytes > 0) {
+    packInput.maxBulkFileBytes = parsedMaxBytes;
+  }
+
+  const fileService = yield* LocalMirrorFileService.LocalMirrorFileService;
+
+  return yield* fileService.streamPack(packInput).pipe(
+    Effect.map((packStream) =>
+      HttpServerResponse.stream(packStream, {
+        status: 200,
+        headers: {
+          "Content-Type": "application/octet-stream",
+          "Content-Encoding": "identity",
+          "Cache-Control": "no-store",
+        },
+      }),
+    ),
+    Effect.catch((error) => Effect.succeed(mapFileServiceErrorResponse(error))),
+  );
+});
+
+const handlePostOps = Effect.gen(function* () {
+  const request = yield* HttpServerRequest.HttpServerRequest;
+
+  const authExit = yield* AuthHttp.authenticateLocalMirrorRequest("applyOps").pipe(
+    Effect.as(null),
+    Effect.catch((error) => Effect.succeed(mapAuthFailureResponse(error))),
+  );
+
+  if (authExit !== null) return authExit;
+
+  const rawBody = yield* request.json.pipe(Effect.orElseSucceed(() => null));
+  const parsed = decodeOpsRequest(rawBody);
+
+  if (Option.isNone(parsed)) {
+    return HttpServerResponse.jsonUnsafe(
+      { error: "invalid_request", message: "Invalid Local Mirror op request body." },
+      { status: 400 },
+    );
+  }
+
+  const fileService = yield* LocalMirrorFileService.LocalMirrorFileService;
+
+  return yield* fileService.applyOp(parsed.value).pipe(
+    Effect.map((result) =>
+      HttpServerResponse.jsonUnsafe(result, {
+        status: 200,
+        headers: { "Cache-Control": "no-store" },
+      }),
+    ),
+    Effect.catch((error) => Effect.succeed(mapFileServiceErrorResponse(error))),
+  );
+});
+
 export const routeLayer = Layer.mergeAll(
   HttpRouter.add("GET", LOCAL_MIRROR_FILE_ROUTE, handleGetFile),
   HttpRouter.add("PUT", LOCAL_MIRROR_FILE_ROUTE, handlePutFile),
+  HttpRouter.add("DELETE", LOCAL_MIRROR_FILE_ROUTE, handleDeleteFile),
+  HttpRouter.add("POST", LOCAL_MIRROR_MANIFEST_ROUTE, handlePostManifest),
+  HttpRouter.add("GET", LOCAL_MIRROR_PACK_ROUTE, handleGetPack),
+  HttpRouter.add("POST", LOCAL_MIRROR_OPS_ROUTE, handlePostOps),
   HttpRouter.add("GET", LOCAL_MIRROR_WS_ROUTE, handleWatchWs),
 );

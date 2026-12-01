@@ -1,9 +1,11 @@
 import {
+  AuthFilesystemReadScope,
   AuthOrchestrationOperateScope,
   DEFAULT_CLIENT_SETTINGS,
   EnvironmentId,
   type CustomOpenProfile,
   type DesktopLocalLauncherBridge,
+  type DesktopLocalMirrorBridge,
   type EditorId,
 } from "@t3tools/contracts";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
@@ -20,10 +22,15 @@ const state = vi.hoisted(() => {
 
   return {
     allowed: new Set<string>(),
+    allowedRead: new Set<string>(),
     // SAFETY: widens the literal to the full union so tests can switch remote modes.
     remote: { mode: "local-exec" } as RemoteOpenState,
+    serverSupportsLocalMirror: false,
+    preferSshOpen: false,
     // SAFETY: widens the literal to the editor id union so tests can swap editors.
     clientEditors: ["vscode"] as readonly EditorId[],
+    // SAFETY: widens the literal to the editor id union so tests can swap local editors.
+    desktopLocalEditors: ["vscode", "file-manager"] as readonly EditorId[],
     customProfiles,
     run: vi.fn(),
     openUrl: vi.fn(),
@@ -42,6 +49,7 @@ vi.mock(import("../../hooks/useSettings"), async (importOriginal) => {
     const settings = {
       ...DEFAULT_CLIENT_SETTINGS,
       customOpenProfiles: [...state.customProfiles],
+      preferSshOpen: state.preferSshOpen,
     };
 
     return selector ? selector(settings) : settings;
@@ -58,7 +66,8 @@ vi.mock(import("../../state/session"), async (importOriginal) => {
   const { useSyncExternalStore } = await import("react");
 
   const readEnvironmentScope = (environmentId: string, scope: string) =>
-    scope === AuthOrchestrationOperateScope && state.allowed.has(environmentId);
+    (scope === AuthOrchestrationOperateScope && state.allowed.has(environmentId)) ||
+    (scope === AuthFilesystemReadScope && state.allowedRead.has(environmentId));
 
   return {
     ...(await importOriginal()),
@@ -123,8 +132,14 @@ vi.mock(import("../../editorPreferences"), async (importOriginal) => {
 vi.mock(import("../../remoteOpen"), async (importOriginal) => ({
   ...(await importOriginal()),
   useRemoteOpenState: () => state.remote,
-  useRemoteOpenResolution: () => ({ state: state.remote, isResolved: true }),
+  useRemoteOpenResolution: () => ({
+    state: state.remote,
+    isResolved: true,
+    serverSupportsLocalMirror: state.serverSupportsLocalMirror,
+    environmentLabel: "Prod Box",
+  }),
   useRemoteCapableEditors: () => state.clientEditors,
+  useDesktopLocalEditors: () => state.desktopLocalEditors,
   useRemoteOpenHint: () => [false, state.markHintSeen] as const,
   openRemoteEditorUrl: state.openUrl,
 }));
@@ -142,8 +157,12 @@ const editors: readonly EditorId[] = ["vscode"];
 
 async function setup() {
   state.allowed.clear();
+  state.allowedRead.clear();
   state.remote = { mode: "local-exec" };
+  state.serverSupportsLocalMirror = false;
+  state.preferSshOpen = false;
   state.clientEditors = editors;
+  state.desktopLocalEditors = ["vscode", "file-manager"];
   state.customProfiles = [];
   state.run.mockReset().mockResolvedValue(AsyncResult.success(undefined));
   state.openUrl.mockReset().mockResolvedValue(true);
@@ -452,6 +471,103 @@ describe("custom terminal and editor profiles", () => {
         expect(menuItems().some((item) => item.textContent?.includes("VS Code"))).toBe(true),
       );
       expect(menuItems().some((item) => item.textContent?.includes("Emacs"))).toBe(false);
+    } finally {
+      Object.defineProperty(window, "desktopBridge", {
+        configurable: true,
+        value: previousDesktopBridge,
+      });
+    }
+  });
+});
+
+describe("workspace Local Mirror default and SSH coexistence", () => {
+  it("defaults remote workspace header OpenInPicker to Open Locally even when an SSH route exists, while keeping Open over SSH selectable in the dropdown", async () => {
+    await using fixture = await setup();
+    const { renderPicker, byLabel, primaryButton, menuItems, click } = fixture;
+
+    const openPath = vi.fn(async () => ({ ok: true as const }));
+    const openInTerminal = vi.fn(async () => ({ ok: true as const }));
+    const copyPath = vi.fn(async () => ({ ok: true as const }));
+
+    const openWorkspace = vi.fn(async () => ({
+      ok: true as const,
+      localPath: "/cache/winograd/m/prod-box-1234/project-abcd",
+      syncedFiles: 12,
+      skippedLargeFiles: 0,
+      conflictCount: 0,
+    }));
+
+    const localLauncher: DesktopLocalLauncherBridge = {
+      probeEditors: vi.fn(async () => ["vscode", "file-manager"] as const),
+      openPath,
+      openProfile: vi.fn(async () => ({ ok: true as const })),
+      copyPath,
+      openInTerminal,
+    };
+
+    const localMirror: DesktopLocalMirrorBridge = {
+      materializeFile: vi.fn(async () => ({
+        ok: true as const,
+        localPath: "/cache/winograd/m/prod-box-1234/project-abcd/README.md",
+        sha256: "a".repeat(64),
+        executable: false,
+        sizeBytes: 10,
+      })),
+      closeFile: vi.fn(async () => undefined),
+      listStatus: vi.fn(async () => []),
+      openWorkspace,
+      stopMirror: vi.fn(async () => undefined),
+      getMirrorState: vi.fn(async () => null),
+      listMirrors: vi.fn(async () => []),
+      onAccessRequest: vi.fn(() => () => undefined),
+      resolveAccess: vi.fn(async () => undefined),
+      onStatusChange: vi.fn(() => () => undefined),
+      onMirrorStateChange: vi.fn(() => () => undefined),
+    };
+
+    const previousDesktopBridge = window.desktopBridge;
+
+    Object.defineProperty(window, "desktopBridge", {
+      configurable: true,
+      value: { localLauncher, localMirror },
+    });
+
+    try {
+      state.remote = { mode: "remote-links", host: { kind: "ssh-alias", host: "prod" } };
+      state.serverSupportsLocalMirror = true;
+      state.allowedRead.add(selected);
+      state.clientEditors = ["vscode"];
+      state.desktopLocalEditors = ["vscode", "file-manager"];
+
+      await renderPicker([], false, { openInCwd: "/srv/project" });
+
+      // Primary action materializes the workspace locally instead of opening an SSH URL!
+      await click(primaryButton());
+      await vi.waitFor(() => expect(openWorkspace).toHaveBeenCalledTimes(1));
+      expect(openWorkspace).toHaveBeenCalledWith({
+        environmentId: selected,
+        environmentLabel: "Prod Box",
+        workspaceRoot: "/srv/project",
+      });
+      expect(openPath).toHaveBeenCalledWith({
+        path: "/cache/winograd/m/prod-box-1234/project-abcd",
+        editor: "vscode",
+      });
+      expect(state.openUrl).not.toHaveBeenCalled();
+
+      // Open dropdown -> Open in Terminal, Copy Local Path, and Open over SSH are selectable!
+      await click(byLabel("Choose editor"));
+      await vi.waitFor(() =>
+        expect(menuItems().some((item) => item.textContent?.includes("Open over SSH"))).toBe(true),
+      );
+      expect(menuItems().some((item) => item.textContent?.includes("Open in Terminal"))).toBe(true);
+      expect(menuItems().some((item) => item.textContent?.includes("Copy Local Path"))).toBe(true);
+
+      // Click "Open over SSH" -> launches remote SSH URL!
+      const sshItem = menuItems().find((item) => item.textContent?.includes("Open over SSH"))!;
+      await click(sshItem);
+      await vi.waitFor(() => expect(state.openUrl).toHaveBeenCalledTimes(1));
+      expect(state.openUrl).toHaveBeenCalledWith(expect.stringContaining("ssh-remote+prod"));
     } finally {
       Object.defineProperty(window, "desktopBridge", {
         configurable: true,

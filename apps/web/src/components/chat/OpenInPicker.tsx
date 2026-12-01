@@ -31,7 +31,7 @@ import {
 import type * as Types from "effect/Types";
 import { useRemoteOpenHint } from "../../remoteOpen";
 import { useEnvironment } from "../../state/environments";
-import { ChevronDownIcon, SquareArrowOutUpRightIcon, TerminalIcon } from "lucide-react";
+import { ChevronDownIcon, CopyIcon, SquareArrowOutUpRightIcon, TerminalIcon } from "lucide-react";
 
 import { Group, GroupSeparator } from "../ui/group";
 import {
@@ -229,6 +229,71 @@ export const OpenInPicker = memo(function OpenInPicker({
     return true;
   };
 
+  const openInWithTransport = async (
+    editor: EditorId,
+    explicitTransport: OpenInDispatchTransport,
+  ): Promise<boolean> => {
+    if (!openInCwd) return false;
+
+    const workspaceRoot =
+      openInWorkspaceRoot !== null && openInWorkspaceRoot.length > 0
+        ? openInWorkspaceRoot
+        : undefined;
+
+    const request: Types.Mutable<
+      Extract<OpenInDispatchRequest, { readonly action: "open-editor" }>
+    > = {
+      action: "open-editor",
+      targetPath: openInCwd,
+      editor,
+      isFile: openInCwdIsFile,
+      transport: explicitTransport,
+    };
+
+    if (workspaceRoot !== undefined) {
+      request.workspaceRoot = workspaceRoot;
+    }
+
+    const result = await openIn.dispatch(request);
+
+    if (!Predicate.isTagged(result, "Success")) return false;
+
+    if (result.value === "remote-ssh") {
+      markRemoteHintSeen();
+    }
+
+    return true;
+  };
+
+  const runLocalMirrorAuxAction = async (
+    action: "open-terminal" | "copy-local-path",
+  ): Promise<void> => {
+    if (!openInCwd) return;
+
+    const workspaceRoot =
+      openInWorkspaceRoot !== null && openInWorkspaceRoot.length > 0
+        ? openInWorkspaceRoot
+        : undefined;
+
+    const request: Types.Mutable<
+      Extract<OpenInDispatchRequest, { readonly action: "open-terminal" | "copy-local-path" }>
+    > = {
+      action,
+      targetPath: openInCwd,
+      isFile: openInCwdIsFile,
+    };
+
+    if (workspaceRoot !== undefined) {
+      request.workspaceRoot = workspaceRoot;
+    }
+
+    const result = await openIn.dispatch(request);
+
+    if (Predicate.isTagged(result, "Success") && action === "copy-local-path") {
+      announce(gt("Copied local path"));
+    }
+  };
+
   const openFavoriteEditorShortcutLabel = shortcutLabelForCommand(
     keybindings,
     "editor.openFavorite",
@@ -236,6 +301,19 @@ export const OpenInPicker = memo(function OpenInPicker({
 
   const backgroundThread = use(BackgroundThreadContext);
   const options = resolveOpenInOptions(navigator.platform, effectiveEditors, messages);
+
+  const sshOptions = openIn.canOpenOverSsh
+    ? resolveOpenInOptions(navigator.platform, openIn.remoteCapableEditors, messages)
+    : [];
+
+  const localMirrorOptions = openIn.canOpenLocally
+    ? resolveOpenInOptions(
+        navigator.platform,
+        desktopLocalEditors ?? openIn.desktopLocalEditors,
+        messages,
+      )
+    : [];
+
   const preferredProfileId = parseCustomOpenProfileTargetId(preferredTarget);
 
   const preferredProfile =
@@ -348,6 +426,133 @@ export const OpenInPicker = memo(function OpenInPicker({
               </MenuItem>
             );
           })}
+          {openIn.mode.kind === "local-mirror" && openIn.hasDesktopLocalLauncher ? (
+            <>
+              <MenuSeparator />
+              <MenuItem
+                density={presentation === "menu" ? "touch" : "default"}
+                disabled={!openInCwd || !canOpenEditor}
+                onClick={() => {
+                  void runLocalMirrorAuxAction("open-terminal");
+                }}
+              >
+                <TerminalIcon aria-hidden="true" className="text-muted-foreground" />
+                <MenuItemLabel>
+                  <T>Open in Terminal</T>
+                </MenuItemLabel>
+              </MenuItem>
+              <MenuItem
+                density={presentation === "menu" ? "touch" : "default"}
+                disabled={!openInCwd || !canOpenEditor}
+                onClick={() => {
+                  void runLocalMirrorAuxAction("copy-local-path");
+                }}
+              >
+                <CopyIcon aria-hidden="true" className="text-muted-foreground" />
+                <MenuItemLabel>
+                  <T>Copy Local Path</T>
+                </MenuItemLabel>
+              </MenuItem>
+            </>
+          ) : null}
+          {openIn.mode.kind === "local-mirror" && sshOptions.length > 0 ? (
+            <>
+              <MenuSeparator />
+              {sshOptions.length === 1 ? (
+                <MenuItem
+                  density={presentation === "menu" ? "touch" : "default"}
+                  disabled={!openInCwd}
+                  onClick={() => {
+                    void openInWithTransport(sshOptions[0]!.value, "remote-ssh");
+                  }}
+                >
+                  <SquareArrowOutUpRightIcon aria-hidden="true" className="text-muted-foreground" />
+                  <MenuItemLabel>
+                    <T>Open over SSH</T>
+                  </MenuItemLabel>
+                </MenuItem>
+              ) : (
+                <MenuSub>
+                  <MenuSubTrigger
+                    density={presentation === "menu" ? "touch" : "default"}
+                    disabled={!openInCwd}
+                  >
+                    <SquareArrowOutUpRightIcon
+                      aria-hidden="true"
+                      className="text-muted-foreground"
+                    />
+                    <MenuItemLabel>
+                      <T>Open over SSH</T>
+                    </MenuItemLabel>
+                  </MenuSubTrigger>
+                  <MenuSubPopup>
+                    {sshOptions.map(({ label, Icon, value, kind }) => (
+                      <MenuItem
+                        density={presentation === "menu" ? "touch" : "default"}
+                        disabled={!openInCwd}
+                        key={`ssh:${value}`}
+                        onClick={() => {
+                          void openInWithTransport(value, "remote-ssh");
+                        }}
+                      >
+                        <Icon aria-hidden="true" className={getOpenInIconClass(kind)} />
+                        <MenuItemLabel>{label}</MenuItemLabel>
+                      </MenuItem>
+                    ))}
+                  </MenuSubPopup>
+                </MenuSub>
+              )}
+            </>
+          ) : null}
+          {openIn.mode.kind === "remote-ssh" && localMirrorOptions.length > 0 ? (
+            <>
+              <MenuSeparator />
+              {localMirrorOptions.length === 1 ? (
+                <MenuItem
+                  density={presentation === "menu" ? "touch" : "default"}
+                  disabled={!openInCwd}
+                  onClick={() => {
+                    void openInWithTransport(localMirrorOptions[0]!.value, "local-mirror");
+                  }}
+                >
+                  <SquareArrowOutUpRightIcon aria-hidden="true" className="text-muted-foreground" />
+                  <MenuItemLabel>
+                    <T>Open Locally</T>
+                  </MenuItemLabel>
+                </MenuItem>
+              ) : (
+                <MenuSub>
+                  <MenuSubTrigger
+                    density={presentation === "menu" ? "touch" : "default"}
+                    disabled={!openInCwd}
+                  >
+                    <SquareArrowOutUpRightIcon
+                      aria-hidden="true"
+                      className="text-muted-foreground"
+                    />
+                    <MenuItemLabel>
+                      <T>Open Locally</T>
+                    </MenuItemLabel>
+                  </MenuSubTrigger>
+                  <MenuSubPopup>
+                    {localMirrorOptions.map(({ label, Icon, value, kind }) => (
+                      <MenuItem
+                        density={presentation === "menu" ? "touch" : "default"}
+                        disabled={!openInCwd}
+                        key={`local:${value}`}
+                        onClick={() => {
+                          void openInWithTransport(value, "local-mirror");
+                        }}
+                      >
+                        <Icon aria-hidden="true" className={getOpenInIconClass(kind)} />
+                        <MenuItemLabel>{label}</MenuItemLabel>
+                      </MenuItem>
+                    ))}
+                  </MenuSubPopup>
+                </MenuSub>
+              )}
+            </>
+          ) : null}
           {openIn.mode.kind === "remote-ssh" && !remoteHintSeen && (
             <MenuItem density={presentation === "menu" ? "touch" : "default"} disabled>
               {environmentLabel !== null

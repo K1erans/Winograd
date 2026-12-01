@@ -25,9 +25,13 @@ import {
 } from "./methods/localLauncher.ts";
 import {
   closeLocalMirrorFile,
+  getLocalMirrorState,
+  listLocalMirrors,
   listLocalMirrorStatus,
   materializeLocalMirrorFile,
+  openLocalMirrorWorkspace,
   resolveLocalMirrorAccess,
+  stopLocalMirror,
 } from "./methods/localMirror.ts";
 import {
   getAdvertisedEndpoints,
@@ -196,6 +200,10 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
   yield* ipc.handle(materializeLocalMirrorFile);
   yield* ipc.handle(closeLocalMirrorFile);
   yield* ipc.handle(listLocalMirrorStatus);
+  yield* ipc.handle(openLocalMirrorWorkspace);
+  yield* ipc.handle(stopLocalMirror);
+  yield* ipc.handle(getLocalMirrorState);
+  yield* ipc.handle(listLocalMirrors);
   yield* ipc.handle(resolveLocalMirrorAccess);
   yield* ipc.handle(getUpdateState);
   yield* ipc.handle(setUpdateChannel);

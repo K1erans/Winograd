@@ -4020,6 +4020,7 @@
   "893bb44a7b9c9094": "새로 고침",
   "9c1ae7fa9c9b2d0d": "이전 단계는 표시되지 않습니다.",
   "19074843c7d134dc": "아직 기록이 없습니다.",
+  "2c58a09e72c37909": "로컬 경로를 복사했습니다",
   "e1ae6781c12a346b": "열기",
   "29289ccea47676d9": "Update Winograd server on {environment} to enable Open Locally",
   "35c551fa9463a28c": "Update Winograd server to enable Open Locally",
@@ -4034,6 +4035,10 @@
   "392611fdc89f2809": "{editor}에서 열림",
   "3dc681f293a3d077": "편집기 선택",
   "a034c6eed75c3256": "설치된 편집기를 찾을 수 없음",
+  "39ce2a154e198bcc": "터미널에서 열기",
+  "0f08a51ca474111b": "로컬 경로 복사",
+  "384bf34e5448ae99": "SSH로 열기",
+  "829f3aed27fe17fb": "로컬에서 열기",
   "dafffd8aabbe22d2": [
     {
       "i": 1,

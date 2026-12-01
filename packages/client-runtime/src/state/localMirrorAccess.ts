@@ -24,7 +24,7 @@ const TICKET_TIMEOUT_MS = 8_000;
 const TICKET_REFRESH_MARGIN_MS = 30_000;
 
 const SignDpopKeySchema = Schema.fromJsonString(
-  Schema.Tuple([Schema.Literals(["GET", "PUT"]), Schema.String, Schema.String]),
+  Schema.Tuple([Schema.Literals(["GET", "PUT", "POST", "DELETE"]), Schema.String, Schema.String]),
 );
 
 const decodeSignDpopKey = Schema.decodeUnknownOption(SignDpopKeySchema);
@@ -132,7 +132,11 @@ export function createLocalMirrorAccessReader<R, E>(input: {
         let dpopProof: string | undefined;
 
         if (access.isDpop && request.path !== undefined) {
-          const httpMethod = request.method === "PUT" ? "PUT" : "GET";
+          const httpMethod =
+            request.method === "PUT" || request.method === "POST" || request.method === "DELETE"
+              ? request.method
+              : "GET";
+
           const targetUrl = environmentEndpointUrl(access.httpBaseUrl, request.path);
 
           dpopProof = yield* AtomRegistry.getResult(

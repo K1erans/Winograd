@@ -9,6 +9,8 @@ import {
   ensureLocalMirrorCacheDirectories,
   resolveLocalMirrorCacheRoot,
   resolveSingleFileCachePaths,
+  resolveWorkspaceMirrorCachePaths,
+  resolveWorkspaceMirrorChildPath,
 } from "./LocalMirrorCacheLayout.ts";
 
 describe("LocalMirrorCacheLayout", () => {
@@ -46,15 +48,18 @@ describe("LocalMirrorCacheLayout", () => {
       await ensureLocalMirrorCacheDirectories(cacheRoot);
 
       const rootStat = await NodeFSP.stat(cacheRoot);
+      const mirrorsStat = await NodeFSP.stat(NodePath.join(cacheRoot, "m"));
       const filesStat = await NodeFSP.stat(NodePath.join(cacheRoot, "f"));
       const metaStat = await NodeFSP.stat(NodePath.join(cacheRoot, ".meta"));
 
       expect(rootStat.isDirectory()).toBe(true);
+      expect(mirrorsStat.isDirectory()).toBe(true);
       expect(filesStat.isDirectory()).toBe(true);
       expect(metaStat.isDirectory()).toBe(true);
 
       if (HostProcess.Platform.defaultValue() !== "win32") {
         expect(rootStat.mode & 0o777).toBe(0o700);
+        expect(mirrorsStat.mode & 0o777).toBe(0o700);
         expect(filesStat.mode & 0o777).toBe(0o700);
         expect(metaStat.mode & 0o777).toBe(0o700);
       }
@@ -98,5 +103,39 @@ describe("LocalMirrorCacheLayout", () => {
     });
 
     expect(gitFile).toEqual({ ok: false, reason: "vcs_metadata" });
+  });
+
+  it("resolves short workspace mirror paths under m/ with internal state strictly out-of-tree in .meta/", () => {
+    const mirror = resolveWorkspaceMirrorCachePaths({
+      cacheRoot: "/cache/winograd",
+      environmentId: "env-prod-1234",
+      environmentLabel: "Prod Box",
+      workspaceRoot: "/srv/repos/winograd",
+      workspaceLabel: "feat/open-locally",
+    });
+
+    expect(mirror.localPath).toMatch(
+      /^\/cache\/winograd\/m\/prod-box-[0-9a-f]{4}\/feat-open-locally-[0-9a-f]{4}$/,
+    );
+    expect(mirror.ancestorDbPath).toContain("/.meta/mirrors/");
+    expect(mirror.ancestorDbPath.startsWith(mirror.localPath)).toBe(false);
+    expect(mirror.conflictDirPath).toContain("/.meta/conflicts/");
+    expect(mirror.stagingDirPath).toBe("/cache/winograd/.meta/stage");
+
+    const okChild = resolveWorkspaceMirrorChildPath(mirror.localPath, "src/index.ts");
+    expect(okChild).toEqual({
+      ok: true,
+      normalizedRelativePath: "src/index.ts",
+      localPath: `${mirror.localPath}/src/index.ts`,
+    });
+
+    expect(resolveWorkspaceMirrorChildPath(mirror.localPath, "../escape.ts")).toEqual({
+      ok: false,
+      reason: "path_traversal",
+    });
+    expect(resolveWorkspaceMirrorChildPath(mirror.localPath, ".git/config")).toEqual({
+      ok: false,
+      reason: "vcs_metadata",
+    });
   });
 });
