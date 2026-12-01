@@ -214,6 +214,7 @@ export function useOpenInPreferredEditor(
     const canOperateHost = readEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
     const canReadRemoteFiles = readEnvironmentScope(environmentId, AuthFilesystemReadScope);
     const serverSupportsLocalMirror = remoteOpen.serverSupportsLocalMirror === true;
+    const preferSshOpen = getClientSettings().preferSshOpen === true;
 
     const modeInput: Types.Mutable<Parameters<typeof resolveOpenInDispatchMode>[0]> = {
       environmentId,
@@ -223,6 +224,7 @@ export function useOpenInPreferredEditor(
       serverSupportsLocalMirror,
       hasDesktopLocalLauncher: desktopLocalLauncher !== undefined,
       hasDesktopLocalMirror: desktopLocalMirror !== undefined,
+      preferSshOpen,
     };
 
     if (options?.isFile === true) {
@@ -312,6 +314,7 @@ export function useOpenInPreferredEditor(
       checkHostScope: (id) => readEnvironmentScope(id, AuthOrchestrationOperateScope),
       checkReadRemoteFilesScope: (id) => readEnvironmentScope(id, AuthFilesystemReadScope),
       serverSupportsLocalMirror,
+      preferSshOpen,
       openInServerEditor,
       openRemoteUrl: openRemoteEditorUrl,
     };

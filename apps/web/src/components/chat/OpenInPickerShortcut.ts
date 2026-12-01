@@ -76,6 +76,7 @@ export function useOpenFavoriteEditorShortcut({
       mode: openIn.mode,
       serverAvailableEditors: availableEditors,
       remoteCapableEditors: openIn.remoteCapableEditors,
+      desktopLocalEditors: openIn.desktopLocalEditors,
     }),
     customProfiles,
   );

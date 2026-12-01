@@ -1206,7 +1206,7 @@ export interface DesktopLocalLauncherBridge {
 export const DesktopLocalMirrorAccessRequestSchema = Schema.Struct({
   requestId: TrimmedNonEmptyString,
   environmentId: EnvironmentId,
-  method: Schema.optional(Schema.Literals(["GET", "PUT", "WS"])),
+  method: Schema.optional(Schema.Literals(["GET", "PUT", "POST", "DELETE", "WS"])),
   /** Path + query string (e.g. `/api/local-mirror/file?...`) for per-request DPoP proof signing. */
   path: Schema.optional(TrimmedNonEmptyString),
 });
@@ -1248,6 +1248,7 @@ export const DesktopLocalMirrorMaterializeFileResultSchema = Schema.Union([
     sha256: Schema.String,
     executable: Schema.Boolean,
     sizeBytes: NonNegativeInt,
+    reusedWorkspaceMirror: Schema.optional(Schema.Boolean),
   }),
   Schema.Struct({
     ok: Schema.Literal(false),
@@ -1297,16 +1298,99 @@ export const DesktopLocalMirrorFileStatusSchema = Schema.Struct({
 
 export type DesktopLocalMirrorFileStatus = typeof DesktopLocalMirrorFileStatusSchema.Type;
 
+export const DesktopLocalMirrorOpenWorkspaceInputSchema = Schema.Struct({
+  environmentId: EnvironmentId,
+  environmentLabel: Schema.optional(TrimmedNonEmptyString),
+  workspaceRoot: TrimmedNonEmptyString,
+  workspaceLabel: Schema.optional(TrimmedNonEmptyString),
+});
+
+export type DesktopLocalMirrorOpenWorkspaceInput =
+  typeof DesktopLocalMirrorOpenWorkspaceInputSchema.Type;
+
+export const DesktopLocalMirrorOpenWorkspaceResultSchema = Schema.Union([
+  Schema.Struct({
+    ok: Schema.Literal(true),
+    localPath: TrimmedNonEmptyString,
+    syncedFiles: NonNegativeInt,
+    skippedLargeFiles: NonNegativeInt,
+    conflictCount: NonNegativeInt,
+  }),
+  Schema.Struct({
+    ok: Schema.Literal(false),
+    code: Schema.Literals(["no-access", "not-found", "blocked", "unauthorized", "sync-failed"]),
+    message: Schema.String,
+  }),
+]);
+
+export type DesktopLocalMirrorOpenWorkspaceResult =
+  typeof DesktopLocalMirrorOpenWorkspaceResultSchema.Type;
+
+export const DesktopLocalMirrorStopMirrorInputSchema = Schema.Struct({
+  environmentId: EnvironmentId,
+  workspaceRoot: TrimmedNonEmptyString,
+  removeFiles: Schema.optional(Schema.Boolean),
+});
+
+export type DesktopLocalMirrorStopMirrorInput = typeof DesktopLocalMirrorStopMirrorInputSchema.Type;
+
+export const DesktopLocalMirrorGetMirrorStateInputSchema = Schema.Struct({
+  environmentId: EnvironmentId,
+  workspaceRoot: TrimmedNonEmptyString,
+});
+
+export type DesktopLocalMirrorGetMirrorStateInput =
+  typeof DesktopLocalMirrorGetMirrorStateInputSchema.Type;
+
+export const DesktopLocalMirrorWorkspaceConflictSchema = Schema.Struct({
+  relativePath: TrimmedNonEmptyString,
+  reason: Schema.Literals([
+    "divergent-edit",
+    "modify-delete-local",
+    "modify-delete-remote",
+    "type-mismatch",
+  ]),
+  localPath: TrimmedNonEmptyString,
+  conflictDirPath: TrimmedNonEmptyString,
+});
+
+export type DesktopLocalMirrorWorkspaceConflict =
+  typeof DesktopLocalMirrorWorkspaceConflictSchema.Type;
+
+export const DesktopLocalMirrorWorkspaceStatusSchema = Schema.Struct({
+  environmentId: EnvironmentId,
+  workspaceRoot: TrimmedNonEmptyString,
+  localPath: TrimmedNonEmptyString,
+  state: DesktopLocalMirrorFileSyncState,
+  syncedFiles: NonNegativeInt,
+  skippedLargeFiles: NonNegativeInt,
+  conflicts: Schema.Array(DesktopLocalMirrorWorkspaceConflictSchema),
+  lastError: Schema.optional(Schema.String),
+});
+
+export type DesktopLocalMirrorWorkspaceStatus = typeof DesktopLocalMirrorWorkspaceStatusSchema.Type;
+
 export interface DesktopLocalMirrorBridge {
   materializeFile: (
     input: DesktopLocalMirrorMaterializeFileInput,
   ) => Promise<DesktopLocalMirrorMaterializeFileResult>;
   closeFile: (input: DesktopLocalMirrorCloseFileInput) => Promise<void>;
   listStatus: () => Promise<readonly DesktopLocalMirrorFileStatus[]>;
+  openWorkspace: (
+    input: DesktopLocalMirrorOpenWorkspaceInput,
+  ) => Promise<DesktopLocalMirrorOpenWorkspaceResult>;
+  stopMirror: (input: DesktopLocalMirrorStopMirrorInput) => Promise<void>;
+  getMirrorState: (
+    input: DesktopLocalMirrorGetMirrorStateInput,
+  ) => Promise<DesktopLocalMirrorWorkspaceStatus | null>;
+  listMirrors: () => Promise<readonly DesktopLocalMirrorWorkspaceStatus[]>;
   onAccessRequest: (listener: (request: DesktopLocalMirrorAccessRequest) => void) => () => void;
   resolveAccess: (input: DesktopLocalMirrorAccessResolutionInput) => Promise<void>;
   onStatusChange: (
     listener: (statuses: readonly DesktopLocalMirrorFileStatus[]) => void,
+  ) => () => void;
+  onMirrorStateChange: (
+    listener: (mirrors: readonly DesktopLocalMirrorWorkspaceStatus[]) => void,
   ) => () => void;
 }
 

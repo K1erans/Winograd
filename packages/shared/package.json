@@ -699,6 +699,18 @@
       "types": "./src/localMirrorPath.ts",
       "import": "./src/localMirrorPath.ts"
     },
+    "./localMirrorFilter": {
+      "types": "./src/localMirrorFilter.ts",
+      "import": "./src/localMirrorFilter.ts"
+    },
+    "./localMirrorReconcile": {
+      "types": "./src/localMirrorReconcile.ts",
+      "import": "./src/localMirrorReconcile.ts"
+    },
+    "./localMirrorPack": {
+      "types": "./src/localMirrorPack.ts",
+      "import": "./src/localMirrorPack.ts"
+    },
     "./localMirrorWatcher": {
       "types": "./src/localMirrorWatcher.ts",
       "import": "./src/localMirrorWatcher.ts"

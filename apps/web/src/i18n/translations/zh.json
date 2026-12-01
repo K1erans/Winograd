@@ -4032,6 +4032,7 @@
   "893bb44a7b9c9094": "刷新",
   "9c1ae7fa9c9b2d0d": "更早的步骤未显示。",
   "19074843c7d134dc": "暂无记录。",
+  "2c58a09e72c37909": "已复制本地路径",
   "e1ae6781c12a346b": "打开",
   "29289ccea47676d9": "Update Winograd server on {environment} to enable Open Locally",
   "35c551fa9463a28c": "Update Winograd server to enable Open Locally",
@@ -4046,6 +4047,10 @@
   "392611fdc89f2809": "已在 {editor} 中打开",
   "3dc681f293a3d077": "选择编辑器",
   "a034c6eed75c3256": "未找到已安装的编辑器",
+  "39ce2a154e198bcc": "在终端中打开",
+  "0f08a51ca474111b": "复制本地路径",
+  "384bf34e5448ae99": "通过 SSH 打开",
+  "829f3aed27fe17fb": "本地打开",
   "dafffd8aabbe22d2": [
     "在 ",
     {

@@ -1,6 +1,6 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Computes streaming SHA-256 and reads <=64KB inline deltas from fenced file handles.
+// @effect-diagnostics nodeBuiltinImport:off -- Computes streaming SHA-256, walks non-excluded dirs, and reads <=64KB inline deltas from fenced file handles.
 import * as NodeCrypto from "node:crypto";
-import type * as NodeFSP from "node:fs/promises";
+import * as NodeFSP from "node:fs/promises";
 
 import {
   LOCAL_MIRROR_INLINE_DELTA_MAX_BYTES,
@@ -8,6 +8,10 @@ import {
   LOCAL_MIRROR_WATCH_MAX_QUEUED_EVENTS,
   type LocalMirrorWatchServerMessage,
 } from "@t3tools/contracts";
+import {
+  isExcludedLocalMirrorDirectory,
+  isExcludedLocalMirrorPath,
+} from "@t3tools/shared/localMirrorFilter";
 import { isIgnoredLocalMirrorFileName } from "@t3tools/shared/localMirrorPath";
 import {
   createFsWorkspaceWatcher,
@@ -102,13 +106,86 @@ const make = Effect.fn("WorkspaceWatchService.make")(function* (
   const maxQueuedEvents = options?.maxQueuedEvents ?? LOCAL_MIRROR_WATCH_MAX_QUEUED_EVENTS;
   const maxQueuedBytes = options?.maxQueuedBytes ?? LOCAL_MIRROR_WATCH_MAX_QUEUED_BYTES;
 
-  const inspectChangedFile =
+  const collectNonExcludedDirs = async (
+    realWorkspaceRoot: string,
+    startDir: string,
+    startRel: string,
+  ): Promise<readonly string[]> => {
+    const collected: string[] = [startDir];
+
+    const stack: Array<{ readonly abs: string; readonly rel: string }> = [
+      { abs: startDir, rel: startRel },
+    ];
+
+    while (stack.length > 0) {
+      const current = stack.pop()!;
+      let dirents;
+
+      try {
+        dirents = await NodeFSP.readdir(current.abs, { withFileTypes: true });
+      } catch {
+        continue;
+      }
+
+      for (const dirent of dirents) {
+        if (!dirent.isDirectory() || dirent.isSymbolicLink()) continue;
+        const name = dirent.name.normalize("NFC");
+        const rel = current.rel.length === 0 ? name : `${current.rel}/${name}`;
+
+        if (isExcludedLocalMirrorDirectory(rel)) continue;
+
+        const abs = path.join(current.abs, dirent.name);
+        collected.push(abs);
+        stack.push({ abs, rel });
+      }
+    }
+
+    return collected.filter(
+      (dir) => dir === realWorkspaceRoot || dir.startsWith(`${realWorkspaceRoot}${path.sep}`),
+    );
+  };
+
+  const inspectChangedEntry =
     /* Shares the watch subscription lifecycle; per-event spans add noise. */
     Effect.fnUntraced(function* (
       watchId: string,
       workspaceRoot: string,
       relativePath: string,
+      onDirectoryDiscovered?: (absDir: string, relDir: string) => Effect.Effect<void>,
     ): Effect.fn.Return<LocalMirrorWatchServerMessage | null> {
+      const resolved = yield* fence
+        .resolvePath({ workspaceRoot, relativePath, mode: "stat" })
+        .pipe(Effect.orElseSucceed(() => null));
+
+      if (resolved === null || resolved.isSymlink) return null;
+
+      const statResult = yield* Effect.promise(() =>
+        NodeFSP.lstat(resolved.realPath).catch(() => null),
+      );
+
+      if (statResult === null) {
+        return {
+          type: "invalidate",
+          watchId,
+          relativePath,
+          kind: "deleted",
+        } satisfies LocalMirrorWatchServerMessage;
+      }
+
+      if (statResult.isDirectory()) {
+        if (onDirectoryDiscovered !== undefined && !isExcludedLocalMirrorDirectory(relativePath)) {
+          yield* onDirectoryDiscovered(resolved.realPath, relativePath);
+        }
+
+        return {
+          type: "invalidate",
+          watchId,
+          relativePath,
+          kind: "modified",
+          entryKind: "dir",
+        } satisfies LocalMirrorWatchServerMessage;
+      }
+
       return yield* fence.openFile({ workspaceRoot, relativePath, mode: "read" }).pipe(
         Effect.flatMap((opened) =>
           Effect.gen(function* () {
@@ -149,6 +226,7 @@ const make = Effect.fn("WorkspaceWatchService.make")(function* (
               watchId,
               relativePath,
               kind: "modified",
+              entryKind: "file",
               sha256,
               sizeBytes: opened.stat.size,
               mtimeMs: opened.stat.mtimeMs,
@@ -176,11 +254,12 @@ const make = Effect.fn("WorkspaceWatchService.make")(function* (
   const watch: WorkspaceWatchService["Service"]["watch"] = Effect.fn("WorkspaceWatchService.watch")(
     function* ({ watchId, workspaceRoot, paths }) {
       const authorized = yield* fence.authorizeWorkspaceRoot(workspaceRoot);
+      const isFullWorkspaceWatch = paths === undefined || paths.length === 0;
 
       // Map watched directory -> tracked filenames -> workspace-relative path (null value = watch all files in dir).
       const watchedDirectories = new Map<string, Map<string, string> | null>();
 
-      if (paths !== undefined && paths.length > 0) {
+      if (!isFullWorkspaceWatch) {
         for (const relativePath of paths) {
           const resolved = yield* fence.resolvePath({
             workspaceRoot,
@@ -203,7 +282,13 @@ const make = Effect.fn("WorkspaceWatchService.make")(function* (
           }
         }
       } else {
-        watchedDirectories.set(authorized.realWorkspaceRoot, null);
+        const dirs = yield* Effect.promise(() =>
+          collectNonExcludedDirs(authorized.realWorkspaceRoot, authorized.realWorkspaceRoot, ""),
+        );
+
+        for (const dir of dirs) {
+          watchedDirectories.set(dir, null);
+        }
       }
 
       type RawNotification =
@@ -243,9 +328,11 @@ const make = Effect.fn("WorkspaceWatchService.make")(function* (
           queuedBytes += size;
         });
 
-      const handles: WorkspaceWatchHandle[] = [];
+      const activeHandles = new Map<string, WorkspaceWatchHandle>();
 
-      for (const [dirPath, trackedFiles] of watchedDirectories.entries()) {
+      const attachDirWatcher = (dirPath: string, trackedFiles: Map<string, string> | null) => {
+        if (activeHandles.has(dirPath)) return;
+
         const handle = watcher.watchDirectory(dirPath, (event: WorkspaceWatchEvent) => {
           if (event.kind === "overflow") {
             Queue.offerUnsafe(rawQueue, { kind: "overflow", reason: event.reason });
@@ -267,21 +354,47 @@ const make = Effect.fn("WorkspaceWatchService.make")(function* (
           }
 
           const candidateAbs = path.join(dirPath, event.fileName);
-          const rel = path.relative(authorized.realWorkspaceRoot, candidateAbs).replace(/\\/g, "/");
+
+          const rel = path
+            .relative(authorized.realWorkspaceRoot, candidateAbs)
+            .replace(/\\/g, "/")
+            .normalize("NFC");
 
           if (rel.length === 0 || rel.startsWith("../") || rel === "..") return;
+
+          if (isExcludedLocalMirrorPath(rel)) return;
+
           Queue.offerUnsafe(rawQueue, { kind: "file", relativePath: rel });
         });
 
-        handles.push(handle);
+        activeHandles.set(dirPath, handle);
+      };
+
+      for (const [dirPath, trackedFiles] of watchedDirectories.entries()) {
+        attachDirWatcher(dirPath, trackedFiles);
       }
+
+      const onDirectoryDiscovered = isFullWorkspaceWatch
+        ? (absDir: string, relDir: string) =>
+            Effect.promise(() =>
+              collectNonExcludedDirs(authorized.realWorkspaceRoot, absDir, relDir),
+            ).pipe(
+              Effect.tap((subDirs) =>
+                Effect.sync(() => {
+                  for (const sub of subDirs) attachDirWatcher(sub, null);
+                }),
+              ),
+              Effect.asVoid,
+            )
+        : undefined;
 
       yield* Effect.addFinalizer(() =>
         Effect.gen(function* () {
-          for (const handle of handles) {
+          for (const handle of activeHandles.values()) {
             yield* Effect.promise(() => Promise.resolve(handle.close()).catch(() => undefined));
           }
 
+          activeHandles.clear();
           yield* Queue.shutdown(rawQueue);
           yield* Queue.shutdown(outQueue);
         }),
@@ -301,7 +414,12 @@ const make = Effect.fn("WorkspaceWatchService.make")(function* (
             return;
           }
 
-          const message = yield* inspectChangedFile(watchId, workspaceRoot, item.relativePath);
+          const message = yield* inspectChangedEntry(
+            watchId,
+            workspaceRoot,
+            item.relativePath,
+            onDirectoryDiscovered,
+          );
 
           if (message !== null) {
             yield* emitOutbound(message);

@@ -4,13 +4,37 @@ import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 
 import {
+  LOCAL_MIRROR_DEFAULT_BULK_FILE_BYTES,
   LOCAL_MIRROR_IF_MATCH_NONE,
   LOCAL_MIRROR_MAX_SINGLE_FILE_BYTES,
   LocalMirrorFileMetadataSchema,
   LocalMirrorIfMatch,
+  LocalMirrorPackMetaSchema,
+  type LocalMirrorDeleteFileResponse,
   type LocalMirrorFileMetadata,
+  type LocalMirrorManifestEntry,
+  type LocalMirrorManifestResponse,
+  type LocalMirrorOpsRequest,
+  type LocalMirrorOpsResponse,
+  type LocalMirrorPackEncodingName,
+  type LocalMirrorPackMeta,
+  type LocalMirrorSkippedLargeFile,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import {
+  isExcludedLocalMirrorDirectory,
+  isExcludedLocalMirrorPath,
+  isPrecompressedLocalMirrorPath,
+} from "@t3tools/shared/localMirrorFilter";
+import {
+  classifyLocalMirrorWave,
+  encodeDedupFileRecords,
+  encodePackFrame,
+  LOCAL_MIRROR_PACK_ENCODING,
+  LOCAL_MIRROR_PACK_FRAME_KIND,
+  type LocalMirrorPackFileInput,
+  type LocalMirrorPackFrameKind,
+} from "@t3tools/shared/localMirrorPack";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Data from "effect/Data";
@@ -27,6 +51,7 @@ import * as LocalMirrorWorkspaceFence from "./LocalMirrorWorkspaceFence.ts";
 
 const READ_CHUNK_BYTES = 64 * 1024;
 const INLINE_BUFFER_THRESHOLD_BYTES = 1024 * 1024;
+const encodePackMetaJson = Schema.encodeSync(Schema.fromJsonString(LocalMirrorPackMetaSchema));
 
 export class LocalMirrorFileTooLargeError extends Schema.TaggedError<LocalMirrorFileTooLargeError>()(
   "LocalMirrorFileTooLargeError",
@@ -63,12 +88,15 @@ export class LocalMirrorFileIoError extends Schema.TaggedError<LocalMirrorFileIo
     relativePath: Schema.String,
     operation: Schema.Literals([
       "mkdir",
+      "rmdir",
+      "readdir",
       "open",
       "read",
       "write",
       "stat",
       "chmod",
       "rename",
+      "unlink",
       "stream",
     ]),
     cause: Schema.Defect(),
@@ -115,6 +143,26 @@ export class LocalMirrorFileService extends Context.Service<
       readonly executable?: boolean;
       readonly bodyStream: Stream.Stream<Uint8Array, E>;
     }) => Effect.Effect<LocalMirrorFileMetadata, LocalMirrorFileServiceError>;
+    readonly deleteFile: (input: {
+      readonly workspaceRoot: string;
+      readonly relativePath: string;
+      readonly ifMatch: LocalMirrorIfMatch;
+    }) => Effect.Effect<LocalMirrorDeleteFileResponse, LocalMirrorFileServiceError>;
+    readonly applyOp: (
+      input: LocalMirrorOpsRequest,
+    ) => Effect.Effect<LocalMirrorOpsResponse, LocalMirrorFileServiceError>;
+    readonly scanManifest: (input: {
+      readonly workspaceRoot: string;
+      readonly maxBulkFileBytes?: number;
+    }) => Effect.Effect<LocalMirrorManifestResponse, LocalMirrorFileServiceError>;
+    readonly streamPack: (input: {
+      readonly workspaceRoot: string;
+      readonly encoding: LocalMirrorPackEncodingName;
+      readonly maxBulkFileBytes?: number;
+    }) => Effect.Effect<
+      Stream.Stream<Uint8Array, LocalMirrorFileServiceError>,
+      LocalMirrorFileServiceError
+    >;
   }
 >()("wino/localMirror/LocalMirrorFileService") {}
 
@@ -612,9 +660,630 @@ const make = Effect.fn("LocalMirrorFileService.make")(function* (
     }).pipe(Effect.scoped, Effect.ensuring(removePathQuietly(stagePath)));
   });
 
+  const deleteFile: LocalMirrorFileService["Service"]["deleteFile"] = Effect.fn(
+    "LocalMirrorFileService.deleteFile",
+  )(function* ({ workspaceRoot, relativePath, ifMatch }) {
+    const resolved = yield* fence.resolvePath({
+      workspaceRoot,
+      relativePath,
+      mode: "write",
+    });
+
+    return yield* withPathLock(
+      resolved.realPath,
+      Effect.gen(function* () {
+        const current = yield* inspectExistingForCas(workspaceRoot, relativePath);
+
+        if (current === null) {
+          return yield* new LocalMirrorWorkspaceFence.LocalMirrorFileNotFoundError({
+            workspaceRoot,
+            relativePath,
+          });
+        }
+
+        if (current.sha256 !== ifMatch) {
+          return yield* new LocalMirrorConflictError({
+            workspaceRoot,
+            relativePath,
+            expectedSha256: ifMatch,
+            remote: current,
+          });
+        }
+
+        const rechecked = yield* fence.resolvePath({
+          workspaceRoot,
+          relativePath,
+          mode: "write",
+        });
+
+        yield* Effect.tryPromise({
+          try: () => NodeFSP.unlink(rechecked.realPath),
+          catch: (cause): LocalMirrorFileServiceError =>
+            errnoCode(cause) === "ENOENT"
+              ? new LocalMirrorWorkspaceFence.LocalMirrorFileNotFoundError({
+                  workspaceRoot,
+                  relativePath,
+                })
+              : new LocalMirrorFileIoError({
+                  workspaceRoot,
+                  relativePath,
+                  operation: "unlink",
+                  cause,
+                }),
+        });
+
+        return {
+          deleted: true,
+          relativePath,
+        } satisfies LocalMirrorDeleteFileResponse;
+      }),
+    );
+  });
+
+  const applyOp: LocalMirrorFileService["Service"]["applyOp"] = Effect.fn(
+    "LocalMirrorFileService.applyOp",
+  )(function* (input) {
+    if (input.op === "mkdir") {
+      const resolved = yield* fence.resolvePath({
+        workspaceRoot: input.workspaceRoot,
+        relativePath: input.relativePath,
+        mode: "write",
+      });
+
+      yield* Effect.tryPromise({
+        try: () => NodeFSP.mkdir(resolved.realPath, { recursive: true }),
+        catch: (cause) =>
+          new LocalMirrorFileIoError({
+            workspaceRoot: input.workspaceRoot,
+            relativePath: input.relativePath,
+            operation: "mkdir",
+            cause,
+          }),
+      });
+
+      return { ok: true, op: "mkdir" } satisfies LocalMirrorOpsResponse;
+    }
+
+    if (input.op === "rmdir") {
+      const resolved = yield* fence.resolvePath({
+        workspaceRoot: input.workspaceRoot,
+        relativePath: input.relativePath,
+        mode: "write",
+      });
+
+      yield* Effect.tryPromise({
+        try: async () => {
+          try {
+            await NodeFSP.rmdir(resolved.realPath);
+          } catch (error) {
+            if (errnoCode(error) === "ENOENT") return;
+            throw error;
+          }
+        },
+        catch: (cause): LocalMirrorFileServiceError => {
+          const code = errnoCode(cause);
+
+          if (code === "ENOTEMPTY" || code === "EEXIST") {
+            return new LocalMirrorConflictError({
+              workspaceRoot: input.workspaceRoot,
+              relativePath: input.relativePath,
+              expectedSha256: LOCAL_MIRROR_IF_MATCH_NONE,
+              remote: null,
+            });
+          }
+
+          return new LocalMirrorFileIoError({
+            workspaceRoot: input.workspaceRoot,
+            relativePath: input.relativePath,
+            operation: "rmdir",
+            cause,
+          });
+        },
+      });
+
+      return { ok: true, op: "rmdir" } satisfies LocalMirrorOpsResponse;
+    }
+
+    // Intra-workspace rename: fence both source and destination.
+    const fromResolved = yield* fence.resolvePath({
+      workspaceRoot: input.workspaceRoot,
+      relativePath: input.fromRelativePath,
+      mode: "stat",
+    });
+
+    if (fromResolved.isSymlink) {
+      return yield* new LocalMirrorWorkspaceFence.LocalMirrorPathBlockedError({
+        workspaceRoot: input.workspaceRoot,
+        relativePath: input.fromRelativePath,
+        reason: "symlink_not_allowed",
+      });
+    }
+
+    const toResolved = yield* fence.resolvePath({
+      workspaceRoot: input.workspaceRoot,
+      relativePath: input.toRelativePath,
+      mode: "write",
+    });
+
+    const [firstLock, secondLock] =
+      fromResolved.realPath <= toResolved.realPath
+        ? [fromResolved.realPath, toResolved.realPath]
+        : [toResolved.realPath, fromResolved.realPath];
+
+    const runRename = Effect.gen(function* () {
+      const sourceStat = yield* Effect.tryPromise({
+        try: () => NodeFSP.lstat(fromResolved.realPath),
+        catch: (cause): LocalMirrorFileServiceError =>
+          errnoCode(cause) === "ENOENT"
+            ? new LocalMirrorWorkspaceFence.LocalMirrorFileNotFoundError({
+                workspaceRoot: input.workspaceRoot,
+                relativePath: input.fromRelativePath,
+              })
+            : new LocalMirrorFileIoError({
+                workspaceRoot: input.workspaceRoot,
+                relativePath: input.fromRelativePath,
+                operation: "stat",
+                cause,
+              }),
+      });
+
+      if (sourceStat.isSymbolicLink()) {
+        return yield* new LocalMirrorWorkspaceFence.LocalMirrorPathBlockedError({
+          workspaceRoot: input.workspaceRoot,
+          relativePath: input.fromRelativePath,
+          reason: "symlink_not_allowed",
+        });
+      }
+
+      if (input.expectedFromSha256 !== undefined && sourceStat.isFile()) {
+        const current = yield* inspectExistingForCas(input.workspaceRoot, input.fromRelativePath);
+
+        if (current === null || current.sha256 !== input.expectedFromSha256) {
+          return yield* new LocalMirrorConflictError({
+            workspaceRoot: input.workspaceRoot,
+            relativePath: input.fromRelativePath,
+            expectedSha256: input.expectedFromSha256,
+            remote: current,
+          });
+        }
+      }
+
+      const toParent = path.dirname(toResolved.realPath);
+      yield* Effect.tryPromise({
+        try: () => NodeFSP.mkdir(toParent, { recursive: true }),
+        catch: (cause) =>
+          new LocalMirrorFileIoError({
+            workspaceRoot: input.workspaceRoot,
+            relativePath: input.toRelativePath,
+            operation: "mkdir",
+            cause,
+          }),
+      });
+
+      const recheckedDest = yield* fence.resolvePath({
+        workspaceRoot: input.workspaceRoot,
+        relativePath: input.toRelativePath,
+        mode: "write",
+      });
+
+      const isCaseOnlyRename =
+        fromResolved.realPath !== recheckedDest.realPath &&
+        fromResolved.realPath.toLowerCase() === recheckedDest.realPath.toLowerCase();
+
+      const tempToken = isCaseOnlyRename ? yield* random.uuidV4() : "";
+
+      yield* Effect.tryPromise({
+        try: async () => {
+          if (isCaseOnlyRename) {
+            const tempPath = path.join(
+              path.dirname(fromResolved.realPath),
+              `.wino-stage-${tempToken}`,
+            );
+
+            await NodeFSP.rename(fromResolved.realPath, tempPath);
+
+            try {
+              await NodeFSP.rename(tempPath, recheckedDest.realPath);
+            } catch (error) {
+              await NodeFSP.rename(tempPath, fromResolved.realPath).catch(() => undefined);
+              throw error;
+            }
+          } else {
+            await NodeFSP.rename(fromResolved.realPath, recheckedDest.realPath);
+          }
+        },
+        catch: (cause) =>
+          new LocalMirrorFileIoError({
+            workspaceRoot: input.workspaceRoot,
+            relativePath: input.toRelativePath,
+            operation: "rename",
+            cause,
+          }),
+      });
+
+      return { ok: true, op: "rename" } satisfies LocalMirrorOpsResponse;
+    });
+
+    if (firstLock === secondLock) {
+      return yield* withPathLock(firstLock, runRename);
+    }
+
+    return yield* withPathLock(firstLock, withPathLock(secondLock, runRename));
+  });
+
+  const walkFilteredWorkspace =
+    /* Shares the caller's manifest or pack span. */
+    Effect.fnUntraced(function* (input: {
+      readonly workspaceRoot: string;
+      readonly maxBulkFileBytes: number;
+    }) {
+      const authorized = yield* fence.authorizeWorkspaceRoot(input.workspaceRoot);
+
+      interface ScannedFile {
+        readonly relativePath: string;
+        readonly absolutePath: string;
+        readonly sizeBytes: number;
+        readonly mtimeMs: number;
+        readonly executable: boolean;
+      }
+
+      const dirs: Array<{ readonly relativePath: string; readonly mtimeMs: number }> = [];
+      const files: ScannedFile[] = [];
+      const skippedLargeFiles: LocalMirrorSkippedLargeFile[] = [];
+
+      yield* Effect.tryPromise({
+        try: async () => {
+          const stack: Array<{ readonly absDir: string; readonly relDir: string }> = [
+            { absDir: authorized.realWorkspaceRoot, relDir: "" },
+          ];
+
+          while (stack.length > 0) {
+            const current = stack.pop()!;
+            let dirents: NodeFS.Dirent[];
+
+            try {
+              dirents = await NodeFSP.readdir(current.absDir, { withFileTypes: true });
+            } catch (error) {
+              if (errnoCode(error) === "ENOENT" || errnoCode(error) === "EACCES") continue;
+              throw error;
+            }
+
+            dirents.sort((a, b) => a.name.localeCompare(b.name));
+
+            for (const dirent of dirents) {
+              const name = dirent.name.normalize("NFC");
+              const rel = current.relDir.length === 0 ? name : `${current.relDir}/${name}`;
+              const abs = path.join(current.absDir, dirent.name);
+
+              if (dirent.isSymbolicLink()) continue;
+
+              if (dirent.isDirectory()) {
+                if (isExcludedLocalMirrorDirectory(rel)) continue;
+
+                let dirStat: NodeFS.Stats;
+
+                try {
+                  dirStat = await NodeFSP.lstat(abs);
+                } catch {
+                  continue;
+                }
+
+                if (!dirStat.isDirectory() || dirStat.isSymbolicLink()) continue;
+
+                dirs.push({ relativePath: rel, mtimeMs: dirStat.mtimeMs });
+                stack.push({ absDir: abs, relDir: rel });
+                continue;
+              }
+
+              if (!dirent.isFile()) continue;
+
+              if (isExcludedLocalMirrorPath(rel)) continue;
+
+              let fileStat: NodeFS.Stats;
+
+              try {
+                fileStat = await NodeFSP.lstat(abs);
+              } catch {
+                continue;
+              }
+
+              if (!fileStat.isFile() || fileStat.isSymbolicLink()) continue;
+
+              if (fileStat.size > input.maxBulkFileBytes) {
+                skippedLargeFiles.push({
+                  relativePath: rel,
+                  sizeBytes: fileStat.size,
+                  mtimeMs: fileStat.mtimeMs,
+                });
+                continue;
+              }
+
+              files.push({
+                relativePath: rel,
+                absolutePath: abs,
+                sizeBytes: fileStat.size,
+                mtimeMs: fileStat.mtimeMs,
+                executable: (fileStat.mode & 0o111) !== 0,
+              });
+            }
+          }
+        },
+        catch: (cause) =>
+          new LocalMirrorFileIoError({
+            workspaceRoot: input.workspaceRoot,
+            relativePath: ".",
+            operation: "readdir",
+            cause,
+          }),
+      });
+
+      dirs.sort((a, b) => a.relativePath.localeCompare(b.relativePath));
+      files.sort((a, b) => a.relativePath.localeCompare(b.relativePath));
+      skippedLargeFiles.sort((a, b) => a.relativePath.localeCompare(b.relativePath));
+
+      return { authorized, dirs, files, skippedLargeFiles };
+    });
+
+  const scanManifest: LocalMirrorFileService["Service"]["scanManifest"] = Effect.fn(
+    "LocalMirrorFileService.scanManifest",
+  )(function* ({ workspaceRoot, maxBulkFileBytes }) {
+    const limit = maxBulkFileBytes ?? LOCAL_MIRROR_DEFAULT_BULK_FILE_BYTES;
+    const scanned = yield* walkFilteredWorkspace({ workspaceRoot, maxBulkFileBytes: limit });
+
+    const entries: LocalMirrorManifestEntry[] = scanned.dirs.map((dir) => ({
+      kind: "dir" as const,
+      relativePath: dir.relativePath,
+      mtimeMs: dir.mtimeMs,
+    }));
+
+    let totalFiles = 0;
+    let totalBytes = 0;
+
+    const openFlags =
+      NodeFS.constants.O_RDONLY |
+      (NodeFS.constants.O_NOFOLLOW ?? 0) |
+      (NodeFS.constants.O_NONBLOCK ?? 0);
+
+    for (const file of scanned.files) {
+      const hashed = yield* Effect.tryPromise({
+        try: async () => {
+          const handle = await NodeFSP.open(file.absolutePath, openFlags);
+
+          try {
+            const stat = await handle.stat();
+
+            if (!stat.isFile() || stat.size > limit) return null;
+
+            const sha256 = await hashFileHandle(handle);
+
+            return {
+              kind: "file" as const,
+              relativePath: file.relativePath,
+              sha256,
+              sizeBytes: stat.size,
+              mtimeMs: stat.mtimeMs,
+              executable: (stat.mode & 0o111) !== 0,
+            };
+          } finally {
+            await handle.close().catch(() => undefined);
+          }
+        },
+        catch: (cause) =>
+          errnoCode(cause) === "ENOENT" || errnoCode(cause) === "ELOOP"
+            ? null
+            : new LocalMirrorFileIoError({
+                workspaceRoot,
+                relativePath: file.relativePath,
+                operation: "read",
+                cause,
+              }),
+      }).pipe(
+        Effect.catchIf(
+          (err): err is null => err === null,
+          () => Effect.succeed(null),
+        ),
+      );
+
+      if (hashed !== null) {
+        entries.push(hashed);
+        totalFiles += 1;
+        totalBytes += hashed.sizeBytes;
+      }
+    }
+
+    return {
+      workspaceRoot,
+      entries,
+      skippedLargeFiles: scanned.skippedLargeFiles,
+      totalFiles,
+      totalBytes,
+    } satisfies LocalMirrorManifestResponse;
+  });
+
+  const streamPack: LocalMirrorFileService["Service"]["streamPack"] = Effect.fn(
+    "LocalMirrorFileService.streamPack",
+  )(function* ({ workspaceRoot, encoding, maxBulkFileBytes }) {
+    const limit = maxBulkFileBytes ?? LOCAL_MIRROR_DEFAULT_BULK_FILE_BYTES;
+    const scanned = yield* walkFilteredWorkspace({ workspaceRoot, maxBulkFileBytes: limit });
+
+    const packEncoding =
+      encoding === "gzip" ? LOCAL_MIRROR_PACK_ENCODING.GZIP : LOCAL_MIRROR_PACK_ENCODING.ZSTD;
+
+    const waves: Array<Array<(typeof scanned.files)[number]>> = [[], [], [], []];
+    let totalBytes = 0;
+
+    for (const file of scanned.files) {
+      const waveIdx = classifyLocalMirrorWave(file.relativePath, file.sizeBytes);
+      waves[waveIdx]!.push(file);
+      totalBytes += file.sizeBytes;
+    }
+
+    const meta: LocalMirrorPackMeta = {
+      workspaceRoot,
+      dirs: scanned.dirs.map((d) => d.relativePath),
+      skippedLargeFiles: scanned.skippedLargeFiles,
+      totalFiles: scanned.files.length,
+      totalBytes,
+    };
+
+    const PACK_BATCH_BYTES = 2 * 1024 * 1024;
+
+    const openFlags =
+      NodeFS.constants.O_RDONLY |
+      (NodeFS.constants.O_NOFOLLOW ?? 0) |
+      (NodeFS.constants.O_NONBLOCK ?? 0);
+
+    const waveFrameKind: readonly LocalMirrorPackFrameKind[] = [
+      LOCAL_MIRROR_PACK_FRAME_KIND.WAVE0,
+      LOCAL_MIRROR_PACK_FRAME_KIND.WAVE1,
+      LOCAL_MIRROR_PACK_FRAME_KIND.WAVE2,
+      LOCAL_MIRROR_PACK_FRAME_KIND.WAVE3,
+    ];
+
+    const waveDoneKind: readonly (LocalMirrorPackFrameKind | null)[] = [
+      LOCAL_MIRROR_PACK_FRAME_KIND.WAVE0_DONE,
+      LOCAL_MIRROR_PACK_FRAME_KIND.WAVE1_DONE,
+      LOCAL_MIRROR_PACK_FRAME_KIND.WAVE2_DONE,
+      null,
+    ];
+
+    const readPackFile = async (
+      file: (typeof scanned.files)[number],
+    ): Promise<LocalMirrorPackFileInput | null> => {
+      try {
+        const handle = await NodeFSP.open(file.absolutePath, openFlags);
+
+        try {
+          const stat = await handle.stat();
+
+          if (!stat.isFile() || stat.size > limit) return null;
+
+          const bytes = await readHandleAllBytes(handle, stat.size);
+          const sha256 = NodeCrypto.createHash("sha256").update(bytes).digest("hex");
+
+          return {
+            relativePath: file.relativePath,
+            sha256,
+            executable: (stat.mode & 0o111) !== 0,
+            bytes,
+          };
+        } finally {
+          await handle.close().catch(() => undefined);
+        }
+      } catch (error) {
+        const code = errnoCode(error);
+
+        if (code === "ENOENT" || code === "ELOOP") return null;
+        throw error;
+      }
+    };
+
+    const metaFrame = encodePackFrame(
+      LOCAL_MIRROR_PACK_FRAME_KIND.META,
+      LOCAL_MIRROR_PACK_ENCODING.RAW,
+      new TextEncoder().encode(encodePackMetaJson(meta)),
+    );
+
+    const emitWaveStream = (
+      waveIndex: number,
+    ): Stream.Stream<Uint8Array, LocalMirrorFileServiceError> => {
+      const waveFiles = waves[waveIndex]!;
+      const frameKind = waveFrameKind[waveIndex]!;
+      const doneKind = waveDoneKind[waveIndex] ?? null;
+
+      return Stream.unwrap(
+        Effect.tryPromise({
+          try: async () => {
+            const frames: Uint8Array[] = [];
+            let compressedBatch: LocalMirrorPackFileInput[] = [];
+            let compressedBytes = 0;
+            let rawBatch: LocalMirrorPackFileInput[] = [];
+            let rawBytes = 0;
+
+            const flushCompressed = () => {
+              if (compressedBatch.length === 0) return;
+              frames.push(
+                encodePackFrame(frameKind, packEncoding, encodeDedupFileRecords(compressedBatch)),
+              );
+              compressedBatch = [];
+              compressedBytes = 0;
+            };
+
+            const flushRaw = () => {
+              if (rawBatch.length === 0) return;
+              frames.push(
+                encodePackFrame(
+                  frameKind,
+                  LOCAL_MIRROR_PACK_ENCODING.RAW,
+                  encodeDedupFileRecords(rawBatch),
+                ),
+              );
+              rawBatch = [];
+              rawBytes = 0;
+            };
+
+            for (const file of waveFiles) {
+              const loaded = await readPackFile(file);
+
+              if (loaded === null) continue;
+
+              if (isPrecompressedLocalMirrorPath(loaded.relativePath)) {
+                rawBatch.push(loaded);
+                rawBytes += loaded.bytes.byteLength;
+
+                if (rawBytes >= PACK_BATCH_BYTES) flushRaw();
+              } else {
+                compressedBatch.push(loaded);
+                compressedBytes += loaded.bytes.byteLength;
+
+                if (compressedBytes >= PACK_BATCH_BYTES) flushCompressed();
+              }
+            }
+
+            flushCompressed();
+            flushRaw();
+
+            if (doneKind !== null) {
+              frames.push(
+                encodePackFrame(doneKind, LOCAL_MIRROR_PACK_ENCODING.RAW, new Uint8Array(0)),
+              );
+            }
+
+            return Stream.fromIterable(frames);
+          },
+          catch: (cause) =>
+            new LocalMirrorFileIoError({
+              workspaceRoot,
+              relativePath: ".",
+              operation: "stream",
+              cause,
+            }),
+        }),
+      );
+    };
+
+    const doneFrame = encodePackFrame(
+      LOCAL_MIRROR_PACK_FRAME_KIND.DONE,
+      LOCAL_MIRROR_PACK_ENCODING.RAW,
+      new Uint8Array(0),
+    );
+
+    return Stream.succeed(metaFrame).pipe(
+      Stream.concat(emitWaveStream(0)),
+      Stream.concat(emitWaveStream(1)),
+      Stream.concat(emitWaveStream(2)),
+      Stream.concat(emitWaveStream(3)),
+      Stream.concat(Stream.succeed(doneFrame)),
+    );
+  });
+
   return LocalMirrorFileService.of({
     readFile,
     writeFile,
+    deleteFile,
+    applyOp,
+    scanManifest,
+    streamPack,
   });
 });
 

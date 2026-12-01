@@ -2,8 +2,13 @@ import {
   DesktopLocalMirrorAccessResolutionInputSchema,
   DesktopLocalMirrorCloseFileInputSchema,
   DesktopLocalMirrorFileStatusSchema,
+  DesktopLocalMirrorGetMirrorStateInputSchema,
   DesktopLocalMirrorMaterializeFileInputSchema,
   DesktopLocalMirrorMaterializeFileResultSchema,
+  DesktopLocalMirrorOpenWorkspaceInputSchema,
+  DesktopLocalMirrorOpenWorkspaceResultSchema,
+  DesktopLocalMirrorStopMirrorInputSchema,
+  DesktopLocalMirrorWorkspaceStatusSchema,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -41,6 +46,49 @@ export const listLocalMirrorStatus = DesktopIpc.makeIpcMethod({
     const localMirror = yield* DesktopLocalMirror.DesktopLocalMirror;
 
     return yield* localMirror.listStatus();
+  }),
+});
+
+export const openLocalMirrorWorkspace = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.LOCAL_MIRROR_OPEN_WORKSPACE_CHANNEL,
+  payload: DesktopLocalMirrorOpenWorkspaceInputSchema,
+  result: DesktopLocalMirrorOpenWorkspaceResultSchema,
+  handler: Effect.fn("desktop.ipc.localMirror.openWorkspace")(function* (input) {
+    const localMirror = yield* DesktopLocalMirror.DesktopLocalMirror;
+
+    return yield* localMirror.openWorkspace(input);
+  }),
+});
+
+export const stopLocalMirror = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.LOCAL_MIRROR_STOP_MIRROR_CHANNEL,
+  payload: DesktopLocalMirrorStopMirrorInputSchema,
+  result: Schema.Void,
+  handler: Effect.fn("desktop.ipc.localMirror.stopMirror")(function* (input) {
+    const localMirror = yield* DesktopLocalMirror.DesktopLocalMirror;
+    yield* localMirror.stopMirror(input);
+  }),
+});
+
+export const getLocalMirrorState = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.LOCAL_MIRROR_GET_MIRROR_STATE_CHANNEL,
+  payload: DesktopLocalMirrorGetMirrorStateInputSchema,
+  result: Schema.NullOr(DesktopLocalMirrorWorkspaceStatusSchema),
+  handler: Effect.fn("desktop.ipc.localMirror.getMirrorState")(function* (input) {
+    const localMirror = yield* DesktopLocalMirror.DesktopLocalMirror;
+
+    return yield* localMirror.getMirrorState(input);
+  }),
+});
+
+export const listLocalMirrors = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.LOCAL_MIRROR_LIST_MIRRORS_CHANNEL,
+  payload: Schema.Undefined,
+  result: Schema.Array(DesktopLocalMirrorWorkspaceStatusSchema),
+  handler: Effect.fn("desktop.ipc.localMirror.listMirrors")(function* () {
+    const localMirror = yield* DesktopLocalMirror.DesktopLocalMirror;
+
+    return yield* localMirror.listMirrors();
   }),
 });
 

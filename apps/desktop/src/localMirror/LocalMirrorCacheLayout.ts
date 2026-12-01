@@ -45,8 +45,9 @@ export function resolveLocalMirrorCacheRoot(input?: ResolveLocalMirrorCacheRootI
 }
 
 /**
- * Ensures the owner-only cache root (`f/`, `.meta/`, `.meta/ancestors/`, `.meta/conflicts/`)
- * exists with `0o700` permissions on macOS/Linux (and `.metadata_never_index` on macOS).
+ * Ensures the owner-only cache root (`m/`, `f/`, `.meta/`, `.meta/ancestors/`, `.meta/mirrors/`,
+ * `.meta/conflicts/`, `.meta/stage/`) exists with `0o700` permissions on macOS/Linux (and
+ * `.metadata_never_index` on macOS).
  */
 export async function ensureLocalMirrorCacheDirectories(
   cacheRoot: string,
@@ -54,10 +55,13 @@ export async function ensureLocalMirrorCacheDirectories(
 ): Promise<void> {
   const dirs = [
     cacheRoot,
+    NodePath.join(cacheRoot, "m"),
     NodePath.join(cacheRoot, "f"),
     NodePath.join(cacheRoot, ".meta"),
     NodePath.join(cacheRoot, ".meta", "ancestors"),
+    NodePath.join(cacheRoot, ".meta", "mirrors"),
     NodePath.join(cacheRoot, ".meta", "conflicts"),
+    NodePath.join(cacheRoot, ".meta", "stage"),
   ];
 
   for (const dir of dirs) {
@@ -124,6 +128,61 @@ export function resolveSingleFileCachePaths(input: {
     ancestorKey,
     ancestorFilePath: NodePath.join(input.cacheRoot, ".meta", "ancestors", `${ancestorKey}.json`),
     conflictDirPath: NodePath.join(input.cacheRoot, ".meta", "conflicts", ancestorKey),
-    stagingDirPath: NodePath.join(input.cacheRoot, ".meta"),
+    stagingDirPath: NodePath.join(input.cacheRoot, ".meta", "stage"),
+  };
+}
+
+export interface WorkspaceMirrorCachePaths {
+  readonly mirrorKey: string;
+  readonly localPath: string;
+  readonly ancestorDbPath: string;
+  readonly conflictDirPath: string;
+  readonly stagingDirPath: string;
+}
+
+export function resolveWorkspaceMirrorKey(environmentId: string, workspaceRoot: string): string {
+  return NodeCrypto.createHash("sha256").update(`${environmentId}\0${workspaceRoot}`).digest("hex");
+}
+
+export function resolveWorkspaceMirrorCachePaths(input: {
+  readonly cacheRoot: string;
+  readonly environmentId: string;
+  readonly environmentLabel?: string;
+  readonly workspaceRoot: string;
+  readonly workspaceLabel?: string;
+}): WorkspaceMirrorCachePaths {
+  const envSlug = `${toReadableSlug(input.environmentLabel ?? input.environmentId, "env", 20)}-${shortHash4(input.environmentId)}`;
+  const rootSlug = `${toReadableSlug(input.workspaceLabel ?? workspaceRootLabel(input.workspaceRoot), "root", 24)}-${shortHash4(input.workspaceRoot)}`;
+  const mirrorKey = resolveWorkspaceMirrorKey(input.environmentId, input.workspaceRoot);
+
+  return {
+    mirrorKey,
+    localPath: NodePath.join(input.cacheRoot, "m", envSlug, rootSlug),
+    ancestorDbPath: NodePath.join(input.cacheRoot, ".meta", "mirrors", mirrorKey, "ancestors.json"),
+    conflictDirPath: NodePath.join(input.cacheRoot, ".meta", "conflicts", mirrorKey),
+    stagingDirPath: NodePath.join(input.cacheRoot, ".meta", "stage"),
+  };
+}
+
+export type WorkspaceMirrorChildPathResult =
+  | {
+      readonly ok: true;
+      readonly normalizedRelativePath: string;
+      readonly localPath: string;
+    }
+  | Exclude<UntrustedRelativePathResult, { readonly ok: true }>;
+
+export function resolveWorkspaceMirrorChildPath(
+  mirrorLocalPath: string,
+  relativePath: string,
+): WorkspaceMirrorChildPathResult {
+  const validated = validateUntrustedRelativePath(relativePath);
+
+  if (!validated.ok) return validated;
+
+  return {
+    ok: true,
+    normalizedRelativePath: validated.normalized,
+    localPath: NodePath.join(mirrorLocalPath, ...validated.segments),
   };
 }

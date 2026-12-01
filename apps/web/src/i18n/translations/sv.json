@@ -4029,6 +4029,7 @@
   "893bb44a7b9c9094": "Uppdatera",
   "9c1ae7fa9c9b2d0d": "Tidigare steg visas inte.",
   "19074843c7d134dc": "Ingen transkription än.",
+  "2c58a09e72c37909": "Lokal sökväg kopierad",
   "e1ae6781c12a346b": "Öppna",
   "29289ccea47676d9": "Update Winograd server on {environment} to enable Open Locally",
   "35c551fa9463a28c": "Update Winograd server to enable Open Locally",
@@ -4043,6 +4044,10 @@
   "392611fdc89f2809": "Öppnades i {editor}",
   "3dc681f293a3d077": "Välj redigerare",
   "a034c6eed75c3256": "Inga installerade redigerare hittades",
+  "39ce2a154e198bcc": "Öppna i terminal",
+  "0f08a51ca474111b": "Kopiera lokal sökväg",
+  "384bf34e5448ae99": "Öppna via SSH",
+  "829f3aed27fe17fb": "Öppna lokalt",
   "dafffd8aabbe22d2": [
     "Öppna i ",
     {

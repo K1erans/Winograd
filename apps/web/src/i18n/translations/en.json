@@ -4030,6 +4030,7 @@
   "893bb44a7b9c9094": "Refresh",
   "9c1ae7fa9c9b2d0d": "Earlier steps are not shown.",
   "19074843c7d134dc": "No transcript yet.",
+  "2c58a09e72c37909": "Copied local path",
   "e1ae6781c12a346b": "Open",
   "29289ccea47676d9": "Update Winograd server on {environment} to enable Open Locally",
   "35c551fa9463a28c": "Update Winograd server to enable Open Locally",
@@ -4044,6 +4045,10 @@
   "392611fdc89f2809": "Opened in {editor}",
   "3dc681f293a3d077": "Choose editor",
   "a034c6eed75c3256": "No installed editors found",
+  "39ce2a154e198bcc": "Open in Terminal",
+  "0f08a51ca474111b": "Copy Local Path",
+  "384bf34e5448ae99": "Open over SSH",
+  "829f3aed27fe17fb": "Open Locally",
   "dafffd8aabbe22d2": [
     "Open in ",
     {

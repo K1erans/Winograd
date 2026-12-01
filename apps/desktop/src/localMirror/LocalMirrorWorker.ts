@@ -2,10 +2,11 @@
 import * as NodeCrypto from "node:crypto";
 import Electron from "electron";
 
-import type { DesktopLocalMirrorAccessCredentials } from "@t3tools/contracts";
+import type { DesktopLocalMirrorAccessCredentials, EnvironmentId } from "@t3tools/contracts";
 
 import { resolveLocalMirrorCacheRoot } from "./LocalMirrorCacheLayout.ts";
 import { createLocalMirrorSingleFileEngine } from "./LocalMirrorSingleFileEngine.ts";
+import { createLocalMirrorWorkspaceEngine } from "./LocalMirrorWorkspaceEngine.ts";
 import type {
   LocalMirrorMainToWorkerMessage,
   LocalMirrorWorkerToMainMessage,
@@ -42,23 +43,38 @@ const electronFetch: (input: string | URL, init?: RequestInit) => Promise<Respon
 const cacheRoot =
   process.argv[2] && process.argv[2].length > 0 ? process.argv[2] : resolveLocalMirrorCacheRoot();
 
-const engine = createLocalMirrorSingleFileEngine({
+const requestAccess = (request: {
+  readonly environmentId: EnvironmentId;
+  readonly method: "GET" | "PUT" | "POST" | "DELETE" | "WS";
+  readonly path: string;
+}) =>
+  new Promise<DesktopLocalMirrorAccessCredentials | null>((resolve) => {
+    const requestId = NodeCrypto.randomUUID();
+    pendingAccess.set(requestId, resolve);
+    postToMain({
+      type: "access-request",
+      requestId,
+      environmentId: request.environmentId,
+      method: request.method,
+      path: request.path,
+    });
+  });
+
+const singleFileEngine = createLocalMirrorSingleFileEngine({
   cacheRoot,
   fetchFn: electronFetch,
-  requestAccess: (request) =>
-    new Promise<DesktopLocalMirrorAccessCredentials | null>((resolve) => {
-      const requestId = NodeCrypto.randomUUID();
-      pendingAccess.set(requestId, resolve);
-      postToMain({
-        type: "access-request",
-        requestId,
-        environmentId: request.environmentId,
-        method: request.method,
-        path: request.path,
-      });
-    }),
+  requestAccess,
   onStatusChange: (statuses) => {
     postToMain({ type: "status-change", statuses });
+  },
+});
+
+const workspaceEngine = createLocalMirrorWorkspaceEngine({
+  cacheRoot,
+  fetchFn: electronFetch,
+  requestAccess,
+  onMirrorStateChange: (mirrors) => {
+    postToMain({ type: "mirror-state-change", mirrors });
   },
 });
 
@@ -78,8 +94,9 @@ parentPort.on("message", (event) => {
   }
 
   if (message.type === "materialize-file") {
-    void engine
-      .materializeFile(message.input)
+    void workspaceEngine
+      .resolveFileInActiveMirror(message.input)
+      .then((reused) => reused ?? singleFileEngine.materializeFile(message.input))
       .then((result) => {
         postToMain({ type: "materialize-file-result", rpcId: message.rpcId, result });
       })
@@ -99,7 +116,7 @@ parentPort.on("message", (event) => {
   }
 
   if (message.type === "close-file") {
-    void engine
+    void singleFileEngine
       .closeFile(message.input)
       .catch(() => undefined)
       .finally(() => {
@@ -113,7 +130,60 @@ parentPort.on("message", (event) => {
     postToMain({
       type: "list-status-result",
       rpcId: message.rpcId,
-      statuses: engine.listStatus(),
+      statuses: singleFileEngine.listStatus(),
+    });
+
+    return;
+  }
+
+  if (message.type === "open-workspace") {
+    void workspaceEngine
+      .openWorkspace(message.input)
+      .then((result) => {
+        postToMain({ type: "open-workspace-result", rpcId: message.rpcId, result });
+      })
+      .catch((error: Error) => {
+        postToMain({
+          type: "open-workspace-result",
+          rpcId: message.rpcId,
+          result: {
+            ok: false,
+            code: "sync-failed",
+            message:
+              error instanceof Error ? error.message : "Failed to materialize remote workspace.",
+          },
+        });
+      });
+
+    return;
+  }
+
+  if (message.type === "stop-mirror") {
+    void workspaceEngine
+      .stopMirror(message.input)
+      .catch(() => undefined)
+      .finally(() => {
+        postToMain({ type: "stop-mirror-result", rpcId: message.rpcId });
+      });
+
+    return;
+  }
+
+  if (message.type === "get-mirror-state") {
+    postToMain({
+      type: "get-mirror-state-result",
+      rpcId: message.rpcId,
+      mirror: workspaceEngine.getMirrorState(message.input),
+    });
+
+    return;
+  }
+
+  if (message.type === "list-mirrors") {
+    postToMain({
+      type: "list-mirrors-result",
+      rpcId: message.rpcId,
+      mirrors: workspaceEngine.listMirrors(),
     });
 
     return;
@@ -122,7 +192,7 @@ parentPort.on("message", (event) => {
   if (message.type === "shutdown") {
     for (const resolve of pendingAccess.values()) resolve(null);
     pendingAccess.clear();
-    void engine.dispose().finally(() => {
+    void Promise.all([singleFileEngine.dispose(), workspaceEngine.dispose()]).finally(() => {
       process.exit(0);
     });
   }

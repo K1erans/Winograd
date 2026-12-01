@@ -4032,6 +4032,7 @@
   "893bb44a7b9c9094": "Aktualisieren",
   "9c1ae7fa9c9b2d0d": "Frühere Schritte werden nicht angezeigt.",
   "19074843c7d134dc": "Noch kein Transkript.",
+  "2c58a09e72c37909": "Lokalen Pfad kopiert",
   "e1ae6781c12a346b": "Öffnen",
   "29289ccea47676d9": "Update Winograd server on {environment} to enable Open Locally",
   "35c551fa9463a28c": "Update Winograd server to enable Open Locally",
@@ -4046,6 +4047,10 @@
   "392611fdc89f2809": "In {editor} geöffnet",
   "3dc681f293a3d077": "Editor wählen",
   "a034c6eed75c3256": "Keine installierten Editoren gefunden",
+  "39ce2a154e198bcc": "Im Terminal öffnen",
+  "0f08a51ca474111b": "Lokalen Pfad kopieren",
+  "384bf34e5448ae99": "Über SSH öffnen",
+  "829f3aed27fe17fb": "Lokal öffnen",
   "dafffd8aabbe22d2": [
     "In ",
     {

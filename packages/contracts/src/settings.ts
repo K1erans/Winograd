@@ -564,6 +564,7 @@ export const ClientSettingsSchema = Schema.Struct({
 
   // Stored strictly in local client settings so remote repos/servers cannot inject launcher commands.
   customOpenProfiles: CustomOpenProfiles.pipe(Schema.withDecodingDefault(Effect.succeed([]))),
+  preferSshOpen: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
 
   confirmQuit: QuitConfirmationModeSetting.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_QUIT_CONFIRMATION_MODE)),
@@ -2300,6 +2301,7 @@ export const ClientSettingsPatch = Schema.Struct({
   browserProfiles: Schema.optionalKey(Schema.Array(BrowserProfile)),
   browserDefaultProfileId: Schema.optionalKey(BrowserProfileId),
   customOpenProfiles: Schema.optionalKey(CustomOpenProfiles),
+  preferSshOpen: Schema.optionalKey(Schema.Boolean),
   confirmQuit: Schema.optionalKey(QuitConfirmationMode),
   confirmThreadArchive: Schema.optionalKey(Schema.Boolean),
   confirmTerminalClose: Schema.optionalKey(Schema.Boolean),

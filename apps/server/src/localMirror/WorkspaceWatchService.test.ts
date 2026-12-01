@@ -245,4 +245,98 @@ describe("WorkspaceWatchService", () => {
       );
     }),
   );
+
+  it.live(
+    "recursively watches non-excluded directories, attaches new subdirectories, and ignores excluded trees/temp files",
+    () =>
+      Effect.gen(function* () {
+        const workspace = yield* Effect.promise(() =>
+          NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "wino-ws-full-")),
+        );
+
+        const realWorkspace = yield* Effect.promise(() => NodeFSP.realpath(workspace));
+        const manual = createManualWatcher();
+
+        yield* Effect.ensuring(
+          Effect.gen(function* () {
+            const srcDir = NodePath.join(realWorkspace, "src");
+            const nodeModulesDir = NodePath.join(realWorkspace, "node_modules");
+            const gitDir = NodePath.join(realWorkspace, ".git");
+            yield* Effect.promise(async () => {
+              await NodeFSP.mkdir(srcDir, { recursive: true });
+              await NodeFSP.mkdir(nodeModulesDir, { recursive: true });
+              await NodeFSP.mkdir(gitDir, { recursive: true });
+              await NodeFSP.writeFile(NodePath.join(srcDir, "index.ts"), "v0");
+            });
+
+            const watchService = yield* WorkspaceWatchService.WorkspaceWatchService;
+
+            const stream = yield* watchService.watch({
+              watchId: "w-full",
+              workspaceRoot: realWorkspace,
+            });
+
+            // Excluded directories must not have watchers attached.
+            expect(manual.listeners.has(realWorkspace)).toBe(true);
+            expect(manual.listeners.has(srcDir)).toBe(true);
+            expect(manual.listeners.has(nodeModulesDir)).toBe(false);
+            expect(manual.listeners.has(gitDir)).toBe(false);
+
+            const events = yield* Queue.unbounded<LocalMirrorWatchServerMessage>();
+            yield* Stream.runForEach(stream, (msg) => Queue.offer(events, msg)).pipe(
+              Effect.forkScoped,
+            );
+
+            // Excluded temp files produce zero events; real nested edit produces delta.
+            yield* Effect.promise(() =>
+              NodeFSP.writeFile(NodePath.join(srcDir, "index.ts.swp"), "vim swap"),
+            );
+            manual.emit(srcDir, { kind: "change", fileName: "index.ts.swp" });
+
+            yield* Effect.promise(() => NodeFSP.writeFile(NodePath.join(srcDir, "index.ts"), "v1"));
+            manual.emit(srcDir, { kind: "change", fileName: "index.ts" });
+
+            const first = yield* Queue.take(events);
+            expect(first.type).toBe("delta");
+
+            if (first.type === "delta") {
+              expect(first.relativePath).toBe("src/index.ts");
+              expect(Buffer.from(first.contentBase64, "base64").toString("utf8")).toBe("v1");
+            }
+
+            // Creating a new subdirectory emits dir invalidation and attaches a watcher to it.
+            const subDir = NodePath.join(srcDir, "sub");
+            yield* Effect.promise(() => NodeFSP.mkdir(subDir, { recursive: true }));
+            manual.emit(srcDir, { kind: "change", fileName: "sub" });
+
+            const dirEvent = yield* Queue.take(events);
+            expect(dirEvent).toEqual({
+              type: "invalidate",
+              watchId: "w-full",
+              relativePath: "src/sub",
+              kind: "modified",
+              entryKind: "dir",
+            });
+
+            expect(manual.listeners.has(subDir)).toBe(true);
+
+            yield* Effect.promise(() =>
+              NodeFSP.writeFile(NodePath.join(subDir, "leaf.ts"), "leaf"),
+            );
+            manual.emit(subDir, { kind: "change", fileName: "leaf.ts" });
+
+            const leafEvent = yield* Queue.take(events);
+            expect(leafEvent.type).toBe("delta");
+
+            if (leafEvent.type === "delta") {
+              expect(leafEvent.relativePath).toBe("src/sub/leaf.ts");
+            }
+          }).pipe(
+            Effect.scoped,
+            Effect.provide(makeWatchTestLayer(realWorkspace, { watcher: manual.watcher })),
+          ),
+          Effect.promise(() => NodeFSP.rm(workspace, { recursive: true, force: true })),
+        );
+      }),
+  );
 });
