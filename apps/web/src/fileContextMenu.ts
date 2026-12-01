@@ -12,6 +12,7 @@ import {
 import { contextMenuSourceOf } from "./contextMenuSource";
 import { resolveDiffPathForWorkspace } from "./diffFileActions";
 import {
+  revealInFileExplorerLabel,
   revealInFileExplorerLabelForKind,
   revealInFileExplorerLabelForOs,
 } from "~/components/preview/fileExplorerLabel";
@@ -24,6 +25,7 @@ import {
   useOpenInDispatch,
   type OpenInDispatchRequest,
   type OpenInDispatchTransport,
+  type UseOpenInDispatchConfig,
 } from "./openInDispatch";
 import type * as Types from "effect/Types";
 import { serverEnvironment } from "./state/server";
@@ -158,12 +160,19 @@ export function useFileContextMenu(
   environmentId: EnvironmentId | null,
   options?: UseFileContextMenuOptions,
 ) {
-  const openIn = useOpenInDispatch(environmentId, { reportFailure: false }, options?.transport);
+  const dispatchConfig: Types.Mutable<UseOpenInDispatchConfig> = { isFileTarget: true };
+
+  if (options?.transport !== undefined) {
+    dispatchConfig.transport = options.transport;
+  }
+
+  const openIn = useOpenInDispatch(environmentId, { reportFailure: false }, dispatchConfig);
   const serverConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));
   const configuredProfiles = useClientSettings((settings) => settings.customOpenProfiles);
   const resolve = useMessages();
 
   const isLocalExec = openIn.mode.kind === "local-exec";
+  const isLocalMirror = openIn.mode.kind === "local-mirror";
   const isDesktopLocal = openIn.mode.kind === "desktop-local";
 
   const availableEditorsInput: Types.Mutable<Parameters<typeof resolveOpenInAvailableEditors>[0]> =
@@ -171,11 +180,8 @@ export function useFileContextMenu(
       mode: openIn.mode,
       serverAvailableEditors: serverConfig?.availableEditors ?? [],
       remoteCapableEditors: openIn.remoteCapableEditors,
+      desktopLocalEditors: options?.desktopLocalEditors ?? openIn.desktopLocalEditors,
     };
-
-  if (options?.desktopLocalEditors !== undefined) {
-    availableEditorsInput.desktopLocalEditors = options.desktopLocalEditors;
-  }
 
   const availableEditors = resolveOpenInAvailableEditors(availableEditorsInput);
 
@@ -206,8 +212,11 @@ export function useFileContextMenu(
         ? serverConfig.shellRevealInFileManagerKind === undefined
           ? revealInFileExplorerLabelForOs(serverConfig.environment.platform.os, resolve)
           : revealInFileExplorerLabelForKind(serverConfig.shellRevealInFileManagerKind, resolve)
-        : desktopRevealLabel,
-    canOpenDefault: (isLocalExec || isDesktopLocal) && availableEditors.includes("file-manager"),
+        : isLocalMirror
+          ? revealInFileExplorerLabel(navigator.platform, resolve)
+          : desktopRevealLabel,
+    canOpenDefault:
+      (isLocalExec || isLocalMirror || isDesktopLocal) && availableEditors.includes("file-manager"),
     editorIds: availableEditors,
     customProfiles,
   };
@@ -235,12 +244,20 @@ export function useFileContextMenu(
 
       if (profile === undefined) return;
 
-      const result = await openIn.dispatch({
+      const profileRequest: Types.Mutable<
+        Extract<OpenInDispatchRequest, { readonly action: "open-profile" }>
+      > = {
         action: "open-profile",
         targetPath: absolutePath,
         profileId: profile.id,
         isFile: target.isDirectory !== true,
-      });
+      };
+
+      if (target.workspaceRoot !== undefined) {
+        profileRequest.workspaceRoot = target.workspaceRoot;
+      }
+
+      const result = await openIn.dispatch(profileRequest);
 
       if (!Predicate.isTagged(result, "Failure")) return;
       toastManager.add({
@@ -268,6 +285,8 @@ export function useFileContextMenu(
 
     if (action !== "open" && !reveal && !capabilities.editorIds.includes(editor)) return;
 
+    const workspaceRoot = target.workspaceRoot;
+
     const request: Types.Mutable<
       Extract<OpenInDispatchRequest, { readonly action: "open-editor" }>
     > = {
@@ -276,6 +295,10 @@ export function useFileContextMenu(
       editor,
       isFile: target.isDirectory !== true,
     };
+
+    if (workspaceRoot !== undefined) {
+      request.workspaceRoot = workspaceRoot;
+    }
 
     if (reveal) request.reveal = true;
 
@@ -296,19 +319,27 @@ export function useFileContextMenu(
     });
   };
 
+  const itemsForTarget = (target: FileContextMenuTarget) => {
+    // Single-file On-Demand Local File (#23) applies to files; full directory mirror is #24.
+    if (isLocalMirror && target.isDirectory === true) {
+      return [];
+    }
+
+    return buildFileContextMenuItems({
+      hasAbsolutePath: resolveFileContextMenuAbsolutePath(target) !== null,
+      capabilities,
+      editorIcons,
+      resolve,
+    });
+  };
+
   const show = async (
     target: FileContextMenuTarget,
     position?: { x: number; y: number },
     source?: ContextMenuSource,
   ): Promise<void> => {
     const api = readLocalApi();
-
-    const items = buildFileContextMenuItems({
-      hasAbsolutePath: resolveFileContextMenuAbsolutePath(target) !== null,
-      capabilities,
-      editorIcons,
-      resolve,
-    });
+    const items = itemsForTarget(target);
 
     if (items.length === 0 || api === undefined) return;
     const clicked = await api.contextMenu.show(items, position, source);
@@ -318,13 +349,7 @@ export function useFileContextMenu(
   };
 
   return {
-    buildItems: (target: FileContextMenuTarget) =>
-      buildFileContextMenuItems({
-        hasAbsolutePath: resolveFileContextMenuAbsolutePath(target) !== null,
-        capabilities,
-        editorIcons,
-        resolve,
-      }),
+    buildItems: itemsForTarget,
     capabilities,
     activate,
     show,

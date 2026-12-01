@@ -1,4 +1,5 @@
 import {
+  AuthFilesystemReadScope,
   AuthOrchestrationOperateScope,
   CustomOpenProfileId,
   EDITORS,
@@ -24,6 +25,7 @@ import { m } from "./i18n/messages";
 import {
   executeOpenInDispatch,
   getDesktopLocalLauncherBridge,
+  getDesktopLocalMirrorBridge,
   OpenInEnvironmentRequiredError,
   resolveAvailableCustomOpenProfiles,
   resolveOpenInAvailableEditors,
@@ -34,6 +36,7 @@ import {
 } from "./openInDispatch";
 import {
   openRemoteEditorUrl,
+  readDesktopLocalEditors,
   readRemoteCapableEditors,
   readRemoteOpenResolution,
 } from "./remoteOpen";
@@ -207,14 +210,26 @@ export function useOpenInPreferredEditor(
 
     const remoteOpen = readRemoteOpenResolution(environmentId);
     const desktopLocalLauncher = getDesktopLocalLauncherBridge();
+    const desktopLocalMirror = getDesktopLocalMirrorBridge();
     const canOperateHost = readEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+    const canReadRemoteFiles = readEnvironmentScope(environmentId, AuthFilesystemReadScope);
+    const serverSupportsLocalMirror = remoteOpen.serverSupportsLocalMirror === true;
 
-    const mode = resolveOpenInDispatchMode({
+    const modeInput: Types.Mutable<Parameters<typeof resolveOpenInDispatchMode>[0]> = {
       environmentId,
       remoteOpen,
       canOperateHost,
+      canReadRemoteFiles,
+      serverSupportsLocalMirror,
       hasDesktopLocalLauncher: desktopLocalLauncher !== undefined,
-    });
+      hasDesktopLocalMirror: desktopLocalMirror !== undefined,
+    };
+
+    if (options?.isFile === true) {
+      modeInput.isFileTarget = true;
+    }
+
+    const mode = resolveOpenInDispatchMode(modeInput);
 
     if (mode.kind === "unavailable" && mode.reason === "unauthorized") {
       return AsyncResult.failure(
@@ -231,6 +246,7 @@ export function useOpenInPreferredEditor(
       mode,
       serverAvailableEditors: availableEditors,
       remoteCapableEditors: readRemoteCapableEditors(),
+      desktopLocalEditors: readDesktopLocalEditors(),
     });
 
     const availableProfiles = resolveAvailableCustomOpenProfiles({
@@ -266,6 +282,8 @@ export function useOpenInPreferredEditor(
         profileId,
       };
 
+      if (projectRoot) profileRequest.projectRoot = projectRoot;
+
       if (options?.isFile !== undefined) profileRequest.isFile = options.isFile;
 
       request = profileRequest;
@@ -292,12 +310,18 @@ export function useOpenInPreferredEditor(
       environmentId,
       remoteOpen,
       checkHostScope: (id) => readEnvironmentScope(id, AuthOrchestrationOperateScope),
+      checkReadRemoteFilesScope: (id) => readEnvironmentScope(id, AuthFilesystemReadScope),
+      serverSupportsLocalMirror,
       openInServerEditor,
       openRemoteUrl: openRemoteEditorUrl,
     };
 
     if (desktopLocalLauncher !== undefined) {
       executor.desktopLocalLauncher = desktopLocalLauncher;
+    }
+
+    if (desktopLocalMirror !== undefined) {
+      executor.desktopLocalMirror = desktopLocalMirror;
     }
 
     const result = await executeOpenInDispatch(request, executor);

@@ -3,6 +3,7 @@ import {
   EnvironmentAuthorizationError,
   EnvironmentId,
   type DesktopLocalLauncherBridge,
+  type DesktopLocalMirrorBridge,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import type * as Types from "effect/Types";
@@ -162,9 +163,13 @@ describe("executeOpenInDispatch", () => {
   const makeExecutor = (
     overrides: {
       readonly environmentId?: EnvironmentId | null;
+      readonly environmentLabel?: string | null;
       readonly remoteOpen?: RemoteOpenResolution;
       readonly checkHostScope?: (id: EnvironmentId) => boolean;
+      readonly canReadRemoteFiles?: boolean;
+      readonly serverSupportsLocalMirror?: boolean;
       readonly desktopLocalLauncher?: DesktopLocalLauncherBridge;
+      readonly desktopLocalMirror?: DesktopLocalMirrorBridge;
     } = {},
   ) => {
     const openInServerEditor = vi.fn(async () => AsyncResult.success(undefined));
@@ -178,8 +183,24 @@ describe("executeOpenInDispatch", () => {
       openRemoteUrl,
     };
 
+    if (overrides.environmentLabel !== undefined) {
+      executor.environmentLabel = overrides.environmentLabel;
+    }
+
+    if (overrides.canReadRemoteFiles !== undefined) {
+      executor.checkReadRemoteFilesScope = () => overrides.canReadRemoteFiles!;
+    }
+
+    if (overrides.serverSupportsLocalMirror !== undefined) {
+      executor.serverSupportsLocalMirror = overrides.serverSupportsLocalMirror;
+    }
+
     if (overrides.desktopLocalLauncher !== undefined) {
       executor.desktopLocalLauncher = overrides.desktopLocalLauncher;
+    }
+
+    if (overrides.desktopLocalMirror !== undefined) {
+      executor.desktopLocalMirror = overrides.desktopLocalMirror;
     }
 
     return {
@@ -405,5 +426,127 @@ describe("executeOpenInDispatch", () => {
 
     assert(Predicate.isTagged(noRoute, "Failure"));
     expect(Cause.squash(noRoute.cause)).toBeInstanceOf(OpenInDispatchUnavailableError);
+  });
+
+  it("prefers local-mirror for remote single files on Desktop, materializing and launching the local app without SSH", async () => {
+    const desktopLocalLauncher: DesktopLocalLauncherBridge = {
+      probeEditors: vi.fn(async () => ["vscode", "file-manager"] as const),
+      openPath: vi.fn(async () => ({ ok: true as const })),
+      openProfile: vi.fn(async () => ({ ok: true as const })),
+      copyPath: vi.fn(async () => ({ ok: true as const })),
+      openInTerminal: vi.fn(async () => ({ ok: true as const })),
+    };
+
+    const desktopLocalMirror: DesktopLocalMirrorBridge = {
+      materializeFile: vi.fn(async () => ({
+        ok: true as const,
+        localPath: "/cache/winograd/f/box-1234/repo-abcd/src/app.ts",
+        sha256: "a".repeat(64),
+        executable: false,
+        sizeBytes: 42,
+      })),
+      closeFile: vi.fn(async () => undefined),
+      listStatus: vi.fn(async () => []),
+      onAccessRequest: vi.fn(() => () => undefined),
+      resolveAccess: vi.fn(async () => undefined),
+      onStatusChange: vi.fn(() => () => undefined),
+    };
+
+    const { executor, openInServerEditor, openRemoteUrl } = makeExecutor({
+      remoteOpen: REMOTE_UNAVAILABLE,
+      desktopLocalLauncher,
+      desktopLocalMirror,
+      serverSupportsLocalMirror: true,
+      canReadRemoteFiles: true,
+    });
+
+    const opened = await executeOpenInDispatch(
+      {
+        action: "open-editor",
+        targetPath: "file:///srv/repo/src/app.ts#L12C3",
+        editor: "vscode",
+        isFile: true,
+        projectRoot: "/srv/repo",
+      },
+      executor,
+    );
+
+    assert(AsyncResult.isSuccess(opened));
+    expect(opened.value).toBe("local-mirror");
+    expect(openInServerEditor).not.toHaveBeenCalled();
+    expect(openRemoteUrl).not.toHaveBeenCalled();
+    expect(desktopLocalMirror.materializeFile).toHaveBeenCalledExactlyOnceWith({
+      environmentId: envId,
+      workspaceRoot: "/srv/repo",
+      relativePath: "src/app.ts",
+    });
+    expect(desktopLocalLauncher.openPath).toHaveBeenCalledExactlyOnceWith({
+      path: "/cache/winograd/f/box-1234/repo-abcd/src/app.ts",
+      editor: "vscode",
+      position: { line: 12, column: 3 },
+    });
+
+    const copied = await executeOpenInDispatch(
+      {
+        action: "copy-local-path",
+        targetPath: "/srv/repo/src/app.ts",
+        isFile: true,
+        projectRoot: "/srv/repo",
+      },
+      executor,
+    );
+
+    assert(AsyncResult.isSuccess(copied));
+    expect(copied.value).toBe("local-mirror");
+    expect(desktopLocalLauncher.copyPath).toHaveBeenCalledExactlyOnceWith(
+      "/cache/winograd/f/box-1234/repo-abcd/src/app.ts",
+    );
+  });
+
+  it("degrades older servers to SSH or server-upgrade-required, and web browsers to desktop-required", () => {
+    // Older server without localMirror + SSH route -> degrades cleanly to remote-ssh
+    expect(
+      resolveOpenInDispatchMode({
+        environmentId: envId,
+        remoteOpen: REMOTE_SSH_RESOLVED,
+        canOperateHost: false,
+        isFileTarget: true,
+        hasDesktopLocalLauncher: true,
+        hasDesktopLocalMirror: true,
+        serverSupportsLocalMirror: false,
+        canReadRemoteFiles: true,
+      }),
+    ).toEqual({
+      kind: "remote-ssh",
+      host: { kind: "ssh-alias", host: "box", username: "dev" },
+    });
+
+    // Older server without localMirror + NO SSH route on Desktop -> server-upgrade-required
+    expect(
+      resolveOpenInDispatchMode({
+        environmentId: envId,
+        remoteOpen: REMOTE_UNAVAILABLE,
+        canOperateHost: false,
+        isFileTarget: true,
+        hasDesktopLocalLauncher: true,
+        hasDesktopLocalMirror: true,
+        serverSupportsLocalMirror: false,
+        canReadRemoteFiles: true,
+      }),
+    ).toEqual({ kind: "unavailable", reason: "server-upgrade-required" });
+
+    // Web browser (no Desktop bridge) + NO SSH route -> desktop-required
+    expect(
+      resolveOpenInDispatchMode({
+        environmentId: envId,
+        remoteOpen: REMOTE_UNAVAILABLE,
+        canOperateHost: false,
+        isFileTarget: true,
+        hasDesktopLocalLauncher: false,
+        hasDesktopLocalMirror: false,
+        serverSupportsLocalMirror: true,
+        canReadRemoteFiles: true,
+      }),
+    ).toEqual({ kind: "unavailable", reason: "desktop-required" });
   });
 });

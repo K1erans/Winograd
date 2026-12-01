@@ -169,3 +169,10 @@ export const LOCAL_LAUNCHER_OPEN_PATH_CHANNEL = "desktop:local-launcher-open-pat
 export const LOCAL_LAUNCHER_OPEN_PROFILE_CHANNEL = "desktop:local-launcher-open-profile";
 export const LOCAL_LAUNCHER_COPY_PATH_CHANNEL = "desktop:local-launcher-copy-path";
 export const LOCAL_LAUNCHER_OPEN_TERMINAL_CHANNEL = "desktop:local-launcher-open-terminal";
+
+export const LOCAL_MIRROR_MATERIALIZE_FILE_CHANNEL = "desktop:local-mirror-materialize-file";
+export const LOCAL_MIRROR_CLOSE_FILE_CHANNEL = "desktop:local-mirror-close-file";
+export const LOCAL_MIRROR_LIST_STATUS_CHANNEL = "desktop:local-mirror-list-status";
+export const LOCAL_MIRROR_ACCESS_REQUEST_CHANNEL = "desktop:local-mirror-access-request";
+export const LOCAL_MIRROR_ACCESS_RESOLVE_CHANNEL = "desktop:local-mirror-access-resolve";
+export const LOCAL_MIRROR_STATUS_CHANGE_CHANNEL = "desktop:local-mirror-status-change";

@@ -347,9 +347,22 @@ export const layerApiBodyLimit = HttpRouter.middleware(
   Effect.provideService(HttpIncomingMessage.MaxBodySize, ByteSize.bytes(API_MAX_BODY_BYTES)),
 ).layer;
 
-export const layerHttpCompression = HttpRouter.middleware(HttpMiddleware.compression(), {
-  global: true,
-});
+const compressHttpResponse = HttpMiddleware.compression();
+
+export const layerHttpCompression = HttpRouter.middleware(
+  (httpEffect) =>
+    Effect.flatMap(HttpServerRequest.HttpServerRequest, (request) => {
+      const pathname = request.url.split("?", 1)[0] ?? "";
+
+      // Binary Local Mirror endpoints handle their own compression/framing and must not be double-compressed.
+      if (pathname.startsWith("/api/local-mirror/")) return httpEffect;
+
+      return compressHttpResponse(httpEffect);
+    }),
+  {
+    global: true,
+  },
+);
 
 function withVaryOrigin(
   response: HttpServerResponse.HttpServerResponse,

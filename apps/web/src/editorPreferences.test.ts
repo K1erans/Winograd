@@ -50,6 +50,7 @@ vi.mock("./state/session", () => ({
 vi.mock("./remoteOpen", () => ({
   readRemoteOpenResolution: () => state.remoteOpen,
   readRemoteCapableEditors: () => state.remoteCapableEditors,
+  readDesktopLocalEditors: () => [],
   openRemoteEditorUrl: state.openRemoteUrl,
 }));
 

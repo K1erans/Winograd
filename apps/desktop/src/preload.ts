@@ -667,4 +667,39 @@ contextBridge.exposeInMainWorld("desktopBridge", {
         ipcRenderer.removeListener(IpcChannels.PREVIEW_FIND_RESULT_CHANNEL, wrappedListener);
     },
   },
+  localMirror: {
+    materializeFile: (input) =>
+      ipcRenderer.invoke(IpcChannels.LOCAL_MIRROR_MATERIALIZE_FILE_CHANNEL, input),
+    closeFile: (input) => ipcRenderer.invoke(IpcChannels.LOCAL_MIRROR_CLOSE_FILE_CHANNEL, input),
+    listStatus: () => ipcRenderer.invoke(IpcChannels.LOCAL_MIRROR_LIST_STATUS_CHANNEL),
+    onAccessRequest: (listener) => {
+      const wrappedListener = (_event: Electron.IpcRendererEvent, request: unknown) => {
+        if (typeof request !== "object" || request === null) return;
+        // SAFETY: the main process only sends DesktopLocalMirrorAccessRequest on this channel.
+        listener(request as Parameters<typeof listener>[0]);
+      };
+
+      ipcRenderer.on(IpcChannels.LOCAL_MIRROR_ACCESS_REQUEST_CHANNEL, wrappedListener);
+
+      return () =>
+        ipcRenderer.removeListener(
+          IpcChannels.LOCAL_MIRROR_ACCESS_REQUEST_CHANNEL,
+          wrappedListener,
+        );
+    },
+    resolveAccess: (input) =>
+      ipcRenderer.invoke(IpcChannels.LOCAL_MIRROR_ACCESS_RESOLVE_CHANNEL, input),
+    onStatusChange: (listener) => {
+      const wrappedListener = (_event: Electron.IpcRendererEvent, statuses: unknown) => {
+        if (!Array.isArray(statuses)) return;
+        // SAFETY: the main process only sends DesktopLocalMirrorFileStatus[] on this channel.
+        listener(statuses as Parameters<typeof listener>[0]);
+      };
+
+      ipcRenderer.on(IpcChannels.LOCAL_MIRROR_STATUS_CHANGE_CHANNEL, wrappedListener);
+
+      return () =>
+        ipcRenderer.removeListener(IpcChannels.LOCAL_MIRROR_STATUS_CHANGE_CHANNEL, wrappedListener);
+    },
+  },
 } satisfies DesktopBridge);

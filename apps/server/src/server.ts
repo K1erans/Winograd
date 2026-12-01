@@ -103,6 +103,10 @@ import * as RemoteDelegation from "./peer/RemoteDelegation.ts";
 import * as PeerClientPairing from "./peer/PeerClientPairing.ts";
 import * as PeerClientPairingHttp from "./peer/http.ts";
 import * as PeerLinkRequests from "./peer/PeerLinkRequests.ts";
+import * as LocalMirrorFileService from "./localMirror/LocalMirrorFileService.ts";
+import * as LocalMirrorHttp from "./localMirror/LocalMirrorHttp.ts";
+import * as LocalMirrorWorkspaceFence from "./localMirror/LocalMirrorWorkspaceFence.ts";
+import * as WorkspaceWatchService from "./localMirror/WorkspaceWatchService.ts";
 import * as PeerLinks from "./peer/PeerLinks.ts";
 import * as PeerMcpClient from "./peer/PeerMcpClient.ts";
 import * as PeerThreadRelay from "./peer/PeerThreadRelay.ts";
@@ -596,10 +600,22 @@ const layerWorkspaceFileSystem = WorkspaceFileSystem.layer.pipe(
   Layer.provide(layerKnownWorkspaces),
 );
 
+const layerLocalMirror = Layer.mergeAll(
+  LocalMirrorFileService.layer(),
+  WorkspaceWatchService.layer(),
+).pipe(
+  Layer.provide(
+    LocalMirrorWorkspaceFence.layer.pipe(
+      Layer.provide(Layer.mergeAll(layerKnownWorkspaces, ServerInternalPaths.layer)),
+    ),
+  ),
+);
+
 const layerWorkspace = Layer.mergeAll(
   WorkspacePaths.layer,
   layerWorkspaceEntries,
   layerWorkspaceFileSystem,
+  layerLocalMirror,
   WorkspaceFolders.layer.pipe(
     Layer.provide(Layer.merge(ProjectStore.layer, TaskFolderStore.layer)),
   ),
@@ -961,6 +977,7 @@ const layerMakeRoutes = Layer.mergeAll(
     DeviceHubProxy.layer,
     ServerBrowserStream.routeLayer,
     PreviewTunnel.routeLayer,
+    LocalMirrorHttp.routeLayer,
     ServerHttp.layerStaticAndDevRoute,
     Ws.layer,
     speechStreamRouteLayer,

@@ -3,7 +3,13 @@ import type { DatabaseMigrationProgress } from "./server.ts";
 import type { PreviewCaptureFailureEncoded } from "./previewCapture.ts";
 
 import { SnapShotSource } from "./chatAttachment.ts";
-import { EnvironmentId, PortSchema, PositiveInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import {
+  EnvironmentId,
+  NonNegativeInt,
+  PortSchema,
+  PositiveInt,
+  TrimmedNonEmptyString,
+} from "./baseSchemas.ts";
 import { BrowserProfileId } from "./browserProfile.ts";
 import type {
   BrowserImportResult,
@@ -1197,6 +1203,113 @@ export interface DesktopLocalLauncherBridge {
   openInTerminal: (input: DesktopOpenLocalTerminalInput) => Promise<DesktopLocalLauncherResult>;
 }
 
+export const DesktopLocalMirrorAccessRequestSchema = Schema.Struct({
+  requestId: TrimmedNonEmptyString,
+  environmentId: EnvironmentId,
+  method: Schema.optional(Schema.Literals(["GET", "PUT", "WS"])),
+  /** Path + query string (e.g. `/api/local-mirror/file?...`) for per-request DPoP proof signing. */
+  path: Schema.optional(TrimmedNonEmptyString),
+});
+
+export type DesktopLocalMirrorAccessRequest = typeof DesktopLocalMirrorAccessRequestSchema.Type;
+
+export const DesktopLocalMirrorAccessCredentialsSchema = Schema.Struct({
+  httpBaseUrl: TrimmedNonEmptyString,
+  ticket: TrimmedNonEmptyString,
+  expiresAtMillis: Schema.Number,
+  dpopProof: Schema.optional(TrimmedNonEmptyString),
+});
+
+export type DesktopLocalMirrorAccessCredentials =
+  typeof DesktopLocalMirrorAccessCredentialsSchema.Type;
+
+export const DesktopLocalMirrorAccessResolutionInputSchema = Schema.Struct({
+  requestId: TrimmedNonEmptyString,
+  access: Schema.NullOr(DesktopLocalMirrorAccessCredentialsSchema),
+});
+
+export type DesktopLocalMirrorAccessResolutionInput =
+  typeof DesktopLocalMirrorAccessResolutionInputSchema.Type;
+
+export const DesktopLocalMirrorMaterializeFileInputSchema = Schema.Struct({
+  environmentId: EnvironmentId,
+  environmentLabel: Schema.optional(TrimmedNonEmptyString),
+  workspaceRoot: TrimmedNonEmptyString,
+  relativePath: TrimmedNonEmptyString,
+});
+
+export type DesktopLocalMirrorMaterializeFileInput =
+  typeof DesktopLocalMirrorMaterializeFileInputSchema.Type;
+
+export const DesktopLocalMirrorMaterializeFileResultSchema = Schema.Union([
+  Schema.Struct({
+    ok: Schema.Literal(true),
+    localPath: TrimmedNonEmptyString,
+    sha256: Schema.String,
+    executable: Schema.Boolean,
+    sizeBytes: NonNegativeInt,
+  }),
+  Schema.Struct({
+    ok: Schema.Literal(false),
+    code: Schema.Literals([
+      "no-access",
+      "not-found",
+      "too-large",
+      "blocked",
+      "unauthorized",
+      "conflict",
+      "sync-failed",
+    ]),
+    message: Schema.String,
+  }),
+]);
+
+export type DesktopLocalMirrorMaterializeFileResult =
+  typeof DesktopLocalMirrorMaterializeFileResultSchema.Type;
+
+export const DesktopLocalMirrorCloseFileInputSchema = Schema.Struct({
+  environmentId: EnvironmentId,
+  workspaceRoot: TrimmedNonEmptyString,
+  relativePath: TrimmedNonEmptyString,
+});
+
+export type DesktopLocalMirrorCloseFileInput = typeof DesktopLocalMirrorCloseFileInputSchema.Type;
+
+export const DesktopLocalMirrorFileSyncState = Schema.Literals([
+  "synced",
+  "syncing",
+  "conflict",
+  "disconnected",
+  "error",
+]);
+
+export type DesktopLocalMirrorFileSyncState = typeof DesktopLocalMirrorFileSyncState.Type;
+
+export const DesktopLocalMirrorFileStatusSchema = Schema.Struct({
+  environmentId: EnvironmentId,
+  workspaceRoot: TrimmedNonEmptyString,
+  relativePath: TrimmedNonEmptyString,
+  localPath: TrimmedNonEmptyString,
+  state: DesktopLocalMirrorFileSyncState,
+  ancestorSha256: Schema.String,
+  lastError: Schema.optional(Schema.String),
+});
+
+export type DesktopLocalMirrorFileStatus = typeof DesktopLocalMirrorFileStatusSchema.Type;
+
+export interface DesktopLocalMirrorBridge {
+  materializeFile: (
+    input: DesktopLocalMirrorMaterializeFileInput,
+  ) => Promise<DesktopLocalMirrorMaterializeFileResult>;
+  closeFile: (input: DesktopLocalMirrorCloseFileInput) => Promise<void>;
+  listStatus: () => Promise<readonly DesktopLocalMirrorFileStatus[]>;
+  onAccessRequest: (listener: (request: DesktopLocalMirrorAccessRequest) => void) => () => void;
+  resolveAccess: (input: DesktopLocalMirrorAccessResolutionInput) => Promise<void>;
+  onStatusChange: (
+    listener: (statuses: readonly DesktopLocalMirrorFileStatus[]) => void,
+  ) => () => void;
+}
+
 export interface DesktopBridge {
   getAppBranding: () => DesktopAppBranding | null;
   getDatabaseMigrationProgress?: () => Promise<DatabaseMigrationProgress | null>;
@@ -1337,6 +1450,8 @@ export interface DesktopBridge {
   preview: DesktopPreviewBridge;
   /** Main-process launcher for real local paths; works even when local server hosting is off. */
   localLauncher?: DesktopLocalLauncherBridge;
+  /** UtilityProcess sync engine for On-Demand Local Files and Local Mirrors. */
+  localMirror?: DesktopLocalMirrorBridge;
   /** On-device dictation through macOS 26 SpeechAnalyzer; absent in older desktop builds. */
   appleSpeech?: {
     supportedLocales: () => Promise<readonly string[]>;

@@ -114,6 +114,7 @@ import { type MediaActionSource } from "./media/MediaActions";
 import { useFileDownload } from "./files/useFileDownload";
 import { resolveProtocolRelativeMediaUrl } from "./media/mediaContent";
 import {
+  revealInFileExplorerLabel,
   revealInFileExplorerLabelForKind,
   revealInFileExplorerLabelForOs,
 } from "./preview/fileExplorerLabel";
@@ -150,7 +151,11 @@ import { readLocalApi } from "../localApi";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { hostEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { cn } from "../lib/utils";
-import { resolveOpenInAvailableEditors, useOpenInDispatch } from "../openInDispatch";
+import {
+  resolveOpenInAvailableEditors,
+  useOpenInDispatch,
+  type OpenInDispatchRequest,
+} from "../openInDispatch";
 import { resolveRemoteOpenState } from "../remoteOpen";
 import { rightPanelHostRef, useRightPanelStore } from "../rightPanelStore";
 import { useOpenIssueLink } from "../lib/openIssueLink";
@@ -715,7 +720,9 @@ function useChatMarkdownState(
   const canOperateHost = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const canOperatePreview = useEnvironmentScope(environmentId, AuthPreviewOperateScope);
   const isClientHost = useAtomValue(clientHostEnvironmentAtom(environmentId));
-  const openIn = useOpenInDispatch(environmentId, { reportFailure: false });
+
+  const openIn = useOpenInDispatch(environmentId, { reportFailure: false }, { isFileTarget: true });
+
   const downloadFile = useFileDownload(environmentId);
 
   const openMarkdownMedia = (
@@ -814,28 +821,64 @@ function useChatMarkdownState(
         : null,
     ).data ?? undefined;
 
+  const isLocalMirror = openIn.mode.kind === "local-mirror";
+
   const effectiveEditors = resolveOpenInAvailableEditors({
     mode: openIn.mode,
     serverAvailableEditors: availableEditors,
     remoteCapableEditors: openIn.remoteCapableEditors,
+    desktopLocalEditors: openIn.desktopLocalEditors,
   });
 
   const canOpenFileInEditor =
     openIn.mode.kind === "local-exec" ||
+    (isLocalMirror && effectiveEditors.length > 0) ||
     (openIn.mode.kind === "remote-ssh" && effectiveEditors.length > 0);
 
-  const canRevealFile = openIn.mode.kind === "local-exec" && revealInFileManagerLabel !== undefined;
+  const effectiveRevealLabel = isLocalMirror
+    ? revealInFileExplorerLabel(navigator.platform, messages)
+    : revealInFileManagerLabel;
+
+  const canRevealFile =
+    (openIn.mode.kind === "local-exec" && revealInFileManagerLabel !== undefined) || isLocalMirror;
+
   const [preferredEditor] = usePreferredEditor(effectiveEditors);
   const preferredEditorMenuLabel = openInEditorMenuLabel(preferredEditor, messages);
   const openInPreferredEditor = useOpenInPreferredEditor(environmentId, availableEditors, cwd);
 
-  const revealFileInFileManager = (filePath: string) =>
-    openIn.dispatch({
+  const revealFileInFileManager = (filePath: string) => {
+    const request: Types.Mutable<
+      Extract<OpenInDispatchRequest, { readonly action: "open-editor" }>
+    > = {
       action: "open-editor",
       targetPath: filePath,
       editor: "file-manager",
+      isFile: true,
       reveal: true,
-    });
+    };
+
+    if (cwd) {
+      request.workspaceRoot = cwd;
+    }
+
+    return openIn.dispatch(request);
+  };
+
+  const copyLocalFilePath = (filePath: string) => {
+    const request: Types.Mutable<
+      Extract<OpenInDispatchRequest, { readonly action: "copy-local-path" }>
+    > = {
+      action: "copy-local-path",
+      targetPath: filePath,
+      isFile: true,
+    };
+
+    if (cwd) {
+      request.workspaceRoot = cwd;
+    }
+
+    return openIn.dispatch(request);
+  };
 
   const diffThemeName = resolveDiffThemeName(resolvedTheme);
 
@@ -1210,7 +1253,12 @@ function useChatMarkdownState(
             ? async () => revealFileInFileManager((await resolveHostPath()).absolutePath)
             : undefined
         }
-        revealLabel={revealInFileManagerLabel}
+        revealLabel={effectiveRevealLabel}
+        onCopyLocalPath={
+          isLocalMirror && cwd && !isAppBundle
+            ? async () => copyLocalFilePath((await resolveHostPath()).absolutePath)
+            : undefined
+        }
         onDownload={
           downloadFile && cwd && !isAppBundle
             ? () =>

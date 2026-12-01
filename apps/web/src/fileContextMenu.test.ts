@@ -59,6 +59,7 @@ vi.mock(import("./remoteOpen"), async (original) => ({
   ...(await original()),
   useRemoteOpenResolution: () => state.remoteOpen,
   useRemoteCapableEditors: () => ["vscode"],
+  useDesktopLocalEditors: () => [],
   openRemoteEditorUrl: state.openRemoteEditorUrl,
 }));
 
