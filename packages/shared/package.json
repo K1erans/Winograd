@@ -694,6 +694,14 @@
     "./assistantInsights": {
       "types": "./src/assistantInsights.ts",
       "import": "./src/assistantInsights.ts"
+    },
+    "./localMirrorPath": {
+      "types": "./src/localMirrorPath.ts",
+      "import": "./src/localMirrorPath.ts"
+    },
+    "./localMirrorWatcher": {
+      "types": "./src/localMirrorWatcher.ts",
+      "import": "./src/localMirrorWatcher.ts"
     }
   },
   "scripts": {

@@ -11,6 +11,7 @@ import * as Schema from "effect/Schema";
 import { applyAppearanceContrast } from "./appearanceContrast";
 import { applyAppearanceFontVariables, TYPOGRAPHY_ADVANCED_STORAGE_KEY } from "./appearanceFonts";
 import { startElectronBrowserHost } from "./browser/ElectronBrowserHost";
+import { startDesktopLocalMirrorHost } from "./state/localMirrorAccess";
 import { startBrowserProfileReporting } from "./browser/BrowserProfileReporter";
 import { startPreviewTitleRecording } from "./browserHistoryStore";
 import { setServerRelayTelemetry } from "./cloud/publicConfig";
@@ -315,7 +316,11 @@ export function startAppServices(): AppRouter {
   startModelPreferencesMigration();
   startAgentOpenedPreviews();
 
-  if (isElectron) startElectronBrowserHost();
+  if (isElectron) {
+    startElectronBrowserHost();
+    startDesktopLocalMirrorHost();
+  }
+
   startPreviewTitleRecording();
   startBrowserProfileReporting();
   installChatRouteCommands(router);

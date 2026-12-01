@@ -9,7 +9,12 @@ import { OPEN_FAVORITE_EDITOR_ATTRIBUTE } from "./OpenInPickerShortcut";
 import { usePreferredEditor } from "../../editorPreferences";
 import { editorLabelForPlatform } from "../../editorLabels";
 import type { MessageResolver } from "../../i18n/messages";
-import { resolveOpenInAvailableEditors, useOpenInDispatch } from "../../openInDispatch";
+import type * as Types from "effect/Types";
+import {
+  resolveOpenInAvailableEditors,
+  useOpenInDispatch,
+  type OpenInDispatchRequest,
+} from "../../openInDispatch";
 import { useRemoteOpenHint } from "../../remoteOpen";
 import { useEnvironment } from "../../state/environments";
 import { ChevronDownIcon, SquareArrowOutUpRightIcon } from "lucide-react";
@@ -67,6 +72,7 @@ export const OpenInPicker = memo(function OpenInPicker({
   availableEditors,
   openInCwd,
   openInCwdIsFile = false,
+  openInWorkspaceRoot = null,
   presentation = "toolbar",
   compact = false,
   enableShortcut = true,
@@ -78,6 +84,7 @@ export const OpenInPicker = memo(function OpenInPicker({
   availableEditors: ReadonlyArray<EditorId>;
   openInCwd: string | null;
   openInCwdIsFile?: boolean;
+  openInWorkspaceRoot?: string | null;
   presentation?: "toolbar" | "menu";
   compact?: boolean;
   enableShortcut?: boolean;
@@ -89,7 +96,10 @@ export const OpenInPicker = memo(function OpenInPicker({
   const isPanel = displayMode === "panel";
   const ActionGroup = isPanel ? "div" : Group;
   const panelAnchorRef = useRef<HTMLDivElement | null>(null);
-  const openIn = useOpenInDispatch(environmentId, "open in editor");
+
+  const openIn = useOpenInDispatch(environmentId, "open in editor", {
+    isFileTarget: openInCwdIsFile,
+  });
 
   const isHostEditorDenied =
     openIn.mode.kind === "unavailable" && openIn.mode.reason === "unauthorized";
@@ -104,6 +114,7 @@ export const OpenInPicker = memo(function OpenInPicker({
     mode: openIn.mode,
     serverAvailableEditors: availableEditors,
     remoteCapableEditors: openIn.remoteCapableEditors,
+    desktopLocalEditors: openIn.desktopLocalEditors,
     includeWhenUnauthorized: true,
   });
 
@@ -118,21 +129,27 @@ export const OpenInPicker = memo(function OpenInPicker({
 
     if (!editor || isEditorUnavailable(editor)) return false;
 
-    const request =
-      fileManagerAction === "reveal" && editor === "file-manager"
-        ? {
-            action: "open-editor" as const,
-            targetPath: openInCwd,
-            editor,
-            isFile: openInCwdIsFile,
-            reveal: true,
-          }
-        : {
-            action: "open-editor" as const,
-            targetPath: openInCwd,
-            editor,
-            isFile: openInCwdIsFile,
-          };
+    const workspaceRoot =
+      openInWorkspaceRoot !== null && openInWorkspaceRoot.length > 0
+        ? openInWorkspaceRoot
+        : undefined;
+
+    const request: Types.Mutable<
+      Extract<OpenInDispatchRequest, { readonly action: "open-editor" }>
+    > = {
+      action: "open-editor",
+      targetPath: openInCwd,
+      editor,
+      isFile: openInCwdIsFile,
+    };
+
+    if (workspaceRoot !== undefined) {
+      request.workspaceRoot = workspaceRoot;
+    }
+
+    if (fileManagerAction === "reveal" && editor === "file-manager") {
+      request.reveal = true;
+    }
 
     const result = await openIn.dispatch(request);
 
@@ -163,15 +180,25 @@ export const OpenInPicker = memo(function OpenInPicker({
     : gt("Open", { $context: "verb, opens the project in the preferred editor" });
 
   const unavailableReason =
-    openIn.mode.kind === "unavailable" && openIn.mode.reason === "no-route"
+    openIn.mode.kind === "unavailable" && openIn.mode.reason === "server-upgrade-required"
       ? environmentLabel !== null
-        ? gt("No SSH route to {environment}", { environment: environmentLabel })
-        : gt("No SSH route to this machine")
-      : openIn.mode.kind === "remote-ssh" && options.length === 0
-        ? environmentLabel !== null
-          ? gt("Open from a computer to edit on {environment}", { environment: environmentLabel })
-          : gt("Open from a computer to edit on this machine")
-        : null;
+        ? gt("Update Winograd server on {environment} to enable Open Locally", {
+            environment: environmentLabel,
+          })
+        : gt("Update Winograd server to enable Open Locally")
+      : openIn.mode.kind === "unavailable" && openIn.mode.reason === "desktop-required"
+        ? gt("Open Locally requires Winograd Desktop")
+        : openIn.mode.kind === "unavailable" && openIn.mode.reason === "no-route"
+          ? environmentLabel !== null
+            ? gt("No SSH route to {environment}", { environment: environmentLabel })
+            : gt("No SSH route to this machine")
+          : openIn.mode.kind === "remote-ssh" && options.length === 0
+            ? environmentLabel !== null
+              ? gt("Open from a computer to edit on {environment}", {
+                  environment: environmentLabel,
+                })
+              : gt("Open from a computer to edit on this machine")
+            : null;
 
   const editorItems = (
     <>

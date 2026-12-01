@@ -4,16 +4,20 @@ import {
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
 import {
+  AuthFilesystemReadScope,
   AuthOrchestrationOperateScope,
   buildRemoteOpenUrl,
   EditorId,
   EnvironmentAuthorizationError,
   type DesktopLocalLauncherBridge,
+  type DesktopLocalMirrorBridge,
+  type DesktopLocalMirrorMaterializeFileInput,
   type DesktopOpenLocalPathInput,
   type EnvironmentId,
   type LaunchEditorInput,
 } from "@t3tools/contracts";
 import { parseFileUrlHref, splitFilePathPosition } from "@t3tools/shared/fileLinks";
+import { relativePathWithinWorkspace } from "@t3tools/shared/localMirrorPath";
 import { safeDecodeURIComponent } from "@t3tools/shared/markdownLinks";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
@@ -24,6 +28,7 @@ import { msg } from "gt-react";
 import { m } from "./i18n/messages";
 import {
   openRemoteEditorUrl,
+  useDesktopLocalEditors,
   useRemoteCapableEditors,
   useRemoteOpenResolution,
   type RemoteOpenHost,
@@ -33,16 +38,19 @@ import { readEnvironmentScope, useEnvironmentScope } from "./state/session";
 import { shellEnvironment } from "./state/shell";
 import { useAtomCommand } from "./state/use-atom-command";
 
-export type OpenInDispatchTransport = "auto" | "remote-ssh" | "desktop-local";
+export type OpenInDispatchTransport = "auto" | "local-mirror" | "remote-ssh" | "desktop-local";
 
 export type OpenInDispatchUnavailableReason =
   | "no-environment"
   | "unresolved"
   | "unauthorized"
-  | "no-route";
+  | "no-route"
+  | "server-upgrade-required"
+  | "desktop-required";
 
 export type OpenInDispatchMode =
   | { readonly kind: "local-exec" }
+  | { readonly kind: "local-mirror" }
   | { readonly kind: "remote-ssh"; readonly host: RemoteOpenHost }
   | { readonly kind: "desktop-local" }
   | { readonly kind: "unavailable"; readonly reason: OpenInDispatchUnavailableReason };
@@ -53,8 +61,12 @@ export interface ResolveOpenInDispatchModeInput {
   readonly environmentId: EnvironmentId | null;
   readonly remoteOpen: RemoteOpenResolution;
   readonly canOperateHost: boolean;
-  readonly transport?: OpenInDispatchTransport;
+  readonly canReadRemoteFiles?: boolean;
+  readonly isFileTarget?: boolean;
+  readonly serverSupportsLocalMirror?: boolean;
+  readonly hasDesktopLocalMirror?: boolean;
   readonly hasDesktopLocalLauncher?: boolean;
+  readonly transport?: OpenInDispatchTransport;
 }
 
 export class OpenInEnvironmentRequiredError extends Schema.TaggedError<OpenInEnvironmentRequiredError>()(
@@ -76,13 +88,25 @@ export class OpenInDispatchUnavailableError extends Schema.TaggedError<OpenInDis
   "OpenInDispatchUnavailableError",
   {
     targetPath: Schema.String,
-    reason: Schema.Literals(["unresolved", "no-route"]),
+    reason: Schema.Literals([
+      "unresolved",
+      "no-route",
+      "server-upgrade-required",
+      "desktop-required",
+    ]),
   },
 ) {
   override get message(): string {
-    return this.reason === "unresolved"
-      ? `Cannot open ${this.targetPath} before the environment connection is resolved.`
-      : `Cannot open ${this.targetPath} because no open route is available.`;
+    switch (this.reason) {
+      case "unresolved":
+        return `Cannot open ${this.targetPath} before the environment connection is resolved.`;
+      case "server-upgrade-required":
+        return `Update Winograd server on this environment to enable Open Locally.`;
+      case "desktop-required":
+        return `Open Locally requires Winograd Desktop.`;
+      case "no-route":
+        return `Cannot open ${this.targetPath} because no open route is available.`;
+    }
   }
 }
 
@@ -118,33 +142,45 @@ export type OpenInDispatchRequest =
       readonly editor: EditorId;
       readonly isFile?: boolean;
       readonly projectRoot?: string;
+      readonly workspaceRoot?: string;
       readonly reveal?: boolean;
       readonly transport?: OpenInDispatchTransport;
     }
   | {
       readonly action: "open-terminal";
       readonly targetPath: string;
-      readonly transport?: "desktop-local";
+      readonly isFile?: boolean;
+      readonly projectRoot?: string;
+      readonly workspaceRoot?: string;
+      readonly transport?: "desktop-local" | "local-mirror";
     }
   | {
       readonly action: "copy-local-path";
       readonly targetPath: string;
-      readonly transport?: "desktop-local";
+      readonly isFile?: boolean;
+      readonly projectRoot?: string;
+      readonly workspaceRoot?: string;
+      readonly transport?: "desktop-local" | "local-mirror";
     };
 
 export interface OpenInDispatchExecutor<ServerError = unknown> {
   readonly environmentId: EnvironmentId | null;
+  readonly environmentLabel?: string | null;
   readonly remoteOpen: RemoteOpenResolution;
   readonly checkHostScope: (environmentId: EnvironmentId) => boolean;
+  readonly checkReadRemoteFilesScope?: (environmentId: EnvironmentId) => boolean;
+  readonly serverSupportsLocalMirror?: boolean;
   readonly openInServerEditor: (payload: {
     readonly environmentId: EnvironmentId;
     readonly input: LaunchEditorInput;
   }) => Promise<AtomCommandResult<void, ServerError>>;
   readonly openRemoteUrl: (url: string) => Promise<boolean>;
   readonly desktopLocalLauncher?: DesktopLocalLauncherBridge;
+  readonly desktopLocalMirror?: DesktopLocalMirrorBridge;
 }
 
 const LOCAL_EXEC_MODE: OpenInDispatchMode = { kind: "local-exec" };
+const LOCAL_MIRROR_MODE: OpenInDispatchMode = { kind: "local-mirror" };
 const DESKTOP_LOCAL_MODE: OpenInDispatchMode = { kind: "desktop-local" };
 
 export function resolveOpenInDispatchMode(
@@ -172,16 +208,53 @@ export function resolveOpenInDispatchMode(
       : { kind: "unavailable", reason: "no-route" };
   }
 
-  switch (input.remoteOpen.state.mode) {
-    case "local-exec":
-      return input.canOperateHost
-        ? LOCAL_EXEC_MODE
-        : { kind: "unavailable", reason: "unauthorized" };
-    case "remote-links":
-      return { kind: "remote-ssh", host: input.remoteOpen.state.host };
-    case "remote-unavailable":
-      return { kind: "unavailable", reason: "no-route" };
+  if (input.remoteOpen.state.mode === "local-exec") {
+    return input.canOperateHost ? LOCAL_EXEC_MODE : { kind: "unavailable", reason: "unauthorized" };
   }
+
+  // Remote Environment (`remote-links` or `remote-unavailable`).
+  const isSingleFileLocalMirrorCandidate =
+    input.isFileTarget === true || transport === "local-mirror";
+
+  if (isSingleFileLocalMirrorCandidate) {
+    if (input.hasDesktopLocalMirror === true && input.hasDesktopLocalLauncher === true) {
+      if (input.serverSupportsLocalMirror === true) {
+        if (input.canReadRemoteFiles === false) {
+          return transport !== "local-mirror" && input.remoteOpen.state.mode === "remote-links"
+            ? { kind: "remote-ssh", host: input.remoteOpen.state.host }
+            : { kind: "unavailable", reason: "unauthorized" };
+        }
+
+        return LOCAL_MIRROR_MODE;
+      }
+
+      if (input.serverSupportsLocalMirror === false) {
+        return transport !== "local-mirror" && input.remoteOpen.state.mode === "remote-links"
+          ? { kind: "remote-ssh", host: input.remoteOpen.state.host }
+          : { kind: "unavailable", reason: "server-upgrade-required" };
+      }
+    }
+
+    if (input.hasDesktopLocalMirror === false) {
+      return transport !== "local-mirror" && input.remoteOpen.state.mode === "remote-links"
+        ? { kind: "remote-ssh", host: input.remoteOpen.state.host }
+        : { kind: "unavailable", reason: "desktop-required" };
+    }
+  }
+
+  if (input.remoteOpen.state.mode === "remote-links") {
+    return { kind: "remote-ssh", host: input.remoteOpen.state.host };
+  }
+
+  if (input.hasDesktopLocalMirror === false) {
+    return { kind: "unavailable", reason: "desktop-required" };
+  }
+
+  if (input.hasDesktopLocalMirror === true && input.serverSupportsLocalMirror === false) {
+    return { kind: "unavailable", reason: "server-upgrade-required" };
+  }
+
+  return { kind: "unavailable", reason: "no-route" };
 }
 
 export function resolveOpenInAvailableEditors(input: {
@@ -197,6 +270,7 @@ export function resolveOpenInAvailableEditors(input: {
     case "remote-ssh":
       return input.remoteCapableEditors;
     case "desktop-local":
+    case "local-mirror":
       return input.desktopLocalEditors ?? [];
     case "unavailable":
       return input.mode.reason === "unauthorized" && input.includeWhenUnauthorized === true
@@ -249,6 +323,94 @@ function unauthorizedFailure(reveal?: boolean) {
   );
 }
 
+async function materializeRemoteSingleFile<ServerError>(input: {
+  readonly executor: OpenInDispatchExecutor<ServerError>;
+  readonly targetPath: string;
+  readonly parsedPath: string;
+  readonly projectRoot?: string;
+  readonly editor?: EditorId;
+}): Promise<
+  | { readonly ok: true; readonly localPath: string }
+  | {
+      readonly ok: false;
+      readonly failure: AtomCommandResult<
+        OpenInDispatchSucceededMode,
+        OpenInDispatchError | ServerError
+      >;
+    }
+> {
+  const { executor } = input;
+  const environmentId = executor.environmentId;
+  const mirror = executor.desktopLocalMirror;
+
+  if (environmentId === null || mirror === undefined) {
+    return {
+      ok: false,
+      failure: AsyncResult.failure(
+        Cause.fail(
+          new OpenInDispatchUnavailableError({
+            targetPath: input.targetPath,
+            reason: "desktop-required",
+          }),
+        ),
+      ),
+    };
+  }
+
+  const workspaceRoot = input.projectRoot?.trim() ?? "";
+
+  const relativePath =
+    workspaceRoot.length > 0 ? relativePathWithinWorkspace(workspaceRoot, input.parsedPath) : null;
+
+  if (workspaceRoot.length === 0 || relativePath === null) {
+    const errorInput: Types.Mutable<ConstructorParameters<typeof OpenInDispatchFailedError>[0]> = {
+      targetPath: input.targetPath,
+      detail: m(
+        msg("Cannot determine workspace-relative path for {path}.", { path: input.parsedPath }),
+      ),
+    };
+
+    if (input.editor !== undefined) {
+      errorInput.editor = input.editor;
+    }
+
+    return {
+      ok: false,
+      failure: AsyncResult.failure(Cause.fail(new OpenInDispatchFailedError(errorInput))),
+    };
+  }
+
+  const materializeInput: Types.Mutable<DesktopLocalMirrorMaterializeFileInput> = {
+    environmentId,
+    workspaceRoot,
+    relativePath,
+  };
+
+  if (executor.environmentLabel) {
+    materializeInput.environmentLabel = executor.environmentLabel;
+  }
+
+  const materialized = await mirror.materializeFile(materializeInput);
+
+  if (!materialized.ok) {
+    const errorInput: Types.Mutable<ConstructorParameters<typeof OpenInDispatchFailedError>[0]> = {
+      targetPath: input.targetPath,
+      detail: materialized.message,
+    };
+
+    if (input.editor !== undefined) {
+      errorInput.editor = input.editor;
+    }
+
+    return {
+      ok: false,
+      failure: AsyncResult.failure(Cause.fail(new OpenInDispatchFailedError(errorInput))),
+    };
+  }
+
+  return { ok: true, localPath: materialized.localPath };
+}
+
 export async function executeOpenInDispatch<ServerError>(
   request: OpenInDispatchRequest,
   executor: OpenInDispatchExecutor<ServerError>,
@@ -267,13 +429,42 @@ export async function executeOpenInDispatch<ServerError>(
       );
     }
 
+    let resolvedLocalPath = request.targetPath;
+    let succeededMode: OpenInDispatchSucceededMode = "desktop-local";
+
+    const mirrorRoot = request.workspaceRoot ?? request.projectRoot;
+
+    const shouldMaterialize =
+      request.transport !== "desktop-local" &&
+      request.isFile === true &&
+      mirrorRoot !== undefined &&
+      executor.remoteOpen.isResolved &&
+      executor.remoteOpen.state.mode !== "local-exec" &&
+      executor.serverSupportsLocalMirror === true &&
+      executor.desktopLocalMirror !== undefined;
+
+    if (shouldMaterialize) {
+      const parsed = parseOpenInTargetPath(request.targetPath);
+
+      const materialized = await materializeRemoteSingleFile({
+        executor,
+        targetPath: request.targetPath,
+        parsedPath: parsed.path,
+        projectRoot: mirrorRoot,
+      });
+
+      if (!materialized.ok) return materialized.failure;
+      resolvedLocalPath = materialized.localPath;
+      succeededMode = "local-mirror";
+    }
+
     const result =
       request.action === "open-terminal"
-        ? await launcher.openInTerminal({ path: request.targetPath })
-        : await launcher.copyPath(request.targetPath);
+        ? await launcher.openInTerminal({ path: resolvedLocalPath })
+        : await launcher.copyPath(resolvedLocalPath);
 
     return result.ok
-      ? AsyncResult.success("desktop-local")
+      ? AsyncResult.success(succeededMode)
       : AsyncResult.failure(
           Cause.fail(
             new OpenInDispatchFailedError({
@@ -287,12 +478,33 @@ export async function executeOpenInDispatch<ServerError>(
   const canOperateHost =
     executor.environmentId !== null && executor.checkHostScope(executor.environmentId);
 
+  const canReadRemoteFiles =
+    executor.environmentId !== null && executor.checkReadRemoteFilesScope !== undefined
+      ? executor.checkReadRemoteFilesScope(executor.environmentId)
+      : undefined;
+
   const modeInput: Types.Mutable<ResolveOpenInDispatchModeInput> = {
     environmentId: executor.environmentId,
     remoteOpen: executor.remoteOpen,
     canOperateHost,
     hasDesktopLocalLauncher: executor.desktopLocalLauncher !== undefined,
   };
+
+  if (executor.desktopLocalMirror !== undefined) {
+    modeInput.hasDesktopLocalMirror = true;
+  }
+
+  if (executor.serverSupportsLocalMirror !== undefined) {
+    modeInput.serverSupportsLocalMirror = executor.serverSupportsLocalMirror;
+  }
+
+  if (canReadRemoteFiles !== undefined) {
+    modeInput.canReadRemoteFiles = canReadRemoteFiles;
+  }
+
+  if (request.isFile === true) {
+    modeInput.isFileTarget = true;
+  }
 
   if (request.transport !== undefined) modeInput.transport = request.transport;
 
@@ -320,6 +532,63 @@ export async function executeOpenInDispatch<ServerError>(
   }
 
   const parsed = parseOpenInTargetPath(request.targetPath);
+
+  if (mode.kind === "local-mirror") {
+    const launcher = executor.desktopLocalLauncher;
+
+    if (launcher === undefined) {
+      return AsyncResult.failure(
+        Cause.fail(
+          new OpenInDispatchUnavailableError({
+            targetPath: request.targetPath,
+            reason: "desktop-required",
+          }),
+        ),
+      );
+    }
+
+    const mirrorRoot = request.workspaceRoot ?? request.projectRoot;
+
+    const materializeArgs: Types.Mutable<
+      Parameters<typeof materializeRemoteSingleFile<ServerError>>[0]
+    > = {
+      executor,
+      targetPath: request.targetPath,
+      parsedPath: parsed.path,
+      editor: request.editor,
+    };
+
+    if (mirrorRoot !== undefined) {
+      materializeArgs.projectRoot = mirrorRoot;
+    }
+
+    const materialized = await materializeRemoteSingleFile(materializeArgs);
+
+    if (!materialized.ok) return materialized.failure;
+
+    const openPathInput: Types.Mutable<DesktopOpenLocalPathInput> = {
+      path: materialized.localPath,
+      editor: request.editor,
+    };
+
+    if (parsed.position !== undefined) openPathInput.position = parsed.position;
+
+    if (request.reveal === true) openPathInput.reveal = true;
+
+    const result = await launcher.openPath(openPathInput);
+
+    return result.ok
+      ? AsyncResult.success("local-mirror")
+      : AsyncResult.failure(
+          Cause.fail(
+            new OpenInDispatchFailedError({
+              targetPath: request.targetPath,
+              editor: request.editor,
+              detail: result.message,
+            }),
+          ),
+        );
+  }
 
   if (mode.kind === "desktop-local") {
     const launcher = executor.desktopLocalLauncher;
@@ -425,22 +694,41 @@ export function getDesktopLocalLauncherBridge(): DesktopLocalLauncherBridge | un
   return typeof window !== "undefined" ? window.desktopBridge?.localLauncher : undefined;
 }
 
+export function getDesktopLocalMirrorBridge(): DesktopLocalMirrorBridge | undefined {
+  return typeof window !== "undefined" ? window.desktopBridge?.localMirror : undefined;
+}
+
 export function useOpenInDispatch(
   environmentId: EnvironmentId | null,
   options?: string | Omit<AtomCommandOptions, "signal">,
+  config?: { readonly isFileTarget?: boolean },
 ) {
   const remoteOpen = useRemoteOpenResolution(environmentId);
   const canOperateHost = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const canReadRemoteFiles = useEnvironmentScope(environmentId, AuthFilesystemReadScope);
   const remoteCapableEditors = useRemoteCapableEditors();
+  const desktopLocalEditors = useDesktopLocalEditors();
   const openInServerEditor = useAtomCommand(shellEnvironment.openInEditor, options);
   const desktopLocalLauncher = getDesktopLocalLauncherBridge();
+  const desktopLocalMirror = getDesktopLocalMirrorBridge();
+  const serverSupportsLocalMirror = remoteOpen.serverSupportsLocalMirror === true;
+  const environmentLabel = remoteOpen.environmentLabel ?? null;
 
-  const mode = resolveOpenInDispatchMode({
+  const modeInput: Types.Mutable<ResolveOpenInDispatchModeInput> = {
     environmentId,
     remoteOpen,
     canOperateHost,
+    canReadRemoteFiles,
+    serverSupportsLocalMirror,
     hasDesktopLocalLauncher: desktopLocalLauncher !== undefined,
-  });
+    hasDesktopLocalMirror: desktopLocalMirror !== undefined,
+  };
+
+  if (config?.isFileTarget === true) {
+    modeInput.isFileTarget = true;
+  }
+
+  const mode = resolveOpenInDispatchMode(modeInput);
 
   const dispatch = (request: OpenInDispatchRequest) => {
     const executor: Types.Mutable<
@@ -451,14 +739,21 @@ export function useOpenInDispatch(
       >
     > = {
       environmentId,
+      environmentLabel,
       remoteOpen,
       checkHostScope: (id) => readEnvironmentScope(id, AuthOrchestrationOperateScope),
+      checkReadRemoteFilesScope: (id) => readEnvironmentScope(id, AuthFilesystemReadScope),
+      serverSupportsLocalMirror,
       openInServerEditor,
       openRemoteUrl: openRemoteEditorUrl,
     };
 
     if (desktopLocalLauncher !== undefined) {
       executor.desktopLocalLauncher = desktopLocalLauncher;
+    }
+
+    if (desktopLocalMirror !== undefined) {
+      executor.desktopLocalMirror = desktopLocalMirror;
     }
 
     return executeOpenInDispatch(request, executor);
@@ -468,7 +763,10 @@ export function useOpenInDispatch(
     mode,
     remoteOpen,
     canOperateHost,
+    canReadRemoteFiles,
+    serverSupportsLocalMirror,
     remoteCapableEditors,
+    desktopLocalEditors,
     dispatch,
   };
 }

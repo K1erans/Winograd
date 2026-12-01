@@ -1357,7 +1357,6 @@
   "54f1a9e3c9e146cd": "Editor",
   "c3b46a31a4d3999b": "Im Editor öffnen",
   "2efbbd9bb89efd31": "In {editor} öffnen",
-  "67fd3c00f56c013d": "{targetPath} kann nicht geöffnet werden, weil keine Umgebung ausgewählt ist.",
   "f683a9f4ff08d092": "Kein verfügbarer Editor kann {targetPath} in der Umgebung {environmentId} öffnen.",
   "a9b663922945a4fa": "Diese Verbindung kann in dieser Umgebung keinen Editor öffnen.",
   "0e573160f73e19bc": "Die Datei ist nicht verfügbar.",
@@ -1368,6 +1367,9 @@
   "1d1bbe5b700afe63": "Datei kann nicht angezeigt werden",
   "31dc19d033af2774": "Link kann nicht geöffnet werden.",
   "029d8d0201aed231": "Systemeinstellungen können nicht geöffnet werden.",
+  "67fd3c00f56c013d": "{targetPath} kann nicht geöffnet werden, weil keine Umgebung ausgewählt ist.",
+  "a4d43351599654ca": "Diese Verbindung kann in dieser Umgebung keine Dateien anzeigen.",
+  "dcf1f23da858cb04": "Cannot determine workspace-relative path for {path}.",
   "9af3083226778d3c": "Open VSX hat fehlerhafte Design-Details zurückgegeben.",
   "b42cb65fd27d4d34": "Open VSX hat zu lange für eine Antwort gebraucht.",
   "6521de72c1ad5528": "Die Open-VSX-Suche ist gerade nicht verfügbar.",
@@ -1762,7 +1764,6 @@
   "eb4aa3f32da2bac8": "Die Datei konnte nicht geladen werden. Sie wurde möglicherweise verschoben oder gelöscht.",
   "09fc00e945452096": "Die Datei wurde auf {machine} unter {path} nicht gefunden.",
   "489ad5b6df027e0d": "Medien nicht verfügbar",
-  "a4d43351599654ca": "Diese Verbindung kann in dieser Umgebung keine Dateien anzeigen.",
   "086ecbb6f4c2e959": "Kann nicht im Browser geöffnet werden",
   "2b06a4b6f5369ae2": "Vorschauzugriff ist für diesen Client nicht verfügbar.",
   "fca9c023f4f870b1": "Link kann nicht im Browser geöffnet werden",
@@ -3447,14 +3448,14 @@
   "6d66186eedd8009b": "Aktiviere einen Anbieter in den Einstellungen, um eine Nachricht zu senden",
   "98e9e63a4e9bdd45": "Vorgeschlagenen Prompt verwenden",
   "977ead973131917d": "Live-Transkription",
-  "412187d16dc11adf": [
-    "Wechseln zu",
-    " ",
+  "8260b80501b07b13": [
+    "Zu ",
     {
       "i": 1,
       "k": "_gt_value_1",
       "v": "v"
-    }
+    },
+    " wechseln"
   ],
   "3dbc42464b2bfb20": "Fast und Ultrafast sind mit dieser ChatGPT-Verbindung nicht verfügbar. Verwende ein vorhandenes Codex-CLI-Login für die Geschwindigkeitsoptionen, die dein Konto unterstützt.",
   "5c0eb4217bb673bd": "ChatGPT-Abo wird verwendet",
@@ -3844,7 +3845,9 @@
   "690690bf818d6f66": "Zwischenablage-API nicht verfügbar.",
   "4967584e8d0fb1c2": "Medienvorschau",
   "67589dd912eacb7c": "Im integrierten Browser öffnen",
+  "0101b269da5a9b07": "Copy local path",
   "5807c08e225c6b3d": "Herunterladen",
+  "24889e50390e332d": "Unable to copy local path",
   "a3c98d4c4b24cecb": "Dateioptionen für {label}",
   "3a04583c8500e23d": "Diagramm anzeigen",
   "16d64f650840fe06": "Code anzeigen",
@@ -4030,6 +4033,9 @@
   "9c1ae7fa9c9b2d0d": "Frühere Schritte werden nicht angezeigt.",
   "19074843c7d134dc": "Noch kein Transkript.",
   "e1ae6781c12a346b": "Öffnen",
+  "29289ccea47676d9": "Update Winograd server on {environment} to enable Open Locally",
+  "35c551fa9463a28c": "Update Winograd server to enable Open Locally",
+  "f4e04ad47de1c3c3": "Open Locally requires Winograd Desktop",
   "64a9a7f137f4715b": "Keine SSH-Route zu {environment}",
   "cfe71c59f5139c49": "Keine SSH-Route zu diesem Rechner",
   "2f009ea4d4c52337": "Von einem Computer aus öffnen, um auf {environment} zu bearbeiten",
@@ -5600,8 +5606,8 @@
   "9ee41ab9bd4f0d86": "Ereignisprotokoll",
   "ea2c2eef08b6ce84": "Noch keine Ereignisse.",
   "48d7d2bee4c40a5a": "Screenshot fehlgeschlagen. Versuche es erneut.",
-  "d48deeb7c5f630c2": "Unerwartete Antwort auf den Android-Faltbefehl.",
   "f32c20d2aab69630": "Faltbefehl fehlgeschlagen ({status}).",
+  "d48deeb7c5f630c2": "Unerwartete Antwort auf den Android-Faltbefehl.",
   "c05ae9b20227f416": "Kommentar löschen",
   "e8c281b1a85ac547": "Kommentar hinzufügen…",
   "f2160b630793c7b4": "Zeilen {rangeLabel} kommentieren",
@@ -11672,15 +11678,6 @@
   "1c266579b2e53889": "Updates dieser App sind hier deaktiviert, daher musst du sie selbst neu installieren, um zu wechseln.",
   "cac12d80ae0ac058": "Falls sich Winograd nach dem Neustart nicht wieder öffnet, öffne es erneut.",
   "13ac42dfcb138399": "Zu {label} wechseln",
-  "8260b80501b07b13": [
-    "Zu ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    " wechseln"
-  ],
   "39f64d971ba424b5": "Keine Nutzungsquellen konfiguriert.",
   "dbd877abdc2c7c81": "HTTP-Kontingentquelle",
   "4cf6a373a7535324": "{name} · Deaktiviert",
