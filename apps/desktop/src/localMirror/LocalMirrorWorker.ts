@@ -189,6 +189,100 @@ parentPort.on("message", (event) => {
     return;
   }
 
+  if (message.type === "list-conflicts") {
+    postToMain({
+      type: "list-conflicts-result",
+      rpcId: message.rpcId,
+      conflicts: workspaceEngine.listConflicts(message.input),
+    });
+
+    return;
+  }
+
+  if (message.type === "get-conflict-diff") {
+    void workspaceEngine
+      .getConflictDiff(message.input)
+      .then((result) => {
+        postToMain({ type: "get-conflict-diff-result", rpcId: message.rpcId, result });
+      })
+      .catch((error: Error) => {
+        postToMain({
+          type: "get-conflict-diff-result",
+          rpcId: message.rpcId,
+          result: {
+            ok: false,
+            code: "read-failed",
+            message: error instanceof Error ? error.message : "Failed to read conflict diff.",
+          },
+        });
+      });
+
+    return;
+  }
+
+  if (message.type === "resolve-conflict") {
+    void workspaceEngine
+      .resolveConflict(message.input)
+      .then((result) => {
+        postToMain({ type: "resolve-conflict-result", rpcId: message.rpcId, result });
+      })
+      .catch((error: Error) => {
+        postToMain({
+          type: "resolve-conflict-result",
+          rpcId: message.rpcId,
+          result: {
+            ok: false,
+            code: "sync-failed",
+            message: error instanceof Error ? error.message : "Failed to resolve conflict.",
+          },
+        });
+      });
+
+    return;
+  }
+
+  if (message.type === "confirm-mass-delete") {
+    void workspaceEngine
+      .confirmMassDelete(message.input)
+      .then((result) => {
+        postToMain({ type: "confirm-mass-delete-result", rpcId: message.rpcId, result });
+      })
+      .catch((error: Error) => {
+        postToMain({
+          type: "confirm-mass-delete-result",
+          rpcId: message.rpcId,
+          result: {
+            ok: false,
+            code: "sync-failed",
+            message: error instanceof Error ? error.message : "Failed to confirm mass delete.",
+          },
+        });
+      });
+
+    return;
+  }
+
+  if (message.type === "abort-mass-delete") {
+    void workspaceEngine
+      .abortMassDelete(message.input)
+      .then((result) => {
+        postToMain({ type: "abort-mass-delete-result", rpcId: message.rpcId, result });
+      })
+      .catch((error: Error) => {
+        postToMain({
+          type: "abort-mass-delete-result",
+          rpcId: message.rpcId,
+          result: {
+            ok: false,
+            code: "sync-failed",
+            message: error instanceof Error ? error.message : "Failed to abort mass delete.",
+          },
+        });
+      });
+
+    return;
+  }
+
   if (message.type === "shutdown") {
     for (const resolve of pendingAccess.values()) resolve(null);
     pendingAccess.clear();

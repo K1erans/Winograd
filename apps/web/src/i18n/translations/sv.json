@@ -6132,6 +6132,93 @@
   "c9cae7bac5f42342": "Läs in fler",
   "54f59582f641cbaf": "Ärenden",
   "01e7836447bcad93": "Ärenden tilldelade till mig",
+  "7f7e2a140749e0b6": "Unable to read conflict diff.",
+  "78231996c366810b": "Deleted remotely",
+  "f1d76c327d6e9d59": "Deleted locally",
+  "faa8cc50b52563d8": "Type mismatch",
+  "d07e8fcf93460f22": "Divergent edit",
+  "7c607e556bb854db": "Keep Modified",
+  "564918b423f6b1a9": "Keep Local",
+  "e1bacc0441acc4d0": "Confirm Delete",
+  "ff29e507d86b9a88": "Keep Remote",
+  "772bb19bd80f9a49": "Local Mirror halted: local workspace became empty",
+  "5fa85d4b94f348a4": "Local Mirror halted: remote workspace became empty",
+  "5315a3b19ea91716": [
+    "Local Mirror paused: ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " of",
+    " ",
+    {
+      "i": 2,
+      "k": "_gt_value_2",
+      "v": "v"
+    },
+    " files (",
+    {
+      "i": 3,
+      "k": "_gt_value_3",
+      "v": "v"
+    },
+    "%) deleted locally"
+  ],
+  "693e9e96acedeb29": "Restore from Remote",
+  "c0d0ee6db3127741": "Keep Local Files",
+  "347d957067516294": [
+    "Local Mirror:",
+    " ",
+    {
+      "t": "Plural",
+      "i": 1,
+      "d": {
+        "b": {
+          "one": {
+            "t": "C2",
+            "i": 2,
+            "c": [
+              {
+                "i": 3,
+                "k": "_gt_value_3",
+                "v": "v"
+              },
+              " file held in conflict"
+            ]
+          },
+          "other": {
+            "t": "C2",
+            "i": 2,
+            "c": [
+              {
+                "i": 3,
+                "k": "_gt_value_3",
+                "v": "v"
+              },
+              " files held in conflict"
+            ]
+          }
+        },
+        "t": "p"
+      }
+    }
+  ],
+  "6cd4a736cee86ad5": "Other files keep syncing normally",
+  "39121a3c16b564c7": "View Diff",
+  "4cca83d61036e828": [
+    "Conflict diff: ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
+  "ec235748c544b77d": "Stored out-of-tree in Local Mirror metadata. Resolving converges both sides and clears the hold without interrupting running agent turns.",
+  "465f78d09313ef0e": "Loading out-of-tree conflict diff…",
+  "cf00a4a22f957940": "Binary file conflict. Choose which side to keep.",
+  "6cb3a115edd5f9dd": "Hide common ancestor",
+  "201cefb68b79a31c": "Show common ancestor",
   "3a883fbaed8d7561": "App",
   "3cc7159b902f36ec": "Åtkomst",
   "a6615c82020deb59": "Anslut",

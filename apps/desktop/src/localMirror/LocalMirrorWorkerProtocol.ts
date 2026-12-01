@@ -1,13 +1,21 @@
 import type {
   DesktopLocalMirrorAccessCredentials,
+  DesktopLocalMirrorCircuitBreakerActionInput,
+  DesktopLocalMirrorCircuitBreakerActionResult,
   DesktopLocalMirrorCloseFileInput,
+  DesktopLocalMirrorConflictDiffInput,
+  DesktopLocalMirrorConflictDiffResult,
   DesktopLocalMirrorFileStatus,
   DesktopLocalMirrorGetMirrorStateInput,
+  DesktopLocalMirrorListConflictsInput,
   DesktopLocalMirrorMaterializeFileInput,
   DesktopLocalMirrorMaterializeFileResult,
   DesktopLocalMirrorOpenWorkspaceInput,
   DesktopLocalMirrorOpenWorkspaceResult,
+  DesktopLocalMirrorResolveConflictInput,
+  DesktopLocalMirrorResolveConflictResult,
   DesktopLocalMirrorStopMirrorInput,
+  DesktopLocalMirrorWorkspaceConflict,
   DesktopLocalMirrorWorkspaceStatus,
   EnvironmentId,
 } from "@t3tools/contracts";
@@ -45,6 +53,31 @@ export type LocalMirrorMainToWorkerMessage =
   | {
       readonly type: "list-mirrors";
       readonly rpcId: string;
+    }
+  | {
+      readonly type: "list-conflicts";
+      readonly rpcId: string;
+      readonly input: DesktopLocalMirrorListConflictsInput;
+    }
+  | {
+      readonly type: "get-conflict-diff";
+      readonly rpcId: string;
+      readonly input: DesktopLocalMirrorConflictDiffInput;
+    }
+  | {
+      readonly type: "resolve-conflict";
+      readonly rpcId: string;
+      readonly input: DesktopLocalMirrorResolveConflictInput;
+    }
+  | {
+      readonly type: "confirm-mass-delete";
+      readonly rpcId: string;
+      readonly input: DesktopLocalMirrorCircuitBreakerActionInput;
+    }
+  | {
+      readonly type: "abort-mass-delete";
+      readonly rpcId: string;
+      readonly input: DesktopLocalMirrorCircuitBreakerActionInput;
     }
   | {
       readonly type: "access-response";
@@ -88,6 +121,31 @@ export type LocalMirrorWorkerToMainMessage =
       readonly type: "list-mirrors-result";
       readonly rpcId: string;
       readonly mirrors: readonly DesktopLocalMirrorWorkspaceStatus[];
+    }
+  | {
+      readonly type: "list-conflicts-result";
+      readonly rpcId: string;
+      readonly conflicts: readonly DesktopLocalMirrorWorkspaceConflict[];
+    }
+  | {
+      readonly type: "get-conflict-diff-result";
+      readonly rpcId: string;
+      readonly result: DesktopLocalMirrorConflictDiffResult;
+    }
+  | {
+      readonly type: "resolve-conflict-result";
+      readonly rpcId: string;
+      readonly result: DesktopLocalMirrorResolveConflictResult;
+    }
+  | {
+      readonly type: "confirm-mass-delete-result";
+      readonly rpcId: string;
+      readonly result: DesktopLocalMirrorCircuitBreakerActionResult;
+    }
+  | {
+      readonly type: "abort-mass-delete-result";
+      readonly rpcId: string;
+      readonly result: DesktopLocalMirrorCircuitBreakerActionResult;
     }
   | {
       readonly type: "access-request";

@@ -1280,6 +1280,7 @@ export const DesktopLocalMirrorFileSyncState = Schema.Literals([
   "synced",
   "syncing",
   "conflict",
+  "halted",
   "disconnected",
   "error",
 ]);
@@ -1342,20 +1343,54 @@ export const DesktopLocalMirrorGetMirrorStateInputSchema = Schema.Struct({
 export type DesktopLocalMirrorGetMirrorStateInput =
   typeof DesktopLocalMirrorGetMirrorStateInputSchema.Type;
 
+export const DesktopLocalMirrorWorkspaceConflictReason = Schema.Literals([
+  "divergent-edit",
+  "modify-delete-local",
+  "modify-delete-remote",
+  "type-mismatch",
+]);
+
+export type DesktopLocalMirrorWorkspaceConflictReason =
+  typeof DesktopLocalMirrorWorkspaceConflictReason.Type;
+
 export const DesktopLocalMirrorWorkspaceConflictSchema = Schema.Struct({
   relativePath: TrimmedNonEmptyString,
-  reason: Schema.Literals([
-    "divergent-edit",
-    "modify-delete-local",
-    "modify-delete-remote",
-    "type-mismatch",
-  ]),
+  reason: DesktopLocalMirrorWorkspaceConflictReason,
   localPath: TrimmedNonEmptyString,
   conflictDirPath: TrimmedNonEmptyString,
+  detectedAtMs: Schema.optional(Schema.Number),
 });
 
 export type DesktopLocalMirrorWorkspaceConflict =
   typeof DesktopLocalMirrorWorkspaceConflictSchema.Type;
+
+export const DesktopLocalMirrorCircuitBreakerKind = Schema.Literals([
+  "root-emptied",
+  "local-mass-delete",
+]);
+
+export type DesktopLocalMirrorCircuitBreakerKind = typeof DesktopLocalMirrorCircuitBreakerKind.Type;
+
+export const DesktopLocalMirrorCircuitBreakerDirection = Schema.Literals([
+  "local-to-remote",
+  "remote-to-local",
+]);
+
+export type DesktopLocalMirrorCircuitBreakerDirection =
+  typeof DesktopLocalMirrorCircuitBreakerDirection.Type;
+
+export const DesktopLocalMirrorCircuitBreakerSchema = Schema.Struct({
+  kind: DesktopLocalMirrorCircuitBreakerKind,
+  direction: DesktopLocalMirrorCircuitBreakerDirection,
+  ancestorFileCount: NonNegativeInt,
+  deletedFileCount: NonNegativeInt,
+  remainingFileCount: NonNegativeInt,
+  ratio: Schema.Number,
+  sampleDeletedPaths: Schema.Array(TrimmedNonEmptyString),
+  triggeredAtMs: Schema.Number,
+});
+
+export type DesktopLocalMirrorCircuitBreaker = typeof DesktopLocalMirrorCircuitBreakerSchema.Type;
 
 export const DesktopLocalMirrorWorkspaceStatusSchema = Schema.Struct({
   environmentId: EnvironmentId,
@@ -1365,10 +1400,113 @@ export const DesktopLocalMirrorWorkspaceStatusSchema = Schema.Struct({
   syncedFiles: NonNegativeInt,
   skippedLargeFiles: NonNegativeInt,
   conflicts: Schema.Array(DesktopLocalMirrorWorkspaceConflictSchema),
+  circuitBreaker: Schema.optional(Schema.NullOr(DesktopLocalMirrorCircuitBreakerSchema)),
   lastError: Schema.optional(Schema.String),
 });
 
 export type DesktopLocalMirrorWorkspaceStatus = typeof DesktopLocalMirrorWorkspaceStatusSchema.Type;
+
+export const DesktopLocalMirrorListConflictsInputSchema = Schema.Struct({
+  environmentId: EnvironmentId,
+  workspaceRoot: TrimmedNonEmptyString,
+});
+
+export type DesktopLocalMirrorListConflictsInput =
+  typeof DesktopLocalMirrorListConflictsInputSchema.Type;
+
+export const DesktopLocalMirrorConflictDiffInputSchema = Schema.Struct({
+  environmentId: EnvironmentId,
+  workspaceRoot: TrimmedNonEmptyString,
+  relativePath: TrimmedNonEmptyString,
+});
+
+export type DesktopLocalMirrorConflictDiffInput =
+  typeof DesktopLocalMirrorConflictDiffInputSchema.Type;
+
+export const DesktopLocalMirrorConflictDiffResultSchema = Schema.Union([
+  Schema.Struct({
+    ok: Schema.Literal(true),
+    relativePath: TrimmedNonEmptyString,
+    reason: DesktopLocalMirrorWorkspaceConflictReason,
+    localExists: Schema.Boolean,
+    remoteExists: Schema.Boolean,
+    ancestorExists: Schema.Boolean,
+    isBinary: Schema.Boolean,
+    localContent: Schema.NullOr(Schema.String),
+    remoteContent: Schema.NullOr(Schema.String),
+    ancestorContent: Schema.NullOr(Schema.String),
+    unifiedDiff: Schema.NullOr(Schema.String),
+    localSha256: Schema.NullOr(Schema.String),
+    remoteSha256: Schema.NullOr(Schema.String),
+    ancestorSha256: Schema.NullOr(Schema.String),
+  }),
+  Schema.Struct({
+    ok: Schema.Literal(false),
+    code: Schema.Literals(["not-found", "read-failed"]),
+    message: Schema.String,
+  }),
+]);
+
+export type DesktopLocalMirrorConflictDiffResult =
+  typeof DesktopLocalMirrorConflictDiffResultSchema.Type;
+
+export const DesktopLocalMirrorConflictResolutionAction = Schema.Literals([
+  "keep-local",
+  "keep-remote",
+  "keep-modified",
+  "confirm-delete",
+]);
+
+export type DesktopLocalMirrorConflictResolutionAction =
+  typeof DesktopLocalMirrorConflictResolutionAction.Type;
+
+export const DesktopLocalMirrorResolveConflictInputSchema = Schema.Struct({
+  environmentId: EnvironmentId,
+  workspaceRoot: TrimmedNonEmptyString,
+  relativePath: TrimmedNonEmptyString,
+  action: DesktopLocalMirrorConflictResolutionAction,
+});
+
+export type DesktopLocalMirrorResolveConflictInput =
+  typeof DesktopLocalMirrorResolveConflictInputSchema.Type;
+
+export const DesktopLocalMirrorResolveConflictResultSchema = Schema.Union([
+  Schema.Struct({
+    ok: Schema.Literal(true),
+    relativePath: TrimmedNonEmptyString,
+    resolvedAction: Schema.Literals(["keep-local", "keep-remote"]),
+  }),
+  Schema.Struct({
+    ok: Schema.Literal(false),
+    code: Schema.Literals(["not-found", "no-access", "sync-failed"]),
+    message: Schema.String,
+  }),
+]);
+
+export type DesktopLocalMirrorResolveConflictResult =
+  typeof DesktopLocalMirrorResolveConflictResultSchema.Type;
+
+export const DesktopLocalMirrorCircuitBreakerActionInputSchema = Schema.Struct({
+  environmentId: EnvironmentId,
+  workspaceRoot: TrimmedNonEmptyString,
+});
+
+export type DesktopLocalMirrorCircuitBreakerActionInput =
+  typeof DesktopLocalMirrorCircuitBreakerActionInputSchema.Type;
+
+export const DesktopLocalMirrorCircuitBreakerActionResultSchema = Schema.Union([
+  Schema.Struct({
+    ok: Schema.Literal(true),
+  }),
+  Schema.Struct({
+    ok: Schema.Literal(false),
+    code: Schema.Literals(["not-found", "no-access", "sync-failed"]),
+    message: Schema.String,
+  }),
+]);
+
+export type DesktopLocalMirrorCircuitBreakerActionResult =
+  typeof DesktopLocalMirrorCircuitBreakerActionResultSchema.Type;
 
 export interface DesktopLocalMirrorBridge {
   materializeFile: (
@@ -1384,6 +1522,21 @@ export interface DesktopLocalMirrorBridge {
     input: DesktopLocalMirrorGetMirrorStateInput,
   ) => Promise<DesktopLocalMirrorWorkspaceStatus | null>;
   listMirrors: () => Promise<readonly DesktopLocalMirrorWorkspaceStatus[]>;
+  listConflicts?: (
+    input: DesktopLocalMirrorListConflictsInput,
+  ) => Promise<readonly DesktopLocalMirrorWorkspaceConflict[]>;
+  getConflictDiff?: (
+    input: DesktopLocalMirrorConflictDiffInput,
+  ) => Promise<DesktopLocalMirrorConflictDiffResult>;
+  resolveConflict?: (
+    input: DesktopLocalMirrorResolveConflictInput,
+  ) => Promise<DesktopLocalMirrorResolveConflictResult>;
+  confirmMassDelete?: (
+    input: DesktopLocalMirrorCircuitBreakerActionInput,
+  ) => Promise<DesktopLocalMirrorCircuitBreakerActionResult>;
+  abortMassDelete?: (
+    input: DesktopLocalMirrorCircuitBreakerActionInput,
+  ) => Promise<DesktopLocalMirrorCircuitBreakerActionResult>;
   onAccessRequest: (listener: (request: DesktopLocalMirrorAccessRequest) => void) => () => void;
   resolveAccess: (input: DesktopLocalMirrorAccessResolutionInput) => Promise<void>;
   onStatusChange: (
