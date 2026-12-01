@@ -1357,7 +1357,6 @@
   "54f1a9e3c9e146cd": "エディター",
   "c3b46a31a4d3999b": "エディターで開く",
   "2efbbd9bb89efd31": "{editor} で開く",
-  "67fd3c00f56c013d": "環境が選択されていないため、{targetPath} を開けません。",
   "f683a9f4ff08d092": "環境 {environmentId} で {targetPath} を開けるエディターがありません。",
   "a9b663922945a4fa": "この接続では、この環境でエディターを開けません。",
   "0e573160f73e19bc": "ファイルを利用できません。",
@@ -1368,6 +1367,8 @@
   "1d1bbe5b700afe63": "ファイルを表示できません",
   "31dc19d033af2774": "リンクを開けません。",
   "029d8d0201aed231": "システム設定を開けません。",
+  "67fd3c00f56c013d": "環境が選択されていないため、{targetPath} を開けません。",
+  "a4d43351599654ca": "この接続では、この環境のファイルを表示できません。",
   "9af3083226778d3c": "Open VSX から不正な形式のテーマ詳細が返されました。",
   "b42cb65fd27d4d34": "Open VSX の応答に時間がかかりすぎました。",
   "6521de72c1ad5528": "現在 Open VSX の検索は利用できません。",
@@ -1762,7 +1763,6 @@
   "eb4aa3f32da2bac8": "ファイルを読み込めませんでした。移動または削除された可能性があります。",
   "09fc00e945452096": "{machine} の {path} にファイルが見つかりませんでした。",
   "489ad5b6df027e0d": "メディアを利用できません",
-  "a4d43351599654ca": "この接続では、この環境のファイルを表示できません。",
   "086ecbb6f4c2e959": "ブラウザーで開けません",
   "2b06a4b6f5369ae2": "このクライアントではプレビューにアクセスできません。",
   "fca9c023f4f870b1": "ブラウザーでリンクを開けません",
@@ -3444,14 +3444,13 @@
   "6d66186eedd8009b": "メッセージを送信するには設定でプロバイダーを有効にしてください",
   "98e9e63a4e9bdd45": "提案されたプロンプトを使用",
   "977ead973131917d": "リアルタイム文字起こし",
-  "412187d16dc11adf": [
+  "8260b80501b07b13": [
     {
       "i": 1,
       "k": "_gt_value_1",
       "v": "v"
     },
-    " ",
-    "に切り替え"
+    " に切り替え"
   ],
   "3dbc42464b2bfb20": "この ChatGPT 接続では高速と超高速を利用できません。アカウントで利用できる速度オプションを使うには、既存の Codex CLI ログインを使用してください。",
   "5c0eb4217bb673bd": "ChatGPT プランを使用中",
@@ -5582,8 +5581,8 @@
   "9ee41ab9bd4f0d86": "イベントログ",
   "ea2c2eef08b6ce84": "イベントはまだありません。",
   "48d7d2bee4c40a5a": "スクリーンショットの撮影に失敗しました。もう一度お試しください。",
-  "d48deeb7c5f630c2": "予期しない Android の折りたたみの応答です。",
   "f32c20d2aab69630": "折りたたみコマンドに失敗しました ({status})。",
+  "d48deeb7c5f630c2": "予期しない Android の折りたたみの応答です。",
   "c05ae9b20227f416": "コメントを削除",
   "e8c281b1a85ac547": "コメントを追加…",
   "f2160b630793c7b4": "{rangeLabel} 行にコメント",
@@ -8348,6 +8347,58 @@
   "b1137657751dd7f0": "コピー元…",
   "5bcce79726ce6ad8": "カスタムオプションはありません。入力欄はプロバイダーのデフォルトオプションを使用します。",
   "b584f8e39d1179c7": "カスタムオプション",
+  "9eb3462cbf4930d9": "Custom terminals & editors",
+  "8101bb8e3c7427bf": "{name} を上へ移動",
+  "bdedd5c7764a77a0": "{name} を下へ移動",
+  "34901bb929deb832": "{name} を削除",
+  "e07b04470b953ef2": "{count, plural, one {Argv preview ({count} arg)} other {Argv preview ({count} args)}}",
+  "3b6d6a39e1905299": "Enter a profile name.",
+  "44a776cb9205cc45": "Profile names must be {max} characters or fewer.",
+  "eb642334074c916b": "Enter an executable name or path.",
+  "7c89b5b676314532": "Command cannot contain line breaks or control characters.",
+  "78f00ed7f326b4b9": "Profiles can include at most {max} arguments.",
+  "c586219e8c24ab10": "Arguments cannot contain null bytes or exceed the maximum length.",
+  "093c68324c1b1280": "プロファイルを追加",
+  "9032b121da1c0d55": "Local launch profiles",
+  "f92c5912dd5e4146": [
+    "Launch local folders and mirrors in terminal editors or shells. Stored on this device only and run without a shell using",
+    " ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "{path}"
+    },
+    " and",
+    " ",
+    {
+      "t": "code",
+      "i": 2,
+      "c": "{dir}"
+    },
+    "."
+  ],
+  "a6c875ab31ea4b8c": "No custom profiles yet. Add one for Emacs, Neovim, Helix, or a custom shell to show it in the Open in menu and file context menus.",
+  "c30fb4f0a65cceb1": "Edit profile",
+  "f256d224089a7086": "New profile",
+  "884de2e3d3471a3a": "Examples:",
+  "d57ea23193345f66": "Profile name",
+  "5772a96c29d1b1e0": "Arguments",
+  "8266753019f92435": [
+    "One argument per line. Use ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "{path}"
+    },
+    " for the target file or folder, or ",
+    {
+      "t": "code",
+      "i": 2,
+      "c": "{dir}"
+    },
+    " for its folder."
+  ],
+  "8c30ddf6dd76a319": "Save profile",
   "3e90738d0ff19a29": "データベース",
   "9e28cb72cb075933": "解放されたデータベース領域を回収",
   "881b21a84162fe36": "これらのデータベースには、履歴のクリーンアップで解放された領域がまだ残っています。",
@@ -8798,7 +8849,6 @@
       "i": 1
     }
   ],
-  "093c68324c1b1280": "プロファイルを追加",
   "1f404c456e5b2a0b": "空のプロファイル",
   "d7671e975097e9e4": "プロファイルの上限に達しました",
   "a56f001b70acbcf6": "インポート元",
@@ -9115,8 +9165,6 @@
   "e09686bd65886c10": "再起動してオンにする",
   "b8c82ba62b34f0e4": "マイク (優先順)",
   "9fe08946d6dbd618": "保存済みのマイク",
-  "8101bb8e3c7427bf": "{name} を上へ移動",
-  "bdedd5c7764a77a0": "{name} を下へ移動",
   "acae74b37388b9ba": "{name} を削除",
   "e78e2b3c49707388": "未接続",
   "5d06c2a13becb19a": "このブラウザーではマイクのテストを利用できません。HTTPS またはデスクトップアプリを使用してください。",
@@ -11622,14 +11670,6 @@
   "1c266579b2e53889": "ここではこのアプリの更新がオフになっているため、切り替えるには自分で再インストールしてください。",
   "cac12d80ae0ac058": "再起動後に Winograd が再び開かない場合は、もう一度開いてください。",
   "13ac42dfcb138399": "{label} に切り替え",
-  "8260b80501b07b13": [
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    " に切り替え"
-  ],
   "39f64d971ba424b5": "使用量ソースが設定されていません。",
   "dbd877abdc2c7c81": "HTTP クォータソース",
   "4cf6a373a7535324": "{name} · 無効",
@@ -11664,7 +11704,6 @@
   "8ee326cccca4ffe0": "{percent}% ダウンロード済み",
   "f36b40c99b8c221f": "{name} のダウンロードをキャンセル",
   "53b05fd56e4de55b": "{name} ファイルの使用を停止します。ファイルはディスクに残ります",
-  "34901bb929deb832": "{name} を削除",
   "58d9cedba566716c": "単語をカンマ区切りで追加",
   "8ce2d4078f890b77": "{label} に単語またはフレーズを追加",
   "6f40d219fdbe4ae9": "{term} の別名",
@@ -12023,6 +12062,7 @@
   "53390c9ebb75f5d3": "確認 スレッド 2 回目のクリック インライン 操作 archive",
   "a26bd55959bfa3d3": "確認 スレッド チャット履歴 delete",
   "de504407a9dfe3bd": "確認 デスクトップアプリ 終了 即時 長押し ダブルクリック 2 回押し quit",
+  "d3cef9ee8ea8dec0": "emacs nvim neovim hx helix vim ghostty kitty alacritty wezterm shell terminal editor profile open locally command args",
   "a8a6da6439b8333e": "生成 スレッドタイトル ソース管理 コンテンツ デフォルト プロバイダー titles",
   "0c5fc3b5e41e1956": "生成 スレッドタイトル プロンプト カスタム スタイル 命名 名前の変更 再生成 titles",
   "a83570bcb45d8fa1": "情報 更新を確認 アップデート ダウンロード インストール アップグレード リリース update",
