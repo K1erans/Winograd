@@ -718,6 +718,10 @@
     "./localMirrorNativeHelper": {
       "types": "./src/localMirrorNativeHelper.ts",
       "import": "./src/localMirrorNativeHelper.ts"
+    },
+    "./localMirrorEviction": {
+      "types": "./src/localMirrorEviction.ts",
+      "import": "./src/localMirrorEviction.ts"
     }
   },
   "scripts": {
