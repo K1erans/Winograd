@@ -7,8 +7,6 @@ import {
   LOCAL_MIRROR_EXECUTABLE_HEADER,
   LOCAL_MIRROR_FILE_ROUTE,
   LOCAL_MIRROR_SHA256_HEADER,
-  LOCAL_MIRROR_TICKET_HEADER,
-  LOCAL_MIRROR_WS_ROUTE,
   LocalMirrorWatchServerMessageSchema,
   type DesktopLocalMirrorAccessCredentials,
   type DesktopLocalMirrorCloseFileInput,
@@ -16,6 +14,7 @@ import {
   type DesktopLocalMirrorFileSyncState,
   type DesktopLocalMirrorMaterializeFileInput,
   type DesktopLocalMirrorMaterializeFileResult,
+  type DesktopLocalMirrorRouteUpdateInput,
   type EnvironmentId,
   type LocalMirrorWatchServerMessage,
 } from "@t3tools/contracts";
@@ -45,6 +44,10 @@ import {
   ensureLocalMirrorCacheDirectories,
   resolveSingleFileCachePaths,
 } from "./LocalMirrorCacheLayout.ts";
+import {
+  createLocalMirrorConnectionManager,
+  type LocalMirrorRouteDecision,
+} from "./LocalMirrorConnectionManager.ts";
 
 const decodeServerMessage = Schema.decodeUnknownOption(
   Schema.fromJsonString(LocalMirrorWatchServerMessageSchema),
@@ -67,8 +70,9 @@ export interface LocalMirrorWebSocketLike {
 
 export interface LocalMirrorAccessRequest {
   readonly environmentId: EnvironmentId;
-  readonly method: "GET" | "PUT" | "WS";
+  readonly method: "GET" | "PUT" | "POST" | "DELETE" | "WS";
   readonly path: string;
+  readonly forceRefresh?: boolean;
 }
 
 export interface LocalMirrorSingleFileEngineOptions {
@@ -83,6 +87,7 @@ export interface LocalMirrorSingleFileEngineOptions {
   readonly platform?: NodeJS.Platform;
   readonly fsCapabilities?: LocalMirrorFsCapabilities;
   readonly renameOptions?: RenameWithRetryOptions;
+  readonly now?: () => number;
 }
 
 interface AncestorRecord {
@@ -109,6 +114,8 @@ interface TrackedFileEntry {
   readonly conflictDirPath: string;
   readonly stagingDirPath: string;
   ancestor: AncestorRecord;
+  readOnly: boolean;
+  pendingLocalChanges: number;
   state: DesktopLocalMirrorFileSyncState;
   lastError?: string;
   queue: Promise<void>;
@@ -144,24 +151,6 @@ function buildFileApiPath(workspaceRoot: string, relativePath: string): string {
   });
 
   return `${LOCAL_MIRROR_FILE_ROUTE}?${params.toString()}`;
-}
-
-function joinOriginAndPath(httpBaseUrl: string, pathAndQuery: string): string {
-  const base = httpBaseUrl.replace(/\/+$/, "");
-
-  return `${base}${pathAndQuery}`;
-}
-
-function toWebSocketUrl(httpBaseUrl: string, ticket: string, dpopProof?: string): string {
-  const wsBase = httpBaseUrl.replace(/\/+$/, "").replace(/^http/i, "ws");
-  const url = new URL(`${wsBase}${LOCAL_MIRROR_WS_ROUTE}`);
-  url.searchParams.set("wsTicket", ticket);
-
-  if (dpopProof) {
-    url.searchParams.set("dpop", dpopProof);
-  }
-
-  return url.toString();
 }
 
 function wrapNativeWebSocket(url: string): LocalMirrorWebSocketLike {
@@ -331,11 +320,34 @@ export function createLocalMirrorSingleFileEngine(options: LocalMirrorSingleFile
     return cachedCapabilities;
   };
 
+  const connectionManagerOptions: Types.Mutable<
+    Parameters<typeof createLocalMirrorConnectionManager>[0]
+  > = {
+    requestAccess: options.requestAccess,
+    fetchFn,
+  };
+
+  if (options.now !== undefined) {
+    connectionManagerOptions.now = options.now;
+  }
+
+  const connectionManager = createLocalMirrorConnectionManager(connectionManagerOptions);
+
   const trackedFiles = new Map<string, TrackedFileEntry>();
   const parentWatchers = new Map<string, ParentDirWatcherEntry>();
   const envSockets = new Map<EnvironmentId, EnvironmentWatchSocket>();
   const pendingWork = new Set<Promise<void>>();
   let disposed = false;
+
+  const syncReadOnlyForEnvironment = (environmentId: EnvironmentId) => {
+    const readOnly = connectionManager.isReadOnly(environmentId);
+
+    for (const entry of trackedFiles.values()) {
+      if (entry.environmentId === environmentId) {
+        entry.readOnly = readOnly;
+      }
+    }
+  };
 
   const trackPromise = (promise: Promise<void>) => {
     pendingWork.add(promise);
@@ -355,6 +367,8 @@ export function createLocalMirrorSingleFileEngine(options: LocalMirrorSingleFile
         localPath: entry.localPath,
         state: entry.state,
         ancestorSha256: entry.ancestor.sha256,
+        readOnly: entry.readOnly,
+        pendingLocalChanges: entry.pendingLocalChanges,
       };
 
       if (entry.lastError !== undefined) {
@@ -385,6 +399,7 @@ export function createLocalMirrorSingleFileEngine(options: LocalMirrorSingleFile
         readonly sha256: string;
         readonly executable: boolean;
         readonly mtimeMs: number;
+        readonly readOnly: boolean;
       }
     | {
         readonly ok: false;
@@ -400,31 +415,26 @@ export function createLocalMirrorSingleFileEngine(options: LocalMirrorSingleFile
   > => {
     const pathAndQuery = buildFileApiPath(workspaceRoot, relativePath);
 
-    const access = await options.requestAccess({
+    const fetchResult = await connectionManager.authedFetch({
       environmentId,
       method: "GET",
       path: pathAndQuery,
     });
 
-    if (access === null) {
+    syncReadOnlyForEnvironment(environmentId);
+
+    if (!fetchResult.ok) {
       return {
         ok: false,
-        code: "no-access",
-        message: "No authenticated connection is available for this environment.",
+        code:
+          fetchResult.reason === "offline" || fetchResult.reason === "network-error"
+            ? "no-access"
+            : "blocked",
+        message: fetchResult.message,
       };
     }
 
-    const headers = new Headers();
-    headers.set(LOCAL_MIRROR_TICKET_HEADER, access.ticket);
-
-    if (access.dpopProof) {
-      headers.set("DPoP", access.dpopProof);
-    }
-
-    const response = await fetchFn(joinOriginAndPath(access.httpBaseUrl, pathAndQuery), {
-      method: "GET",
-      headers,
-    });
+    const response = fetchResult.response;
 
     if (response.status === 401 || response.status === 403) {
       const code = response.status === 401 ? "unauthorized" : "blocked";
@@ -464,6 +474,7 @@ export function createLocalMirrorSingleFileEngine(options: LocalMirrorSingleFile
       sha256: computedSha === sha256 ? sha256 : computedSha,
       executable,
       mtimeMs: Date.now(),
+      readOnly: fetchResult.readOnly,
     };
   };
 
@@ -601,6 +612,27 @@ export function createLocalMirrorSingleFileEngine(options: LocalMirrorSingleFile
       localState.sha256 === entry.ancestor.sha256 &&
       localState.executable === entry.ancestor.executable
     ) {
+      if (entry.pendingLocalChanges !== 0) {
+        entry.pendingLocalChanges = 0;
+        emitStatus();
+      }
+
+      return;
+    }
+
+    entry.pendingLocalChanges = 1;
+
+    if (entry.readOnly || connectionManager.isReadOnly(entry.environmentId)) {
+      entry.readOnly = true;
+      emitStatus();
+
+      return;
+    }
+
+    if (entry.state === "disconnected" || connectionManager.isOffline(entry.environmentId)) {
+      entry.state = "disconnected";
+      emitStatus();
+
       return;
     }
 
@@ -609,35 +641,48 @@ export function createLocalMirrorSingleFileEngine(options: LocalMirrorSingleFile
 
     const pathAndQuery = buildFileApiPath(entry.workspaceRoot, entry.relativePath);
 
-    const access = await options.requestAccess({
+    const fetchResult = await connectionManager.authedFetch({
       environmentId: entry.environmentId,
       method: "PUT",
       path: pathAndQuery,
+      headers: {
+        "If-Match": entry.ancestor.sha256,
+        [LOCAL_MIRROR_EXECUTABLE_HEADER]: localState.executable ? "1" : "0",
+        "Content-Type": "application/octet-stream",
+      },
+      body: new Uint8Array(localState.bytes),
     });
 
-    if (access === null) {
-      entry.state = "disconnected";
-      entry.lastError = "Disconnected while syncing local edit.";
+    syncReadOnlyForEnvironment(entry.environmentId);
+
+    if (!fetchResult.ok) {
+      if (fetchResult.reason === "offline" || fetchResult.reason === "network-error") {
+        entry.state = "disconnected";
+        entry.lastError = "Disconnected while syncing local edit.";
+      } else {
+        entry.state = "error";
+        entry.lastError = fetchResult.message;
+      }
+
       emitStatus();
 
       return;
     }
 
-    const headers = new Headers();
-    headers.set(LOCAL_MIRROR_TICKET_HEADER, access.ticket);
-    headers.set("If-Match", entry.ancestor.sha256);
-    headers.set(LOCAL_MIRROR_EXECUTABLE_HEADER, localState.executable ? "1" : "0");
-    headers.set("Content-Type", "application/octet-stream");
+    const response = fetchResult.response;
 
-    if (access.dpopProof) {
-      headers.set("DPoP", access.dpopProof);
+    if (
+      response.status === 403 &&
+      (await connectionManager.inspectForbiddenScopeNarrowing(response))
+    ) {
+      connectionManager.markReadOnly(entry.environmentId);
+      syncReadOnlyForEnvironment(entry.environmentId);
+      entry.state = "synced";
+      delete entry.lastError;
+      emitStatus();
+
+      return;
     }
-
-    const response = await fetchFn(joinOriginAndPath(access.httpBaseUrl, pathAndQuery), {
-      method: "PUT",
-      headers,
-      body: new Uint8Array(localState.bytes),
-    });
 
     if (response.status === 409) {
       const conflictText = await response.text().catch(() => "{}");
@@ -672,6 +717,7 @@ export function createLocalMirrorSingleFileEngine(options: LocalMirrorSingleFile
       sizeBytes: localState.bytes.byteLength,
       mtimeMs: Date.now(),
     };
+    entry.pendingLocalChanges = 0;
     await persistAncestor(
       entry.ancestorFilePath,
       entry.stagingDirPath,
@@ -778,6 +824,7 @@ export function createLocalMirrorSingleFileEngine(options: LocalMirrorSingleFile
 
   const ensureEnvironmentWatchSocket = async (
     environmentId: EnvironmentId,
+    wsOptions?: { readonly forceRefresh?: boolean },
   ): Promise<EnvironmentWatchSocket> => {
     let envSocket = envSockets.get(environmentId);
 
@@ -798,30 +845,46 @@ export function createLocalMirrorSingleFileEngine(options: LocalMirrorSingleFile
 
     const currentSocket = envSocket;
     currentSocket.connecting = (async () => {
-      const access = await options.requestAccess({
-        environmentId,
-        method: "WS",
-        path: LOCAL_MIRROR_WS_ROUTE,
-      });
+      const wsAccess = await connectionManager.resolveWebSocketUrl(environmentId, wsOptions);
 
-      if (access === null || disposed) return null;
+      if (!wsAccess.ok || disposed) return null;
 
-      const wsUrl = toWebSocketUrl(access.httpBaseUrl, access.ticket, access.dpopProof);
-      const ws = createWebSocket(wsUrl);
+      syncReadOnlyForEnvironment(environmentId);
+      const ws = createWebSocket(wsAccess.wsUrl);
+      let intentionalClose = false;
+      const originalClose = ws.close.bind(ws);
+
+      const trackedWs: LocalMirrorWebSocketLike = {
+        get readyState() {
+          return ws.readyState;
+        },
+        addEventListener: ws.addEventListener.bind(ws),
+        send: ws.send.bind(ws),
+        close() {
+          intentionalClose = true;
+          originalClose();
+        },
+      };
 
       await new Promise<void>((resolve) => {
+        if (ws.readyState === 1) {
+          resolve();
+
+          return;
+        }
+
         ws.addEventListener("open", () => resolve());
         ws.addEventListener("error", () => resolve());
         ws.addEventListener("close", () => resolve());
       });
 
       if (disposed || ws.readyState !== 1) {
-        ws.close();
+        trackedWs.close();
 
         return null;
       }
 
-      currentSocket.ws = ws;
+      currentSocket.ws = trackedWs;
 
       ws.addEventListener("message", (event) => {
         const text = Predicate.isString(event.data) ? event.data : "";
@@ -836,13 +899,40 @@ export function createLocalMirrorSingleFileEngine(options: LocalMirrorSingleFile
       });
 
       ws.addEventListener("close", () => {
-        if (currentSocket.ws === ws) {
+        if (currentSocket.ws === trackedWs) {
           currentSocket.ws = null;
+
+          if (!disposed && !intentionalClose) {
+            connectionManager.markOffline(environmentId);
+
+            for (const entry of trackedFiles.values()) {
+              if (entry.environmentId === environmentId) {
+                enqueueFileWork(entry, async () => {
+                  const caps = await getFsCapabilities();
+
+                  const localState = await readLocalFileState(
+                    entry.localPath,
+                    caps.supportsExecBit,
+                    entry.ancestor.executable,
+                  ).catch(() => null);
+
+                  entry.pendingLocalChanges =
+                    localState !== null &&
+                    (localState.sha256 !== entry.ancestor.sha256 ||
+                      localState.executable !== entry.ancestor.executable)
+                      ? 1
+                      : 0;
+                  entry.state = "disconnected";
+                  emitStatus();
+                });
+              }
+            }
+          }
         }
       });
 
       for (const entry of currentSocket.subscriptions.values()) {
-        ws.send(
+        trackedWs.send(
           JSON.stringify({
             type: "subscribe",
             watchId: entry.watchId,
@@ -852,7 +942,7 @@ export function createLocalMirrorSingleFileEngine(options: LocalMirrorSingleFile
         );
       }
 
-      return ws;
+      return trackedWs;
     })();
 
     try {
@@ -947,6 +1037,7 @@ export function createLocalMirrorSingleFileEngine(options: LocalMirrorSingleFile
         sha256: existing.ancestor.sha256,
         executable: existing.ancestor.executable,
         sizeBytes: existing.ancestor.sizeBytes,
+        readOnly: existing.readOnly,
       };
     }
 
@@ -995,6 +1086,8 @@ export function createLocalMirrorSingleFileEngine(options: LocalMirrorSingleFile
       conflictDirPath: paths.conflictDirPath,
       stagingDirPath: paths.stagingDirPath,
       ancestor,
+      readOnly: fetched.readOnly,
+      pendingLocalChanges: 0,
       state: "synced",
       queue: Promise.resolve(),
     };
@@ -1024,6 +1117,7 @@ export function createLocalMirrorSingleFileEngine(options: LocalMirrorSingleFile
       sha256: ancestor.sha256,
       executable: ancestor.executable,
       sizeBytes: ancestor.sizeBytes,
+      readOnly: entry.readOnly,
     };
   };
 
@@ -1072,6 +1166,281 @@ export function createLocalMirrorSingleFileEngine(options: LocalMirrorSingleFile
     emitStatus();
   };
 
+  const closeEnvironmentWatchSocket = (environmentId: EnvironmentId) => {
+    const envSocket = envSockets.get(environmentId);
+
+    if (envSocket?.ws) {
+      const ws = envSocket.ws;
+      envSocket.ws = null;
+      ws.close();
+    }
+  };
+
+  const reconcileTrackedFile = async (entry: TrackedFileEntry): Promise<boolean> => {
+    if (disposed || !trackedFiles.has(entry.key)) return false;
+
+    const fetched = await fetchRemoteFile(
+      entry.environmentId,
+      entry.workspaceRoot,
+      entry.relativePath,
+    );
+
+    const caps = await getFsCapabilities();
+
+    if (!fetched.ok) {
+      const localState = await readLocalFileState(
+        entry.localPath,
+        caps.supportsExecBit,
+        entry.ancestor.executable,
+      ).catch(() => null);
+
+      entry.pendingLocalChanges =
+        localState !== null &&
+        (localState.sha256 !== entry.ancestor.sha256 ||
+          localState.executable !== entry.ancestor.executable)
+          ? 1
+          : 0;
+
+      if (fetched.code === "no-access") {
+        entry.state = "disconnected";
+        entry.lastError = fetched.message;
+        emitStatus();
+
+        return false;
+      }
+
+      if (fetched.code === "not-found") {
+        if (entry.pendingLocalChanges > 0) {
+          entry.state = "conflict";
+          entry.lastError = "File was deleted remotely while modified locally.";
+        } else {
+          await NodeFSP.unlink(entry.localPath).catch(() => undefined);
+          entry.state = "synced";
+          delete entry.lastError;
+        }
+
+        emitStatus();
+
+        return true;
+      }
+
+      entry.state = "error";
+      entry.lastError = fetched.message;
+      emitStatus();
+
+      return false;
+    }
+
+    entry.readOnly = fetched.readOnly;
+
+    const localState = await readLocalFileState(
+      entry.localPath,
+      caps.supportsExecBit,
+      entry.ancestor.executable,
+    ).catch(() => null);
+
+    const remoteUnchanged =
+      fetched.sha256 === entry.ancestor.sha256 && fetched.executable === entry.ancestor.executable;
+
+    const localChanged =
+      localState !== null &&
+      (localState.sha256 !== entry.ancestor.sha256 ||
+        localState.executable !== entry.ancestor.executable);
+
+    if (remoteUnchanged && localChanged) {
+      if (entry.readOnly) {
+        entry.pendingLocalChanges = 1;
+        entry.state = "synced";
+        delete entry.lastError;
+        emitStatus();
+
+        return true;
+      }
+
+      // Remote did not change while offline -> push our clean local edit.
+      entry.state = "syncing";
+      await handleLocalChange(entry);
+
+      const currentStatus = listStatus().find(
+        (status) =>
+          status.environmentId === entry.environmentId &&
+          status.workspaceRoot === entry.workspaceRoot &&
+          status.relativePath === entry.relativePath,
+      );
+
+      return currentStatus?.state !== "disconnected" && currentStatus?.state !== "error";
+    }
+
+    await applyRemoteBytes(entry, fetched);
+
+    if (entry.state === "synced") {
+      entry.pendingLocalChanges = 0;
+      emitStatus();
+    }
+
+    return true;
+  };
+
+  const reconnectEnvironment = async (
+    environmentId: EnvironmentId,
+    reconnectOptions?: { readonly forceRefresh?: boolean },
+  ): Promise<boolean> => {
+    if (disposed) return false;
+
+    const entries = [...trackedFiles.values()].filter((e) => e.environmentId === environmentId);
+
+    if (entries.length === 0) return true;
+
+    closeEnvironmentWatchSocket(environmentId);
+
+    let allOk = true;
+
+    for (const entry of entries) {
+      await new Promise<void>((resolve) => {
+        enqueueFileWork(entry, async () => {
+          const ok = await reconcileTrackedFile(entry);
+
+          if (!ok) allOk = false;
+          resolve();
+        });
+      });
+    }
+
+    if (allOk) {
+      const envSocket = await ensureEnvironmentWatchSocket(environmentId, reconnectOptions);
+
+      for (const entry of entries) {
+        envSocket.subscriptions.set(entry.watchId, entry);
+      }
+
+      if (envSocket.ws && envSocket.ws.readyState === 1) {
+        for (const entry of entries) {
+          envSocket.ws.send(
+            JSON.stringify({
+              type: "subscribe",
+              watchId: entry.watchId,
+              workspaceRoot: entry.workspaceRoot,
+              paths: [entry.relativePath],
+            }),
+          );
+        }
+      }
+    }
+
+    return allOk;
+  };
+
+  const handleRouteChange = async (
+    input: DesktopLocalMirrorRouteUpdateInput,
+  ): Promise<LocalMirrorRouteDecision> => {
+    const decision = connectionManager.applyRouteUpdate(input);
+    syncReadOnlyForEnvironment(input.environmentId);
+
+    if (!decision.ok) {
+      return decision;
+    }
+
+    const entries = [...trackedFiles.values()].filter(
+      (entry) => entry.environmentId === input.environmentId,
+    );
+
+    if (decision.offline) {
+      closeEnvironmentWatchSocket(input.environmentId);
+
+      for (const entry of entries) {
+        await new Promise<void>((resolve) => {
+          enqueueFileWork(entry, async () => {
+            const caps = await getFsCapabilities();
+
+            const localState = await readLocalFileState(
+              entry.localPath,
+              caps.supportsExecBit,
+              entry.ancestor.executable,
+            ).catch(() => null);
+
+            entry.pendingLocalChanges =
+              localState !== null &&
+              (localState.sha256 !== entry.ancestor.sha256 ||
+                localState.executable !== entry.ancestor.executable)
+                ? 1
+                : 0;
+            entry.state = "disconnected";
+            emitStatus();
+            resolve();
+          });
+        });
+      }
+
+      return decision;
+    }
+
+    const needsReconnect =
+      decision.changed ||
+      entries.some(
+        (entry) =>
+          entry.state === "disconnected" ||
+          (input.readOnly === false && entry.pendingLocalChanges > 0),
+      );
+
+    if (needsReconnect && entries.length > 0) {
+      await reconnectEnvironment(input.environmentId, { forceRefresh: true });
+    } else if (input.readOnly !== undefined && entries.length > 0) {
+      emitStatus();
+    }
+
+    return decision;
+  };
+
+  const handleSystemSuspend = async (): Promise<void> => {
+    const envIds = new Set<EnvironmentId>();
+
+    for (const entry of trackedFiles.values()) {
+      envIds.add(entry.environmentId);
+    }
+
+    for (const environmentId of envIds) {
+      connectionManager.markOffline(environmentId);
+      closeEnvironmentWatchSocket(environmentId);
+    }
+
+    for (const entry of trackedFiles.values()) {
+      await new Promise<void>((resolve) => {
+        enqueueFileWork(entry, async () => {
+          const caps = await getFsCapabilities();
+
+          const localState = await readLocalFileState(
+            entry.localPath,
+            caps.supportsExecBit,
+            entry.ancestor.executable,
+          ).catch(() => null);
+
+          entry.pendingLocalChanges =
+            localState !== null &&
+            (localState.sha256 !== entry.ancestor.sha256 ||
+              localState.executable !== entry.ancestor.executable)
+              ? 1
+              : 0;
+          entry.state = "disconnected";
+          emitStatus();
+          resolve();
+        });
+      });
+    }
+  };
+
+  const handleSystemResume = async (): Promise<void> => {
+    const envIds = new Set<EnvironmentId>();
+
+    for (const entry of trackedFiles.values()) {
+      envIds.add(entry.environmentId);
+    }
+
+    for (const environmentId of envIds) {
+      connectionManager.invalidateTicket(environmentId);
+      await reconnectEnvironment(environmentId, { forceRefresh: true });
+    }
+  };
+
   const flushPending = async (): Promise<void> => {
     while (pendingWork.size > 0) {
       await Promise.all(pendingWork);
@@ -1100,6 +1469,9 @@ export function createLocalMirrorSingleFileEngine(options: LocalMirrorSingleFile
     materializeFile,
     closeFile,
     listStatus,
+    handleRouteChange,
+    handleSystemSuspend,
+    handleSystemResume,
     flushPending,
     dispose,
   };

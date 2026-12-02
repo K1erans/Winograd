@@ -1,5 +1,8 @@
 import type {
   DesktopLocalMirrorAccessCredentials,
+  DesktopLocalMirrorCacheStats,
+  DesktopLocalMirrorClearCacheInput,
+  DesktopLocalMirrorClearCacheResult,
   DesktopLocalMirrorCloseFileInput,
   DesktopLocalMirrorFileStatus,
   DesktopLocalMirrorGetMirrorStateInput,
@@ -7,6 +10,12 @@ import type {
   DesktopLocalMirrorMaterializeFileResult,
   DesktopLocalMirrorOpenWorkspaceInput,
   DesktopLocalMirrorOpenWorkspaceResult,
+  DesktopLocalMirrorPinMirrorInput,
+  DesktopLocalMirrorPurgeEnvironmentInput,
+  DesktopLocalMirrorPurgeEnvironmentResult,
+  DesktopLocalMirrorRemoveMirrorInput,
+  DesktopLocalMirrorRemoveMirrorResult,
+  DesktopLocalMirrorRouteUpdateInput,
   DesktopLocalMirrorStopMirrorInput,
   DesktopLocalMirrorWorkspaceStatus,
   EnvironmentId,
@@ -47,9 +56,50 @@ export type LocalMirrorMainToWorkerMessage =
       readonly rpcId: string;
     }
   | {
+      readonly type: "pin-mirror";
+      readonly rpcId: string;
+      readonly input: DesktopLocalMirrorPinMirrorInput;
+    }
+  | {
+      readonly type: "remove-mirror";
+      readonly rpcId: string;
+      readonly input: DesktopLocalMirrorRemoveMirrorInput;
+    }
+  | {
+      readonly type: "clear-cache";
+      readonly rpcId: string;
+      readonly input?: DesktopLocalMirrorClearCacheInput;
+    }
+  | {
+      readonly type: "get-cache-stats";
+      readonly rpcId: string;
+      readonly configuredCapBytes?: number;
+    }
+  | {
+      readonly type: "purge-environment";
+      readonly rpcId: string;
+      readonly input: DesktopLocalMirrorPurgeEnvironmentInput;
+    }
+  | {
+      readonly type: "configure-cache";
+      readonly configuredCapBytes?: number;
+      readonly autoEvict?: boolean;
+      readonly sweepSingleFilesOnQuit?: boolean;
+    }
+  | {
       readonly type: "access-response";
       readonly requestId: string;
       readonly access: DesktopLocalMirrorAccessCredentials | null;
+    }
+  | {
+      readonly type: "route-change";
+      readonly input: DesktopLocalMirrorRouteUpdateInput;
+    }
+  | {
+      readonly type: "system-suspend";
+    }
+  | {
+      readonly type: "system-resume";
     }
   | {
       readonly type: "shutdown";
@@ -90,11 +140,37 @@ export type LocalMirrorWorkerToMainMessage =
       readonly mirrors: readonly DesktopLocalMirrorWorkspaceStatus[];
     }
   | {
+      readonly type: "pin-mirror-result";
+      readonly rpcId: string;
+      readonly pinned: boolean;
+    }
+  | {
+      readonly type: "remove-mirror-result";
+      readonly rpcId: string;
+      readonly result: DesktopLocalMirrorRemoveMirrorResult;
+    }
+  | {
+      readonly type: "clear-cache-result";
+      readonly rpcId: string;
+      readonly result: DesktopLocalMirrorClearCacheResult;
+    }
+  | {
+      readonly type: "get-cache-stats-result";
+      readonly rpcId: string;
+      readonly stats: DesktopLocalMirrorCacheStats;
+    }
+  | {
+      readonly type: "purge-environment-result";
+      readonly rpcId: string;
+      readonly result: DesktopLocalMirrorPurgeEnvironmentResult;
+    }
+  | {
       readonly type: "access-request";
       readonly requestId: string;
       readonly environmentId: EnvironmentId;
       readonly method: "GET" | "PUT" | "POST" | "DELETE" | "WS";
       readonly path: string;
+      readonly forceRefresh?: boolean;
     }
   | {
       readonly type: "status-change";

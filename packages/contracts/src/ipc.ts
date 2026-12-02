@@ -1210,6 +1210,8 @@ export const DesktopLocalMirrorAccessRequestSchema = Schema.Struct({
   method: Schema.optional(Schema.Literals(["GET", "PUT", "POST", "DELETE", "WS"])),
   /** Path + query string (e.g. `/api/local-mirror/file?...`) for per-request DPoP proof signing. */
   path: Schema.optional(TrimmedNonEmptyString),
+  /** Forces minting a fresh 5-minute sync ticket (e.g. after 401 expiry or route switch). */
+  forceRefresh: Schema.optional(Schema.Boolean),
 });
 
 export type DesktopLocalMirrorAccessRequest = typeof DesktopLocalMirrorAccessRequestSchema.Type;
@@ -1219,6 +1221,10 @@ export const DesktopLocalMirrorAccessCredentialsSchema = Schema.Struct({
   ticket: TrimmedNonEmptyString,
   expiresAtMillis: Schema.Number,
   dpopProof: Schema.optional(TrimmedNonEmptyString),
+  /** Environment ID verified by the prepared connection for route-switch identity checks. */
+  environmentId: Schema.optional(EnvironmentId),
+  /** True when the active session holds `filesystem:read` without `filesystem:write`. */
+  readOnly: Schema.optional(Schema.Boolean),
 });
 
 export type DesktopLocalMirrorAccessCredentials =
@@ -1231,6 +1237,18 @@ export const DesktopLocalMirrorAccessResolutionInputSchema = Schema.Struct({
 
 export type DesktopLocalMirrorAccessResolutionInput =
   typeof DesktopLocalMirrorAccessResolutionInputSchema.Type;
+
+export const DesktopLocalMirrorRouteUpdateInputSchema = Schema.Struct({
+  environmentId: EnvironmentId,
+  /** `null` when the environment has no active route (offline / disconnected). */
+  httpBaseUrl: Schema.NullOr(TrimmedNonEmptyString),
+  /** Verified environment ID from the prepared connection descriptor, if available. */
+  verifiedEnvironmentId: Schema.optional(EnvironmentId),
+  readOnly: Schema.optional(Schema.Boolean),
+});
+
+export type DesktopLocalMirrorRouteUpdateInput =
+  typeof DesktopLocalMirrorRouteUpdateInputSchema.Type;
 
 export const DesktopLocalMirrorMaterializeFileInputSchema = Schema.Struct({
   environmentId: EnvironmentId,
@@ -1250,6 +1268,7 @@ export const DesktopLocalMirrorMaterializeFileResultSchema = Schema.Union([
     executable: Schema.Boolean,
     sizeBytes: NonNegativeInt,
     reusedWorkspaceMirror: Schema.optional(Schema.Boolean),
+    readOnly: Schema.optional(Schema.Boolean),
   }),
   Schema.Struct({
     ok: Schema.Literal(false),
@@ -1294,6 +1313,8 @@ export const DesktopLocalMirrorFileStatusSchema = Schema.Struct({
   localPath: TrimmedNonEmptyString,
   state: DesktopLocalMirrorFileSyncState,
   ancestorSha256: Schema.String,
+  readOnly: Schema.optional(Schema.Boolean),
+  pendingLocalChanges: Schema.optional(NonNegativeInt),
   lastError: Schema.optional(Schema.String),
 });
 
@@ -1316,6 +1337,7 @@ export const DesktopLocalMirrorOpenWorkspaceResultSchema = Schema.Union([
     syncedFiles: NonNegativeInt,
     skippedLargeFiles: NonNegativeInt,
     conflictCount: NonNegativeInt,
+    readOnly: Schema.optional(Schema.Boolean),
   }),
   Schema.Struct({
     ok: Schema.Literal(false),
@@ -1371,10 +1393,127 @@ export const DesktopLocalMirrorWorkspaceStatusSchema = Schema.Struct({
   skippedSymlinks: Schema.optionalKey(Schema.Array(LocalMirrorSkippedSymlinkSchema)),
   notices: Schema.optionalKey(Schema.Array(Schema.String)),
   conflicts: Schema.Array(DesktopLocalMirrorWorkspaceConflictSchema),
+  readOnly: Schema.optional(Schema.Boolean),
+  pendingLocalChanges: Schema.optional(NonNegativeInt),
   lastError: Schema.optional(Schema.String),
 });
 
 export type DesktopLocalMirrorWorkspaceStatus = typeof DesktopLocalMirrorWorkspaceStatusSchema.Type;
+
+export const DesktopLocalMirrorCacheEntrySchema = Schema.Struct({
+  key: TrimmedNonEmptyString,
+  kind: Schema.Literals(["mirror", "single-file"]),
+  environmentId: EnvironmentId,
+  environmentLabel: Schema.optional(TrimmedNonEmptyString),
+  workspaceRoot: TrimmedNonEmptyString,
+  relativePath: Schema.optional(TrimmedNonEmptyString),
+  projectId: Schema.optional(TrimmedNonEmptyString),
+  localPath: TrimmedNonEmptyString,
+  openCount: NonNegativeInt,
+  lastOpenedAt: Schema.Number,
+  lastActivityAt: Schema.Number,
+  sizeBytes: NonNegativeInt,
+  pinned: Schema.Boolean,
+  active: Schema.Boolean,
+  dirty: Schema.Boolean,
+  conflictCount: NonNegativeInt,
+});
+
+export type DesktopLocalMirrorCacheEntry = typeof DesktopLocalMirrorCacheEntrySchema.Type;
+
+export const DesktopLocalMirrorCacheStatsSchema = Schema.Struct({
+  totalBytes: NonNegativeInt,
+  configuredCapBytes: NonNegativeInt,
+  effectiveCapBytes: NonNegativeInt,
+  freeDiskBytes: Schema.NullOr(NonNegativeInt),
+  mirrorCount: NonNegativeInt,
+  singleFileCount: NonNegativeInt,
+  pinnedCount: NonNegativeInt,
+  dirtyCount: NonNegativeInt,
+  conflictedCount: NonNegativeInt,
+  standbyCount: NonNegativeInt,
+  pendingTrashCount: NonNegativeInt,
+  entries: Schema.Array(DesktopLocalMirrorCacheEntrySchema),
+});
+
+export type DesktopLocalMirrorCacheStats = typeof DesktopLocalMirrorCacheStatsSchema.Type;
+
+export const DesktopLocalMirrorPinMirrorInputSchema = Schema.Struct({
+  environmentId: EnvironmentId,
+  workspaceRoot: TrimmedNonEmptyString,
+  pinned: Schema.Boolean,
+});
+
+export type DesktopLocalMirrorPinMirrorInput = typeof DesktopLocalMirrorPinMirrorInputSchema.Type;
+
+export const DesktopLocalMirrorRemoveMirrorInputSchema = Schema.Struct({
+  environmentId: EnvironmentId,
+  workspaceRoot: TrimmedNonEmptyString,
+  force: Schema.optional(Schema.Boolean),
+});
+
+export type DesktopLocalMirrorRemoveMirrorInput =
+  typeof DesktopLocalMirrorRemoveMirrorInputSchema.Type;
+
+export const DesktopLocalMirrorRemoveMirrorResultSchema = Schema.Struct({
+  removed: Schema.Boolean,
+  action: Schema.Literals(["trashed", "recycled", "not-found", "protected"]),
+  reclaimedBytes: NonNegativeInt,
+  standbyPath: Schema.optional(TrimmedNonEmptyString),
+  reason: Schema.optional(Schema.String),
+});
+
+export type DesktopLocalMirrorRemoveMirrorResult =
+  typeof DesktopLocalMirrorRemoveMirrorResultSchema.Type;
+
+export const DesktopLocalMirrorClearCacheInputSchema = Schema.Struct({
+  includePinned: Schema.optional(Schema.Boolean),
+});
+
+export type DesktopLocalMirrorClearCacheInput = typeof DesktopLocalMirrorClearCacheInputSchema.Type;
+
+export const DesktopLocalMirrorClearCacheResultSchema = Schema.Struct({
+  removedCount: NonNegativeInt,
+  recycledCount: NonNegativeInt,
+  skippedCount: NonNegativeInt,
+  reclaimedBytes: NonNegativeInt,
+});
+
+export type DesktopLocalMirrorClearCacheResult =
+  typeof DesktopLocalMirrorClearCacheResultSchema.Type;
+
+export const DesktopLocalMirrorPurgeEnvironmentInputSchema = Schema.Struct({
+  environmentId: EnvironmentId,
+  environmentLabel: Schema.optional(TrimmedNonEmptyString),
+  reason: Schema.optional(Schema.Literals(["revoked", "unlinked", "signed-out"])),
+});
+
+export type DesktopLocalMirrorPurgeEnvironmentInput =
+  typeof DesktopLocalMirrorPurgeEnvironmentInputSchema.Type;
+
+export const DesktopLocalMirrorPreservedEntrySchema = Schema.Struct({
+  key: TrimmedNonEmptyString,
+  kind: Schema.Literals(["mirror", "single-file"]),
+  workspaceRoot: TrimmedNonEmptyString,
+  relativePath: Schema.optional(TrimmedNonEmptyString),
+  reason: Schema.Literals(["dirty", "conflicted", "dirty-and-conflicted"]),
+  recoveryPath: TrimmedNonEmptyString,
+});
+
+export type DesktopLocalMirrorPreservedEntry = typeof DesktopLocalMirrorPreservedEntrySchema.Type;
+
+export const DesktopLocalMirrorPurgeEnvironmentResultSchema = Schema.Struct({
+  environmentId: EnvironmentId,
+  purgedCount: NonNegativeInt,
+  reclaimedBytes: NonNegativeInt,
+  preservedCount: NonNegativeInt,
+  recoveryDirPath: Schema.NullOr(TrimmedNonEmptyString),
+  preservedEntries: Schema.Array(DesktopLocalMirrorPreservedEntrySchema),
+  warning: Schema.NullOr(Schema.String),
+});
+
+export type DesktopLocalMirrorPurgeEnvironmentResult =
+  typeof DesktopLocalMirrorPurgeEnvironmentResultSchema.Type;
 
 export interface DesktopLocalMirrorBridge {
   materializeFile: (
@@ -1390,8 +1529,20 @@ export interface DesktopLocalMirrorBridge {
     input: DesktopLocalMirrorGetMirrorStateInput,
   ) => Promise<DesktopLocalMirrorWorkspaceStatus | null>;
   listMirrors: () => Promise<readonly DesktopLocalMirrorWorkspaceStatus[]>;
+  pinMirror?: (input: DesktopLocalMirrorPinMirrorInput) => Promise<boolean>;
+  removeMirror?: (
+    input: DesktopLocalMirrorRemoveMirrorInput,
+  ) => Promise<DesktopLocalMirrorRemoveMirrorResult>;
+  clearCache?: (
+    input?: DesktopLocalMirrorClearCacheInput,
+  ) => Promise<DesktopLocalMirrorClearCacheResult>;
+  getCacheStats?: () => Promise<DesktopLocalMirrorCacheStats>;
+  purgeEnvironment?: (
+    input: DesktopLocalMirrorPurgeEnvironmentInput,
+  ) => Promise<DesktopLocalMirrorPurgeEnvironmentResult>;
   onAccessRequest: (listener: (request: DesktopLocalMirrorAccessRequest) => void) => () => void;
   resolveAccess: (input: DesktopLocalMirrorAccessResolutionInput) => Promise<void>;
+  notifyRouteChange?: (input: DesktopLocalMirrorRouteUpdateInput) => Promise<void>;
   onStatusChange: (
     listener: (statuses: readonly DesktopLocalMirrorFileStatus[]) => void,
   ) => () => void;

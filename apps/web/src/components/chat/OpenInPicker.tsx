@@ -1,4 +1,5 @@
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
+import { LocalMirrorStatusBadge } from "./LocalMirrorStatusBadge";
 import {
   EditorId,
   findCustomOpenProfile,
@@ -656,56 +657,71 @@ export const OpenInPicker = memo(function OpenInPicker({
     </ThreadDetailsControl>
   );
 
+  const mirrorStatusBadge =
+    openIn.mode.kind === "local-mirror" ? (
+      <LocalMirrorStatusBadge
+        environmentId={environmentId}
+        isFile={openInCwdIsFile}
+        targetPath={openInCwd}
+        workspaceRoot={openInWorkspaceRoot}
+      />
+    ) : null;
+
   return (
-    <ActionGroup
-      aria-label={gt("Open in editor")}
-      role="group"
-      {...(isPanel
-        ? { className: THREAD_DETAILS_PANEL_SPLIT_GROUP_CLASS, ref: panelAnchorRef }
-        : {})}
-    >
-      <SharedTooltipTrigger render={primaryControl} label={primaryControlLabel} />
-      {isPanel ? (
-        <span aria-hidden="true" className={THREAD_DETAILS_PANEL_SPLIT_SEPARATOR_CLASS} />
-      ) : (
-        <GroupSeparator {...(!compact ? { className: "hidden @3xl/header-actions:block" } : {})} />
-      )}
-      <Menu open={menuOpen} onOpenChange={setMenuOpen}>
-        <SharedTooltipTrigger
-          render={
-            <MenuTrigger
-              disabled={isHostEditorDenied}
-              render={
-                <ThreadDetailsControl
-                  aria-label={gt("Choose editor")}
-                  data-toolbar-control=""
-                  size={isPanel ? "sm" : "icon-xs"}
-                  variant={isPanel ? "ghost" : "outline"}
-                  part="secondary"
-                  panel={isPanel}
-                />
-              }
-            />
-          }
-          label={
-            <>
-              <T>Choose editor</T>
-            </>
-          }
-        >
-          <ChevronDownIcon
-            aria-hidden="true"
-            className={isPanel ? THREAD_DETAILS_PANEL_CHEVRON_CLASS : "size-4"}
+    <>
+      {mirrorStatusBadge}
+      <ActionGroup
+        aria-label={gt("Open in editor")}
+        role="group"
+        {...(isPanel
+          ? { className: THREAD_DETAILS_PANEL_SPLIT_GROUP_CLASS, ref: panelAnchorRef }
+          : {})}
+      >
+        <SharedTooltipTrigger render={primaryControl} label={primaryControlLabel} />
+        {isPanel ? (
+          <span aria-hidden="true" className={THREAD_DETAILS_PANEL_SPLIT_SEPARATOR_CLASS} />
+        ) : (
+          <GroupSeparator
+            {...(!compact ? { className: "hidden @3xl/header-actions:block" } : {})}
           />
-        </SharedTooltipTrigger>
-        <MenuPopup
-          align="end"
-          {...(isPanel ? { anchor: panelAnchorRef } : {})}
-          className={isPanel ? "w-(--anchor-width)" : undefined}
-        >
-          {editorItems}
-        </MenuPopup>
-      </Menu>
-    </ActionGroup>
+        )}
+        <Menu open={menuOpen} onOpenChange={setMenuOpen}>
+          <SharedTooltipTrigger
+            render={
+              <MenuTrigger
+                disabled={isHostEditorDenied}
+                render={
+                  <ThreadDetailsControl
+                    aria-label={gt("Choose editor")}
+                    data-toolbar-control=""
+                    size={isPanel ? "sm" : "icon-xs"}
+                    variant={isPanel ? "ghost" : "outline"}
+                    part="secondary"
+                    panel={isPanel}
+                  />
+                }
+              />
+            }
+            label={
+              <>
+                <T>Choose editor</T>
+              </>
+            }
+          >
+            <ChevronDownIcon
+              aria-hidden="true"
+              className={isPanel ? THREAD_DETAILS_PANEL_CHEVRON_CLASS : "size-4"}
+            />
+          </SharedTooltipTrigger>
+          <MenuPopup
+            align="end"
+            {...(isPanel ? { anchor: panelAnchorRef } : {})}
+            className={isPanel ? "w-(--anchor-width)" : undefined}
+          >
+            {editorItems}
+          </MenuPopup>
+        </Menu>
+      </ActionGroup>
+    </>
   );
 });
