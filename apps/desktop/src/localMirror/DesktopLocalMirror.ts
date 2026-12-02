@@ -10,6 +10,7 @@ import type {
   DesktopLocalMirrorGetMirrorStateInput,
   DesktopLocalMirrorMaterializeFileInput,
   DesktopLocalMirrorMaterializeFileResult,
+  DesktopLocalMirrorOpenControlInput,
   DesktopLocalMirrorOpenWorkspaceInput,
   DesktopLocalMirrorOpenWorkspaceResult,
   DesktopLocalMirrorStopMirrorInput,
@@ -52,6 +53,10 @@ export class DesktopLocalMirror extends Context.Service<
     readonly openWorkspace: (
       input: DesktopLocalMirrorOpenWorkspaceInput,
     ) => Effect.Effect<DesktopLocalMirrorOpenWorkspaceResult>;
+    readonly cancelOpenWorkspace: (
+      input: DesktopLocalMirrorOpenControlInput,
+    ) => Effect.Effect<void>;
+    readonly openWorkspaceNow: (input: DesktopLocalMirrorOpenControlInput) => Effect.Effect<void>;
     readonly stopMirror: (input: DesktopLocalMirrorStopMirrorInput) => Effect.Effect<void>;
     readonly getMirrorState: (
       input: DesktopLocalMirrorGetMirrorStateInput,
@@ -269,6 +274,16 @@ const make = Effect.gen(function* () {
       return;
     }
 
+    if (message.type === "open-progress") {
+      runFork(
+        electronWindow
+          .sendAll(IpcChannels.LOCAL_MIRROR_OPEN_PROGRESS_CHANNEL, message.progress)
+          .pipe(Effect.ignoreCause),
+      );
+
+      return;
+    }
+
     if (message.type === "access-request") {
       const deferred = Deferred.makeUnsafe<DesktopLocalMirrorAccessCredentials | null>();
       pendingAccess.set(message.requestId, deferred);
@@ -449,6 +464,24 @@ const make = Effect.gen(function* () {
     }));
   });
 
+  const cancelOpenWorkspace: DesktopLocalMirror["Service"]["cancelOpenWorkspace"] = Effect.fn(
+    "DesktopLocalMirror.cancelOpenWorkspace",
+  )(function* (input) {
+    yield* Effect.sync(() => {
+      if (worker === null) return;
+      postToWorker(worker, { type: "cancel-open-workspace", input });
+    });
+  });
+
+  const openWorkspaceNow: DesktopLocalMirror["Service"]["openWorkspaceNow"] = Effect.fn(
+    "DesktopLocalMirror.openWorkspaceNow",
+  )(function* (input) {
+    yield* Effect.sync(() => {
+      if (worker === null) return;
+      postToWorker(worker, { type: "open-workspace-now", input });
+    });
+  });
+
   const stopMirror: DesktopLocalMirror["Service"]["stopMirror"] = Effect.fn(
     "DesktopLocalMirror.stopMirror",
   )(function* (input) {
@@ -538,6 +571,8 @@ const make = Effect.gen(function* () {
     closeFile,
     listStatus,
     openWorkspace,
+    cancelOpenWorkspace,
+    openWorkspaceNow,
     stopMirror,
     getMirrorState,
     listMirrors,

@@ -43,6 +43,7 @@ import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as KnownWorkspaces from "../workspace/KnownWorkspaces.ts";
 import * as LocalMirrorFileService from "./LocalMirrorFileService.ts";
 import * as LocalMirrorHttp from "./LocalMirrorHttp.ts";
+import * as LocalMirrorPackCache from "./LocalMirrorPackCache.ts";
 import * as LocalMirrorWorkspaceFence from "./LocalMirrorWorkspaceFence.ts";
 import * as WorkspaceWatchService from "./WorkspaceWatchService.ts";
 
@@ -204,6 +205,7 @@ function makeHttpTestServerLayer(allowedWorkspaceRoot: string, watcher: Workspac
 
   const mirrorServicesLayer = Layer.mergeAll(
     LocalMirrorFileService.layer(),
+    LocalMirrorPackCache.layer(),
     WorkspaceWatchService.layer({ watcher }),
   ).pipe(Layer.provide(Layer.mergeAll(coreLayer, fenceLayer)));
 

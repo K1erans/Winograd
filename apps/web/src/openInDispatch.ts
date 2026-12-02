@@ -32,6 +32,7 @@ import { msg } from "gt-react";
 
 import { useClientSettings } from "./hooks/useSettings";
 import { m } from "./i18n/messages";
+import { attachLocalMirrorLaunchProgress } from "./localMirrorLaunchProgress";
 import {
   openRemoteEditorUrl,
   useDesktopLocalEditors,
@@ -443,11 +444,22 @@ async function materializeRemoteSingleFile<ServerError>(input: {
   return { ok: true, localPath: materialized.localPath };
 }
 
+let openSessionSeq = 0;
+
+function createOpenSessionId(): string {
+  openSessionSeq += 1;
+
+  return `local-mirror-open-${openSessionSeq}`;
+}
+
 async function materializeRemoteWorkspace<ServerError>(input: {
   readonly executor: OpenInDispatchExecutor<ServerError>;
   readonly targetPath: string;
   readonly workspaceRoot: string;
   readonly editor?: EditorId;
+  readonly isCustomTerminalProfile?: boolean;
+  readonly isSingleFile?: boolean;
+  readonly isTerminal?: boolean;
 }): Promise<
   | { readonly ok: true; readonly localPath: string }
   | {
@@ -476,16 +488,39 @@ async function materializeRemoteWorkspace<ServerError>(input: {
     };
   }
 
+  const openSessionId = createOpenSessionId();
+
   const openInput: Types.Mutable<DesktopLocalMirrorOpenWorkspaceInput> = {
     environmentId,
     workspaceRoot: input.workspaceRoot,
+    openSessionId,
   };
 
   if (executor.environmentLabel) {
     openInput.environmentLabel = executor.environmentLabel;
   }
 
-  const materialized = await mirror.openWorkspace(openInput);
+  if (input.editor !== undefined) {
+    openInput.editor = input.editor;
+  }
+
+  if (input.isCustomTerminalProfile === true) {
+    openInput.isCustomTerminalProfile = true;
+  }
+
+  if (input.isSingleFile === true) {
+    openInput.isSingleFile = true;
+  }
+
+  if (input.isTerminal === true) {
+    openInput.isTerminal = true;
+  }
+
+  const progressHandle = attachLocalMirrorLaunchProgress({ mirror, openSessionId });
+
+  const materialized = await mirror.openWorkspace(openInput).finally(() => {
+    progressHandle.dispose();
+  });
 
   if (!materialized.ok) {
     const errorInput: Types.Mutable<ConstructorParameters<typeof OpenInDispatchFailedError>[0]> = {
@@ -558,6 +593,8 @@ export async function executeOpenInDispatch<ServerError>(
           executor,
           targetPath: request.targetPath,
           workspaceRoot: parsed.path,
+          isCustomTerminalProfile: request.action === "open-profile",
+          isTerminal: request.action === "open-terminal" || request.action === "copy-local-path",
         });
 
         if (!materialized.ok) return materialized.failure;

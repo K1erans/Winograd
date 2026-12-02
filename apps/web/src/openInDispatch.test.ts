@@ -661,6 +661,8 @@ describe("executeOpenInDispatch", () => {
       environmentId: envId,
       environmentLabel: "Prod Box",
       workspaceRoot: "/srv/repo",
+      editor: "cursor",
+      openSessionId: expect.any(String),
     });
     expect(desktopLocalLauncher.openPath).toHaveBeenCalledWith({
       path: "/cache/winograd/m/box-1234/repo-abcd",

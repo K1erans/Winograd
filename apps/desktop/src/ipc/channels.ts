@@ -181,3 +181,9 @@ export const LOCAL_MIRROR_ACCESS_REQUEST_CHANNEL = "desktop:local-mirror-access-
 export const LOCAL_MIRROR_ACCESS_RESOLVE_CHANNEL = "desktop:local-mirror-access-resolve";
 export const LOCAL_MIRROR_STATUS_CHANGE_CHANNEL = "desktop:local-mirror-status-change";
 export const LOCAL_MIRROR_MIRROR_STATE_CHANGE_CHANNEL = "desktop:local-mirror-mirror-state-change";
+
+export const LOCAL_MIRROR_CANCEL_OPEN_WORKSPACE_CHANNEL =
+  "desktop:local-mirror-cancel-open-workspace";
+
+export const LOCAL_MIRROR_OPEN_WORKSPACE_NOW_CHANNEL = "desktop:local-mirror-open-workspace-now";
+export const LOCAL_MIRROR_OPEN_PROGRESS_CHANNEL = "desktop:local-mirror-open-progress";

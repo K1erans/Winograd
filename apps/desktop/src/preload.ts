@@ -722,5 +722,21 @@ contextBridge.exposeInMainWorld("desktopBridge", {
           wrappedListener,
         );
     },
+    cancelOpenWorkspace: (input) =>
+      ipcRenderer.invoke(IpcChannels.LOCAL_MIRROR_CANCEL_OPEN_WORKSPACE_CHANNEL, input),
+    openWorkspaceNow: (input) =>
+      ipcRenderer.invoke(IpcChannels.LOCAL_MIRROR_OPEN_WORKSPACE_NOW_CHANNEL, input),
+    onOpenProgress: (listener) => {
+      const wrappedListener = (_event: Electron.IpcRendererEvent, progress: unknown) => {
+        if (typeof progress !== "object" || progress === null) return;
+        // SAFETY: the main process only sends DesktopLocalMirrorOpenProgress on this channel.
+        listener(progress as Parameters<typeof listener>[0]);
+      };
+
+      ipcRenderer.on(IpcChannels.LOCAL_MIRROR_OPEN_PROGRESS_CHANNEL, wrappedListener);
+
+      return () =>
+        ipcRenderer.removeListener(IpcChannels.LOCAL_MIRROR_OPEN_PROGRESS_CHANNEL, wrappedListener);
+    },
   },
 } satisfies DesktopBridge);

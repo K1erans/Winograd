@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalFetchInEffect:off -- Integration test drives a real ephemeral Node HTTP server with fetch.
+// @effect-diagnostics nodeBuiltinImport:off globalFetch:off globalFetchInEffect:off -- Integration test drives a real ephemeral Node HTTP server with fetch.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeHttp from "node:http";
@@ -46,6 +46,7 @@ import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as KnownWorkspaces from "../workspace/KnownWorkspaces.ts";
 import * as LocalMirrorFileService from "./LocalMirrorFileService.ts";
 import * as LocalMirrorHttp from "./LocalMirrorHttp.ts";
+import * as LocalMirrorPackCache from "./LocalMirrorPackCache.ts";
 import * as LocalMirrorWorkspaceFence from "./LocalMirrorWorkspaceFence.ts";
 import * as WorkspaceWatchService from "./WorkspaceWatchService.ts";
 
@@ -131,6 +132,7 @@ function makeServerLayer(allowedWorkspaceRoot: string) {
 
   const mirrorServicesLayer = Layer.mergeAll(
     LocalMirrorFileService.layer(),
+    LocalMirrorPackCache.layer(),
     WorkspaceWatchService.layer({ watcher: noopWatcher }),
   ).pipe(Layer.provide(Layer.mergeAll(coreLayer, fenceLayer)));
 
@@ -529,6 +531,190 @@ describe("LocalMirrorHttp workspace endpoints", () => {
             );
 
             expect(rmdirResp.status).toBe(200);
+          }).pipe(Effect.provide(makeServerLayer(realWorkspace))),
+          Effect.promise(() => NodeFSP.rm(workspace, { recursive: true, force: true })),
+        );
+      }),
+  );
+
+  it.live(
+    "serves sharded wave packs (wave=0..3, shard=0..3) and invalidates dirty overlay on PUT /file",
+    () =>
+      Effect.gen(function* () {
+        const workspace = yield* Effect.promise(() =>
+          NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "wino-lm-shard-http-")),
+        );
+
+        const realWorkspace = yield* Effect.promise(() => NodeFSP.realpath(workspace));
+
+        yield* Effect.ensuring(
+          Effect.gen(function* () {
+            yield* Effect.promise(async () => {
+              await NodeFSP.mkdir(NodePath.join(realWorkspace, "src"), { recursive: true });
+              await NodeFSP.writeFile(
+                NodePath.join(realWorkspace, "package.json"),
+                '{"name":"sharded"}\n',
+              );
+
+              for (let i = 0; i < 6; i++) {
+                await NodeFSP.writeFile(
+                  NodePath.join(realWorkspace, "src", `file-${i}.ts`),
+                  `export const f${i} = ${i};\n`,
+                );
+              }
+            });
+
+            const server = yield* HttpServer.HttpServer;
+            const address = server.address;
+
+            if (!("port" in address)) throw new Error("Expected TCP server");
+
+            const baseUrl = `http://127.0.0.1:${address.port}`;
+            const sessions = yield* SessionStore.SessionStore;
+            const auth = yield* EnvironmentAuth.EnvironmentAuth;
+            const packCache = yield* LocalMirrorPackCache.LocalMirrorPackCache;
+
+            const rwToken = yield* auth.exchangeBootstrapCredentialForAccessToken(
+              BOOTSTRAP_TOKEN,
+              [AuthFilesystemReadScope, AuthFilesystemWriteScope],
+              requestMetadata,
+            );
+
+            const rwTicket = yield* auth.issueWebSocketTicket(
+              yield* sessions.verify(rwToken.access_token),
+              { use: "local-mirror" },
+            );
+
+            const headers = {
+              [LOCAL_MIRROR_TICKET_HEADER]: Redacted.value(rwTicket.ticket),
+            };
+
+            // Warm cache explicitly
+            yield* packCache.warmWorkspace({ workspaceRoot: realWorkspace });
+
+            // Invalid wave / shard query params return 400
+            const badWave = yield* Effect.promise(() =>
+              fetch(
+                `${baseUrl}${LOCAL_MIRROR_PACK_ROUTE}?workspaceRoot=${encodeURIComponent(realWorkspace)}&wave=9`,
+                { headers },
+              ),
+            );
+
+            expect(badWave.status).toBe(400);
+
+            const badShard = yield* Effect.promise(() =>
+              fetch(
+                `${baseUrl}${LOCAL_MIRROR_PACK_ROUTE}?workspaceRoot=${encodeURIComponent(realWorkspace)}&wave=1&shard=4&shards=4`,
+                { headers },
+              ),
+            );
+
+            expect(badShard.status).toBe(400);
+
+            // Fetch Wave 0 + 4 Wave 1 shards in parallel
+            const [w0Resp, ...w1Resps] = yield* Effect.promise(() =>
+              Promise.all([
+                fetch(
+                  `${baseUrl}${LOCAL_MIRROR_PACK_ROUTE}?workspaceRoot=${encodeURIComponent(realWorkspace)}&wave=0`,
+                  { headers },
+                ),
+                ...Array.from({ length: 4 }, (_, shard) =>
+                  fetch(
+                    `${baseUrl}${LOCAL_MIRROR_PACK_ROUTE}?workspaceRoot=${encodeURIComponent(realWorkspace)}&wave=1&shard=${shard}&shards=4`,
+                    { headers },
+                  ),
+                ),
+              ]),
+            );
+
+            expect(w0Resp.status).toBe(200);
+            expect(w0Resp.headers.get("x-local-mirror-pack-cache")).toBe("warm");
+
+            const files = new Set<string>();
+
+            for (const resp of [w0Resp, ...w1Resps]) {
+              expect(resp.status).toBe(200);
+              const raw = new Uint8Array(yield* Effect.promise(() => resp.arrayBuffer()));
+              const decoder = createPackFrameDecoder();
+
+              for (const frame of decoder.push(raw)) {
+                if (
+                  frame.kind === LOCAL_MIRROR_PACK_FRAME_KIND.WAVE0 ||
+                  frame.kind === LOCAL_MIRROR_PACK_FRAME_KIND.WAVE1
+                ) {
+                  for (const rec of decodeDedupFileRecords(
+                    decodePackFramePayload(frame.encoding, frame.payload),
+                  )) {
+                    for (const rel of rec.paths) files.add(rel);
+                  }
+                }
+              }
+            }
+
+            expect([...files].sort()).toEqual([
+              "package.json",
+              "src/file-0.ts",
+              "src/file-1.ts",
+              "src/file-2.ts",
+              "src/file-3.ts",
+              "src/file-4.ts",
+              "src/file-5.ts",
+            ]);
+
+            // PUT /file invalidates warm cache via dirty overlay
+            const oldSha = sha256Hex("export const f0 = 0;\n");
+
+            const putResp = yield* Effect.promise(() =>
+              fetch(
+                `${baseUrl}${LOCAL_MIRROR_FILE_ROUTE}?workspaceRoot=${encodeURIComponent(realWorkspace)}&relativePath=${encodeURIComponent("src/file-0.ts")}`,
+                {
+                  method: "PUT",
+                  headers: {
+                    ...headers,
+                    "If-Match": oldSha,
+                  },
+                  body: "export const f0 = 777;\n",
+                },
+              ),
+            );
+
+            expect(putResp.status).toBe(200);
+
+            yield* packCache.awaitPendingRebuilds();
+
+            const afterPutResp = yield* Effect.promise(() =>
+              fetch(
+                `${baseUrl}${LOCAL_MIRROR_PACK_ROUTE}?workspaceRoot=${encodeURIComponent(realWorkspace)}&wave=1&shard=0&shards=4`,
+                { headers },
+              ),
+            );
+
+            expect(afterPutResp.status).toBe(200);
+
+            const afterRaw = new Uint8Array(
+              yield* Effect.promise(() => afterPutResp.arrayBuffer()),
+            );
+
+            const afterDecoder = createPackFrameDecoder();
+            const afterFrames = afterDecoder.push(afterRaw);
+            let latestFile0 = "";
+
+            for (const frame of afterFrames) {
+              if (
+                frame.kind === LOCAL_MIRROR_PACK_FRAME_KIND.WAVE1 ||
+                frame.kind === LOCAL_MIRROR_PACK_FRAME_KIND.OVERLAY
+              ) {
+                for (const rec of decodeDedupFileRecords(
+                  decodePackFramePayload(frame.encoding, frame.payload),
+                )) {
+                  if (rec.paths.includes("src/file-0.ts")) {
+                    latestFile0 = new TextDecoder().decode(rec.bytes);
+                  }
+                }
+              }
+            }
+
+            expect(latestFile0).toBe("export const f0 = 777;\n");
           }).pipe(Effect.provide(makeServerLayer(realWorkspace))),
           Effect.promise(() => NodeFSP.rm(workspace, { recursive: true, force: true })),
         );
