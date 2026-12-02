@@ -1,5 +1,8 @@
 import {
   DesktopLocalMirrorAccessResolutionInputSchema,
+  DesktopLocalMirrorCacheStatsSchema,
+  DesktopLocalMirrorClearCacheInputSchema,
+  DesktopLocalMirrorClearCacheResultSchema,
   DesktopLocalMirrorCloseFileInputSchema,
   DesktopLocalMirrorFileStatusSchema,
   DesktopLocalMirrorGetMirrorStateInputSchema,
@@ -7,6 +10,11 @@ import {
   DesktopLocalMirrorMaterializeFileResultSchema,
   DesktopLocalMirrorOpenWorkspaceInputSchema,
   DesktopLocalMirrorOpenWorkspaceResultSchema,
+  DesktopLocalMirrorPinMirrorInputSchema,
+  DesktopLocalMirrorPurgeEnvironmentInputSchema,
+  DesktopLocalMirrorPurgeEnvironmentResultSchema,
+  DesktopLocalMirrorRemoveMirrorInputSchema,
+  DesktopLocalMirrorRemoveMirrorResultSchema,
   DesktopLocalMirrorRouteUpdateInputSchema,
   DesktopLocalMirrorStopMirrorInputSchema,
   DesktopLocalMirrorWorkspaceStatusSchema,
@@ -110,5 +118,60 @@ export const notifyLocalMirrorRouteChange = DesktopIpc.makeIpcMethod({
   handler: Effect.fn("desktop.ipc.localMirror.notifyRouteChange")(function* (input) {
     const localMirror = yield* DesktopLocalMirror.DesktopLocalMirror;
     yield* localMirror.notifyRouteChange(input);
+  }),
+});
+
+export const pinLocalMirror = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.LOCAL_MIRROR_PIN_MIRROR_CHANNEL,
+  payload: DesktopLocalMirrorPinMirrorInputSchema,
+  result: Schema.Boolean,
+  handler: Effect.fn("desktop.ipc.localMirror.pinMirror")(function* (input) {
+    const localMirror = yield* DesktopLocalMirror.DesktopLocalMirror;
+
+    return yield* localMirror.pinMirror(input);
+  }),
+});
+
+export const removeLocalMirror = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.LOCAL_MIRROR_REMOVE_MIRROR_CHANNEL,
+  payload: DesktopLocalMirrorRemoveMirrorInputSchema,
+  result: DesktopLocalMirrorRemoveMirrorResultSchema,
+  handler: Effect.fn("desktop.ipc.localMirror.removeMirror")(function* (input) {
+    const localMirror = yield* DesktopLocalMirror.DesktopLocalMirror;
+
+    return yield* localMirror.removeMirror(input);
+  }),
+});
+
+export const clearLocalMirrorCache = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.LOCAL_MIRROR_CLEAR_CACHE_CHANNEL,
+  payload: Schema.UndefinedOr(DesktopLocalMirrorClearCacheInputSchema),
+  result: DesktopLocalMirrorClearCacheResultSchema,
+  handler: Effect.fn("desktop.ipc.localMirror.clearCache")(function* (input) {
+    const localMirror = yield* DesktopLocalMirror.DesktopLocalMirror;
+
+    return yield* localMirror.clearCache(input);
+  }),
+});
+
+export const getLocalMirrorCacheStats = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.LOCAL_MIRROR_GET_CACHE_STATS_CHANNEL,
+  payload: Schema.Undefined,
+  result: DesktopLocalMirrorCacheStatsSchema,
+  handler: Effect.fn("desktop.ipc.localMirror.getCacheStats")(function* () {
+    const localMirror = yield* DesktopLocalMirror.DesktopLocalMirror;
+
+    return yield* localMirror.getCacheStats();
+  }),
+});
+
+export const purgeLocalMirrorEnvironment = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.LOCAL_MIRROR_PURGE_ENVIRONMENT_CHANNEL,
+  payload: DesktopLocalMirrorPurgeEnvironmentInputSchema,
+  result: DesktopLocalMirrorPurgeEnvironmentResultSchema,
+  handler: Effect.fn("desktop.ipc.localMirror.purgeEnvironment")(function* (input) {
+    const localMirror = yield* DesktopLocalMirror.DesktopLocalMirror;
+
+    return yield* localMirror.purgeEnvironment(input);
   }),
 });
