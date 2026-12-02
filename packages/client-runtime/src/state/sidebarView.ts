@@ -72,7 +72,7 @@ const threadKeyOf = (thread: Pick<EnvironmentThreadShell, "environmentId" | "id"
  * `delegatedUnderParent` holds the tasks linked environments run for a thread
  * the sidebar lists, by thread key; they show under that thread, as subagents do.
  */
-function filterSidebarV2VisibleThreads<
+export function filterSidebarV2VisibleThreads<
   T extends Pick<EnvironmentThreadShell, "archivedAt" | "environmentId" | "id" | "lineage"> & {
     projectId: string;
   },
@@ -108,7 +108,7 @@ function resolveSidebarThreadSection(input: {
   return "active";
 }
 
-function applySidebarThreadDrop<
+export function applySidebarThreadDrop<
   T extends Pick<
     EnvironmentThreadShell,
     | "pinnedAt"
@@ -156,7 +156,7 @@ function applySidebarThreadDrop<
  * with no threads gets a folder only when `keepEmpty` says so. A thread whose
  * project is in no group has no folder and is left out.
  */
-function groupSidebarThreadsByProject<
+export function groupSidebarThreadsByProject<
   TGroup extends ProjectGroup,
   TThread extends Pick<EnvironmentThreadShell, "environmentId" | "projectId">,
 >(

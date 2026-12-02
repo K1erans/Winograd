@@ -35,8 +35,12 @@ import {
 import {
   asLaunchingThread,
   createInboxReturnTracker,
-  isThreadWorking,
 } from "@t3tools/client-runtime/state/thread-inbox";
+import {
+  applySidebarThreadDrop,
+  buildSidebarView,
+} from "@t3tools/client-runtime/state/sidebar-view";
+import { DEFAULT_SIDEBAR_VIEW, type SidebarView } from "@t3tools/contracts/settings";
 import { activeThreadSortKey, sortSettledThreads } from "@t3tools/client-runtime/state/thread-sort";
 import {
   nextShownOrder,
@@ -183,26 +187,20 @@ import {
   threadActionRequiresOperate,
 } from "./threadActionMenu.logic";
 import {
-  applySidebarThreadDrop,
-  filterSidebarV2VisibleThreads,
-  groupSidebarThreadsByProject,
   sidebarFolderExpansionKeys,
   buildBulkTitleRegenerationContextMenuItem,
   buildBulkUnpinContextMenuItem,
   deleteSelectedThreadEntries,
   ADD_PROJECT_SCOPE_ITEM_VALUE,
   filterSidebarProjectScopeItems,
-  firstValidTimestampMs,
   isSidebarNestedLinkClick,
   isTrailingDoubleClick,
-  orderItemsByPreferredIds,
   planSidebarThreadDrop,
   reduceSidebarProjectScopeMenuState,
   resolveAdjacentThreadId,
   resolveSidebarSweepKeys,
   resolveSidebarDropTarget,
   resolveSidebarDropVerb,
-  resolveSidebarThreadSection,
   resolveSidebarReorderableThreadKeys,
   searchSidebarThreads,
   shouldCreateNewThreadInCurrentProject,
@@ -211,9 +209,6 @@ import {
   sidebarListItemId,
   sidebarThreadKeyAtY,
   sortInboxThreadsByReturn,
-  sortPinnedThreadsForSidebar,
-  sortThreadsForSidebar,
-  sortWorkingThreadsBySend,
   useSnoozeWakeClock,
   threadShortcutContext,
   useThreadJumpHintsVisible,
@@ -387,8 +382,8 @@ interface SidebarThreadPartitionInput {
   readonly connectedEnvironmentIds: readonly EnvironmentId[];
   readonly optimisticDrop: SidebarOptimisticDrop | null;
   readonly workingShelfEnabled: boolean;
-  /** Boring mode: folders list active threads by the user's latest message. */
-  readonly sortActiveBySend: boolean;
+  readonly folderGroups: readonly SidebarProjectSnapshot[] | null;
+  readonly keepEmptyFolders: (group: SidebarProjectSnapshot) => boolean;
   // Snooze wakes, the queued-turn grace and the Working shelf's exit grace depend
   // on the clock, so the minute tick, the precise snooze-wake tick and the inbox
   // tracker's expiry version are inputs: a new key repartitions.
@@ -483,9 +478,7 @@ function useSidebarThreads(input: {
 
   const shelfRouteThreadKey = routeRowThreadKey === departingThreadKey ? null : routeRowThreadKey;
 
-  // Folders already separate the work, so boring mode has no Working shelf.
-  const workingShelfEnabled =
-    useClientSettings((s) => s.sidebarWorkingShelfEnabled) && folderGroups === null;
+  const workingShelfSetting = useClientSettings((s) => s.sidebarWorkingShelfEnabled);
 
   const inboxReturnsVersion = useSyncExternalStore(
     inboxReturns.subscribe,
@@ -538,13 +531,20 @@ function useSidebarThreads(input: {
     serverConfigs,
     connectedEnvironmentIds,
     optimisticDrop,
-    workingShelfEnabled,
-    sortActiveBySend: folderGroups !== null,
+    workingShelfEnabled: workingShelfSetting,
+    folderGroups,
+    keepEmptyFolders: keepEmpty,
     clockKey: `${nowMinute}:${snoozeWakeClock}:${inboxReturnsVersion}`,
   });
 
-  const { pinnedThreads, activeThreads, workingThreads, snoozedThreads, settledThreads } =
-    partition;
+  const {
+    pinnedThreads,
+    activeThreads,
+    workingThreads,
+    snoozedThreads,
+    settledThreads,
+    workingShelfEnabled,
+  } = partition;
 
   // Older settled threads load in pages; the shelf lists them only as far as they are loaded.
   const olderSettledShelf = useOlderSettledShelf({
@@ -589,9 +589,9 @@ function useSidebarThreads(input: {
     : routeThreadOnly(workingThreads, routeRowThreadKey);
 
   const projectFolders =
-    folderGroups === null
+    partition.folders === null
       ? null
-      : groupSidebarThreadsByProject(folderGroups, activeThreads, keepEmpty).map((folder) => {
+      : partition.folders.map((folder) => {
           const collapsed = !resolveProjectExpanded(
             projectExpandedById,
             sidebarFolderExpansionKeys(folder.group),
@@ -627,18 +627,6 @@ function useSidebarThreads(input: {
     ...visibleSnoozedThreads,
     ...renderedSettledThreads,
   ];
-
-  const sectionByThreadKey = new Map<string, SidebarSection>();
-
-  for (const [list, section] of [
-    [pinnedThreads, "pinned"],
-    [activeThreads, "active"],
-    [workingThreads, "working"],
-    [snoozedThreads, "snoozed"],
-    [settledThreads, "settled"],
-  ] as const) {
-    for (const thread of list) sectionByThreadKey.set(threadShellKey(thread), section);
-  }
 
   return {
     ...partition,
@@ -686,7 +674,6 @@ function useSidebarThreads(input: {
     threadByKey: new Map(orderedThreads.map((thread) => [threadShellKey(thread), thread] as const)),
     settledThreadKeys: new Set(settledThreads.map(threadShellKey)),
     snoozedThreadKeys: new Set(snoozedThreads.map(threadShellKey)),
-    sectionByThreadKey,
     pinnedKeys: pinnedThreads.map(threadShellKey),
     activeKeys: activeThreads.map(threadShellKey),
     pinnedKeysById: new Map(
@@ -701,117 +688,52 @@ function useSidebarThreads(input: {
   };
 }
 
+const FOLDER_SIDEBAR_VIEW: SidebarView = { ...DEFAULT_SIDEBAR_VIEW, groupBy: "project" };
+const NO_FOLDER_GROUPS: readonly SidebarProjectSnapshot[] = [];
+
 function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
-  const {
-    threads,
-    scopedProjectKeys,
-    delegatedUnderParent,
-    serverConfigs,
-    optimisticDrop,
-    workingShelfEnabled,
-    sortActiveBySend,
-  } = input;
+  const { serverConfigs, folderGroups } = input;
+  const now = new Date().toISOString();
 
-  const preciseNow = new Date().toISOString();
-  const visible = filterSidebarV2VisibleThreads(threads, scopedProjectKeys, delegatedUnderParent);
-  const inboxObservation = inboxReturns.observe(workingShelfEnabled ? threads : null);
-  const pinned: EnvironmentThreadShell[] = [];
-  const active: EnvironmentThreadShell[] = [];
-  const working: EnvironmentThreadShell[] = [];
+  const view = buildSidebarView(
+    input.threads,
+    folderGroups === null ? DEFAULT_SIDEBAR_VIEW : FOLDER_SIDEBAR_VIEW,
+    {
+      now,
+      observeInbox: (threads) => inboxReturns.observe(threads),
+      workingShelfEnabled: input.workingShelfEnabled,
+      shelfStateKnown: (thread) => serverConfigs.has(thread.environmentId),
+      scopedProjectKeys: input.scopedProjectKeys,
+      delegatedUnderParent: input.delegatedUnderParent,
+      pendingDrop: input.optimisticDrop,
+      projectGroups: folderGroups ?? NO_FOLDER_GROUPS,
+      keepEmptyProjectGroup: input.keepEmptyFolders,
+    },
+  );
 
-  const inbox = (thread: EnvironmentThreadShell, manuallyMoved = false) =>
-    workingShelfEnabled &&
-    (manuallyMoved ? isThreadWorking(thread) : inboxObservation.isWorking(thread))
-      ? working
-      : active;
-
-  const snoozed: EnvironmentThreadShell[] = [];
-  const settled: EnvironmentThreadShell[] = [];
-
+  // Availability gates dragging only; sorting must stay consistent across clients.
   const { draggableThreadKeys, activeReorderableThreadKeys } = resolveSidebarReorderableThreadKeys({
-    threads: visible,
+    threads: view.visibleThreads,
     serverConfigs,
     connectedEnvironmentIds: input.connectedEnvironmentIds,
   });
 
-  for (const thread of visible) {
-    const configLoaded = serverConfigs.has(thread.environmentId);
-    const threadKey = scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
-
-    if (optimisticDrop?.key === threadKey) {
-      const projected = applySidebarThreadDrop(
-        thread,
-        optimisticDrop.section,
-        optimisticDrop.occurredAt,
-        optimisticDrop.assignedKeys.get(threadKey),
-      );
-
-      Match.value(optimisticDrop.section)
-        .pipe(
-          Match.when("pinned", () => pinned),
-          Match.when("settled", () => settled),
-          Match.orElse(() => inbox(projected, true)),
-        )
-        .push(
-          optimisticDrop.clearsSnooze
-            ? projected
-            : { ...projected, snoozedAt: thread.snoozedAt, snoozedUntil: thread.snoozedUntil },
-        );
-    } else {
-      const section = resolveSidebarThreadSection({
-        snoozed: configLoaded && effectiveSnoozed(thread, { now: preciseNow }),
-        settled: configLoaded && thread.settledOverride === "settled",
-        pinned: thread.pinnedAt != null,
-      });
-
-      Match.value(section)
-        .pipe(
-          Match.when("snoozed", () => snoozed),
-          Match.when("settled", () => settled),
-          Match.when("pinned", () => pinned),
-          Match.orElse(() => inbox(thread)),
-        )
-        .push(thread);
-    }
-  }
-
-  // Availability gates dragging only; sorting must stay consistent across clients.
-  const sortedPinned = sortPinnedThreadsForSidebar(pinned);
-
-  const sortedActive = sortActiveBySend
-    ? sortWorkingThreadsBySend(active)
-    : workingShelfEnabled
-      ? sortInboxThreadsByReturn(active, inboxObservation.returnedAt)
-      : sortThreadsForSidebar(active);
-
   return {
-    pinnedThreads:
-      optimisticDrop?.section !== "pinned" || optimisticDrop.order === null
-        ? sortedPinned
-        : orderItemsByPreferredIds({
-            items: sortedPinned,
-            preferredIds: optimisticDrop.order,
-            getId: (thread) => scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
-          }),
+    pinnedThreads: view.shelves.pinned,
+    activeThreads: view.shelves.active,
+    workingThreads: view.shelves.working,
+    snoozedThreads: view.shelves.snoozed,
+    settledThreads: view.shelves.settled,
+    folders:
+      folderGroups === null
+        ? null
+        : view.sections.flatMap((section) => (section.kind === "project-folder" ? [section] : [])),
+    sectionByThreadKey: view.sectionByThreadKey,
+    workingShelfEnabled: view.workingShelfEnabled,
     draggableThreadKeys,
     activeReorderableThreadKeys,
-    activeThreads:
-      optimisticDrop?.section !== "active" || optimisticDrop.order === null
-        ? sortedActive
-        : orderItemsByPreferredIds({
-            items: sortedActive,
-            preferredIds: optimisticDrop.order,
-            getId: (thread) => scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
-          }),
-    workingThreads: sortWorkingThreadsBySend(working),
-    snoozedThreads: snoozed.toSorted(
-      (left, right) =>
-        firstValidTimestampMs(left.snoozedUntil ?? null) -
-        firstValidTimestampMs(right.snoozedUntil ?? null),
-    ),
-    settledThreads: sortSettledThreads(settled),
-    visibleThreads: visible,
-    snoozeNow: preciseNow,
+    visibleThreads: view.visibleThreads,
+    snoozeNow: now,
   };
 }
 

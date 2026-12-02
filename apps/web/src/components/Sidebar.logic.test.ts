@@ -36,12 +36,12 @@ import {
   type SidebarListMarker,
   type SidebarSection,
   resolveSidebarDropVerb,
-  groupSidebarThreadsByProject,
   resolveSidebarFolderDot,
   sidebarFolderExpansionKeys,
   withoutRemovedCheckout,
 } from "./Sidebar.logic";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { groupSidebarThreadsByProject } from "@t3tools/client-runtime/state/sidebar-view";
 import {
   activeThreadSortKey,
   sortActiveThreadsByOrderKey,
