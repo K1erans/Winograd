@@ -25,7 +25,12 @@ import {
   LOCAL_MIRROR_PACK_ENCODING,
   LOCAL_MIRROR_PACK_FRAME_KIND,
 } from "@t3tools/shared/localMirrorPack";
-import type { WorkspaceWatchEvent, WorkspaceWatcher } from "@t3tools/shared/localMirrorWatcher";
+import {
+  createFsTreeScanner,
+  type TreeScanner,
+  type WorkspaceWatchEvent,
+  type WorkspaceWatcher,
+} from "@t3tools/shared/localMirrorWatcher";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import type * as Types from "effect/Types";
@@ -127,6 +132,11 @@ class FakeWebSocket implements LocalMirrorWebSocketLike {
   close() {
     this.readyState = 3;
     this.dispatch("close", { code: 1000 });
+  }
+
+  closeFromServer(code: number) {
+    this.readyState = 3;
+    this.dispatch("close", { code });
   }
 
   receiveServerMessage(msg: LocalMirrorWatchServerMessage) {
@@ -1103,6 +1113,109 @@ describe("LocalMirrorWorkspaceEngine", () => {
       const serialized = serializeLocalMirrorDiagnostics(snapshot);
       expect(serialized).not.toContain("secret-file.ts");
       expect(serialized).not.toContain("private-repo-secret");
+    } finally {
+      await engine.dispose();
+      await NodeFSP.rm(cacheRoot, { recursive: true, force: true });
+    }
+  });
+
+  it("wires TreeScanner seam, 30 s idle safety-net scan scheduler, and WS 4401 session revocation callback", async () => {
+    const cacheRoot = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "wino-ws-wiring-"));
+    const envId = EnvironmentId.make("env-wire");
+    const workspaceRoot = "/srv/repo-wire";
+    const remote = createFakeRemoteServer(workspaceRoot);
+    remote.setFile("src/app.ts", "export const v = 1;\n");
+
+    const manual = createManualWatcher();
+    const fallbackScanner = createFsTreeScanner();
+    let scanCalls = 0;
+
+    const spyTreeScanner: TreeScanner = {
+      async scanTree(rootPath, scanOptions) {
+        scanCalls += 1;
+
+        return fallbackScanner.scanTree(rootPath, scanOptions);
+      },
+    };
+
+    const scheduledTimers: Array<{
+      readonly delayMs: number;
+      readonly callback: () => void;
+      cleared: boolean;
+    }> = [];
+
+    const revokedEnvs: EnvironmentId[] = [];
+    let activeSocket: FakeWebSocket | null = null;
+
+    const engine = createLocalMirrorWorkspaceEngine({
+      cacheRoot,
+      platform: "linux",
+      watcher: manual.watcher,
+      treeScanner: spyTreeScanner,
+      fetchFn: remote.fetchFn,
+      createWebSocket: () => {
+        activeSocket = new FakeWebSocket();
+
+        return activeSocket;
+      },
+      scheduleSafetyScanTimer: (callback, delayMs) => {
+        const entry = { delayMs, callback, cleared: false };
+        scheduledTimers.push(entry);
+
+        return () => {
+          entry.cleared = true;
+        };
+      },
+      onSessionRevoked: (environmentId) => {
+        revokedEnvs.push(environmentId);
+      },
+      requestAccess: async () => ({
+        httpBaseUrl: "https://remote.example",
+        ticket: "ticket-wire",
+        expiresAtMillis: FIXED_EXPIRES_AT_MS,
+        environmentId: envId,
+      }),
+    });
+
+    try {
+      const opened = await engine.openWorkspace({
+        environmentId: envId,
+        workspaceRoot,
+      });
+
+      expect(opened.ok).toBe(true);
+
+      if (!opened.ok) return;
+
+      // Safety scan scheduler armed with the default 30 s idle interval
+      const activeTimer = scheduledTimers.find((t) => !t.cleared);
+      expect(activeTimer?.delayMs).toBe(30_000);
+
+      // Remote file changes silently (without WS delta) -> 30 s idle safety-net scan reconciles it via TreeScanner!
+      remote.setFile("src/app.ts", "export const v = 2;\n");
+      activeTimer!.callback();
+      await engine.flushPending();
+
+      expect(scanCalls).toBeGreaterThanOrEqual(1);
+      expect(await NodeFSP.readFile(NodePath.join(opened.localPath, "src", "app.ts"), "utf8")).toBe(
+        "export const v = 2;\n",
+      );
+
+      // Local watcher overflow triggers immediate safety-net reconcile
+      const scansBeforeOverflow = scanCalls;
+      remote.setFile("src/app.ts", "export const v = 3;\n");
+      manual.emit(opened.localPath, { kind: "overflow", reason: "watcher_overflow" });
+      await engine.flushPending();
+
+      expect(scanCalls).toBeGreaterThan(scansBeforeOverflow);
+      expect(await NodeFSP.readFile(NodePath.join(opened.localPath, "src", "app.ts"), "utf8")).toBe(
+        "export const v = 3;\n",
+      );
+
+      // Server closing WS with 4401 (session revoked) notifies onSessionRevoked immediately
+      expect(activeSocket).not.toBeNull();
+      activeSocket!.closeFromServer(4401);
+      expect(revokedEnvs).toEqual([envId]);
     } finally {
       await engine.dispose();
       await NodeFSP.rm(cacheRoot, { recursive: true, force: true });

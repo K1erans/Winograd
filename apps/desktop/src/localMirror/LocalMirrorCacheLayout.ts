@@ -1,4 +1,5 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Desktop cache layout manages OS-specific directories and 0700 permissions.
+// @effect-diagnostics nodeBuiltinImport:off -- Desktop cache layout manages OS-specific directories, 0700 permissions, Time Machine exclusion, and Windows user-only DACLs.
+import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
@@ -44,14 +45,97 @@ export function resolveLocalMirrorCacheRoot(input?: ResolveLocalMirrorCacheRootI
   return NodePath.posix.join(base, "winograd");
 }
 
+const OS_ATTR_COMMAND_TIMEOUT_MS = 5_000;
+const hardenedCacheRoots = new Set<string>();
+
+export interface EnsureLocalMirrorCacheDirectoryOptions {
+  readonly execFile?: (file: string, args: readonly string[]) => Promise<void>;
+  readonly currentUserName?: () => string | null;
+}
+
+function defaultExecFile(file: string, args: readonly string[]): Promise<void> {
+  return new Promise((resolve, reject) => {
+    NodeChildProcess.execFile(
+      file,
+      [...args],
+      { windowsHide: true, timeout: OS_ATTR_COMMAND_TIMEOUT_MS },
+      (error) => {
+        if (error) reject(error);
+        else resolve();
+      },
+    );
+  });
+}
+
+function resolveDefaultCurrentUserName(): string | null {
+  try {
+    const name = NodeOS.userInfo().username.trim();
+
+    return name.length > 0 ? name : null;
+  } catch {
+    return null;
+  }
+}
+
+async function applyOsCacheAttributes(
+  cacheRoot: string,
+  platform: NodeJS.Platform,
+  options?: EnsureLocalMirrorCacheDirectoryOptions,
+): Promise<void> {
+  const execFile = options?.execFile ?? defaultExecFile;
+  const usingDefaultExec = options?.execFile === undefined;
+
+  if (usingDefaultExec && hardenedCacheRoots.has(cacheRoot)) {
+    return;
+  }
+
+  if (platform === "darwin") {
+    try {
+      await execFile("tmutil", ["addexclusion", cacheRoot]);
+    } catch {
+      await execFile("xattr", [
+        "-w",
+        "com.apple.metadata:com_apple_backup_excludeItem",
+        "com.apple.backupd",
+        cacheRoot,
+      ]).catch(() => undefined);
+    }
+
+    if (usingDefaultExec) {
+      hardenedCacheRoots.add(cacheRoot);
+    }
+
+    return;
+  }
+
+  if (platform === "win32") {
+    const userName = (options?.currentUserName ?? resolveDefaultCurrentUserName)();
+
+    if (userName !== null && /^[\w.-]+$/.test(userName)) {
+      await execFile("icacls", [
+        cacheRoot,
+        "/inheritance:r",
+        "/grant:r",
+        `${userName}:(OI)(CI)F`,
+      ]).catch(() => undefined);
+    }
+
+    if (usingDefaultExec) {
+      hardenedCacheRoots.add(cacheRoot);
+    }
+  }
+}
+
 /**
  * Ensures the owner-only cache root (`m/`, `f/`, `.meta/`, `.meta/ancestors/`, `.meta/mirrors/`,
- * `.meta/conflicts/`, `.meta/stage/`) exists with `0o700` permissions on macOS/Linux (and
- * `.metadata_never_index` on macOS).
+ * `.meta/conflicts/`, `.meta/stage/`) exists with `0o700` permissions on macOS/Linux,
+ * `.metadata_never_index` + best-effort Time Machine exclusion on macOS, and best-effort
+ * user-only DACL hardening on Windows.
  */
 export async function ensureLocalMirrorCacheDirectories(
   cacheRoot: string,
   platform: NodeJS.Platform = HostProcess.Platform.defaultValue(),
+  options?: EnsureLocalMirrorCacheDirectoryOptions,
 ): Promise<void> {
   const dirs = [
     cacheRoot,
@@ -77,6 +161,8 @@ export async function ensureLocalMirrorCacheDirectories(
     const markerPath = NodePath.join(cacheRoot, ".meta", ".metadata_never_index");
     await NodeFSP.writeFile(markerPath, "", { flag: "a" }).catch(() => undefined);
   }
+
+  await applyOsCacheAttributes(cacheRoot, platform, options);
 }
 
 export type SingleFileCachePaths =

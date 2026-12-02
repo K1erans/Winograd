@@ -29,7 +29,7 @@ import {
   type LocalMirrorFsCapabilities,
   type RenameWithRetryOptions,
 } from "@t3tools/shared/localMirrorFsTranslation";
-import { isIgnoredLocalMirrorFileName } from "@t3tools/shared/localMirrorPath";
+import { errnoCode, isIgnoredLocalMirrorFileName } from "@t3tools/shared/localMirrorPath";
 import { createNativeOrFallbackWorkspaceWatcher } from "@t3tools/shared/localMirrorNativeHelper";
 import type {
   WorkspaceWatchEvent,
@@ -85,6 +85,7 @@ export interface LocalMirrorSingleFileEngineOptions {
   readonly fetchFn?: (input: string | URL, init?: RequestInit) => Promise<Response>;
   readonly createWebSocket?: (url: string) => LocalMirrorWebSocketLike;
   readonly onStatusChange?: (statuses: readonly DesktopLocalMirrorFileStatus[]) => void;
+  readonly onSessionRevoked?: (environmentId: EnvironmentId) => void;
   readonly platform?: NodeJS.Platform;
   readonly fsCapabilities?: LocalMirrorFsCapabilities;
   readonly renameOptions?: RenameWithRetryOptions;
@@ -135,14 +136,6 @@ interface EnvironmentWatchSocket {
 
 function sha256Hex(bytes: Uint8Array): string {
   return NodeCrypto.createHash("sha256").update(bytes).digest("hex");
-}
-
-function errnoCode(error: NodeJS.ErrnoException | Error | null): string | undefined {
-  if (Predicate.isObject(error) && "code" in error && Predicate.isString(error.code)) {
-    return error.code;
-  }
-
-  return undefined;
 }
 
 function buildFileApiPath(workspaceRoot: string, relativePath: string): string {
@@ -933,11 +926,19 @@ export function createLocalMirrorSingleFileEngine(options: LocalMirrorSingleFile
         }
       });
 
-      ws.addEventListener("close", () => {
+      ws.addEventListener("close", (event) => {
         if (currentSocket.ws === trackedWs) {
           currentSocket.ws = null;
 
           if (!disposed && !intentionalClose) {
+            if (event.code === 4401) {
+              connectionManager.invalidateTicket(environmentId);
+              connectionManager.markOffline(environmentId);
+              options.onSessionRevoked?.(environmentId);
+
+              return;
+            }
+
             connectionManager.markOffline(environmentId);
 
             for (const entry of trackedFiles.values()) {

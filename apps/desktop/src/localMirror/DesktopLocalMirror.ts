@@ -22,6 +22,8 @@ import {
   type DesktopLocalMirrorListConflictsInput,
   type DesktopLocalMirrorMaterializeFileInput,
   type DesktopLocalMirrorMaterializeFileResult,
+  type DesktopLocalMirrorNotifyWorktreeDeletedInput,
+  type DesktopLocalMirrorNotifyWorktreeDeletedResult,
   type DesktopLocalMirrorOpenControlInput,
   type DesktopLocalMirrorOpenWorkspaceInput,
   type DesktopLocalMirrorOpenWorkspaceResult,
@@ -67,6 +69,7 @@ import type {
 const ACCESS_TIMEOUT = "15 seconds";
 const RPC_TIMEOUT = "30 seconds";
 const WORKSPACE_OPEN_TIMEOUT = "120 seconds";
+const SHUTDOWN_GRACE_TIMEOUT = "3 seconds";
 
 function postToWorker(proc: Electron.UtilityProcess, message: LocalMirrorMainToWorkerMessage) {
   // oxlint-disable-next-line unicorn/require-post-message-target-origin -- Electron UtilityProcess IPC does not take a window targetOrigin.
@@ -125,6 +128,9 @@ export class DesktopLocalMirror extends Context.Service<
     readonly purgeEnvironment: (
       input: DesktopLocalMirrorPurgeEnvironmentInput,
     ) => Effect.Effect<DesktopLocalMirrorPurgeEnvironmentResult>;
+    readonly notifyWorktreeDeleted: (
+      input: DesktopLocalMirrorNotifyWorktreeDeletedInput,
+    ) => Effect.Effect<DesktopLocalMirrorNotifyWorktreeDeletedResult>;
     readonly resolveAccess: (
       requestId: string,
       access: DesktopLocalMirrorAccessCredentials | null,
@@ -162,6 +168,7 @@ const make = Effect.gen(function* () {
   });
 
   let worker: Electron.UtilityProcess | null = null;
+  let workerExitDeferred: Deferred.Deferred<void> | null = null;
   let prewarmEnabledOverride: boolean | null = null;
   let lastStatuses: readonly DesktopLocalMirrorFileStatus[] = [];
   let lastMirrors: readonly DesktopLocalMirrorWorkspaceStatus[] = [];
@@ -244,6 +251,11 @@ const make = Effect.gen(function* () {
       readonly environmentId: DesktopLocalMirrorPurgeEnvironmentInput["environmentId"];
       readonly deferred: Deferred.Deferred<DesktopLocalMirrorPurgeEnvironmentResult>;
     }
+  >();
+
+  const pendingNotifyWorktreeDeleted = new Map<
+    string,
+    Deferred.Deferred<DesktopLocalMirrorNotifyWorktreeDeletedResult>
   >();
 
   const pendingAccess = new Map<
@@ -447,6 +459,12 @@ const make = Effect.gen(function* () {
     }
 
     pendingPurgeEnvironment.clear();
+
+    for (const deferred of pendingNotifyWorktreeDeleted.values()) {
+      Deferred.doneUnsafe(deferred, Exit.succeed({ action: "not-found" }));
+    }
+
+    pendingNotifyWorktreeDeleted.clear();
 
     for (const deferred of pendingPrewarmProject.values()) {
       Deferred.doneUnsafe(deferred, Exit.succeed({ status: "cancelled" }));
@@ -771,6 +789,17 @@ const make = Effect.gen(function* () {
       return;
     }
 
+    if (message.type === "notify-worktree-deleted-result") {
+      const deferred = pendingNotifyWorktreeDeleted.get(message.rpcId);
+
+      if (deferred) {
+        pendingNotifyWorktreeDeleted.delete(message.rpcId);
+        Deferred.doneUnsafe(deferred, Exit.succeed(message.result));
+      }
+
+      return;
+    }
+
     if (message.type === "access-request") {
       const deferred = Deferred.makeUnsafe<DesktopLocalMirrorAccessCredentials | null>();
       pendingAccess.set(message.requestId, deferred);
@@ -853,19 +882,25 @@ const make = Effect.gen(function* () {
       execArgv: ["--max-old-space-size=128", "--max-semi-space-size=4"],
     });
 
+    const exitDeferred = Deferred.makeUnsafe<void>();
+
     spawned.on("message", (raw) => {
       // SAFETY: LocalMirrorWorker only posts LocalMirrorWorkerToMainMessage frames over parentPort.
       handleWorkerMessage(raw as LocalMirrorWorkerToMainMessage);
     });
     spawned.on("exit", () => {
+      Deferred.doneUnsafe(exitDeferred, Exit.void);
+
       if (worker === spawned) {
         worker = null;
+        workerExitDeferred = null;
       }
 
       failPendingOnExit();
     });
 
     worker = spawned;
+    workerExitDeferred = exitDeferred;
 
     runFork(
       readCachePolicySettings.pipe(
@@ -907,23 +942,47 @@ const make = Effect.gen(function* () {
   }
 
   yield* Effect.addFinalizer(() =>
-    Effect.sync(() => {
-      if (worker !== null) {
-        try {
-          postToWorker(worker, { type: "shutdown" });
-        } catch {
-          // Worker already exited.
-        }
-
-        worker.kill();
-        worker = null;
-      }
-
+    Effect.gen(function* () {
       for (const deferred of pendingAccess.values()) {
         Deferred.doneUnsafe(deferred, Exit.succeed(null));
       }
 
       pendingAccess.clear();
+
+      const runningWorker = worker;
+      const exitDeferred = workerExitDeferred;
+
+      if (runningWorker !== null) {
+        const shutdownPosted = yield* Effect.try({
+          try: () => {
+            postToWorker(runningWorker, { type: "shutdown" });
+
+            return true;
+          },
+          catch: () => "post_failed" as const,
+        }).pipe(Effect.orElseSucceed(() => false));
+
+        if (shutdownPosted && exitDeferred !== null) {
+          // Wait for the worker's clean-quit single-file eviction sweep before force-killing.
+          const exitedCleanly = yield* Deferred.await(exitDeferred).pipe(
+            Effect.as(true),
+            Effect.timeoutOption(SHUTDOWN_GRACE_TIMEOUT),
+            Effect.map(Option.isSome),
+          );
+
+          if (!exitedCleanly && worker === runningWorker) {
+            runningWorker.kill();
+          }
+        } else if (worker === runningWorker) {
+          runningWorker.kill();
+        }
+
+        if (worker === runningWorker) {
+          worker = null;
+          workerExitDeferred = null;
+        }
+      }
+
       failPendingOnExit();
     }),
   );
@@ -1454,6 +1513,30 @@ const make = Effect.gen(function* () {
     }));
   });
 
+  const notifyWorktreeDeleted: DesktopLocalMirror["Service"]["notifyWorktreeDeleted"] = Effect.fn(
+    "DesktopLocalMirror.notifyWorktreeDeleted",
+  )(function* (input) {
+    const proc = yield* ensureWorker;
+    const rpcId = yield* random.uuidV4();
+    const deferred = yield* Deferred.make<DesktopLocalMirrorNotifyWorktreeDeletedResult>();
+    pendingNotifyWorktreeDeleted.set(rpcId, deferred);
+
+    postToWorker(proc, {
+      type: "notify-worktree-deleted",
+      rpcId,
+      input,
+    });
+
+    const result = yield* Deferred.await(deferred).pipe(
+      Effect.timeoutOption(RPC_TIMEOUT),
+      Effect.ensuring(Effect.sync(() => pendingNotifyWorktreeDeleted.delete(rpcId))),
+    );
+
+    return Option.getOrElse(result, (): DesktopLocalMirrorNotifyWorktreeDeletedResult => ({
+      action: "not-found",
+    }));
+  });
+
   const resolveAccess: DesktopLocalMirror["Service"]["resolveAccess"] = Effect.fn(
     "DesktopLocalMirror.resolveAccess",
   )(function* (requestId, access) {
@@ -1677,6 +1760,7 @@ const make = Effect.gen(function* () {
     clearCache,
     getCacheStats,
     purgeEnvironment,
+    notifyWorktreeDeleted,
     resolveAccess,
     notifyRouteChange,
     prewarmProject,

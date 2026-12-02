@@ -35,7 +35,10 @@ vi.mock("./hooks/useSettings", () => ({
   }),
 }));
 
-vi.mock("react", () => ({ useCallback: <T>(callback: T) => callback }));
+vi.mock("react", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("react")>()),
+  useCallback: <T>(callback: T) => callback,
+}));
 
 vi.mock("./state/shell", () => ({ shellEnvironment: { openInEditor: "openInEditor" } }));
 

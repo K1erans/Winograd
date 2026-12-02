@@ -702,6 +702,8 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     getCacheStats: () => ipcRenderer.invoke(IpcChannels.LOCAL_MIRROR_GET_CACHE_STATS_CHANNEL),
     purgeEnvironment: (input) =>
       ipcRenderer.invoke(IpcChannels.LOCAL_MIRROR_PURGE_ENVIRONMENT_CHANNEL, input),
+    notifyWorktreeDeleted: (input) =>
+      ipcRenderer.invoke(IpcChannels.LOCAL_MIRROR_NOTIFY_WORKTREE_DELETED_CHANNEL, input),
     onAccessRequest: (listener) => {
       const wrappedListener = (_event: Electron.IpcRendererEvent, request: unknown) => {
         if (typeof request !== "object" || request === null) return;

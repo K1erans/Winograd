@@ -112,13 +112,21 @@ export class OpenInDispatchUnavailableError extends Schema.TaggedError<OpenInDis
   override get message(): string {
     switch (this.reason) {
       case "unresolved":
-        return `Cannot open ${this.targetPath} before the environment connection is resolved.`;
+        return m(
+          msg("Cannot open {targetPath} before the environment connection is resolved.", {
+            targetPath: this.targetPath,
+          }),
+        );
       case "server-upgrade-required":
-        return `Update Winograd server on this environment to enable Open Locally.`;
+        return m(msg("Update Winograd server on this environment to enable Open Locally."));
       case "desktop-required":
-        return `Open Locally requires Winograd Desktop.`;
+        return m(msg("Open Locally requires Winograd Desktop."));
       case "no-route":
-        return `Cannot open ${this.targetPath} because no open route is available.`;
+        return m(
+          msg("Cannot open {targetPath} because no open route is available.", {
+            targetPath: this.targetPath,
+          }),
+        );
     }
   }
 }
@@ -137,8 +145,13 @@ export class OpenInDispatchFailedError extends Schema.TaggedError<OpenInDispatch
     }
 
     return this.editor === undefined
-      ? `Failed to open ${this.targetPath}.`
-      : `Failed to open ${this.targetPath} in ${this.editor}.`;
+      ? m(msg("Failed to open {targetPath}.", { targetPath: this.targetPath }))
+      : m(
+          msg("Failed to open {targetPath} in {editor}.", {
+            targetPath: this.targetPath,
+            editor: this.editor,
+          }),
+        );
   }
 }
 

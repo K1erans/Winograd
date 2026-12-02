@@ -853,6 +853,12 @@ function ConnectionsSettingsContent({
     const result = await removeEnvironment(environmentId);
     setRemovingSavedEnvironmentId(null);
 
+    if (Predicate.isTagged(result, "Success") && typeof window !== "undefined") {
+      void window.desktopBridge?.localMirror
+        ?.purgeEnvironment?.({ environmentId, reason: "unlinked" })
+        .catch(() => undefined);
+    }
+
     if (Predicate.isTagged(result, "Failure") && !isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
 

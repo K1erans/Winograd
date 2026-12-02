@@ -1898,6 +1898,22 @@ export const DesktopLocalMirrorDiagnosticsSnapshotSchema = Schema.Struct({
 export type DesktopLocalMirrorDiagnosticsSnapshot =
   typeof DesktopLocalMirrorDiagnosticsSnapshotSchema.Type;
 
+export const DesktopLocalMirrorNotifyWorktreeDeletedInputSchema = Schema.Struct({
+  environmentId: EnvironmentId,
+  workspaceRoot: Schema.String,
+});
+
+export type DesktopLocalMirrorNotifyWorktreeDeletedInput =
+  typeof DesktopLocalMirrorNotifyWorktreeDeletedInputSchema.Type;
+
+export const DesktopLocalMirrorNotifyWorktreeDeletedResultSchema = Schema.Struct({
+  action: Schema.Literals(["recycled", "trashed", "preserved-dirty", "not-found"]),
+  standbyPath: Schema.optional(Schema.String),
+});
+
+export type DesktopLocalMirrorNotifyWorktreeDeletedResult =
+  typeof DesktopLocalMirrorNotifyWorktreeDeletedResultSchema.Type;
+
 export interface DesktopLocalMirrorBridge {
   materializeFile: (
     input: DesktopLocalMirrorMaterializeFileInput,
@@ -1944,6 +1960,9 @@ export interface DesktopLocalMirrorBridge {
   purgeEnvironment?: (
     input: DesktopLocalMirrorPurgeEnvironmentInput,
   ) => Promise<DesktopLocalMirrorPurgeEnvironmentResult>;
+  notifyWorktreeDeleted?: (
+    input: DesktopLocalMirrorNotifyWorktreeDeletedInput,
+  ) => Promise<DesktopLocalMirrorNotifyWorktreeDeletedResult>;
   onAccessRequest: (listener: (request: DesktopLocalMirrorAccessRequest) => void) => () => void;
   resolveAccess: (input: DesktopLocalMirrorAccessResolutionInput) => Promise<void>;
   notifyRouteChange?: (input: DesktopLocalMirrorRouteUpdateInput) => Promise<void>;

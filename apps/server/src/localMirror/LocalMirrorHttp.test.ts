@@ -206,10 +206,14 @@ function makeHttpTestServerLayer(allowedWorkspaceRoot: string, watcher: Workspac
     Layer.provide(Layer.mergeAll(coreLayer, internalPathsLayer)),
   );
 
+  const packCacheLayer = LocalMirrorPackCache.layer().pipe(
+    Layer.provide(Layer.mergeAll(coreLayer, fenceLayer)),
+  );
+
   const mirrorServicesLayer = Layer.mergeAll(
-    LocalMirrorFileService.layer(),
-    LocalMirrorPackCache.layer(),
-    LocalMirrorWorktreeDelta.layer(),
+    LocalMirrorFileService.layer().pipe(Layer.provide(packCacheLayer)),
+    packCacheLayer,
+    LocalMirrorWorktreeDelta.layer.pipe(Layer.provide(packCacheLayer)),
     WorkspaceWatchService.layer({ watcher }),
   ).pipe(Layer.provide(Layer.mergeAll(coreLayer, fenceLayer)));
 

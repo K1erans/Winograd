@@ -19,10 +19,25 @@ import {
   type LocalMirrorWorktreeDeltaRecord,
 } from "@t3tools/shared/localMirrorDictDelta";
 import type { LocalMirrorEntrySnapshot } from "@t3tools/shared/localMirrorReconcile";
+import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
-import { ensureLocalMirrorCacheDirectories } from "./LocalMirrorCacheLayout.ts";
+import {
+  ensureLocalMirrorCacheDirectories,
+  resolveWorkspaceMirrorCachePaths,
+} from "./LocalMirrorCacheLayout.ts";
+import { createLocalMirrorCacheManager } from "./LocalMirrorCacheManager.ts";
 import { createLocalMirrorStandbyPool, resolveStandbySlotPath } from "./LocalMirrorStandbyPool.ts";
+
+const decodeRecycledStandbyMeta = Schema.decodeUnknownSync(
+  Schema.fromJsonString(
+    Schema.Struct({
+      environmentId: Schema.String,
+      sourceWorkspaceRoot: Schema.String,
+      entries: Schema.Record(Schema.String, Schema.Struct({ kind: Schema.String })),
+    }),
+  ),
+);
 
 function sha256Hex(bytes: Uint8Array | string): string {
   return NodeCrypto.createHash("sha256").update(bytes).digest("hex");
@@ -488,6 +503,174 @@ describe("LocalMirrorStandbyPool", () => {
 
       expect(warmedBig).toBe(false);
       expect(await nonCowPool.hasStandby("proj-big")).toBe(false);
+    } finally {
+      await NodeFSP.rm(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
+  it("writes compatible standby metadata on recycled worktree mirrors, excludes .standby-meta from standbyCount, and hits StandbyPool", async () => {
+    const tmpRoot = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "wino-standby-recycle-"));
+
+    try {
+      const cacheRoot = NodePath.join(tmpRoot, "cache");
+      await ensureLocalMirrorCacheDirectories(cacheRoot, "linux");
+
+      const env1 = EnvironmentId.make("env-1");
+      const envOther = EnvironmentId.make("env-other");
+      const projectId = "proj-recycle";
+      const deletedRoot = "/srv/repo-wt-old";
+      const nextRoot = "/srv/repo-wt-new";
+
+      const mirrorPaths = resolveWorkspaceMirrorCachePaths({
+        cacheRoot,
+        environmentId: env1,
+        workspaceRoot: deletedRoot,
+      });
+
+      const baseContent = "export const value = 'from-recycled-worktree';\n";
+      const baseBytes = new TextEncoder().encode(baseContent);
+
+      await NodeFSP.mkdir(NodePath.join(mirrorPaths.localPath, "src"), { recursive: true });
+      await NodeFSP.writeFile(NodePath.join(mirrorPaths.localPath, "src", "app.ts"), baseBytes);
+      await NodeFSP.mkdir(NodePath.dirname(mirrorPaths.ancestorDbPath), { recursive: true });
+      await NodeFSP.writeFile(
+        mirrorPaths.ancestorDbPath,
+        JSON.stringify({
+          version: 1,
+          environmentId: env1,
+          workspaceRoot: deletedRoot,
+          entries: {
+            "src/app.ts": {
+              kind: "file",
+              sha256: sha256Hex(baseBytes),
+              executable: false,
+              sizeBytes: baseBytes.byteLength,
+              mtimeMs: 123,
+            },
+          },
+        }),
+      );
+
+      const cacheManager = createLocalMirrorCacheManager({
+        cacheRoot,
+        platform: "linux",
+      });
+
+      await cacheManager.initialize();
+      await cacheManager.recordOpen({
+        kind: "mirror",
+        environmentId: env1,
+        workspaceRoot: deletedRoot,
+        projectId,
+        localPath: mirrorPaths.localPath,
+        ancestorMetaPath: NodePath.dirname(mirrorPaths.ancestorDbPath),
+        conflictDirPath: mirrorPaths.conflictDirPath,
+        sizeBytes: baseBytes.byteLength,
+        markActive: false,
+      });
+
+      // Recycling the deleted clean worktree must write compatible .standby-meta metadata.
+      const deletion = await cacheManager.notifyWorktreeDeleted({
+        environmentId: env1,
+        workspaceRoot: deletedRoot,
+      });
+
+      expect(deletion.action).toBe("recycled");
+
+      const statsAfterRecycle = await cacheManager.getCacheStats();
+      // Must count ONLY the 1 standby slot, never `.standby-meta` itself!
+      expect(statsAfterRecycle.standbyCount).toBe(1);
+
+      const slotPath = resolveStandbySlotPath(cacheRoot, projectId);
+      const slotName = NodePath.basename(slotPath);
+
+      const standbyMetaFile = NodePath.join(
+        cacheRoot,
+        ".meta",
+        ".standby-meta",
+        `${slotName}.json`,
+      );
+
+      const rawMeta = await NodeFSP.readFile(standbyMetaFile, "utf8");
+      const parsedMeta = decodeRecycledStandbyMeta(rawMeta);
+
+      expect(parsedMeta.environmentId).toBe(env1);
+      expect(parsedMeta.sourceWorkspaceRoot).toBe(deletedRoot);
+      expect(parsedMeta.entries["src/app.ts"]).toBeDefined();
+
+      const pool = createLocalMirrorStandbyPool({
+        cacheRoot,
+        platform: "linux",
+        probeCowSupport: async () => true,
+      });
+
+      // Cross-environment request must NOT hijack env-1's recycled slot.
+      const crossEnvResult = await pool.hydrateWorktree({
+        projectId,
+        environmentId: envOther,
+        workspaceRoot: "/other/wt",
+        targetLocalPath: NodePath.join(cacheRoot, "m", "other", "wt"),
+        ancestor: new Map(),
+        fetchDelta: async () => {
+          throw new Error("Should not fetch delta for rejected cross-environment standby slot");
+        },
+      });
+
+      expect(crossEnvResult.ok).toBe(false);
+
+      // Same-environment new worktree hits the recycled standby slot!
+      const capturedRequests: Array<{ baseWorkspaceRoot?: string }> = [];
+      const nextBytes = new TextEncoder().encode("export const value = 'new-worktree';\n");
+      const targetLocalPath = NodePath.join(cacheRoot, "m", "env-1", "wt-new");
+      const targetAncestor = new Map<string, LocalMirrorEntrySnapshot>();
+
+      const hitResult = await pool.hydrateWorktree({
+        projectId,
+        environmentId: env1,
+        workspaceRoot: nextRoot,
+        targetLocalPath,
+        ancestor: targetAncestor,
+        fetchDelta: async (req) => {
+          capturedRequests.push(
+            req.baseWorkspaceRoot !== undefined ? { baseWorkspaceRoot: req.baseWorkspaceRoot } : {},
+          );
+
+          return buildMockDeltaResponse(
+            {
+              workspaceRoot: nextRoot,
+              baseWorkspaceRoot: deletedRoot,
+              deltaCount: 1,
+              skippedLargeFiles: [],
+              dirs: ["src"],
+            },
+            [
+              {
+                op: LOCAL_MIRROR_DELTA_OP.DICT_DELTA_ZSTD,
+                relativePath: "src/app.ts",
+                sha256: sha256Hex(nextBytes),
+                baseSha256: sha256Hex(baseBytes),
+                executable: false,
+                payload: await compressZstdWithDictionary(nextBytes, baseBytes),
+              },
+            ],
+          );
+        },
+      });
+
+      expect(hitResult.ok).toBe(true);
+
+      if (hitResult.ok) {
+        expect(hitResult.hydrationSource).toBe("standby-hit");
+      }
+
+      expect(capturedRequests).toEqual([{ baseWorkspaceRoot: deletedRoot }]);
+      expect(await NodeFSP.readFile(NodePath.join(targetLocalPath, "src", "app.ts"), "utf8")).toBe(
+        "export const value = 'new-worktree';\n",
+      );
+
+      // After claiming the sole standby slot, standbyCount must return to 0 (not 1 for .standby-meta).
+      const statsAfterClaim = await cacheManager.getCacheStats();
+      expect(statsAfterClaim.standbyCount).toBe(0);
     } finally {
       await NodeFSP.rm(tmpRoot, { recursive: true, force: true });
     }

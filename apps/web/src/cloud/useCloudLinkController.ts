@@ -214,6 +214,12 @@ export function useCloudLinkController(environmentId: EnvironmentId | null) {
 
         return false;
       }
+
+      if (typeof window !== "undefined") {
+        void window.desktopBridge?.localMirror
+          ?.purgeEnvironment?.({ environmentId, reason: "unlinked" })
+          .catch(() => undefined);
+      }
     } else {
       const currentLinkState = readLinkState();
 

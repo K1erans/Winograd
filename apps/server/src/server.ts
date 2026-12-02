@@ -617,15 +617,19 @@ const layerLocalMirrorDeps = Layer.mergeAll(
   layerLocalMirrorProjectFilterResolver,
 );
 
-const layerLocalMirrorPackCache = LocalMirrorPackCache.layer().pipe(
+const layerWorkspaceWatchService = WorkspaceWatchService.layer().pipe(
   Layer.provide(layerLocalMirrorDeps),
 );
 
+const layerLocalMirrorPackCache = LocalMirrorPackCache.layer().pipe(
+  Layer.provide(Layer.mergeAll(layerLocalMirrorDeps, layerWorkspaceWatchService)),
+);
+
 const layerLocalMirror = Layer.mergeAll(
-  LocalMirrorFileService.layer(),
+  LocalMirrorFileService.layer().pipe(Layer.provide(layerLocalMirrorPackCache)),
   layerLocalMirrorPackCache,
-  LocalMirrorWorktreeDelta.layer().pipe(Layer.provide(layerLocalMirrorPackCache)),
-  WorkspaceWatchService.layer(),
+  LocalMirrorWorktreeDelta.layer.pipe(Layer.provide(layerLocalMirrorPackCache)),
+  layerWorkspaceWatchService,
 ).pipe(Layer.provide(layerLocalMirrorDeps));
 
 const layerWorkspace = Layer.mergeAll(

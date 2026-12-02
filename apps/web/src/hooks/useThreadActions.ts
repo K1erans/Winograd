@@ -802,6 +802,15 @@ export function useThreadActions() {
           ),
         );
 
+    if (Predicate.isTagged(removeResult, "Success") && typeof window !== "undefined") {
+      void window.desktopBridge?.localMirror
+        ?.notifyWorktreeDeleted?.({
+          environmentId: threadRef.environmentId,
+          workspaceRoot: orphanedWorktreePath,
+        })
+        .catch(() => undefined);
+    }
+
     const refreshResult = Predicate.isTagged(removeResult, "Success")
       ? await refreshVcsStatus({
           environmentId: threadRef.environmentId,

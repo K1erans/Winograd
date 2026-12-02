@@ -1,3 +1,5 @@
+import * as Predicate from "effect/Predicate";
+
 import { isNetworkPath } from "./path.ts";
 
 const WINDOWS_DRIVE_PREFIX = /^[A-Za-z]:/;
@@ -169,4 +171,10 @@ export function toReadableSlug(label: string, fallback: string, maxLength = 24):
     .replace(/-+$/g, "");
 
   return cleaned.length > 0 ? cleaned : fallback;
+}
+
+export function errnoCode(cause: unknown): string | undefined {
+  return Predicate.isObject(cause) && "code" in cause && Predicate.isString(cause.code)
+    ? cause.code
+    : undefined;
 }

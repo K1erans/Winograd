@@ -16,6 +16,8 @@ import type {
   DesktopLocalMirrorListConflictsInput,
   DesktopLocalMirrorMaterializeFileInput,
   DesktopLocalMirrorMaterializeFileResult,
+  DesktopLocalMirrorNotifyWorktreeDeletedInput,
+  DesktopLocalMirrorNotifyWorktreeDeletedResult,
   DesktopLocalMirrorOpenControlInput,
   DesktopLocalMirrorOpenProgress,
   DesktopLocalMirrorOpenWorkspaceInput,
@@ -149,6 +151,11 @@ export type LocalMirrorMainToWorkerMessage =
       readonly type: "purge-environment";
       readonly rpcId: string;
       readonly input: DesktopLocalMirrorPurgeEnvironmentInput;
+    }
+  | {
+      readonly type: "notify-worktree-deleted";
+      readonly rpcId: string;
+      readonly input: DesktopLocalMirrorNotifyWorktreeDeletedInput;
     }
   | {
       readonly type: "configure-cache";
@@ -291,6 +298,11 @@ export type LocalMirrorWorkerToMainMessage =
       readonly type: "purge-environment-result";
       readonly rpcId: string;
       readonly result: DesktopLocalMirrorPurgeEnvironmentResult;
+    }
+  | {
+      readonly type: "notify-worktree-deleted-result";
+      readonly rpcId: string;
+      readonly result: DesktopLocalMirrorNotifyWorktreeDeletedResult;
     }
   | {
       readonly type: "access-request";

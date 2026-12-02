@@ -27,12 +27,12 @@ import {
   isPrecompressedLocalMirrorPath,
 } from "@t3tools/shared/localMirrorFilter";
 import { dedupeLeafDirectories } from "@t3tools/shared/localMirrorPack";
+import { errnoCode } from "@t3tools/shared/localMirrorPath";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
-import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import type * as Types from "effect/Types";
@@ -125,12 +125,6 @@ interface GitRawDiffEntry {
 
 function sha256Hex(bytes: Uint8Array): string {
   return NodeCrypto.createHash("sha256").update(bytes).digest("hex");
-}
-
-function errnoCode(cause: unknown): string | undefined {
-  return Predicate.isObject(cause) && "code" in cause && Predicate.isString(cause.code)
-    ? cause.code
-    : undefined;
 }
 
 function isExecutableGitMode(mode: string): boolean {
@@ -593,7 +587,7 @@ function buildFramedDeltaChunks(
   return chunks;
 }
 
-const make = Effect.fn("LocalMirrorWorktreeDelta.make")(function* () {
+const make = Effect.gen(function* () {
   const path = yield* Path.Path;
   const fence = yield* LocalMirrorWorkspaceFence.LocalMirrorWorkspaceFence;
   const packCacheOption = yield* Effect.serviceOption(LocalMirrorPackCache.LocalMirrorPackCache);
@@ -1239,4 +1233,4 @@ const make = Effect.fn("LocalMirrorWorktreeDelta.make")(function* () {
   return LocalMirrorWorktreeDelta.of({ computeDeltaStream });
 });
 
-export const layer = () => Layer.effect(LocalMirrorWorktreeDelta, make());
+export const layer = Layer.effect(LocalMirrorWorktreeDelta, make);

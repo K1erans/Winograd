@@ -20,8 +20,6 @@ import {
   LOCAL_MIRROR_PACK_CACHE_HEADER,
   LOCAL_MIRROR_PACK_REVISION_HEADER,
   LOCAL_MIRROR_PACK_ROUTE,
-  LOCAL_MIRROR_SAFETY_VALVE_MAX_BYTES,
-  LOCAL_MIRROR_SAFETY_VALVE_MAX_FILES,
   LOCAL_MIRROR_SHA256_HEADER,
   LOCAL_MIRROR_SIZE_HEADER,
   LOCAL_MIRROR_WORKTREE_DELTA_ROUTE,
@@ -36,7 +34,6 @@ import {
   LocalMirrorWatchClientMessageSchema,
   LocalMirrorWorktreeDeltaRequestSchema,
   type LocalMirrorConflictResponse,
-  type LocalMirrorManifestResponse,
   type LocalMirrorWatchServerMessage,
 } from "@t3tools/contracts";
 import * as ByteSize from "effect/ByteSize";
@@ -61,6 +58,7 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { requestUrl } from "../requestUrl.ts";
 import * as LocalMirrorFileService from "./LocalMirrorFileService.ts";
 import * as LocalMirrorPackCache from "./LocalMirrorPackCache.ts";
+import type * as LocalMirrorWorkspaceFence from "./LocalMirrorWorkspaceFence.ts";
 import * as LocalMirrorWorktreeDelta from "./LocalMirrorWorktreeDelta.ts";
 import * as WorkspaceWatchService from "./WorkspaceWatchService.ts";
 
@@ -126,26 +124,47 @@ function mapAuthFailureResponse(
   );
 }
 
+const FENCE_ERROR_RESPONSE_HANDLERS = {
+  LocalMirrorWorkspaceUnauthorizedError: (
+    err: Extract<
+      LocalMirrorWorkspaceFence.LocalMirrorFenceError,
+      { readonly _tag: "LocalMirrorWorkspaceUnauthorizedError" }
+    >,
+  ) =>
+    HttpServerResponse.jsonUnsafe(
+      { error: "forbidden", code: err._tag, message: err.message },
+      { status: 403 },
+    ),
+  LocalMirrorPathBlockedError: (
+    err: Extract<
+      LocalMirrorWorkspaceFence.LocalMirrorFenceError,
+      { readonly _tag: "LocalMirrorPathBlockedError" }
+    >,
+  ) =>
+    HttpServerResponse.jsonUnsafe(
+      { error: "forbidden", code: err._tag, message: err.message },
+      { status: 403 },
+    ),
+  LocalMirrorFileNotFoundError: (
+    err: Extract<
+      LocalMirrorWorkspaceFence.LocalMirrorFenceError,
+      { readonly _tag: "LocalMirrorFileNotFoundError" }
+    >,
+  ) => HttpServerResponse.jsonUnsafe({ error: "not_found", message: err.message }, { status: 404 }),
+  LocalMirrorFenceOperationError: (
+    err: Extract<
+      LocalMirrorWorkspaceFence.LocalMirrorFenceError,
+      { readonly _tag: "LocalMirrorFenceOperationError" }
+    >,
+  ) => HttpServerResponse.jsonUnsafe({ error: "io_error", message: err.message }, { status: 500 }),
+};
+
 function mapFileServiceErrorResponse(
   error: LocalMirrorFileService.LocalMirrorFileServiceError,
 ): HttpServerResponse.HttpServerResponse {
   return Match.value(error).pipe(
     Match.tagsExhaustive({
-      LocalMirrorWorkspaceUnauthorizedError: (err) =>
-        HttpServerResponse.jsonUnsafe(
-          { error: "forbidden", code: err._tag, message: err.message },
-          { status: 403 },
-        ),
-      LocalMirrorPathBlockedError: (err) =>
-        HttpServerResponse.jsonUnsafe(
-          { error: "forbidden", code: err._tag, message: err.message },
-          { status: 403 },
-        ),
-      LocalMirrorFileNotFoundError: (err) =>
-        HttpServerResponse.jsonUnsafe(
-          { error: "not_found", message: err.message },
-          { status: 404 },
-        ),
+      ...FENCE_ERROR_RESPONSE_HANDLERS,
       LocalMirrorConflictError: (err) => {
         const payload: LocalMirrorConflictResponse = {
           error: "conflict",
@@ -172,8 +191,6 @@ function mapFileServiceErrorResponse(
         ),
       LocalMirrorFileIoError: (err) =>
         HttpServerResponse.jsonUnsafe({ error: "io_error", message: err.message }, { status: 500 }),
-      LocalMirrorFenceOperationError: (err) =>
-        HttpServerResponse.jsonUnsafe({ error: "io_error", message: err.message }, { status: 500 }),
     }),
   );
 }
@@ -183,23 +200,7 @@ function mapPackCacheErrorResponse(
 ): HttpServerResponse.HttpServerResponse {
   return Match.value(error).pipe(
     Match.tagsExhaustive({
-      LocalMirrorWorkspaceUnauthorizedError: (err) =>
-        HttpServerResponse.jsonUnsafe(
-          { error: "forbidden", code: err._tag, message: err.message },
-          { status: 403 },
-        ),
-      LocalMirrorPathBlockedError: (err) =>
-        HttpServerResponse.jsonUnsafe(
-          { error: "forbidden", code: err._tag, message: err.message },
-          { status: 403 },
-        ),
-      LocalMirrorFileNotFoundError: (err) =>
-        HttpServerResponse.jsonUnsafe(
-          { error: "not_found", message: err.message },
-          { status: 404 },
-        ),
-      LocalMirrorFenceOperationError: (err) =>
-        HttpServerResponse.jsonUnsafe({ error: "io_error", message: err.message }, { status: 500 }),
+      ...FENCE_ERROR_RESPONSE_HANDLERS,
       LocalMirrorPackCacheIoError: (err) =>
         HttpServerResponse.jsonUnsafe({ error: "io_error", message: err.message }, { status: 500 }),
     }),
@@ -376,16 +377,7 @@ const handlePutFile = Effect.gen(function* () {
     writeInput.deltaEncoding = deltaEncoding;
   }
 
-  const packCache = yield* LocalMirrorPackCache.LocalMirrorPackCache;
-
   return yield* fileService.writeFile(writeInput).pipe(
-    Effect.tap(() =>
-      packCache.markDirty({
-        workspaceRoot: target.workspaceRoot,
-        paths: [target.relativePath],
-        kind: "modified",
-      }),
-    ),
     Effect.map((metadata) =>
       HttpServerResponse.jsonUnsafe(metadata, {
         status: 200,
@@ -580,7 +572,6 @@ const handleDeleteFile = Effect.gen(function* () {
 
   const identityHeaders = yield* buildIdentityAndAccessHeaders(authResult.session);
   const fileService = yield* LocalMirrorFileService.LocalMirrorFileService;
-  const packCache = yield* LocalMirrorPackCache.LocalMirrorPackCache;
 
   return yield* fileService
     .deleteFile({
@@ -589,13 +580,6 @@ const handleDeleteFile = Effect.gen(function* () {
       ifMatch: parsedIfMatch.value,
     })
     .pipe(
-      Effect.tap(() =>
-        packCache.markDirty({
-          workspaceRoot: target.workspaceRoot,
-          paths: [target.relativePath],
-          kind: "deleted",
-        }),
-      ),
       Effect.map((result) =>
         HttpServerResponse.jsonUnsafe(result, {
           status: 200,
@@ -630,63 +614,20 @@ const handlePostManifest = Effect.gen(function* () {
 
   const identityHeaders = yield* buildIdentityAndAccessHeaders(authResult.session);
   const fileService = yield* LocalMirrorFileService.LocalMirrorFileService;
-  const packCache = yield* LocalMirrorPackCache.LocalMirrorPackCache;
 
-  // Fast path: when preflight safety-valve summaryOnly is requested on a clean warm workspace
-  // under the safety limits, serve directly from the warm pack metadata without re-walking disk.
-  if (
-    parsed.value.summaryOnly === true &&
-    parsed.value.filterOverrides === undefined &&
-    parsed.value.maxBulkFileBytes === undefined
-  ) {
-    const warmMeta = yield* packCache.getWarmPackMeta(parsed.value.workspaceRoot);
-    const maxFiles = parsed.value.safetyValveMaxFiles ?? LOCAL_MIRROR_SAFETY_VALVE_MAX_FILES;
-    const maxBytes = parsed.value.safetyValveMaxBytes ?? LOCAL_MIRROR_SAFETY_VALVE_MAX_BYTES;
-
-    if (warmMeta !== null && warmMeta.totalFiles <= maxFiles && warmMeta.totalBytes <= maxBytes) {
-      const manifestBody: Types.Mutable<LocalMirrorManifestResponse> = {
-        workspaceRoot: parsed.value.workspaceRoot,
-        entries: [],
-        skippedLargeFiles: warmMeta.skippedLargeFiles,
-        totalFiles: warmMeta.totalFiles,
-        totalBytes: warmMeta.totalBytes,
-        safetyValve: {
-          exceeded: false,
-          totalFiles: warmMeta.totalFiles,
-          totalBytes: warmMeta.totalBytes,
-          maxFiles,
-          maxBytes,
-          topDirectories: [],
-        },
-      };
-
-      if (warmMeta.skippedSymlinks !== undefined) {
-        manifestBody.skippedSymlinks = warmMeta.skippedSymlinks;
-      }
-
-      if (warmMeta.appliedFilter !== undefined) {
-        manifestBody.appliedFilter = warmMeta.appliedFilter;
-      }
-
-      return HttpServerResponse.jsonUnsafe(manifestBody, {
-        status: 200,
-        headers: {
-          ...identityHeaders,
-          "Cache-Control": "no-store",
-          [LOCAL_MIRROR_PACK_CACHE_HEADER]: "warm",
-          "x-t3-local-mirror-wave1-shards": String(
-            warmMeta.wave1Shards ?? LOCAL_MIRROR_DEFAULT_WAVE1_SHARDS,
-          ),
-        },
-      });
-    }
-  }
-
-  return yield* fileService.scanManifest(parsed.value).pipe(
-    Effect.map((manifest) =>
+  return yield* fileService.resolveManifest(parsed.value).pipe(
+    Effect.map(({ manifest, warmPackWave1Shards }) =>
       HttpServerResponse.jsonUnsafe(manifest, {
         status: 200,
-        headers: { ...identityHeaders, "Cache-Control": "no-store" },
+        headers:
+          warmPackWave1Shards !== undefined
+            ? {
+                ...identityHeaders,
+                "Cache-Control": "no-store",
+                [LOCAL_MIRROR_PACK_CACHE_HEADER]: "warm",
+                "x-t3-local-mirror-wave1-shards": String(warmPackWave1Shards),
+              }
+            : { ...identityHeaders, "Cache-Control": "no-store" },
       }),
     ),
     Effect.catch((error) => Effect.succeed(mapFileServiceErrorResponse(error))),
@@ -855,31 +796,8 @@ const handlePostOps = Effect.gen(function* () {
 
   const identityHeaders = yield* buildIdentityAndAccessHeaders(authResult.session);
   const fileService = yield* LocalMirrorFileService.LocalMirrorFileService;
-  const packCache = yield* LocalMirrorPackCache.LocalMirrorPackCache;
-  const opInput = parsed.value;
 
-  return yield* fileService.applyOp(opInput).pipe(
-    Effect.tap(() => {
-      if (opInput.op === "rename") {
-        return packCache
-          .markDirty({
-            workspaceRoot: opInput.workspaceRoot,
-            paths: [opInput.fromRelativePath],
-            kind: "deleted",
-          })
-          .pipe(
-            Effect.andThen(
-              packCache.markDirty({
-                workspaceRoot: opInput.workspaceRoot,
-                paths: [opInput.toRelativePath],
-                kind: "modified",
-              }),
-            ),
-          );
-      }
-
-      return Effect.void;
-    }),
+  return yield* fileService.applyOp(parsed.value).pipe(
     Effect.map((result) =>
       HttpServerResponse.jsonUnsafe(result, {
         status: 200,
@@ -895,23 +813,7 @@ function mapWorktreeDeltaErrorResponse(
 ): HttpServerResponse.HttpServerResponse {
   return Match.value(error).pipe(
     Match.tagsExhaustive({
-      LocalMirrorWorkspaceUnauthorizedError: (err) =>
-        HttpServerResponse.jsonUnsafe(
-          { error: "forbidden", code: err._tag, message: err.message },
-          { status: 403 },
-        ),
-      LocalMirrorPathBlockedError: (err) =>
-        HttpServerResponse.jsonUnsafe(
-          { error: "forbidden", code: err._tag, message: err.message },
-          { status: 403 },
-        ),
-      LocalMirrorFileNotFoundError: (err) =>
-        HttpServerResponse.jsonUnsafe(
-          { error: "not_found", message: err.message },
-          { status: 404 },
-        ),
-      LocalMirrorFenceOperationError: (err) =>
-        HttpServerResponse.jsonUnsafe({ error: "io_error", message: err.message }, { status: 500 }),
+      ...FENCE_ERROR_RESPONSE_HANDLERS,
       LocalMirrorWorktreeDeltaInvalidInputError: (err) =>
         HttpServerResponse.jsonUnsafe(
           { error: "invalid_request", message: err.message },

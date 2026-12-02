@@ -4,6 +4,7 @@ import {
   createLocalMirrorRouteWatcher,
 } from "@t3tools/client-runtime/state/localMirrorAccess";
 
+import { environmentCatalog } from "../connection/catalog";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentSession } from "./session";
@@ -58,10 +59,35 @@ export function startDesktopLocalMirrorHost(): () => void {
     syncWatched();
   });
 
+  // Purge cached Local Mirrors whenever a remote Environment disappears from the catalog
+  // (backend removed, cloud unlink, or T3 Connect sign-out).
+  let previousCatalogEnvIds: Set<EnvironmentId> | null = null;
+
+  const stopCatalog = appAtomRegistry.subscribe(
+    environmentCatalog.catalogValueAtom,
+    (catalog) => {
+      const currentEnvIds = new Set<EnvironmentId>(catalog.entries.keys());
+
+      if (previousCatalogEnvIds !== null) {
+        for (const removedEnvId of previousCatalogEnvIds) {
+          if (!currentEnvIds.has(removedEnvId)) {
+            void localMirror
+              .purgeEnvironment?.({ environmentId: removedEnvId, reason: "unlinked" })
+              .catch(() => undefined);
+          }
+        }
+      }
+
+      previousCatalogEnvIds = currentEnvIds;
+    },
+    { immediate: true },
+  );
+
   return () => {
     stopAccess();
     stopMirrors();
     stopStatus();
+    stopCatalog();
     routeWatcher.dispose();
   };
 }
