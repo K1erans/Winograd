@@ -101,11 +101,12 @@ export const LocalMirrorWatchServerMessageSchema = Schema.Union([
     watchId: TrimmedNonEmptyString,
     relativePath: TrimmedNonEmptyString,
     kind: Schema.Literals(["modified", "deleted"]),
-    entryKind: Schema.optional(Schema.Literals(["file", "dir"])),
+    entryKind: Schema.optional(Schema.Literals(["file", "dir", "symlink"])),
     sha256: Schema.optional(LocalMirrorSha256),
     sizeBytes: Schema.optional(NonNegativeInt),
     mtimeMs: Schema.optional(Schema.Number),
     executable: Schema.optional(Schema.Boolean),
+    symlinkTarget: Schema.optional(TrimmedNonEmptyString),
   }),
   Schema.Struct({
     type: Schema.Literal("rescan_required"),
@@ -151,9 +152,19 @@ export const LocalMirrorManifestDirEntrySchema = Schema.Struct({
 
 export type LocalMirrorManifestDirEntry = typeof LocalMirrorManifestDirEntrySchema.Type;
 
+export const LocalMirrorManifestSymlinkEntrySchema = Schema.Struct({
+  kind: Schema.Literal("symlink"),
+  relativePath: TrimmedNonEmptyString,
+  target: TrimmedNonEmptyString,
+  mtimeMs: Schema.Number,
+});
+
+export type LocalMirrorManifestSymlinkEntry = typeof LocalMirrorManifestSymlinkEntrySchema.Type;
+
 export const LocalMirrorManifestEntrySchema = Schema.Union([
   LocalMirrorManifestFileEntrySchema,
   LocalMirrorManifestDirEntrySchema,
+  LocalMirrorManifestSymlinkEntrySchema,
 ]);
 
 export type LocalMirrorManifestEntry = typeof LocalMirrorManifestEntrySchema.Type;
@@ -166,10 +177,28 @@ export const LocalMirrorSkippedLargeFileSchema = Schema.Struct({
 
 export type LocalMirrorSkippedLargeFile = typeof LocalMirrorSkippedLargeFileSchema.Type;
 
+export const LocalMirrorSkippedSymlinkReason = Schema.Literals([
+  "invalid_target",
+  "absolute_target",
+  "escapes_root",
+  "vcs_metadata",
+  "symlinks_unsupported",
+]);
+
+export type LocalMirrorSkippedSymlinkReason = typeof LocalMirrorSkippedSymlinkReason.Type;
+
+export const LocalMirrorSkippedSymlinkSchema = Schema.Struct({
+  relativePath: TrimmedNonEmptyString,
+  reason: LocalMirrorSkippedSymlinkReason,
+});
+
+export type LocalMirrorSkippedSymlink = typeof LocalMirrorSkippedSymlinkSchema.Type;
+
 export const LocalMirrorManifestResponseSchema = Schema.Struct({
   workspaceRoot: TrimmedNonEmptyString,
   entries: Schema.Array(LocalMirrorManifestEntrySchema),
   skippedLargeFiles: Schema.Array(LocalMirrorSkippedLargeFileSchema),
+  skippedSymlinks: Schema.optionalKey(Schema.Array(LocalMirrorSkippedSymlinkSchema)),
   totalFiles: NonNegativeInt,
   totalBytes: NonNegativeInt,
 });
@@ -180,10 +209,19 @@ export const LocalMirrorPackEncodingName = Schema.Literals(["zstd", "gzip"]);
 
 export type LocalMirrorPackEncodingName = typeof LocalMirrorPackEncodingName.Type;
 
+export const LocalMirrorPackSymlinkEntrySchema = Schema.Struct({
+  relativePath: TrimmedNonEmptyString,
+  target: TrimmedNonEmptyString,
+});
+
+export type LocalMirrorPackSymlinkEntry = typeof LocalMirrorPackSymlinkEntrySchema.Type;
+
 export const LocalMirrorPackMetaSchema = Schema.Struct({
   workspaceRoot: TrimmedNonEmptyString,
   dirs: Schema.Array(TrimmedNonEmptyString),
+  symlinks: Schema.optionalKey(Schema.Array(LocalMirrorPackSymlinkEntrySchema)),
   skippedLargeFiles: Schema.Array(LocalMirrorSkippedLargeFileSchema),
+  skippedSymlinks: Schema.optionalKey(Schema.Array(LocalMirrorSkippedSymlinkSchema)),
   totalFiles: NonNegativeInt,
   totalBytes: NonNegativeInt,
 });
@@ -215,13 +253,19 @@ export const LocalMirrorOpsRequestSchema = Schema.Union([
     toRelativePath: TrimmedNonEmptyString,
     expectedFromSha256: Schema.optional(LocalMirrorSha256),
   }),
+  Schema.Struct({
+    op: Schema.Literal("symlink"),
+    workspaceRoot: TrimmedNonEmptyString,
+    relativePath: TrimmedNonEmptyString,
+    target: TrimmedNonEmptyString,
+  }),
 ]);
 
 export type LocalMirrorOpsRequest = typeof LocalMirrorOpsRequestSchema.Type;
 
 export const LocalMirrorOpsResponseSchema = Schema.Struct({
   ok: Schema.Literal(true),
-  op: Schema.Literals(["mkdir", "rmdir", "rename"]),
+  op: Schema.Literals(["mkdir", "rmdir", "rename", "symlink"]),
 });
 
 export type LocalMirrorOpsResponse = typeof LocalMirrorOpsResponseSchema.Type;

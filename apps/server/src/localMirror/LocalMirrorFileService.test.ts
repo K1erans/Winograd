@@ -320,4 +320,153 @@ describe("LocalMirrorFileService", () => {
 
     expect(decodedConflict.remote?.sha256).toBe(decodedMeta.sha256);
   });
+
+  it.live(
+    "propagates portable relative symlinks in manifest/ops while rejecting absolute and escaping symlinks",
+    () =>
+      Effect.gen(function* () {
+        const workspace = yield* Effect.promise(() =>
+          NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "wino-lm-symlink-")),
+        );
+
+        const outside = yield* Effect.promise(() =>
+          NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "wino-lm-outside-")),
+        );
+
+        yield* Effect.ensuring(
+          Effect.gen(function* () {
+            yield* Effect.promise(async () => {
+              await NodeFSP.mkdir(NodePath.join(workspace, "src"), { recursive: true });
+              await NodeFSP.writeFile(
+                NodePath.join(workspace, "src", "target.txt"),
+                "hello\r\nworld\n",
+              );
+              await NodeFSP.writeFile(NodePath.join(outside, "secret.txt"), "secret\n");
+              await NodeFSP.symlink(
+                "./target.txt",
+                NodePath.join(workspace, "src", "portable-link.txt"),
+              );
+              await NodeFSP.symlink(
+                NodePath.join(outside, "secret.txt"),
+                NodePath.join(workspace, "src", "abs-link.txt"),
+              );
+              await NodeFSP.symlink(
+                "../../outside-escape.txt",
+                NodePath.join(workspace, "src", "escape-link.txt"),
+              );
+            });
+
+            const service = yield* LocalMirrorFileService.LocalMirrorFileService;
+
+            const manifest = yield* service.scanManifest({ workspaceRoot: workspace });
+
+            const symlinkEntries = manifest.entries.filter((e) => e.kind === "symlink");
+            expect(symlinkEntries).toHaveLength(1);
+            expect(symlinkEntries[0]).toMatchObject({
+              kind: "symlink",
+              relativePath: "src/portable-link.txt",
+              target: "./target.txt",
+            });
+
+            expect(manifest.skippedSymlinks).toEqual([
+              { relativePath: "src/abs-link.txt", reason: "absolute_target" },
+              { relativePath: "src/escape-link.txt", reason: "escapes_root" },
+            ]);
+
+            // applyOp({ op: "symlink" }) allows portable relative links and rejects escaping/absolute ones.
+            const created = yield* service.applyOp({
+              op: "symlink",
+              workspaceRoot: workspace,
+              relativePath: "src/created-link.txt",
+              target: "./target.txt",
+            });
+
+            expect(created).toEqual({ ok: true, op: "symlink" });
+            expect(
+              yield* Effect.promise(() =>
+                NodeFSP.readlink(NodePath.join(workspace, "src", "created-link.txt")),
+              ),
+            ).toBe("./target.txt");
+
+            const blockedAbs = yield* service
+              .applyOp({
+                op: "symlink",
+                workspaceRoot: workspace,
+                relativePath: "src/bad-abs.txt",
+                target: "/etc/passwd",
+              })
+              .pipe(Effect.flip);
+
+            expect(blockedAbs._tag).toBe("LocalMirrorPathBlockedError");
+
+            const blockedEscape = yield* service
+              .applyOp({
+                op: "symlink",
+                workspaceRoot: workspace,
+                relativePath: "src/bad-escape.txt",
+                target: "../../escape.txt",
+              })
+              .pipe(Effect.flip);
+
+            expect(blockedEscape._tag).toBe("LocalMirrorPathBlockedError");
+          }).pipe(Effect.provide(makeTestLayer(workspace))),
+          Effect.promise(async () => {
+            await NodeFSP.rm(workspace, { recursive: true, force: true });
+            await NodeFSP.rm(outside, { recursive: true, force: true });
+          }),
+        );
+      }),
+  );
+
+  it.live(
+    "deduplicates NFC-colliding disk entries and handles case-only renames preserving verbatim CRLF bytes",
+    () =>
+      Effect.gen(function* () {
+        const workspace = yield* Effect.promise(() =>
+          NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "wino-lm-nfc-case-")),
+        );
+
+        yield* Effect.ensuring(
+          Effect.gen(function* () {
+            const crlfBytes = new TextEncoder().encode("alpha\r\nbeta\ngamma\r\n");
+
+            yield* Effect.promise(async () => {
+              await NodeFSP.writeFile(NodePath.join(workspace, "Foo.ts"), crlfBytes);
+              await NodeFSP.writeFile(NodePath.join(workspace, "caf\u00e9.md"), "nfc\n");
+              await NodeFSP.writeFile(NodePath.join(workspace, "cafe\u0301.md"), "nfd\n");
+            });
+
+            const service = yield* LocalMirrorFileService.LocalMirrorFileService;
+            const manifest = yield* service.scanManifest({ workspaceRoot: workspace });
+
+            const cafeEntries = manifest.entries.filter(
+              (entry) => entry.relativePath === "caf\u00e9.md",
+            );
+
+            // Must emit a single canonical NFC entry without duplicating.
+            expect(cafeEntries).toHaveLength(1);
+
+            // Case-only rename Foo.ts -> foo.ts preserves verbatim CRLF bytes.
+            const renamed = yield* service.applyOp({
+              op: "rename",
+              workspaceRoot: workspace,
+              fromRelativePath: "Foo.ts",
+              toRelativePath: "foo.ts",
+              expectedFromSha256: sha256Hex(crlfBytes),
+            });
+
+            expect(renamed).toEqual({ ok: true, op: "rename" });
+
+            const read = yield* service.readFile({
+              workspaceRoot: workspace,
+              relativePath: "foo.ts",
+            });
+
+            const actualBytes = yield* readBodyBytes(read.body);
+            expect(Buffer.from(actualBytes).equals(Buffer.from(crlfBytes))).toBe(true);
+          }).pipe(Effect.provide(makeTestLayer(workspace))),
+          Effect.promise(() => NodeFSP.rm(workspace, { recursive: true, force: true })),
+        );
+      }),
+  );
 });

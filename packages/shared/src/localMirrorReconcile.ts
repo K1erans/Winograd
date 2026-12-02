@@ -11,7 +11,16 @@ export interface LocalMirrorDirSnapshot {
   readonly mtimeMs?: number;
 }
 
-export type LocalMirrorEntrySnapshot = LocalMirrorFileSnapshot | LocalMirrorDirSnapshot;
+export interface LocalMirrorSymlinkSnapshot {
+  readonly kind: "symlink";
+  readonly target: string;
+  readonly mtimeMs?: number;
+}
+
+export type LocalMirrorEntrySnapshot =
+  | LocalMirrorFileSnapshot
+  | LocalMirrorDirSnapshot
+  | LocalMirrorSymlinkSnapshot;
 
 export type LocalMirrorTreeMap = ReadonlyMap<string, LocalMirrorEntrySnapshot>;
 
@@ -19,7 +28,9 @@ export type ThreeWayConflictReason =
   | "divergent-edit"
   | "modify-delete-local"
   | "modify-delete-remote"
-  | "type-mismatch";
+  | "type-mismatch"
+  | "case-conflict"
+  | "nfc-collision";
 
 export type ThreeWayEntryAction =
   | { readonly kind: "noop" }
@@ -32,6 +43,10 @@ export type ThreeWayEntryAction =
   | { readonly kind: "delete-remote-file"; readonly expectedSha256: string }
   | { readonly kind: "pull-file"; readonly remote: LocalMirrorFileSnapshot }
   | { readonly kind: "delete-local-file" }
+  | { readonly kind: "push-symlink"; readonly local: LocalMirrorSymlinkSnapshot }
+  | { readonly kind: "pull-symlink"; readonly remote: LocalMirrorSymlinkSnapshot }
+  | { readonly kind: "delete-remote-symlink" }
+  | { readonly kind: "delete-local-symlink" }
   | { readonly kind: "create-remote-dir" }
   | { readonly kind: "create-local-dir" }
   | { readonly kind: "delete-remote-dir" }
@@ -71,6 +86,18 @@ export type WorkspaceReconcileOp =
       readonly expectedSha256: string;
       readonly local: LocalMirrorFileSnapshot;
     }
+  | {
+      readonly kind: "pull-symlink";
+      readonly relativePath: string;
+      readonly remote: LocalMirrorSymlinkSnapshot;
+    }
+  | {
+      readonly kind: "push-symlink";
+      readonly relativePath: string;
+      readonly local: LocalMirrorSymlinkSnapshot;
+    }
+  | { readonly kind: "delete-local-symlink"; readonly relativePath: string }
+  | { readonly kind: "delete-remote-symlink"; readonly relativePath: string }
   | { readonly kind: "delete-local-file"; readonly relativePath: string }
   | {
       readonly kind: "delete-remote-file";
@@ -107,6 +134,10 @@ function entriesEqual(
     return a.sha256 === b.sha256 && a.executable === b.executable;
   }
 
+  if (a.kind === "symlink" && b.kind === "symlink") {
+    return a.target === b.target;
+  }
+
   return false;
 }
 
@@ -138,6 +169,8 @@ export function reconcileThreeWayEntry(input: {
     if (local === null) {
       if (ancestor?.kind === "dir") return { kind: "delete-remote-dir" };
 
+      if (ancestor?.kind === "symlink") return { kind: "delete-remote-symlink" };
+
       if (ancestor?.kind === "file") {
         return { kind: "delete-remote-file", expectedSha256: ancestor.sha256 };
       }
@@ -146,14 +179,22 @@ export function reconcileThreeWayEntry(input: {
     }
 
     if (local.kind === "dir") {
-      if (ancestor?.kind === "file") {
+      if (ancestor !== null && ancestor.kind !== "dir") {
         return { kind: "conflict", reason: "type-mismatch", ancestor, local, remote };
       }
 
       return { kind: "create-remote-dir" };
     }
 
-    if (ancestor?.kind === "dir") {
+    if (local.kind === "symlink") {
+      if (ancestor !== null && ancestor.kind !== "symlink") {
+        return { kind: "conflict", reason: "type-mismatch", ancestor, local, remote };
+      }
+
+      return { kind: "push-symlink", local };
+    }
+
+    if (ancestor !== null && ancestor.kind !== "file") {
       return { kind: "conflict", reason: "type-mismatch", ancestor, local, remote };
     }
 
@@ -169,20 +210,30 @@ export function reconcileThreeWayEntry(input: {
     if (remote === null) {
       if (ancestor?.kind === "dir") return { kind: "delete-local-dir" };
 
+      if (ancestor?.kind === "symlink") return { kind: "delete-local-symlink" };
+
       if (ancestor?.kind === "file") return { kind: "delete-local-file" };
 
       return { kind: "noop" };
     }
 
     if (remote.kind === "dir") {
-      if (ancestor?.kind === "file") {
+      if (ancestor !== null && ancestor.kind !== "dir") {
         return { kind: "conflict", reason: "type-mismatch", ancestor, local, remote };
       }
 
       return { kind: "create-local-dir" };
     }
 
-    if (ancestor?.kind === "dir") {
+    if (remote.kind === "symlink") {
+      if (ancestor !== null && ancestor.kind !== "symlink") {
+        return { kind: "conflict", reason: "type-mismatch", ancestor, local, remote };
+      }
+
+      return { kind: "pull-symlink", remote };
+    }
+
+    if (ancestor !== null && ancestor.kind !== "file") {
       return { kind: "conflict", reason: "type-mismatch", ancestor, local, remote };
     }
 
@@ -252,6 +303,10 @@ export function reconcileWorkspaceTrees(input: {
   const createLocalDirs: string[] = [];
   const createRemoteDirs: string[] = [];
   const pullFiles = new Map<string, LocalMirrorFileSnapshot>();
+  const pullSymlinks = new Map<string, LocalMirrorSymlinkSnapshot>();
+  const pushSymlinks = new Map<string, LocalMirrorSymlinkSnapshot>();
+  const deleteLocalSymlinks: string[] = [];
+  const deleteRemoteSymlinks: string[] = [];
 
   const pushFiles = new Map<
     string,
@@ -296,11 +351,23 @@ export function reconcileWorkspaceTrees(input: {
       case "pull-file":
         pullFiles.set(relativePath, action.remote);
         break;
+      case "pull-symlink":
+        pullSymlinks.set(relativePath, action.remote);
+        break;
       case "push-file":
         pushFiles.set(relativePath, {
           expectedSha256: action.expectedSha256,
           local: action.local,
         });
+        break;
+      case "push-symlink":
+        pushSymlinks.set(relativePath, action.local);
+        break;
+      case "delete-local-symlink":
+        deleteLocalSymlinks.push(relativePath);
+        break;
+      case "delete-remote-symlink":
+        deleteRemoteSymlinks.push(relativePath);
         break;
       case "delete-local-file":
         if (ancestor?.kind === "file") {
@@ -443,6 +510,10 @@ export function reconcileWorkspaceTrees(input: {
     ops.push({ kind: "pull-file", relativePath, remote: pullFiles.get(relativePath)! });
   }
 
+  for (const relativePath of [...pullSymlinks.keys()].sort()) {
+    ops.push({ kind: "pull-symlink", relativePath, remote: pullSymlinks.get(relativePath)! });
+  }
+
   for (const relativePath of [...pushFiles.keys()].sort()) {
     const entry = pushFiles.get(relativePath)!;
     ops.push({
@@ -453,12 +524,20 @@ export function reconcileWorkspaceTrees(input: {
     });
   }
 
+  for (const relativePath of [...pushSymlinks.keys()].sort()) {
+    ops.push({ kind: "push-symlink", relativePath, local: pushSymlinks.get(relativePath)! });
+  }
+
   for (const adv of advanceAncestors) {
     ops.push({ kind: "advance-ancestor", relativePath: adv.relativePath, entry: adv.entry });
   }
 
   for (const relativePath of [...deleteLocalFiles.keys()].sort()) {
     ops.push({ kind: "delete-local-file", relativePath });
+  }
+
+  for (const relativePath of deleteLocalSymlinks.sort()) {
+    ops.push({ kind: "delete-local-symlink", relativePath });
   }
 
   for (const relativePath of [...deleteRemoteFiles.keys()].sort()) {
@@ -468,6 +547,10 @@ export function reconcileWorkspaceTrees(input: {
       relativePath,
       expectedSha256: entry.expectedSha256,
     });
+  }
+
+  for (const relativePath of deleteRemoteSymlinks.sort()) {
+    ops.push({ kind: "delete-remote-symlink", relativePath });
   }
 
   for (const relativePath of deleteLocalDirs.sort(sortDescPath)) {

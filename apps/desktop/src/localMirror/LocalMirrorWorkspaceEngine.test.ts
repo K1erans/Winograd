@@ -16,6 +16,7 @@ import {
   LocalMirrorOpsRequestSchema,
   LocalMirrorWatchClientMessageSchema,
   type DesktopLocalMirrorAccessCredentials,
+  type LocalMirrorPackMeta,
   type LocalMirrorWatchServerMessage,
 } from "@t3tools/contracts";
 import {
@@ -27,6 +28,7 @@ import {
 import type { WorkspaceWatchEvent, WorkspaceWatcher } from "@t3tools/shared/localMirrorWatcher";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
+import type * as Types from "effect/Types";
 import { describe, expect, it } from "vite-plus/test";
 
 import type {
@@ -145,12 +147,22 @@ interface RemoteFileRecord {
 function createFakeRemoteServer(workspaceRoot: string) {
   const files = new Map<string, RemoteFileRecord>();
   const dirs = new Set<string>();
+  const symlinks = new Map<string, string>();
   const skippedLargeFiles = new Map<string, RemoteFileRecord>();
   const recordedOps: Array<{ method: string; path: string; op?: string }> = [];
 
   const setFile = (rel: string, content: string | Uint8Array, executable = false) => {
     const bytes = Predicate.isString(content) ? new TextEncoder().encode(content) : content;
     files.set(rel, { bytes, executable, mtimeMs: 1000 });
+    const parts = rel.split("/");
+
+    for (let i = 1; i < parts.length; i++) {
+      dirs.add(parts.slice(0, i).join("/"));
+    }
+  };
+
+  const setSymlink = (rel: string, target: string) => {
+    symlinks.set(rel, target);
     const parts = rel.split("/");
 
     for (let i = 1; i < parts.length; i++) {
@@ -165,22 +177,29 @@ function createFakeRemoteServer(workspaceRoot: string) {
     if (url.pathname === LOCAL_MIRROR_PACK_ROUTE && method === "GET") {
       recordedOps.push({ method, path: url.pathname });
 
+      const metaPayload: Types.Mutable<LocalMirrorPackMeta> = {
+        workspaceRoot,
+        dirs: [...dirs].sort(),
+        skippedLargeFiles: [...skippedLargeFiles.entries()].map(([rel, rec]) => ({
+          relativePath: rel,
+          sizeBytes: rec.bytes.byteLength,
+          mtimeMs: rec.mtimeMs,
+        })),
+        totalFiles: files.size,
+        totalBytes: [...files.values()].reduce((sum, f) => sum + f.bytes.byteLength, 0),
+      };
+
+      if (symlinks.size > 0) {
+        metaPayload.symlinks = [...symlinks.entries()].map(([relativePath, target]) => ({
+          relativePath,
+          target,
+        }));
+      }
+
       const metaFrame = encodePackFrame(
         LOCAL_MIRROR_PACK_FRAME_KIND.META,
         LOCAL_MIRROR_PACK_ENCODING.RAW,
-        new TextEncoder().encode(
-          JSON.stringify({
-            workspaceRoot,
-            dirs: [...dirs].sort(),
-            skippedLargeFiles: [...skippedLargeFiles.entries()].map(([rel, rec]) => ({
-              relativePath: rel,
-              sizeBytes: rec.bytes.byteLength,
-              mtimeMs: rec.mtimeMs,
-            })),
-            totalFiles: files.size,
-            totalBytes: [...files.values()].reduce((sum, f) => sum + f.bytes.byteLength, 0),
-          }),
-        ),
+        new TextEncoder().encode(JSON.stringify(metaPayload)),
       );
 
       const wave1Frame = encodePackFrame(
@@ -218,6 +237,12 @@ function createFakeRemoteServer(workspaceRoot: string) {
         ...[...dirs].sort().map((relativePath) => ({
           kind: "dir" as const,
           relativePath,
+          mtimeMs: 1000,
+        })),
+        ...[...symlinks.entries()].map(([relativePath, target]) => ({
+          kind: "symlink" as const,
+          relativePath,
+          target,
           mtimeMs: 1000,
         })),
         ...[...files.entries()].map(([relativePath, rec]) => ({
@@ -354,6 +379,12 @@ function createFakeRemoteServer(workspaceRoot: string) {
         return Response.json({ ok: true, op: "rmdir" });
       }
 
+      if (payload.op === "symlink") {
+        setSymlink(payload.relativePath, payload.target);
+
+        return Response.json({ ok: true, op: "symlink" });
+      }
+
       if (payload.op === "rename") {
         const existing = files.get(payload.fromRelativePath);
 
@@ -389,7 +420,7 @@ function createFakeRemoteServer(workspaceRoot: string) {
     return new Response("not found", { status: 404 });
   };
 
-  return { files, dirs, skippedLargeFiles, recordedOps, setFile, fetchFn };
+  return { files, dirs, symlinks, skippedLargeFiles, recordedOps, setFile, setSymlink, fetchFn };
 }
 
 describe("LocalMirrorWorkspaceEngine", () => {
@@ -646,6 +677,313 @@ describe("LocalMirrorWorkspaceEngine", () => {
       expect(mirrorState?.conflicts).toHaveLength(1);
       expect(mirrorState?.conflicts[0]?.relativePath).toBe("diverge.ts");
       expect(mirrorState?.conflicts[0]?.reason).toBe("divergent-edit");
+    } finally {
+      await engine.dispose();
+      await NodeFSP.rm(cacheRoot, { recursive: true, force: true });
+    }
+  });
+
+  it("raises Case Conflict without clobbering on case-insensitive FS and executes two-step case-only renames", async () => {
+    const cacheRoot = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "wino-ws-case-"));
+    const manual = createManualWatcher();
+    const envId = EnvironmentId.make("env-remote-linux-case");
+    const workspaceRoot = "/srv/repo-case";
+    const remote = createFakeRemoteServer(workspaceRoot);
+    remote.setFile("src/Foo.ts", "export const upper = 1;\n");
+    remote.setFile("src/foo.ts", "export const lower = 2;\n");
+    remote.setFile("src/App.ts", "export const app = true;\n");
+
+    let activeSocket: FakeWebSocket | null = null;
+    const renameSteps: Array<readonly [string, string]> = [];
+
+    const engine = createLocalMirrorWorkspaceEngine({
+      cacheRoot,
+      platform: "darwin",
+      fsCapabilities: {
+        dev: 101,
+        caseSensitive: false,
+        supportsSymlinks: true,
+        supportsExecBit: true,
+        supportsClone: true,
+      },
+      renameOptions: {
+        renameFn: async (from, to) => {
+          renameSteps.push([NodePath.basename(from), NodePath.basename(to)]);
+          await NodeFSP.rename(from, to);
+        },
+      },
+      watcher: manual.watcher,
+      fetchFn: remote.fetchFn,
+      createWebSocket: () => {
+        activeSocket = new FakeWebSocket();
+
+        return activeSocket;
+      },
+      requestAccess: async (): Promise<DesktopLocalMirrorAccessCredentials> => ({
+        httpBaseUrl: "https://remote.example",
+        ticket: "scoped-ticket",
+        expiresAtMillis: FIXED_EXPIRES_AT_MS,
+      }),
+    });
+
+    try {
+      const opened = await engine.openWorkspace({ environmentId: envId, workspaceRoot });
+      expect(opened.ok).toBe(true);
+
+      if (!opened.ok) return;
+
+      // Neither colliding file was clobbered: Foo.ts stays intact on disk, foo.ts is held as case-conflict.
+      expect(await NodeFSP.readFile(NodePath.join(opened.localPath, "src/Foo.ts"), "utf8")).toBe(
+        "export const upper = 1;\n",
+      );
+
+      const state = engine.getMirrorState({ environmentId: envId, workspaceRoot });
+      expect(state?.state).toBe("conflict");
+      const caseConflict = state?.conflicts.find((c) => c.reason === "case-conflict");
+      expect(caseConflict?.relativePath).toBe("src/foo.ts");
+      expect(caseConflict?.collidingPaths).toEqual(["src/Foo.ts", "src/foo.ts"]);
+
+      // Remote case-only rename src/App.ts -> src/app.ts executes via two-step .wino-case-* temp rename.
+      renameSteps.length = 0;
+      const appRec = remote.files.get("src/App.ts")!;
+      remote.files.delete("src/App.ts");
+      remote.files.set("src/app.ts", appRec);
+
+      const subscribeSent = decodeClientMessage(activeSocket!.sent[0]!);
+
+      if (subscribeSent.type === "subscribe") {
+        activeSocket!.receiveServerMessage({
+          type: "rescan_required",
+          watchId: subscribeSent.watchId,
+          reason: "watcher_overflow",
+        });
+      }
+
+      await engine.flushPending();
+
+      expect(await NodeFSP.readFile(NodePath.join(opened.localPath, "src/app.ts"), "utf8")).toBe(
+        "export const app = true;\n",
+      );
+      expect(
+        renameSteps.some(([from, to]) => from === "App.ts" && to.startsWith(".wino-case-")),
+      ).toBe(true);
+      expect(
+        renameSteps.some(([from, to]) => from.startsWith(".wino-case-") && to === "app.ts"),
+      ).toBe(true);
+      // Remote src/foo.ts was never deleted by local sync.
+      expect(remote.files.has("src/foo.ts")).toBe(true);
+    } finally {
+      await engine.dispose();
+      await NodeFSP.rm(cacheRoot, { recursive: true, force: true });
+    }
+  });
+
+  it("canonicalizes macOS NFD paths to UTF-8 NFC without echo loops and flags NFC collisions", async () => {
+    const cacheRoot = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "wino-ws-nfc-"));
+    const manual = createManualWatcher();
+    const envId = EnvironmentId.make("env-remote-nfc");
+    const workspaceRoot = "/srv/repo-nfc";
+    const remote = createFakeRemoteServer(workspaceRoot);
+    remote.setFile("docs/caf\u00e9.md", "espresso\n");
+
+    const engine = createLocalMirrorWorkspaceEngine({
+      cacheRoot,
+      watcher: manual.watcher,
+      fetchFn: remote.fetchFn,
+      createWebSocket: () => new FakeWebSocket(),
+      requestAccess: async (): Promise<DesktopLocalMirrorAccessCredentials> => ({
+        httpBaseUrl: "https://remote.example",
+        ticket: "scoped-ticket",
+        expiresAtMillis: FIXED_EXPIRES_AT_MS,
+      }),
+    });
+
+    try {
+      const opened = await engine.openWorkspace({ environmentId: envId, workspaceRoot });
+      expect(opened.ok).toBe(true);
+
+      if (!opened.ok) return;
+
+      // Simulate macOS APFS storing the file in NFD form while Ancestor O holds NFC.
+      await NodeFSP.rename(
+        NodePath.join(opened.localPath, "docs/caf\u00e9.md"),
+        NodePath.join(opened.localPath, "docs/cafe\u0301.md"),
+      );
+
+      remote.recordedOps.length = 0;
+      manual.emit(NodePath.join(opened.localPath, "docs"), {
+        kind: "change",
+        fileName: "cafe\u0301.md",
+      });
+      await engine.flushPending();
+
+      // Zero echo PUTs and zero deletes because NFD normalizes to matching NFC Ancestor O.
+      expect(
+        remote.recordedOps.filter((op) => op.method === "PUT" || op.method === "DELETE"),
+      ).toEqual([]);
+
+      // Adding a distinct NFC sibling creates a real NFC collision on disk -> flagged cleanly without duplicates.
+      await NodeFSP.writeFile(NodePath.join(opened.localPath, "docs/caf\u00e9.md"), "nfc-copy\n");
+      manual.emit(NodePath.join(opened.localPath, "docs"), {
+        kind: "change",
+        fileName: "caf\u00e9.md",
+      });
+      await engine.flushPending();
+
+      const state = engine.getMirrorState({ environmentId: envId, workspaceRoot });
+      expect(state?.conflicts.some((c) => c.reason === "nfc-collision")).toBe(true);
+    } finally {
+      await engine.dispose();
+      await NodeFSP.rm(cacheRoot, { recursive: true, force: true });
+    }
+  });
+
+  it("preserves +x bit and verbatim CRLF bytes on Windows edits and degrades symlinks gracefully without Developer Mode", async () => {
+    const cacheRoot = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "wino-ws-win-"));
+    const manual = createManualWatcher();
+    const envId = EnvironmentId.make("env-remote-linux-win");
+    const workspaceRoot = "/srv/repo-win";
+    const remote = createFakeRemoteServer(workspaceRoot);
+    remote.setFile("scripts/deploy.sh", "#!/bin/sh\r\necho v1\r\n", true);
+    remote.setFile("src/target.ts", "export const t = 1;\n", false);
+    remote.setSymlink("src/portable-link.ts", "./target.ts");
+    remote.setSymlink("src/escape-link.ts", "../../outside.txt");
+
+    const engine = createLocalMirrorWorkspaceEngine({
+      cacheRoot,
+      platform: "win32",
+      fsCapabilities: {
+        dev: 202,
+        caseSensitive: false,
+        supportsSymlinks: false,
+        supportsExecBit: false,
+        supportsClone: false,
+      },
+      watcher: manual.watcher,
+      fetchFn: remote.fetchFn,
+      createWebSocket: () => new FakeWebSocket(),
+      requestAccess: async (): Promise<DesktopLocalMirrorAccessCredentials> => ({
+        httpBaseUrl: "https://remote.example",
+        ticket: "scoped-ticket",
+        expiresAtMillis: FIXED_EXPIRES_AT_MS,
+      }),
+    });
+
+    try {
+      const opened = await engine.openWorkspace({ environmentId: envId, workspaceRoot });
+      expect(opened.ok).toBe(true);
+
+      if (!opened.ok) return;
+
+      const scriptPath = NodePath.join(opened.localPath, "scripts/deploy.sh");
+      // Verbatim bytes preserved on download (CRLF untouched).
+      expect(await NodeFSP.readFile(scriptPath, "utf8")).toBe("#!/bin/sh\r\necho v1\r\n");
+
+      // Symlinks were skipped (neither written as plain text file nor escaping).
+      await expect(
+        NodeFSP.lstat(NodePath.join(opened.localPath, "src/portable-link.ts")),
+      ).rejects.toThrow();
+      await expect(
+        NodeFSP.lstat(NodePath.join(opened.localPath, "src/escape-link.ts")),
+      ).rejects.toThrow();
+
+      const state = engine.getMirrorState({ environmentId: envId, workspaceRoot });
+      expect(state?.skippedSymlinks).toEqual(
+        expect.arrayContaining([
+          { relativePath: "src/portable-link.ts", reason: "symlinks_unsupported" },
+          { relativePath: "src/escape-link.ts", reason: "escapes_root" },
+        ]),
+      );
+      expect(state?.notices?.some((n) => n.includes("Developer Mode"))).toBe(true);
+
+      // Edit the executable script on Windows (non-executable disk mode 0o644) with CRLF bytes ->
+      // remote Linux MUST preserve +x (executable: true) and exact CRLF bytes, and remote symlink must NOT be deleted!
+      await NodeFSP.writeFile(scriptPath, "#!/bin/sh\r\necho v2\r\n");
+      await NodeFSP.chmod(scriptPath, 0o644);
+      manual.emit(NodePath.join(opened.localPath, "scripts"), {
+        kind: "change",
+        fileName: "deploy.sh",
+      });
+      await engine.flushPending();
+
+      const remoteScript = remote.files.get("scripts/deploy.sh");
+      expect(remoteScript?.executable).toBe(true);
+      expect(new TextDecoder().decode(remoteScript?.bytes)).toBe("#!/bin/sh\r\necho v2\r\n");
+      expect(remote.symlinks.get("src/portable-link.ts")).toBe("./target.ts");
+    } finally {
+      await engine.dispose();
+      await NodeFSP.rm(cacheRoot, { recursive: true, force: true });
+    }
+  });
+
+  it("round-trips portable relative symlinks on POSIX while rejecting escaping and absolute symlinks locally", async () => {
+    const cacheRoot = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "wino-ws-posix-link-"));
+    const manual = createManualWatcher();
+    const envId = EnvironmentId.make("env-remote-posix-link");
+    const workspaceRoot = "/srv/repo-posix-link";
+    const remote = createFakeRemoteServer(workspaceRoot);
+    remote.setFile("src/target.ts", "export const ok = true;\n");
+    remote.setSymlink("src/from-remote.ts", "./target.ts");
+    remote.setSymlink("src/bad-abs.ts", "/etc/passwd");
+
+    const engine = createLocalMirrorWorkspaceEngine({
+      cacheRoot,
+      platform: "linux",
+      fsCapabilities: {
+        dev: 404,
+        caseSensitive: true,
+        supportsSymlinks: true,
+        supportsExecBit: true,
+        supportsClone: false,
+      },
+      watcher: manual.watcher,
+      fetchFn: remote.fetchFn,
+      createWebSocket: () => new FakeWebSocket(),
+      requestAccess: async (): Promise<DesktopLocalMirrorAccessCredentials> => ({
+        httpBaseUrl: "https://remote.example",
+        ticket: "scoped-ticket",
+        expiresAtMillis: FIXED_EXPIRES_AT_MS,
+      }),
+    });
+
+    try {
+      const opened = await engine.openWorkspace({ environmentId: envId, workspaceRoot });
+      expect(opened.ok).toBe(true);
+
+      if (!opened.ok) return;
+
+      // Portable remote symlink materialized as a real OS symlink.
+      const remoteLinkPath = NodePath.join(opened.localPath, "src/from-remote.ts");
+      expect((await NodeFSP.lstat(remoteLinkPath)).isSymbolicLink()).toBe(true);
+      expect(await NodeFSP.readlink(remoteLinkPath)).toBe("./target.ts");
+
+      // Absolute remote symlink was skipped and never created locally.
+      await expect(
+        NodeFSP.lstat(NodePath.join(opened.localPath, "src/bad-abs.ts")),
+      ).rejects.toThrow();
+
+      // Create one portable local symlink and one escaping local symlink -> only portable pushes to remote.
+      await NodeFSP.symlink("./target.ts", NodePath.join(opened.localPath, "src/from-local.ts"));
+      await NodeFSP.symlink(
+        "../../escape.txt",
+        NodePath.join(opened.localPath, "src/local-escape.ts"),
+      );
+      manual.emit(NodePath.join(opened.localPath, "src"), {
+        kind: "change",
+        fileName: "from-local.ts",
+      });
+      await engine.flushPending();
+
+      expect(remote.symlinks.get("src/from-local.ts")).toBe("./target.ts");
+      expect(remote.symlinks.has("src/local-escape.ts")).toBe(false);
+
+      const state = engine.getMirrorState({ environmentId: envId, workspaceRoot });
+      expect(state?.skippedSymlinks).toEqual(
+        expect.arrayContaining([
+          { relativePath: "src/bad-abs.ts", reason: "absolute_target" },
+          { relativePath: "src/local-escape.ts", reason: "escapes_root" },
+        ]),
+      );
     } finally {
       await engine.dispose();
       await NodeFSP.rm(cacheRoot, { recursive: true, force: true });

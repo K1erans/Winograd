@@ -284,4 +284,124 @@ describe("LocalMirrorSingleFileEngine", () => {
       await NodeFSP.rm(cacheRoot, { recursive: true, force: true });
     }
   });
+
+  it("preserves Windows +x bit from Ancestor O, preserves verbatim CRLF/binary bytes, and retries atomic rename on EBUSY/EACCES", async () => {
+    const cacheRoot = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "wino-single-win-"));
+    const manual = createManualWatcher();
+    const envId = EnvironmentId.make("env-remote-win");
+    let remoteBytes = new TextEncoder().encode("#!/bin/sh\r\necho v1\r\n");
+    let remoteExec = true;
+    const sleeps: number[] = [];
+    let renameCalls = 0;
+
+    const fakeFetch = async (_input: string | URL, init?: RequestInit): Promise<Response> => {
+      const method = init?.method ?? "GET";
+
+      if (method === "GET") {
+        return new Response(remoteBytes, {
+          status: 200,
+          headers: {
+            [LOCAL_MIRROR_SHA256_HEADER]: sha256Hex(remoteBytes),
+            [LOCAL_MIRROR_EXECUTABLE_HEADER]: remoteExec ? "1" : "0",
+            [LOCAL_MIRROR_SIZE_HEADER]: String(remoteBytes.byteLength),
+          },
+        });
+      }
+
+      if (method === "PUT") {
+        const headers = new Headers(init?.headers);
+
+        const bodyBuf =
+          init?.body instanceof Uint8Array
+            ? init.body
+            : new Uint8Array(await new Response(init?.body).arrayBuffer());
+
+        remoteBytes = new Uint8Array(bodyBuf);
+        remoteExec = headers.get(LOCAL_MIRROR_EXECUTABLE_HEADER) === "1";
+
+        return Response.json(
+          {
+            relativePath: "scripts/build.sh",
+            sha256: sha256Hex(remoteBytes),
+            sizeBytes: remoteBytes.byteLength,
+            mtimeMs: 2000,
+            executable: remoteExec,
+          },
+          { status: 200 },
+        );
+      }
+
+      return new Response("Not Found", { status: 404 });
+    };
+
+    const engine = createLocalMirrorSingleFileEngine({
+      cacheRoot,
+      platform: "win32",
+      fsCapabilities: {
+        dev: 303,
+        caseSensitive: false,
+        supportsSymlinks: false,
+        supportsExecBit: false,
+        supportsClone: false,
+      },
+      renameOptions: {
+        sleep: async (ms) => {
+          sleeps.push(ms);
+        },
+        renameFn: async (from, to) => {
+          renameCalls += 1;
+
+          if (renameCalls === 1) {
+            throw Object.assign(new Error("EBUSY"), { code: "EBUSY" });
+          }
+
+          if (renameCalls === 2) {
+            throw Object.assign(new Error("EACCES"), { code: "EACCES" });
+          }
+
+          await NodeFSP.rename(from, to);
+        },
+      },
+      watcher: manual.watcher,
+      fetchFn: fakeFetch,
+      createWebSocket: () => new FakeWebSocket(),
+      requestAccess: async (): Promise<DesktopLocalMirrorAccessCredentials> => ({
+        httpBaseUrl: "https://remote.example.test",
+        ticket: "test-ticket",
+        expiresAtMillis: 1_800_000_000_000,
+      }),
+    });
+
+    try {
+      const materialized = await engine.materializeFile({
+        environmentId: envId,
+        workspaceRoot: "/srv/repo",
+        relativePath: "scripts/build.sh",
+      });
+
+      expect(materialized.ok).toBe(true);
+
+      if (!materialized.ok) return;
+
+      expect(sleeps).toEqual([20, 50]);
+      expect(await NodeFSP.readFile(materialized.localPath, "utf8")).toBe(
+        "#!/bin/sh\r\necho v1\r\n",
+      );
+
+      // Edit file locally with non-exec mode + CRLF bytes -> remote Linux preserves +x and exact CRLF.
+      await NodeFSP.writeFile(materialized.localPath, "#!/bin/sh\r\necho v2\r\n");
+      await NodeFSP.chmod(materialized.localPath, 0o644);
+      manual.emit(NodePath.dirname(materialized.localPath), {
+        kind: "change",
+        fileName: "build.sh",
+      });
+      await engine.flushPending();
+
+      expect(remoteExec).toBe(true);
+      expect(new TextDecoder().decode(remoteBytes)).toBe("#!/bin/sh\r\necho v2\r\n");
+    } finally {
+      await engine.dispose();
+      await NodeFSP.rm(cacheRoot, { recursive: true, force: true });
+    }
+  });
 });

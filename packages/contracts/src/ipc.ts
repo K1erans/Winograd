@@ -22,6 +22,7 @@ import { ExecutionEnvironmentDescriptor } from "./environment.ts";
 import { type ClientSettings, type QuitConfirmationMode, SnapShotShortcut } from "./settings.ts";
 import { EditorId } from "./editor.ts";
 import { CustomOpenProfileId } from "./customOpenProfile.ts";
+import { LocalMirrorSkippedSymlinkSchema } from "./localMirror.ts";
 import { KeybindingShortcut, type PreviewForwardedShortcut } from "./keybindings.ts";
 
 import type {
@@ -1349,9 +1350,12 @@ export const DesktopLocalMirrorWorkspaceConflictSchema = Schema.Struct({
     "modify-delete-local",
     "modify-delete-remote",
     "type-mismatch",
+    "case-conflict",
+    "nfc-collision",
   ]),
   localPath: TrimmedNonEmptyString,
   conflictDirPath: TrimmedNonEmptyString,
+  collidingPaths: Schema.optionalKey(Schema.Array(Schema.String)),
 });
 
 export type DesktopLocalMirrorWorkspaceConflict =
@@ -1364,6 +1368,8 @@ export const DesktopLocalMirrorWorkspaceStatusSchema = Schema.Struct({
   state: DesktopLocalMirrorFileSyncState,
   syncedFiles: NonNegativeInt,
   skippedLargeFiles: NonNegativeInt,
+  skippedSymlinks: Schema.optionalKey(Schema.Array(LocalMirrorSkippedSymlinkSchema)),
+  notices: Schema.optionalKey(Schema.Array(Schema.String)),
   conflicts: Schema.Array(DesktopLocalMirrorWorkspaceConflictSchema),
   lastError: Schema.optional(Schema.String),
 });

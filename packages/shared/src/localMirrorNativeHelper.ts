@@ -35,6 +35,7 @@ const NativeScanEntrySchema = Schema.Struct({
   executable: Schema.Boolean,
   sha256: Schema.optionalKey(Schema.String),
   symlinkTarget: Schema.optionalKey(Schema.String),
+  symlinkTargetKind: Schema.optionalKey(Schema.Literals(["file", "dir", "dangling"])),
 });
 
 const NativeSkippedEntrySchema = Schema.Struct({
@@ -152,6 +153,13 @@ type NativeHelperCommand =
       readonly path: string;
       readonly contentBase64: string;
       readonly executable?: boolean;
+    }
+  | {
+      readonly version: number;
+      readonly type: "renameCaseSafe";
+      readonly requestId: string;
+      readonly from: string;
+      readonly to: string;
     }
   | {
       readonly version: number;
@@ -358,6 +366,7 @@ export interface LocalMirrorNativeHelperClient extends WorkspaceWatcher, TreeSca
     content: Uint8Array,
     executable?: boolean,
   ) => Promise<NativeWriteAtomicResult>;
+  readonly renameCaseSafe: (fromPath: string, toPath: string) => Promise<void>;
   readonly isRunning: () => boolean;
   readonly dispose: () => Promise<void>;
 }
@@ -719,6 +728,10 @@ export function createLocalMirrorNativeHelperClient(
           mapped.symlinkTarget = entry.symlinkTarget;
         }
 
+        if (entry.symlinkTargetKind !== undefined) {
+          mapped.symlinkTargetKind = entry.symlinkTargetKind;
+        }
+
         return mapped;
       });
 
@@ -792,6 +805,24 @@ export function createLocalMirrorNativeHelperClient(
       return {
         bytesWritten: response.bytesWritten ?? content.byteLength,
       };
+    },
+
+    async renameCaseSafe(fromPath: string, toPath: string): Promise<void> {
+      const response = await sendRpc((requestId) => ({
+        version: PROTOCOL_VERSION,
+        type: "renameCaseSafe",
+        requestId,
+        from: fromPath,
+        to: toPath,
+      }));
+
+      if (response.type !== "opResult") {
+        throw new Error(`Unexpected response type for renameCaseSafe: ${response.type}`);
+      }
+
+      if (!response.ok) {
+        throw new Error(response.error ?? "renameCaseSafe failed");
+      }
     },
 
     isRunning() {
