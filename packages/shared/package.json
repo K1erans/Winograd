@@ -723,6 +723,10 @@
       "types": "./src/localMirrorSafety.ts",
       "import": "./src/localMirrorSafety.ts"
     },
+    "./localMirrorLaunchGate": {
+      "types": "./src/localMirrorLaunchGate.ts",
+      "import": "./src/localMirrorLaunchGate.ts"
+    },
     "./localMirrorEviction": {
       "types": "./src/localMirrorEviction.ts",
       "import": "./src/localMirrorEviction.ts"

@@ -131,6 +131,9 @@ const workspaceEngine = createLocalMirrorWorkspaceEngine({
 
     postToMain({ type: "mirror-state-change", mirrors });
   },
+  onOpenProgress: (progress) => {
+    postToMain({ type: "open-progress", progress });
+  },
 });
 
 const cacheManager = createLocalMirrorCacheManager({
@@ -364,6 +367,18 @@ parentPort.on("message", (event) => {
           },
         });
       });
+
+    return;
+  }
+
+  if (message.type === "cancel-open-workspace") {
+    workspaceEngine.cancelOpenWorkspace(message.input.openSessionId);
+
+    return;
+  }
+
+  if (message.type === "open-workspace-now") {
+    workspaceEngine.openWorkspaceNow(message.input.openSessionId);
 
     return;
   }

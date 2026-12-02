@@ -325,6 +325,7 @@ export function createLocalMirrorConnectionManager(options: LocalMirrorConnectio
       readonly path: string;
       readonly headers?: Record<string, string>;
       readonly body?: BodyInit | Uint8Array;
+      readonly signal?: AbortSignal;
     },
     forceRefresh: boolean,
   ): Promise<LocalMirrorAuthedFetchResult> => {
@@ -354,11 +355,19 @@ export function createLocalMirrorConnectionManager(options: LocalMirrorConnectio
       fetchInit.body = input.body instanceof Uint8Array ? Buffer.from(input.body) : input.body;
     }
 
+    if (input.signal !== undefined) {
+      fetchInit.signal = input.signal;
+    }
+
     let response: Response;
 
     try {
       response = await options.fetchFn(joinOriginAndPath(normalizedOrigin, input.path), fetchInit);
     } catch (error) {
+      if (input.signal?.aborted || (error instanceof Error && error.name === "AbortError")) {
+        throw error;
+      }
+
       state.offline = true;
 
       return {
@@ -399,6 +408,7 @@ export function createLocalMirrorConnectionManager(options: LocalMirrorConnectio
     readonly path: string;
     readonly headers?: Record<string, string>;
     readonly body?: BodyInit | Uint8Array;
+    readonly signal?: AbortSignal;
   }): Promise<LocalMirrorAuthedFetchResult> => {
     const first = await executeSingleFetch(input, false);
 

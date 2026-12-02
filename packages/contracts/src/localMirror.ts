@@ -1,5 +1,5 @@
 import * as Schema from "effect/Schema";
-import { NonNegativeInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { NonNegativeInt, PositiveInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
 
 export const LOCAL_MIRROR_FILE_ROUTE = "/api/local-mirror/file" as const;
 export const LOCAL_MIRROR_MANIFEST_ROUTE = "/api/local-mirror/manifest" as const;
@@ -14,6 +14,10 @@ export const LOCAL_MIRROR_SHA256_HEADER = "x-local-mirror-sha256" as const;
 export const LOCAL_MIRROR_EXECUTABLE_HEADER = "x-local-mirror-executable" as const;
 export const LOCAL_MIRROR_SIZE_HEADER = "x-local-mirror-size" as const;
 export const LOCAL_MIRROR_MTIME_HEADER = "x-local-mirror-mtime-ms" as const;
+export const LOCAL_MIRROR_PACK_CACHE_HEADER = "x-local-mirror-pack-cache" as const;
+export const LOCAL_MIRROR_PACK_REVISION_HEADER = "x-local-mirror-pack-revision" as const;
+
+export const LOCAL_MIRROR_DEFAULT_WAVE1_SHARDS = 4;
 
 export const LOCAL_MIRROR_DEFAULT_BULK_FILE_BYTES = 10 * 1024 * 1024;
 export const LOCAL_MIRROR_MAX_SINGLE_FILE_BYTES = 100 * 1024 * 1024;
@@ -182,12 +186,23 @@ export const LocalMirrorPackEncodingName = Schema.Literals(["zstd", "gzip"]);
 
 export type LocalMirrorPackEncodingName = typeof LocalMirrorPackEncodingName.Type;
 
+export const LocalMirrorPackWaveQuery = Schema.Literals(["0", "1", "2", "3", "all"]);
+
+export type LocalMirrorPackWaveQuery = typeof LocalMirrorPackWaveQuery.Type;
+
 export const LocalMirrorPackMetaSchema = Schema.Struct({
   workspaceRoot: TrimmedNonEmptyString,
   dirs: Schema.Array(TrimmedNonEmptyString),
   skippedLargeFiles: Schema.Array(LocalMirrorSkippedLargeFileSchema),
   totalFiles: NonNegativeInt,
   totalBytes: NonNegativeInt,
+  revision: Schema.optionalKey(NonNegativeInt),
+  waveCounts: Schema.optionalKey(Schema.Array(NonNegativeInt)),
+  waveBytes: Schema.optionalKey(Schema.Array(NonNegativeInt)),
+  wave1WireBytes: Schema.optionalKey(NonNegativeInt),
+  wave1Shards: Schema.optionalKey(PositiveInt),
+  leafDirs: Schema.optionalKey(Schema.Array(TrimmedNonEmptyString)),
+  prodLeafDirs: Schema.optionalKey(Schema.Array(TrimmedNonEmptyString)),
 });
 
 export type LocalMirrorPackMeta = typeof LocalMirrorPackMetaSchema.Type;

@@ -13,6 +13,8 @@ import type {
   DesktopLocalMirrorListConflictsInput,
   DesktopLocalMirrorMaterializeFileInput,
   DesktopLocalMirrorMaterializeFileResult,
+  DesktopLocalMirrorOpenControlInput,
+  DesktopLocalMirrorOpenProgress,
   DesktopLocalMirrorOpenWorkspaceInput,
   DesktopLocalMirrorOpenWorkspaceResult,
   DesktopLocalMirrorPinMirrorInput,
@@ -48,6 +50,14 @@ export type LocalMirrorMainToWorkerMessage =
       readonly type: "open-workspace";
       readonly rpcId: string;
       readonly input: DesktopLocalMirrorOpenWorkspaceInput;
+    }
+  | {
+      readonly type: "cancel-open-workspace";
+      readonly input: DesktopLocalMirrorOpenControlInput;
+    }
+  | {
+      readonly type: "open-workspace-now";
+      readonly input: DesktopLocalMirrorOpenControlInput;
     }
   | {
       readonly type: "stop-mirror";
@@ -237,4 +247,8 @@ export type LocalMirrorWorkerToMainMessage =
   | {
       readonly type: "mirror-state-change";
       readonly mirrors: readonly DesktopLocalMirrorWorkspaceStatus[];
+    }
+  | {
+      readonly type: "open-progress";
+      readonly progress: DesktopLocalMirrorOpenProgress;
     };

@@ -1325,6 +1325,11 @@ export const DesktopLocalMirrorOpenWorkspaceInputSchema = Schema.Struct({
   environmentLabel: Schema.optional(TrimmedNonEmptyString),
   workspaceRoot: TrimmedNonEmptyString,
   workspaceLabel: Schema.optional(TrimmedNonEmptyString),
+  openSessionId: Schema.optional(TrimmedNonEmptyString),
+  editor: Schema.optional(TrimmedNonEmptyString),
+  isCustomTerminalProfile: Schema.optional(Schema.Boolean),
+  isSingleFile: Schema.optional(Schema.Boolean),
+  isTerminal: Schema.optional(Schema.Boolean),
 });
 
 export type DesktopLocalMirrorOpenWorkspaceInput =
@@ -1338,16 +1343,60 @@ export const DesktopLocalMirrorOpenWorkspaceResultSchema = Schema.Union([
     skippedLargeFiles: NonNegativeInt,
     conflictCount: NonNegativeInt,
     readOnly: Schema.optional(Schema.Boolean),
+    launchWave: Schema.optional(Schema.Literals([0, 1])),
+    backgroundSyncing: Schema.optional(Schema.Boolean),
   }),
   Schema.Struct({
     ok: Schema.Literal(false),
-    code: Schema.Literals(["no-access", "not-found", "blocked", "unauthorized", "sync-failed"]),
+    code: Schema.Literals([
+      "no-access",
+      "not-found",
+      "blocked",
+      "unauthorized",
+      "cancelled",
+      "sync-failed",
+    ]),
     message: Schema.String,
   }),
 ]);
 
 export type DesktopLocalMirrorOpenWorkspaceResult =
   typeof DesktopLocalMirrorOpenWorkspaceResultSchema.Type;
+
+export const DesktopLocalMirrorOpenProgressSchema = Schema.Struct({
+  openSessionId: TrimmedNonEmptyString,
+  environmentId: EnvironmentId,
+  workspaceRoot: TrimmedNonEmptyString,
+  phase: Schema.Literals([
+    "wave0",
+    "wave1",
+    "launching",
+    "background",
+    "complete",
+    "cancelled",
+    "error",
+  ]),
+  wave0Complete: Schema.Boolean,
+  wave1Complete: Schema.Boolean,
+  completedFiles: NonNegativeInt,
+  totalFiles: NonNegativeInt,
+  wave1BytesReceived: NonNegativeInt,
+  wave1TotalBytes: NonNegativeInt,
+  etaMs: Schema.NullOr(NonNegativeInt),
+  editorClass: Schema.Literals(["lightweight", "heavy-indexer"]),
+  isSlowWan: Schema.Boolean,
+  showProgressUi: Schema.Boolean,
+  canOpenNow: Schema.Boolean,
+});
+
+export type DesktopLocalMirrorOpenProgress = typeof DesktopLocalMirrorOpenProgressSchema.Type;
+
+export const DesktopLocalMirrorOpenControlInputSchema = Schema.Struct({
+  openSessionId: TrimmedNonEmptyString,
+});
+
+export type DesktopLocalMirrorOpenControlInput =
+  typeof DesktopLocalMirrorOpenControlInputSchema.Type;
 
 export const DesktopLocalMirrorStopMirrorInputSchema = Schema.Struct({
   environmentId: EnvironmentId,
@@ -1696,6 +1745,9 @@ export interface DesktopLocalMirrorBridge {
   onMirrorStateChange: (
     listener: (mirrors: readonly DesktopLocalMirrorWorkspaceStatus[]) => void,
   ) => () => void;
+  cancelOpenWorkspace?: (input: DesktopLocalMirrorOpenControlInput) => Promise<void>;
+  openWorkspaceNow?: (input: DesktopLocalMirrorOpenControlInput) => Promise<void>;
+  onOpenProgress?: (listener: (progress: DesktopLocalMirrorOpenProgress) => void) => () => void;
 }
 
 export interface DesktopBridge {
