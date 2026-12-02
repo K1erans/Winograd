@@ -7,11 +7,16 @@ import {
   type DesktopLocalMirrorAccessCredentials,
   type DesktopLocalMirrorAccessRequest,
   type DesktopLocalMirrorCacheStats,
+  type DesktopLocalMirrorCircuitBreakerActionInput,
+  type DesktopLocalMirrorCircuitBreakerActionResult,
   type DesktopLocalMirrorClearCacheInput,
   type DesktopLocalMirrorClearCacheResult,
   type DesktopLocalMirrorCloseFileInput,
+  type DesktopLocalMirrorConflictDiffInput,
+  type DesktopLocalMirrorConflictDiffResult,
   type DesktopLocalMirrorFileStatus,
   type DesktopLocalMirrorGetMirrorStateInput,
+  type DesktopLocalMirrorListConflictsInput,
   type DesktopLocalMirrorMaterializeFileInput,
   type DesktopLocalMirrorMaterializeFileResult,
   type DesktopLocalMirrorOpenWorkspaceInput,
@@ -21,8 +26,11 @@ import {
   type DesktopLocalMirrorPurgeEnvironmentResult,
   type DesktopLocalMirrorRemoveMirrorInput,
   type DesktopLocalMirrorRemoveMirrorResult,
+  type DesktopLocalMirrorResolveConflictInput,
+  type DesktopLocalMirrorResolveConflictResult,
   type DesktopLocalMirrorRouteUpdateInput,
   type DesktopLocalMirrorStopMirrorInput,
+  type DesktopLocalMirrorWorkspaceConflict,
   type DesktopLocalMirrorWorkspaceStatus,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
@@ -70,6 +78,21 @@ export class DesktopLocalMirror extends Context.Service<
       input: DesktopLocalMirrorGetMirrorStateInput,
     ) => Effect.Effect<DesktopLocalMirrorWorkspaceStatus | null>;
     readonly listMirrors: () => Effect.Effect<readonly DesktopLocalMirrorWorkspaceStatus[]>;
+    readonly listConflicts: (
+      input: DesktopLocalMirrorListConflictsInput,
+    ) => Effect.Effect<readonly DesktopLocalMirrorWorkspaceConflict[]>;
+    readonly getConflictDiff: (
+      input: DesktopLocalMirrorConflictDiffInput,
+    ) => Effect.Effect<DesktopLocalMirrorConflictDiffResult>;
+    readonly resolveConflict: (
+      input: DesktopLocalMirrorResolveConflictInput,
+    ) => Effect.Effect<DesktopLocalMirrorResolveConflictResult>;
+    readonly confirmMassDelete: (
+      input: DesktopLocalMirrorCircuitBreakerActionInput,
+    ) => Effect.Effect<DesktopLocalMirrorCircuitBreakerActionResult>;
+    readonly abortMassDelete: (
+      input: DesktopLocalMirrorCircuitBreakerActionInput,
+    ) => Effect.Effect<DesktopLocalMirrorCircuitBreakerActionResult>;
     readonly pinMirror: (input: DesktopLocalMirrorPinMirrorInput) => Effect.Effect<boolean>;
     readonly removeMirror: (
       input: DesktopLocalMirrorRemoveMirrorInput,
@@ -135,6 +158,31 @@ const make = Effect.gen(function* () {
   const pendingListMirrors = new Map<
     string,
     Deferred.Deferred<readonly DesktopLocalMirrorWorkspaceStatus[]>
+  >();
+
+  const pendingListConflicts = new Map<
+    string,
+    Deferred.Deferred<readonly DesktopLocalMirrorWorkspaceConflict[]>
+  >();
+
+  const pendingGetConflictDiff = new Map<
+    string,
+    Deferred.Deferred<DesktopLocalMirrorConflictDiffResult>
+  >();
+
+  const pendingResolveConflict = new Map<
+    string,
+    Deferred.Deferred<DesktopLocalMirrorResolveConflictResult>
+  >();
+
+  const pendingConfirmMassDelete = new Map<
+    string,
+    Deferred.Deferred<DesktopLocalMirrorCircuitBreakerActionResult>
+  >();
+
+  const pendingAbortMassDelete = new Map<
+    string,
+    Deferred.Deferred<DesktopLocalMirrorCircuitBreakerActionResult>
   >();
 
   const pendingPinMirror = new Map<string, Deferred.Deferred<boolean>>();
@@ -220,6 +268,64 @@ const make = Effect.gen(function* () {
     }
 
     pendingListMirrors.clear();
+
+    for (const deferred of pendingListConflicts.values()) {
+      Deferred.doneUnsafe(deferred, Exit.succeed([]));
+    }
+
+    pendingListConflicts.clear();
+
+    for (const deferred of pendingGetConflictDiff.values()) {
+      Deferred.doneUnsafe(
+        deferred,
+        Exit.succeed<DesktopLocalMirrorConflictDiffResult>({
+          ok: false,
+          code: "read-failed",
+          message: "Local Mirror worker exited unexpectedly.",
+        }),
+      );
+    }
+
+    pendingGetConflictDiff.clear();
+
+    for (const deferred of pendingResolveConflict.values()) {
+      Deferred.doneUnsafe(
+        deferred,
+        Exit.succeed<DesktopLocalMirrorResolveConflictResult>({
+          ok: false,
+          code: "sync-failed",
+          message: "Local Mirror worker exited unexpectedly.",
+        }),
+      );
+    }
+
+    pendingResolveConflict.clear();
+
+    for (const deferred of pendingConfirmMassDelete.values()) {
+      Deferred.doneUnsafe(
+        deferred,
+        Exit.succeed<DesktopLocalMirrorCircuitBreakerActionResult>({
+          ok: false,
+          code: "sync-failed",
+          message: "Local Mirror worker exited unexpectedly.",
+        }),
+      );
+    }
+
+    pendingConfirmMassDelete.clear();
+
+    for (const deferred of pendingAbortMassDelete.values()) {
+      Deferred.doneUnsafe(
+        deferred,
+        Exit.succeed<DesktopLocalMirrorCircuitBreakerActionResult>({
+          ok: false,
+          code: "sync-failed",
+          message: "Local Mirror worker exited unexpectedly.",
+        }),
+      );
+    }
+
+    pendingAbortMassDelete.clear();
 
     for (const deferred of pendingPinMirror.values()) {
       Deferred.doneUnsafe(deferred, Exit.succeed(false));
@@ -367,6 +473,61 @@ const make = Effect.gen(function* () {
       if (deferred) {
         pendingListMirrors.delete(message.rpcId);
         Deferred.doneUnsafe(deferred, Exit.succeed(message.mirrors));
+      }
+
+      return;
+    }
+
+    if (message.type === "list-conflicts-result") {
+      const deferred = pendingListConflicts.get(message.rpcId);
+
+      if (deferred) {
+        pendingListConflicts.delete(message.rpcId);
+        Deferred.doneUnsafe(deferred, Exit.succeed(message.conflicts));
+      }
+
+      return;
+    }
+
+    if (message.type === "get-conflict-diff-result") {
+      const deferred = pendingGetConflictDiff.get(message.rpcId);
+
+      if (deferred) {
+        pendingGetConflictDiff.delete(message.rpcId);
+        Deferred.doneUnsafe(deferred, Exit.succeed(message.result));
+      }
+
+      return;
+    }
+
+    if (message.type === "resolve-conflict-result") {
+      const deferred = pendingResolveConflict.get(message.rpcId);
+
+      if (deferred) {
+        pendingResolveConflict.delete(message.rpcId);
+        Deferred.doneUnsafe(deferred, Exit.succeed(message.result));
+      }
+
+      return;
+    }
+
+    if (message.type === "confirm-mass-delete-result") {
+      const deferred = pendingConfirmMassDelete.get(message.rpcId);
+
+      if (deferred) {
+        pendingConfirmMassDelete.delete(message.rpcId);
+        Deferred.doneUnsafe(deferred, Exit.succeed(message.result));
+      }
+
+      return;
+    }
+
+    if (message.type === "abort-mass-delete-result") {
+      const deferred = pendingAbortMassDelete.get(message.rpcId);
+
+      if (deferred) {
+        pendingAbortMassDelete.delete(message.rpcId);
+        Deferred.doneUnsafe(deferred, Exit.succeed(message.result));
       }
 
       return;
@@ -766,6 +927,172 @@ const make = Effect.gen(function* () {
     return Option.getOrElse(result, () => lastMirrors);
   });
 
+  const listConflicts: DesktopLocalMirror["Service"]["listConflicts"] = Effect.fn(
+    "DesktopLocalMirror.listConflicts",
+  )(function* (input) {
+    if (worker === null) {
+      return (
+        lastMirrors.find(
+          (m) => m.environmentId === input.environmentId && m.workspaceRoot === input.workspaceRoot,
+        )?.conflicts ?? []
+      );
+    }
+
+    const proc = worker;
+    const rpcId = yield* random.uuidV4();
+    const deferred = yield* Deferred.make<readonly DesktopLocalMirrorWorkspaceConflict[]>();
+    pendingListConflicts.set(rpcId, deferred);
+
+    postToWorker(proc, {
+      type: "list-conflicts",
+      rpcId,
+      input,
+    });
+
+    const result = yield* Deferred.await(deferred).pipe(
+      Effect.timeoutOption(RPC_TIMEOUT),
+      Effect.ensuring(Effect.sync(() => pendingListConflicts.delete(rpcId))),
+    );
+
+    return Option.getOrElse(result, () => []);
+  });
+
+  const getConflictDiff: DesktopLocalMirror["Service"]["getConflictDiff"] = Effect.fn(
+    "DesktopLocalMirror.getConflictDiff",
+  )(function* (input) {
+    if (worker === null) {
+      return {
+        ok: false,
+        code: "not-found",
+        message: "Local Mirror worker is not running.",
+      };
+    }
+
+    const proc = worker;
+    const rpcId = yield* random.uuidV4();
+    const deferred = yield* Deferred.make<DesktopLocalMirrorConflictDiffResult>();
+    pendingGetConflictDiff.set(rpcId, deferred);
+
+    postToWorker(proc, {
+      type: "get-conflict-diff",
+      rpcId,
+      input,
+    });
+
+    const result = yield* Deferred.await(deferred).pipe(
+      Effect.timeoutOption(RPC_TIMEOUT),
+      Effect.ensuring(Effect.sync(() => pendingGetConflictDiff.delete(rpcId))),
+    );
+
+    return Option.getOrElse(result, (): DesktopLocalMirrorConflictDiffResult => ({
+      ok: false,
+      code: "read-failed",
+      message: "Timed out reading Local Mirror conflict diff.",
+    }));
+  });
+
+  const resolveConflict: DesktopLocalMirror["Service"]["resolveConflict"] = Effect.fn(
+    "DesktopLocalMirror.resolveConflict",
+  )(function* (input) {
+    if (worker === null) {
+      return {
+        ok: false,
+        code: "not-found",
+        message: "Local Mirror worker is not running.",
+      };
+    }
+
+    const proc = worker;
+    const rpcId = yield* random.uuidV4();
+    const deferred = yield* Deferred.make<DesktopLocalMirrorResolveConflictResult>();
+    pendingResolveConflict.set(rpcId, deferred);
+
+    postToWorker(proc, {
+      type: "resolve-conflict",
+      rpcId,
+      input,
+    });
+
+    const result = yield* Deferred.await(deferred).pipe(
+      Effect.timeoutOption(RPC_TIMEOUT),
+      Effect.ensuring(Effect.sync(() => pendingResolveConflict.delete(rpcId))),
+    );
+
+    return Option.getOrElse(result, (): DesktopLocalMirrorResolveConflictResult => ({
+      ok: false,
+      code: "sync-failed",
+      message: "Timed out resolving Local Mirror conflict.",
+    }));
+  });
+
+  const confirmMassDelete: DesktopLocalMirror["Service"]["confirmMassDelete"] = Effect.fn(
+    "DesktopLocalMirror.confirmMassDelete",
+  )(function* (input) {
+    if (worker === null) {
+      return {
+        ok: false,
+        code: "not-found",
+        message: "Local Mirror worker is not running.",
+      };
+    }
+
+    const proc = worker;
+    const rpcId = yield* random.uuidV4();
+    const deferred = yield* Deferred.make<DesktopLocalMirrorCircuitBreakerActionResult>();
+    pendingConfirmMassDelete.set(rpcId, deferred);
+
+    postToWorker(proc, {
+      type: "confirm-mass-delete",
+      rpcId,
+      input,
+    });
+
+    const result = yield* Deferred.await(deferred).pipe(
+      Effect.timeoutOption(WORKSPACE_OPEN_TIMEOUT),
+      Effect.ensuring(Effect.sync(() => pendingConfirmMassDelete.delete(rpcId))),
+    );
+
+    return Option.getOrElse(result, (): DesktopLocalMirrorCircuitBreakerActionResult => ({
+      ok: false,
+      code: "sync-failed",
+      message: "Timed out confirming Local Mirror mass delete.",
+    }));
+  });
+
+  const abortMassDelete: DesktopLocalMirror["Service"]["abortMassDelete"] = Effect.fn(
+    "DesktopLocalMirror.abortMassDelete",
+  )(function* (input) {
+    if (worker === null) {
+      return {
+        ok: false,
+        code: "not-found",
+        message: "Local Mirror worker is not running.",
+      };
+    }
+
+    const proc = worker;
+    const rpcId = yield* random.uuidV4();
+    const deferred = yield* Deferred.make<DesktopLocalMirrorCircuitBreakerActionResult>();
+    pendingAbortMassDelete.set(rpcId, deferred);
+
+    postToWorker(proc, {
+      type: "abort-mass-delete",
+      rpcId,
+      input,
+    });
+
+    const result = yield* Deferred.await(deferred).pipe(
+      Effect.timeoutOption(WORKSPACE_OPEN_TIMEOUT),
+      Effect.ensuring(Effect.sync(() => pendingAbortMassDelete.delete(rpcId))),
+    );
+
+    return Option.getOrElse(result, (): DesktopLocalMirrorCircuitBreakerActionResult => ({
+      ok: false,
+      code: "sync-failed",
+      message: "Timed out reverting Local Mirror mass delete.",
+    }));
+  });
+
   const pinMirror: DesktopLocalMirror["Service"]["pinMirror"] = Effect.fn(
     "DesktopLocalMirror.pinMirror",
   )(function* (input) {
@@ -942,6 +1269,11 @@ const make = Effect.gen(function* () {
     stopMirror,
     getMirrorState,
     listMirrors,
+    listConflicts,
+    getConflictDiff,
+    resolveConflict,
+    confirmMassDelete,
+    abortMassDelete,
     pinMirror,
     removeMirror,
     clearCache,

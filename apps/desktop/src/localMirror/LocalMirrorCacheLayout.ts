@@ -59,6 +59,7 @@ export async function ensureLocalMirrorCacheDirectories(
     NodePath.join(cacheRoot, "f"),
     NodePath.join(cacheRoot, ".meta"),
     NodePath.join(cacheRoot, ".meta", "ancestors"),
+    NodePath.join(cacheRoot, ".meta", "blobs"),
     NodePath.join(cacheRoot, ".meta", "mirrors"),
     NodePath.join(cacheRoot, ".meta", "conflicts"),
     NodePath.join(cacheRoot, ".meta", "stage"),
@@ -136,6 +137,7 @@ export interface WorkspaceMirrorCachePaths {
   readonly mirrorKey: string;
   readonly localPath: string;
   readonly ancestorDbPath: string;
+  readonly ancestorBlobsDirPath: string;
   readonly conflictDirPath: string;
   readonly stagingDirPath: string;
 }
@@ -159,6 +161,7 @@ export function resolveWorkspaceMirrorCachePaths(input: {
     mirrorKey,
     localPath: NodePath.join(input.cacheRoot, "m", envSlug, rootSlug),
     ancestorDbPath: NodePath.join(input.cacheRoot, ".meta", "mirrors", mirrorKey, "ancestors.json"),
+    ancestorBlobsDirPath: NodePath.join(input.cacheRoot, ".meta", "blobs"),
     conflictDirPath: NodePath.join(input.cacheRoot, ".meta", "conflicts", mirrorKey),
     stagingDirPath: NodePath.join(input.cacheRoot, ".meta", "stage"),
   };
