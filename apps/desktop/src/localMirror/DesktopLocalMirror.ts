@@ -14,6 +14,7 @@ import {
   type DesktopLocalMirrorCloseFileInput,
   type DesktopLocalMirrorConflictDiffInput,
   type DesktopLocalMirrorConflictDiffResult,
+  type DesktopLocalMirrorDiagnosticsSnapshot,
   type DesktopLocalMirrorFileStatus,
   type DesktopLocalMirrorGetMirrorStateInput,
   type DesktopLocalMirrorListConflictsInput,
@@ -22,6 +23,7 @@ import {
   type DesktopLocalMirrorOpenControlInput,
   type DesktopLocalMirrorOpenWorkspaceInput,
   type DesktopLocalMirrorOpenWorkspaceResult,
+  type DesktopLocalMirrorPauseMirrorInput,
   type DesktopLocalMirrorPinMirrorInput,
   type DesktopLocalMirrorPurgeEnvironmentInput,
   type DesktopLocalMirrorPurgeEnvironmentResult,
@@ -29,6 +31,7 @@ import {
   type DesktopLocalMirrorRemoveMirrorResult,
   type DesktopLocalMirrorResolveConflictInput,
   type DesktopLocalMirrorResolveConflictResult,
+  type DesktopLocalMirrorResumeMirrorInput,
   type DesktopLocalMirrorRouteUpdateInput,
   type DesktopLocalMirrorStopMirrorInput,
   type DesktopLocalMirrorWorkspaceConflict,
@@ -49,6 +52,7 @@ import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import * as IpcChannels from "../ipc/channels.ts";
 import * as DesktopClientSettings from "../settings/DesktopClientSettings.ts";
 import { resolveLocalMirrorCacheRoot } from "./LocalMirrorCacheLayout.ts";
+import { DEFAULT_LOCAL_MIRROR_DIAGNOSTICS_CAPACITY } from "./LocalMirrorDiagnostics.ts";
 import type {
   LocalMirrorMainToWorkerMessage,
   LocalMirrorWorkerToMainMessage,
@@ -79,6 +83,9 @@ export class DesktopLocalMirror extends Context.Service<
     ) => Effect.Effect<void>;
     readonly openWorkspaceNow: (input: DesktopLocalMirrorOpenControlInput) => Effect.Effect<void>;
     readonly stopMirror: (input: DesktopLocalMirrorStopMirrorInput) => Effect.Effect<void>;
+    readonly pauseMirror: (input: DesktopLocalMirrorPauseMirrorInput) => Effect.Effect<boolean>;
+    readonly resumeMirror: (input: DesktopLocalMirrorResumeMirrorInput) => Effect.Effect<boolean>;
+    readonly getDiagnostics: () => Effect.Effect<DesktopLocalMirrorDiagnosticsSnapshot>;
     readonly getMirrorState: (
       input: DesktopLocalMirrorGetMirrorStateInput,
     ) => Effect.Effect<DesktopLocalMirrorWorkspaceStatus | null>;
@@ -203,6 +210,13 @@ const make = Effect.gen(function* () {
   >();
 
   const pendingGetCacheStats = new Map<string, Deferred.Deferred<DesktopLocalMirrorCacheStats>>();
+  const pendingPauseMirror = new Map<string, Deferred.Deferred<boolean>>();
+  const pendingResumeMirror = new Map<string, Deferred.Deferred<boolean>>();
+
+  const pendingGetDiagnostics = new Map<
+    string,
+    Deferred.Deferred<DesktopLocalMirrorDiagnosticsSnapshot>
+  >();
 
   const pendingPurgeEnvironment = new Map<
     string,
@@ -403,6 +417,41 @@ const make = Effect.gen(function* () {
     }
 
     pendingPurgeEnvironment.clear();
+
+    for (const deferred of pendingPauseMirror.values()) {
+      Deferred.doneUnsafe(deferred, Exit.succeed(false));
+    }
+
+    pendingPauseMirror.clear();
+
+    for (const deferred of pendingResumeMirror.values()) {
+      Deferred.doneUnsafe(deferred, Exit.succeed(false));
+    }
+
+    pendingResumeMirror.clear();
+
+    for (const deferred of pendingGetDiagnostics.values()) {
+      Deferred.doneUnsafe(
+        deferred,
+        Exit.succeed<DesktopLocalMirrorDiagnosticsSnapshot>({
+          capacity: DEFAULT_LOCAL_MIRROR_DIAGNOSTICS_CAPACITY,
+          recordedCount: 0,
+          droppedCount: 0,
+          activeMirrorCount: 0,
+          activeSingleFileCount: 0,
+          activeConflictCount: 0,
+          totalSkippedLargeFiles: 0,
+          echoesAbsorbed: 0,
+          watcherOverflows: 0,
+          lastRttMs: null,
+          avgRttMs: null,
+          lastWaveTimings: null,
+          entries: [],
+        }),
+      );
+    }
+
+    pendingGetDiagnostics.clear();
   };
 
   const handleWorkerMessage = (message: LocalMirrorWorkerToMainMessage) => {
@@ -577,6 +626,39 @@ const make = Effect.gen(function* () {
       if (deferred) {
         pendingGetCacheStats.delete(message.rpcId);
         Deferred.doneUnsafe(deferred, Exit.succeed(message.stats));
+      }
+
+      return;
+    }
+
+    if (message.type === "pause-mirror-result") {
+      const deferred = pendingPauseMirror.get(message.rpcId);
+
+      if (deferred) {
+        pendingPauseMirror.delete(message.rpcId);
+        Deferred.doneUnsafe(deferred, Exit.succeed(message.paused));
+      }
+
+      return;
+    }
+
+    if (message.type === "resume-mirror-result") {
+      const deferred = pendingResumeMirror.get(message.rpcId);
+
+      if (deferred) {
+        pendingResumeMirror.delete(message.rpcId);
+        Deferred.doneUnsafe(deferred, Exit.succeed(message.resumed));
+      }
+
+      return;
+    }
+
+    if (message.type === "get-diagnostics-result") {
+      const deferred = pendingGetDiagnostics.get(message.rpcId);
+
+      if (deferred) {
+        pendingGetDiagnostics.delete(message.rpcId);
+        Deferred.doneUnsafe(deferred, Exit.succeed(message.snapshot));
       }
 
       return;
@@ -1294,6 +1376,93 @@ const make = Effect.gen(function* () {
     });
   });
 
+  const pauseMirror: DesktopLocalMirror["Service"]["pauseMirror"] = Effect.fn(
+    "DesktopLocalMirror.pauseMirror",
+  )(function* (input) {
+    if (worker === null) return false;
+    const proc = worker;
+    const rpcId = yield* random.uuidV4();
+    const deferred = yield* Deferred.make<boolean>();
+    pendingPauseMirror.set(rpcId, deferred);
+
+    postToWorker(proc, {
+      type: "pause-mirror",
+      rpcId,
+      input,
+    });
+
+    const result = yield* Deferred.await(deferred).pipe(
+      Effect.timeoutOption(RPC_TIMEOUT),
+      Effect.ensuring(Effect.sync(() => pendingPauseMirror.delete(rpcId))),
+    );
+
+    return Option.getOrElse(result, () => false);
+  });
+
+  const resumeMirror: DesktopLocalMirror["Service"]["resumeMirror"] = Effect.fn(
+    "DesktopLocalMirror.resumeMirror",
+  )(function* (input) {
+    if (worker === null) return false;
+    const proc = worker;
+    const rpcId = yield* random.uuidV4();
+    const deferred = yield* Deferred.make<boolean>();
+    pendingResumeMirror.set(rpcId, deferred);
+
+    postToWorker(proc, {
+      type: "resume-mirror",
+      rpcId,
+      input,
+    });
+
+    const result = yield* Deferred.await(deferred).pipe(
+      Effect.timeoutOption(RPC_TIMEOUT),
+      Effect.ensuring(Effect.sync(() => pendingResumeMirror.delete(rpcId))),
+    );
+
+    return Option.getOrElse(result, () => false);
+  });
+
+  const getDiagnostics: DesktopLocalMirror["Service"]["getDiagnostics"] = Effect.fn(
+    "DesktopLocalMirror.getDiagnostics",
+  )(function* () {
+    const emptySnapshot: DesktopLocalMirrorDiagnosticsSnapshot = {
+      capacity: DEFAULT_LOCAL_MIRROR_DIAGNOSTICS_CAPACITY,
+      recordedCount: 0,
+      droppedCount: 0,
+      activeMirrorCount: lastMirrors.length,
+      activeSingleFileCount: lastStatuses.length,
+      activeConflictCount: lastMirrors.reduce((sum, mirror) => sum + mirror.conflicts.length, 0),
+      totalSkippedLargeFiles: lastMirrors.reduce(
+        (sum, mirror) => sum + mirror.skippedLargeFiles,
+        0,
+      ),
+      echoesAbsorbed: 0,
+      watcherOverflows: 0,
+      lastRttMs: null,
+      avgRttMs: null,
+      lastWaveTimings: null,
+      entries: [],
+    };
+
+    if (worker === null) return emptySnapshot;
+    const proc = worker;
+    const rpcId = yield* random.uuidV4();
+    const deferred = yield* Deferred.make<DesktopLocalMirrorDiagnosticsSnapshot>();
+    pendingGetDiagnostics.set(rpcId, deferred);
+
+    postToWorker(proc, {
+      type: "get-diagnostics",
+      rpcId,
+    });
+
+    const result = yield* Deferred.await(deferred).pipe(
+      Effect.timeoutOption(RPC_TIMEOUT),
+      Effect.ensuring(Effect.sync(() => pendingGetDiagnostics.delete(rpcId))),
+    );
+
+    return Option.getOrElse(result, () => emptySnapshot);
+  });
+
   return DesktopLocalMirror.of({
     materializeFile,
     closeFile,
@@ -1302,6 +1471,9 @@ const make = Effect.gen(function* () {
     cancelOpenWorkspace,
     openWorkspaceNow,
     stopMirror,
+    pauseMirror,
+    resumeMirror,
+    getDiagnostics,
     getMirrorState,
     listMirrors,
     listConflicts,

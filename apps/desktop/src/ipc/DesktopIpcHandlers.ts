@@ -31,6 +31,7 @@ import {
   confirmLocalMirrorMassDelete,
   getLocalMirrorCacheStats,
   getLocalMirrorConflictDiff,
+  getLocalMirrorDiagnostics,
   getLocalMirrorState,
   listLocalMirrorConflicts,
   listLocalMirrors,
@@ -39,11 +40,13 @@ import {
   notifyLocalMirrorRouteChange,
   openLocalMirrorWorkspace,
   openLocalMirrorWorkspaceNow,
+  pauseLocalMirror,
   pinLocalMirror,
   purgeLocalMirrorEnvironment,
   removeLocalMirror,
   resolveLocalMirrorAccess,
   resolveLocalMirrorConflict,
+  resumeLocalMirror,
   stopLocalMirror,
 } from "./methods/localMirror.ts";
 import {
@@ -217,6 +220,9 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
   yield* ipc.handle(cancelLocalMirrorOpenWorkspace);
   yield* ipc.handle(openLocalMirrorWorkspaceNow);
   yield* ipc.handle(stopLocalMirror);
+  yield* ipc.handle(pauseLocalMirror);
+  yield* ipc.handle(resumeLocalMirror);
+  yield* ipc.handle(getLocalMirrorDiagnostics);
   yield* ipc.handle(getLocalMirrorState);
   yield* ipc.handle(listLocalMirrors);
   yield* ipc.handle(listLocalMirrorConflicts);

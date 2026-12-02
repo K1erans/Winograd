@@ -16,6 +16,7 @@ import {
   estimatePathSizeBytes,
   type RecordLocalMirrorOpenInput,
 } from "./LocalMirrorCacheManager.ts";
+import { createLocalMirrorDiagnostics } from "./LocalMirrorDiagnostics.ts";
 import { createLocalMirrorSingleFileEngine } from "./LocalMirrorSingleFileEngine.ts";
 import { createLocalMirrorWorkspaceEngine } from "./LocalMirrorWorkspaceEngine.ts";
 import type {
@@ -86,6 +87,8 @@ const requestAccess = (request: {
     postToMain(message);
   });
 
+const diagnostics = createLocalMirrorDiagnostics();
+
 const singleFileEngine = createLocalMirrorSingleFileEngine({
   cacheRoot,
   fetchFn: electronFetch,
@@ -114,6 +117,7 @@ const workspaceEngine = createLocalMirrorWorkspaceEngine({
   cacheRoot,
   fetchFn: electronFetch,
   requestAccess,
+  diagnostics,
   onMirrorStateChange: (mirrors) => {
     for (const mirror of mirrors) {
       void cacheManager
@@ -613,6 +617,55 @@ parentPort.on("message", (event) => {
   if (message.type === "purge-environment") {
     void cacheManager.purgeEnvironmentOnRevocation(message.input).then((result) => {
       postToMain({ type: "purge-environment-result", rpcId: message.rpcId, result });
+    });
+
+    return;
+  }
+
+  if (message.type === "pause-mirror") {
+    void workspaceEngine
+      .pauseMirror(message.input)
+      .catch(() => false)
+      .then((paused) => {
+        postToMain({ type: "pause-mirror-result", rpcId: message.rpcId, paused });
+      });
+
+    return;
+  }
+
+  if (message.type === "resume-mirror") {
+    void workspaceEngine
+      .resumeMirror(message.input)
+      .catch(() => false)
+      .then((resumed) => {
+        postToMain({ type: "resume-mirror-result", rpcId: message.rpcId, resumed });
+      });
+
+    return;
+  }
+
+  if (message.type === "get-diagnostics") {
+    const mirrors = workspaceEngine.listMirrors();
+    const files = singleFileEngine.listStatus();
+
+    const activeConflictCount =
+      mirrors.reduce((sum, mirror) => sum + mirror.conflicts.length, 0) +
+      files.filter((file) => file.state === "conflict").length;
+
+    const totalSkippedLargeFiles = mirrors.reduce(
+      (sum, mirror) => sum + mirror.skippedLargeFiles,
+      0,
+    );
+
+    postToMain({
+      type: "get-diagnostics-result",
+      rpcId: message.rpcId,
+      snapshot: diagnostics.snapshot({
+        activeMirrorCount: mirrors.length,
+        activeSingleFileCount: files.length,
+        activeConflictCount,
+        totalSkippedLargeFiles,
+      }),
     });
 
     return;

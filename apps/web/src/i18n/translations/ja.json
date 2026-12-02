@@ -1372,8 +1372,8 @@
   "183b8b366a49c9e3": "{completed} / {total} files",
   "9997d3ffe8c143fe": "Preparing workspace files…",
   "1afbba86a38b5773": "Opening workspace locally…",
-  "debde5d60190f851": "Open now",
   "00ad8aeed0a6c461": "キャンセル",
+  "debde5d60190f851": "Open now",
   "67fd3c00f56c013d": "環境が選択されていないため、{targetPath} を開けません。",
   "a4d43351599654ca": "この接続では、この環境のファイルを表示できません。",
   "dcf1f23da858cb04": "Cannot determine workspace-relative path for {path}.",
@@ -1977,6 +1977,30 @@
   "50582c6b45965a9f": "移動",
   "9db16884c1c9d324": "戻る",
   "480646ceb98c7163": "閉じる",
+  "2d4ad0d8c54de0c5": "Open Workspace Locally",
+  "5cb266754fbd8109": "Copy Local Workspace Path",
+  "25eceaf5c7bd78ca": "Copied local workspace path",
+  "18bebb5d11e343e0": "Halted",
+  "c42652f80d165f09": "{count, plural, one {{count} conflict} other {{count} conflicts}}",
+  "0a1ab3194d17d5de": "一時停止中",
+  "752fa31f9a4b7702": "Disconnected",
+  "3fa5261ce7d65629": "Syncing",
+  "616de1f7bbe4d596": "Sync error",
+  "51c48c925d4f29a9": "Synced",
+  "8cf699ae75fd8067": "ピン留め済み",
+  "34737b06f43e064e": "Open",
+  "e43a7de7d09a98c5": "Reveal",
+  "a4a37f3abd1bfa20": "Copy Local Path",
+  "2c58a09e72c37909": "ローカルパスをコピーしました",
+  "0bbc696a1877702d": "Unpin",
+  "fe1b97262b7c8f9f": "Pin",
+  "7dfdea830c32e8e6": "Resume Sync",
+  "07688728b21f759e": "Pause Sync",
+  "609a5fafd4774bc8": "Stop & Remove",
+  "63bcab23cba1cee1": "Stopped and removed Local Mirror",
+  "0cb0b7a1e709b572": "Active mirrors",
+  "355444b09964a761": "No active Local Mirrors",
+  "644de07e61f62aa1": "Local Mirrors",
   "32fc9124998ebc18": "ローカル",
   "1c4158d741eec5da": "{label} (ローカル)",
   "a12a4958ca6b924b": "ポート {port} を転送しました",
@@ -3828,13 +3852,35 @@
     "…"
   ],
   "c3e8cd9bf44e2f43": "以前に読み取った内容を表示しています。",
+  "5a854e60020eb481": "Local Mirror sync halted by safety breaker. Click to review.",
+  "9e6ebafa310236ff": "Click to review and resolve Local Mirror conflicts.",
+  "d9d97b8dfb5259ee": "Local Mirror sync is paused. Resume from the Open in menu.",
+  "9a156c15dd2a6daf": "Syncing {completed}/{total}",
+  "4199f0f26a43a58c": "Syncing Local Mirror files with the remote environment.",
+  "4a8f5b9df30a1ef6": "Local Mirror encountered a sync error.",
   "4d45a877213f5419": "{count, plural, one {{count} local edit will not sync with read-only access} other {{count} local edits will not sync with read-only access}}",
   "6adfe09c4f9b0dc9": "Remote changes sync locally; local edits are not pushed.",
   "ed447281261f2d0e": "読み取り専用アクセス",
   "62938a0c4780d9fb": "{count, plural, one {{count} local change waiting to sync on reconnect} other {{count} local changes waiting to sync on reconnect}}",
   "12de55d3bd223398": "Disconnected · Pending sync",
   "0c27cd5a824982df": "Local files remain editable offline and reconcile automatically on reconnect.",
-  "752fa31f9a4b7702": "Disconnected",
+  "66cc940e74b61197": "{count, plural, one {Local Mirror synced ({count} file)} other {Local Mirror synced ({count} files)}}",
+  "2bb9fa4175941700": "Resumed Local Mirror sync",
+  "d0969cde7b9ee9d5": "Paused Local Mirror sync",
+  "8d94e5062f4983f3": "{count, plural, one {Resolve {count} conflict} other {Resolve {count} conflicts}}",
+  "86ded55625ff2474": "Review halted mirror",
+  "d5cc694dfc533b8e": [
+    "Reveal in ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
+  "0f08a51ca474111b": "ローカルパスをコピー",
+  "20ef9aaa60e8b031": "Resume Sync",
+  "81d0373376824c6c": "Pause Sync",
+  "b3a1109803f57feb": "Stop & Remove Mirror",
   "eb6e0584cf4a2a1d": "言語: {language}",
   "d76c606a3c519b78": "行の折り返しを無効にする",
   "2b683498cee8c8a7": "行を折り返す",
@@ -4034,7 +4080,6 @@
   "893bb44a7b9c9094": "更新",
   "9c1ae7fa9c9b2d0d": "以前のステップは表示されていません。",
   "19074843c7d134dc": "トランスクリプトはまだありません。",
-  "2c58a09e72c37909": "ローカルパスをコピーしました",
   "e1ae6781c12a346b": "開く",
   "29289ccea47676d9": "Update Winograd server on {environment} to enable Open Locally",
   "35c551fa9463a28c": "Update Winograd server to enable Open Locally",
@@ -4050,7 +4095,6 @@
   "3dc681f293a3d077": "エディターを選択",
   "a034c6eed75c3256": "インストール済みのエディターが見つかりません",
   "39ce2a154e198bcc": "ターミナルで開く",
-  "0f08a51ca474111b": "ローカルパスをコピー",
   "384bf34e5448ae99": "SSH で開く",
   "829f3aed27fe17fb": "ローカルで開く",
   "dafffd8aabbe22d2": [
@@ -9274,6 +9318,219 @@
   "fd4075c30c90bc03": "Winograd が再起動し、このコンピューターで再びサーバーを実行します。",
   "5741e027bc5d5e4c": "再起動してオフにする",
   "e09686bd65886c10": "再起動してオンにする",
+  "7379340566115c8f": "Clipboard API is unavailable while copying diagnostics.",
+  "edba18e389556758": "Failed to copy diagnostics to the clipboard.",
+  "a6db9881784e85d0": "Cached",
+  "fa2435c6bda3447d": "Pending sync",
+  "33494b671d1de9c7": "Available in Winograd Desktop",
+  "77f4de107811865e": "Local Mirrors sync remote workspaces directly to your SSD without SSH. Open Winograd Desktop to configure mirror cache settings and diagnostics.",
+  "2b0f6a04d71b24fc": "Removed Local Mirror",
+  "cff66f5b80d7ce0b": "Reclaimed {size}.",
+  "a8a887551da48b12": "Cleared Local Mirror cache",
+  "04cf701d76ac8291": "{count, plural, one {Removed {count} entry ({size} reclaimed).} other {Removed {count} entries ({size} reclaimed).}}",
+  "3d2278d986d0d95d": "Downloaded {file}",
+  "9e7c8a27177b9815": "Could not download {file}",
+  "dcefb67ed77440a8": "Local disk usage",
+  "160b65087ea08184": "Local Mirror cache usage",
+  "e6f03349a1a88b2a": "Cache size cap",
+  "329e531108bcf939": "Maximum local SSD space for synced mirrors. Always auto-clamped to at most 10% of free disk space.",
+  "df7d7dacbae6c9f5": "{gb} GB",
+  "8634f0276a355f6d": "Automatic eviction",
+  "f134a5db3572b6f3": "Automatically evict idle, unpinned mirrors using frequency and recency TTLs to stay under the cache cap.",
+  "ee3a66ad96763e18": "Sweep single files on quit",
+  "cb4f90f5465c3115": "Clean up clean On-Demand Local Files when quitting Winograd Desktop.",
+  "41bd65bfe0b3b812": "Predictive pre-warming",
+  "a8801f5912ebc903": "Silently pre-warm Wave 0+1 caches and worktree deltas in the background. Turn off on metered networks.",
+  "f6a3faa16f549e6d": "Prefer Open over SSH",
+  "5aec809b877a65ce": "Use Open over SSH as the default action when an SSH route exists instead of Open Locally.",
+  "ce0e6cb04c2efdfc": "No cached mirrors",
+  "7508a6fc3b6d57d0": "Open a remote workspace locally from any thread header to create a Local Mirror.",
+  "e5a246f241f9ed0b": "Reveal {name}",
+  "e4d62109dcd8b51d": "No skipped large files",
+  "7c4d8c0fc5c83f84": "Files larger than 10 MB are skipped during bulk mirror sync and listed here for on-demand download.",
+  "f179301f4d74f94f": "{count, plural, one {{count} large file skipped (> 10 MB)} other {{count} large files skipped (> 10 MB)}}",
+  "d1b95715699c0c58": "Open any skipped file directly from the file browser to download it on demand (up to 100 MB).",
+  "db166f1844e6ccef": "Refresh diagnostics",
+  "9cba6e7b0aefb5a4": "Wave 0 / Wave 1",
+  "83373f7a24d99e1a": "Wave 2 / Wave 3",
+  "dbe7b0698f6a16d5": "RTT (Last / Avg)",
+  "3fb30b4d5c040e66": "Echoes absorbed",
+  "6af68ca257d960c4": "Watcher overflows",
+  "d833fdf9e5eed2d1": "Skipped > 10 MB",
+  "84b0090668809801": "Active conflicts",
+  "4d7c23d6f30c7ebd": "Ring buffer",
+  "3b14fb30ce68a37a": "Clear Cache",
+  "c6f6b41777da3699": [
+    "Using ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " of",
+    " ",
+    {
+      "i": 2,
+      "k": "_gt_value_2",
+      "v": "v"
+    },
+    " effective cap (auto-clamped to 10% of",
+    " ",
+    {
+      "i": 3,
+      "k": "_gt_value_3",
+      "v": "v"
+    },
+    " free disk)."
+  ],
+  "ea505a9312e3c20e": [
+    "Using ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " of",
+    " ",
+    {
+      "i": 2,
+      "k": "_gt_value_2",
+      "v": "v"
+    },
+    " cache cap."
+  ],
+  "83faa99540a696f4": [
+    {
+      "t": "Plural",
+      "i": 1,
+      "d": {
+        "b": {
+          "one": {
+            "t": "C2",
+            "i": 2,
+            "c": [
+              {
+                "i": 3,
+                "k": "_gt_value_3",
+                "v": "v"
+              },
+              " mirror"
+            ]
+          },
+          "other": {
+            "t": "C2",
+            "i": 2,
+            "c": [
+              {
+                "i": 3,
+                "k": "_gt_value_3",
+                "v": "v"
+              },
+              " mirrors"
+            ]
+          }
+        },
+        "t": "p"
+      }
+    },
+    " ",
+    "·",
+    " ",
+    {
+      "t": "Plural",
+      "i": 2,
+      "d": {
+        "b": {
+          "one": {
+            "t": "C3",
+            "i": 3,
+            "c": [
+              {
+                "i": 4,
+                "k": "_gt_value_4",
+                "v": "v"
+              },
+              " single file"
+            ]
+          },
+          "other": {
+            "t": "C3",
+            "i": 3,
+            "c": [
+              {
+                "i": 4,
+                "k": "_gt_value_4",
+                "v": "v"
+              },
+              " single files"
+            ]
+          }
+        },
+        "t": "p"
+      }
+    },
+    " ",
+    "· ",
+    {
+      "i": 3,
+      "k": "_gt_value_3",
+      "v": "v"
+    },
+    " pinned"
+  ],
+  "3f7c3d6eb7c54eb2": [
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " ·",
+    " ",
+    {
+      "t": "Plural",
+      "i": 2,
+      "d": {
+        "b": {
+          "one": {
+            "t": "C3",
+            "i": 3,
+            "c": [
+              {
+                "i": 4,
+                "k": "_gt_value_4",
+                "v": "v"
+              },
+              " open"
+            ]
+          },
+          "other": {
+            "t": "C3",
+            "i": 3,
+            "c": [
+              {
+                "i": 4,
+                "k": "_gt_value_4",
+                "v": "v"
+              },
+              " opens"
+            ]
+          }
+        },
+        "t": "p"
+      }
+    }
+  ],
+  "fcd14f3717170dae": "ピン留めを解除",
+  "9f20632581a1de90": "ピン留め",
+  "111a44209dc6e701": "削除",
+  "bff944189ba9c100": "ダウンロード",
+  "eae47b398b0c1a0f": "Copied Diagnostics",
+  "c9d84e187b9dcb1f": "Copy Diagnostics",
+  "88203be72d7b9c74": "In-memory ring buffer of sync timings, Waves 0–3, RTT, absorbed echoes, watcher overflows, skipped files, and conflicts. File paths, filenames, and file contents are strictly excluded.",
+  "2f0aa8da483ba268": "Event",
+  "41cac52683b24940": "Wave",
+  "b8ee31bb4f485919": "Reason",
+  "94dbf6b6f7892a76": "No Local Mirror sync events recorded in this session yet.",
   "b8c82ba62b34f0e4": "マイク (優先順)",
   "9fe08946d6dbd618": "保存済みのマイク",
   "acae74b37388b9ba": "{name} を削除",
@@ -9442,7 +9699,6 @@
   "e749b8ba2ff18f8f": "{name} をプロジェクトに追加",
   "6d08f0285e2bbf34": "フォルダーを追加",
   "b7820a37d8ff1918": "このフォルダー内のリポジトリは、そこに置かれた時点でプロジェクトの一部になります。別の場所にあるリポジトリを取り込むには、フォルダーを追加してください。",
-  "111a44209dc6e701": "削除",
   "daafb41c2b3c066f": "ワークスペースファイルに記載",
   "2c5c798252f91fdc": "追加",
   "7e4d1ce9725c2327": "このプロジェクトのマシン上の任意の場所にあるリポジトリまたはフォルダーを追跡します。",
@@ -10082,7 +10338,6 @@
   "3dd2df6f4840a9cc": "「{title}」を削除しますか？",
   "0462d816f2982a92": "この操作は元に戻せません。",
   "41284a027261e081": "スケジュールタスクを更新できませんでした",
-  "0a1ab3194d17d5de": "一時停止中",
   "854186eb538620c4": "待機中",
   "4be6feb63e301484": "{title} を有効にする",
   "34fb848f079bdf69": "{title} の操作",
@@ -11915,7 +12170,6 @@
     },
     " のファイルを使用中"
   ],
-  "bff944189ba9c100": "ダウンロード",
   "b3976c9787134fd1": "選択済み",
   "f4c5cba0cd5dbb68": "モデルを使用",
   "38b344bfa7d50343": "別名",
@@ -12264,6 +12518,16 @@
   "ddd5990f613aebb4": "新規 1Password 保管庫 op CLI アカウント vault",
   "b9b1dccabd2ed00d": "アーカイブ済みのスレッド",
   "f505371f6f6fd624": "復元 再度開く 削除済み 履歴 プロジェクト restore",
+  "19224d8e64af69aa": "Local Mirrors cache & limits",
+  "275572af32d235de": "local mirror cache usage disk cap clear cache ssd",
+  "b99e7ced2accdd6a": "Local Mirrors retention & pre-warming",
+  "d1bad8951521e32c": "auto evict sweep single files quit prewarm metered prefer ssh open locally",
+  "fd392e0fdf7e1ec7": "Cached & pinned Local Mirrors",
+  "0da5a892eb78b138": "pinned mirrors active workspaces remove reveal",
+  "905347ee1743f995": "Skipped large files (> 10 MB)",
+  "64ddec92462524e2": "skipped files large 10mb download on demand",
+  "e2a3ce8329f9c9c4": "Local Mirror Diagnostics",
+  "6f535411750e0294": "diagnostics ring buffer wave rtt echoes watcher overflow copy diagnostics",
   "2ed592dc3ae2e382": "ホストにラベルを付けてください。",
   "19d903b8896fe379": "ゲートウェイのオリジンを入力してください (例: https://gateway.example.ts.net:4700)。",
   "6d5780d28245d946": "上限は表示された範囲内にしてください。",
@@ -12335,7 +12599,6 @@
   "353b08f4363dbb2c": "保留中",
   "f31a95961de19433": "課題 {key}: {title}、{state}",
   "2dd9d295c882ef65": "{count, plural, other {{count} 件のリンクされた課題}}",
-  "8cf699ae75fd8067": "ピン留め済み",
   "be451f475c514b37": "再開の通知を閉じる",
   "e9ced65134f2f36c": "スレッドを今すぐ再開",
   "a8f30f631e2b010e": "環境との同期を待っています",
@@ -12350,8 +12613,6 @@
     " から引き継ぎ"
   ],
   "4b53176b7af3d87a": "スレッドをスヌーズ",
-  "9f20632581a1de90": "ピン留め",
-  "fcd14f3717170dae": "ピン留めを解除",
   "8e800a9dfe7f9487": "対応済みにする",
   "dd46b84dfd8849bd": "対応済みを解除",
   "5c3e33c17a1c7cf2": "再開",

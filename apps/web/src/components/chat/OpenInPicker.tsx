@@ -1,5 +1,9 @@
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
-import { LocalMirrorStatusBadge } from "./LocalMirrorStatusBadge";
+import {
+  LocalMirrorDropdownItems,
+  LocalMirrorStatusBadge,
+  useActiveLocalMirrorForPicker,
+} from "./LocalMirrorStatusBadge";
 import {
   EditorId,
   findCustomOpenProfile,
@@ -127,6 +131,13 @@ export const OpenInPicker = memo(function OpenInPicker({
 
   const openIn = useOpenInDispatch(environmentId, "open in editor", dispatchConfig);
   const configuredProfiles = useClientSettings((settings) => settings.customOpenProfiles);
+
+  const { mirror: activeWorkspaceMirror } = useActiveLocalMirrorForPicker({
+    environmentId,
+    targetPath: openInCwd,
+    workspaceRoot: openInWorkspaceRoot,
+    isFile: openInCwdIsFile,
+  });
 
   const isHostEditorDenied =
     openIn.mode.kind === "unavailable" && openIn.mode.reason === "unauthorized";
@@ -442,19 +453,27 @@ export const OpenInPicker = memo(function OpenInPicker({
                   <T>Open in Terminal</T>
                 </MenuItemLabel>
               </MenuItem>
-              <MenuItem
-                density={presentation === "menu" ? "touch" : "default"}
-                disabled={!openInCwd || !canOpenEditor}
-                onClick={() => {
-                  void runLocalMirrorAuxAction("copy-local-path");
-                }}
-              >
-                <CopyIcon aria-hidden="true" className="text-muted-foreground" />
-                <MenuItemLabel>
-                  <T>Copy Local Path</T>
-                </MenuItemLabel>
-              </MenuItem>
+              {activeWorkspaceMirror === null ? (
+                <MenuItem
+                  density={presentation === "menu" ? "touch" : "default"}
+                  disabled={!openInCwd || !canOpenEditor}
+                  onClick={() => {
+                    void runLocalMirrorAuxAction("copy-local-path");
+                  }}
+                >
+                  <CopyIcon aria-hidden="true" className="text-muted-foreground" />
+                  <MenuItemLabel>
+                    <T>Copy Local Path</T>
+                  </MenuItemLabel>
+                </MenuItem>
+              ) : null}
             </>
+          ) : null}
+          {openIn.mode.kind === "local-mirror" && activeWorkspaceMirror !== null ? (
+            <LocalMirrorDropdownItems
+              mirror={activeWorkspaceMirror}
+              density={presentation === "menu" ? "touch" : "default"}
+            />
           ) : null}
           {openIn.mode.kind === "local-mirror" && sshOptions.length > 0 ? (
             <>

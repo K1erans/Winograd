@@ -13,6 +13,7 @@ import {
   type LocalMirrorPackMeta,
   type LocalMirrorPackSymlinkEntry,
   type LocalMirrorPackWaveQuery,
+  type LocalMirrorSkippedLargeFile,
   type LocalMirrorSkippedSymlink,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -98,6 +99,17 @@ export interface HydrateWorkspaceInput {
   readonly renameOptions?: RenameWithRetryOptions;
   readonly onFileBlobHydrated?: (sha256: string, bytes: Uint8Array) => void | Promise<void>;
   readonly onSkippedLargeFiles?: (count: number) => void;
+  readonly onSkippedLargeFileEntries?: (entries: readonly LocalMirrorSkippedLargeFile[]) => void;
+  readonly onTotalFiles?: (totalFiles: number) => void;
+  readonly onWaveTiming?: (
+    wave: 0 | 1 | 2 | 3,
+    durationMs: number,
+    meta?: { readonly fileCount?: number; readonly bytesTransferred?: number },
+  ) => void;
+  readonly onPackComplete?: (
+    totalMs: number,
+    meta?: { readonly fileCount?: number; readonly skippedLargeFiles?: number },
+  ) => void;
   readonly onSkippedSymlinks?: (skipped: readonly LocalMirrorSkippedSymlink[]) => void;
   readonly onSymlinksReady?: (
     symlinks: readonly LocalMirrorPackSymlinkEntry[],
@@ -880,6 +892,8 @@ export function createLocalMirrorPackHydrator(options: LocalMirrorPackHydratorOp
                 totalFiles = parsed.value.totalFiles;
                 wave1TotalBytes = parsed.value.wave1WireBytes ?? 0;
                 input.onSkippedLargeFiles?.(skippedLargeFiles);
+                input.onSkippedLargeFileEntries?.(parsed.value.skippedLargeFiles);
+                input.onTotalFiles?.(totalFiles);
 
                 if (parsed.value.skippedSymlinks !== undefined) {
                   input.onSkippedSymlinks?.(parsed.value.skippedSymlinks);
@@ -1015,6 +1029,7 @@ export function createLocalMirrorPackHydrator(options: LocalMirrorPackHydratorOp
     }
 
     const wave0ElapsedMs = Math.max(0, nowMs() - wave0StartMs);
+    input.onWaveTiming?.(0, wave0ElapsedMs, { bytesTransferred: wave0BytesReceived });
 
     if (wave0BytesReceived > 0 && wave0ElapsedMs > 0) {
       wave0ObservedBytesPerSec = (wave0BytesReceived * 1000) / wave0ElapsedMs;
@@ -1029,6 +1044,7 @@ export function createLocalMirrorPackHydrator(options: LocalMirrorPackHydratorOp
     if (!isShardedServer) {
       // Legacy combined single-stream server response (already delivered all waves).
       wave1Complete = true;
+      input.onPackComplete?.(wave0ElapsedMs, { fileCount: totalFiles, skippedLargeFiles });
       await promoteStageToLive();
       await applyPendingSymlinks();
       emitProgress("complete", 0);
@@ -1097,6 +1113,9 @@ export function createLocalMirrorPackHydrator(options: LocalMirrorPackHydratorOp
           }
 
           wave1Complete = true;
+          input.onWaveTiming?.(1, Math.max(0, nowMs() - wave1StartMs), {
+            bytesTransferred: wave1BytesReceived,
+          });
           evaluateAndMaybeReleaseGate();
 
           return { ok: true as const };
@@ -1144,30 +1163,54 @@ export function createLocalMirrorPackHydrator(options: LocalMirrorPackHydratorOp
         }
 
         if (!session.cancelled && hasWave2Files) {
+          const wave2StartMs = nowMs();
+          let wave2Bytes = 0;
+
           const wave2Outcome = await streamSinglePackRequest({
             wave: "2",
             priority: "normal",
+            onBytes: (bytes) => {
+              wave2Bytes += bytes;
+            },
           });
 
           if (!wave2Outcome.ok && !session.cancelled) {
             input.onBackgroundError?.(wave2Outcome.message);
+          } else if (wave2Outcome.ok) {
+            input.onWaveTiming?.(2, Math.max(0, nowMs() - wave2StartMs), {
+              bytesTransferred: wave2Bytes,
+            });
           }
         }
 
         if (!session.cancelled && hasWave3Files) {
+          const wave3StartMs = nowMs();
+          let wave3Bytes = 0;
+
           const wave3Outcome = await streamSinglePackRequest({
             wave: "3",
             priority: "normal",
+            onBytes: (bytes) => {
+              wave3Bytes += bytes;
+            },
           });
 
           if (!wave3Outcome.ok && !session.cancelled) {
             input.onBackgroundError?.(wave3Outcome.message);
+          } else if (wave3Outcome.ok) {
+            input.onWaveTiming?.(3, Math.max(0, nowMs() - wave3StartMs), {
+              bytesTransferred: wave3Bytes,
+            });
           }
         }
 
         await runLazyPostLaunchLstat();
 
         if (!session.cancelled) {
+          input.onPackComplete?.(Math.max(0, nowMs() - wave0StartMs), {
+            fileCount: totalFiles,
+            skippedLargeFiles,
+          });
           emitProgress("complete", 0);
           await input.onBackgroundComplete?.();
         }

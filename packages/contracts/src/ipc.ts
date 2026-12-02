@@ -22,7 +22,10 @@ import { ExecutionEnvironmentDescriptor } from "./environment.ts";
 import { type ClientSettings, type QuitConfirmationMode, SnapShotShortcut } from "./settings.ts";
 import { EditorId } from "./editor.ts";
 import { CustomOpenProfileId } from "./customOpenProfile.ts";
-import { LocalMirrorSkippedSymlinkSchema } from "./localMirror.ts";
+import {
+  LocalMirrorSkippedLargeFileSchema,
+  LocalMirrorSkippedSymlinkSchema,
+} from "./localMirror.ts";
 import { KeybindingShortcut, type PreviewForwardedShortcut } from "./keybindings.ts";
 
 import type {
@@ -1299,6 +1302,7 @@ export type DesktopLocalMirrorCloseFileInput = typeof DesktopLocalMirrorCloseFil
 export const DesktopLocalMirrorFileSyncState = Schema.Literals([
   "synced",
   "syncing",
+  "paused",
   "conflict",
   "halted",
   "disconnected",
@@ -1473,7 +1477,9 @@ export const DesktopLocalMirrorWorkspaceStatusSchema = Schema.Struct({
   localPath: TrimmedNonEmptyString,
   state: DesktopLocalMirrorFileSyncState,
   syncedFiles: NonNegativeInt,
+  totalFiles: Schema.optional(NonNegativeInt),
   skippedLargeFiles: NonNegativeInt,
+  skippedLargeFileEntries: Schema.optional(Schema.Array(LocalMirrorSkippedLargeFileSchema)),
   skippedSymlinks: Schema.optionalKey(Schema.Array(LocalMirrorSkippedSymlinkSchema)),
   notices: Schema.optionalKey(Schema.Array(Schema.String)),
   conflicts: Schema.Array(DesktopLocalMirrorWorkspaceConflictSchema),
@@ -1702,6 +1708,108 @@ export const DesktopLocalMirrorPurgeEnvironmentResultSchema = Schema.Struct({
 export type DesktopLocalMirrorPurgeEnvironmentResult =
   typeof DesktopLocalMirrorPurgeEnvironmentResultSchema.Type;
 
+export const DesktopLocalMirrorPauseMirrorInputSchema = Schema.Struct({
+  environmentId: EnvironmentId,
+  workspaceRoot: TrimmedNonEmptyString,
+});
+
+export type DesktopLocalMirrorPauseMirrorInput =
+  typeof DesktopLocalMirrorPauseMirrorInputSchema.Type;
+
+export const DesktopLocalMirrorResumeMirrorInputSchema = Schema.Struct({
+  environmentId: EnvironmentId,
+  workspaceRoot: TrimmedNonEmptyString,
+});
+
+export type DesktopLocalMirrorResumeMirrorInput =
+  typeof DesktopLocalMirrorResumeMirrorInputSchema.Type;
+
+export const DesktopLocalMirrorDiagnosticsEventKind = Schema.Literals([
+  "pack-hydrate",
+  "wave-complete",
+  "manifest-reconcile",
+  "file-push",
+  "file-pull",
+  "inline-delta",
+  "echo-absorbed",
+  "watcher-overflow",
+  "conflict-held",
+  "conflict-resolved",
+  "pause",
+  "resume",
+  "disconnect",
+  "reconnect",
+]);
+
+export type DesktopLocalMirrorDiagnosticsEventKind =
+  typeof DesktopLocalMirrorDiagnosticsEventKind.Type;
+
+export const DesktopLocalMirrorDiagnosticsReason = Schema.Literals([
+  "backpressure",
+  "watcher_overflow",
+  "watcher_error",
+  "divergent-edit",
+  "modify-delete-local",
+  "modify-delete-remote",
+  "type-mismatch",
+  "case-conflict",
+  "nfc-collision",
+  "network",
+  "user",
+]);
+
+export type DesktopLocalMirrorDiagnosticsReason = typeof DesktopLocalMirrorDiagnosticsReason.Type;
+
+export const DesktopLocalMirrorWaveTimingsSchema = Schema.Struct({
+  wave0Ms: Schema.NullOr(Schema.Number),
+  wave1Ms: Schema.NullOr(Schema.Number),
+  wave2Ms: Schema.NullOr(Schema.Number),
+  wave3Ms: Schema.NullOr(Schema.Number),
+  totalMs: Schema.NullOr(Schema.Number),
+});
+
+export type DesktopLocalMirrorWaveTimings = typeof DesktopLocalMirrorWaveTimingsSchema.Type;
+
+/**
+ * Strictly PII-safe diagnostic entry: omits file paths, filenames, workspace roots,
+ * environment names, and file contents by construction.
+ */
+export const DesktopLocalMirrorDiagnosticsEntrySchema = Schema.Struct({
+  id: NonNegativeInt,
+  timestampMs: Schema.Number,
+  kind: DesktopLocalMirrorDiagnosticsEventKind,
+  durationMs: Schema.optional(Schema.Number),
+  rttMs: Schema.optional(Schema.Number),
+  wave: Schema.optional(Schema.Literals([0, 1, 2, 3])),
+  fileCount: Schema.optional(NonNegativeInt),
+  bytesTransferred: Schema.optional(NonNegativeInt),
+  skippedLargeFiles: Schema.optional(NonNegativeInt),
+  conflictCount: Schema.optional(NonNegativeInt),
+  reason: Schema.optional(DesktopLocalMirrorDiagnosticsReason),
+});
+
+export type DesktopLocalMirrorDiagnosticsEntry =
+  typeof DesktopLocalMirrorDiagnosticsEntrySchema.Type;
+
+export const DesktopLocalMirrorDiagnosticsSnapshotSchema = Schema.Struct({
+  capacity: NonNegativeInt,
+  recordedCount: NonNegativeInt,
+  droppedCount: NonNegativeInt,
+  activeMirrorCount: NonNegativeInt,
+  activeSingleFileCount: NonNegativeInt,
+  activeConflictCount: NonNegativeInt,
+  totalSkippedLargeFiles: NonNegativeInt,
+  echoesAbsorbed: NonNegativeInt,
+  watcherOverflows: NonNegativeInt,
+  lastRttMs: Schema.NullOr(Schema.Number),
+  avgRttMs: Schema.NullOr(Schema.Number),
+  lastWaveTimings: Schema.NullOr(DesktopLocalMirrorWaveTimingsSchema),
+  entries: Schema.Array(DesktopLocalMirrorDiagnosticsEntrySchema),
+});
+
+export type DesktopLocalMirrorDiagnosticsSnapshot =
+  typeof DesktopLocalMirrorDiagnosticsSnapshotSchema.Type;
+
 export interface DesktopLocalMirrorBridge {
   materializeFile: (
     input: DesktopLocalMirrorMaterializeFileInput,
@@ -1712,6 +1820,8 @@ export interface DesktopLocalMirrorBridge {
     input: DesktopLocalMirrorOpenWorkspaceInput,
   ) => Promise<DesktopLocalMirrorOpenWorkspaceResult>;
   stopMirror: (input: DesktopLocalMirrorStopMirrorInput) => Promise<void>;
+  pauseMirror?: (input: DesktopLocalMirrorPauseMirrorInput) => Promise<boolean>;
+  resumeMirror?: (input: DesktopLocalMirrorResumeMirrorInput) => Promise<boolean>;
   getMirrorState: (
     input: DesktopLocalMirrorGetMirrorStateInput,
   ) => Promise<DesktopLocalMirrorWorkspaceStatus | null>;
@@ -1739,6 +1849,7 @@ export interface DesktopLocalMirrorBridge {
     input?: DesktopLocalMirrorClearCacheInput,
   ) => Promise<DesktopLocalMirrorClearCacheResult>;
   getCacheStats?: () => Promise<DesktopLocalMirrorCacheStats>;
+  getDiagnostics?: () => Promise<DesktopLocalMirrorDiagnosticsSnapshot>;
   purgeEnvironment?: (
     input: DesktopLocalMirrorPurgeEnvironmentInput,
   ) => Promise<DesktopLocalMirrorPurgeEnvironmentResult>;

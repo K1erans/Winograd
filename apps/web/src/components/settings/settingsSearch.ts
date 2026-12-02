@@ -34,6 +34,7 @@ export type SettingsPath =
   | "/settings/scheduled-tasks"
   | "/settings/source-control"
   | "/settings/worktrees"
+  | "/settings/local-mirrors"
   | "/settings/connections"
   | "/settings/access"
   | "/settings/secrets"
@@ -112,6 +113,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/scheduled-tasks": msg("Scheduled tasks"),
   "/settings/source-control": msg("Source control & issues"),
   "/settings/worktrees": msg("Worktrees"),
+  "/settings/local-mirrors": msg("Local Mirrors"),
   "/settings/connections": msg("Environments"),
   "/settings/access": msg("Sharing & access"),
   "/settings/secrets": msg("Secrets"),
@@ -164,7 +166,12 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
   },
   {
     heading: msg("Code"),
-    paths: ["/settings/projects", "/settings/source-control", "/settings/worktrees"],
+    paths: [
+      "/settings/projects",
+      "/settings/source-control",
+      "/settings/worktrees",
+      "/settings/local-mirrors",
+    ],
   },
   {
     heading: msg("Connections"),
@@ -1555,6 +1562,43 @@ export const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/archived",
     searchTerms: [msg("restore reopen deleted history projects")],
   },
+  {
+    id: "local-mirrors-cache",
+    title: msg("Local Mirrors cache & limits"),
+    to: "/settings/local-mirrors",
+    searchTerms: [msg("local mirror cache usage disk cap clear cache ssd")],
+    desktopOnly: true,
+  },
+  {
+    id: "local-mirrors-retention",
+    title: msg("Local Mirrors retention & pre-warming"),
+    to: "/settings/local-mirrors",
+    searchTerms: [
+      msg("auto evict sweep single files quit prewarm metered prefer ssh open locally"),
+    ],
+    desktopOnly: true,
+  },
+  {
+    id: "local-mirrors-list",
+    title: msg("Cached & pinned Local Mirrors"),
+    to: "/settings/local-mirrors",
+    searchTerms: [msg("pinned mirrors active workspaces remove reveal")],
+    desktopOnly: true,
+  },
+  {
+    id: "local-mirrors-skipped",
+    title: msg("Skipped large files (> 10 MB)"),
+    to: "/settings/local-mirrors",
+    searchTerms: [msg("skipped files large 10mb download on demand")],
+    desktopOnly: true,
+  },
+  {
+    id: "local-mirrors-diagnostics",
+    title: msg("Local Mirror Diagnostics"),
+    to: "/settings/local-mirrors",
+    searchTerms: [msg("diagnostics ring buffer wave rtt echoes watcher overflow copy diagnostics")],
+    desktopOnly: true,
+  },
 ] as const satisfies ReadonlyArray<SettingsSearchItem>;
 
 export type SettingsSearchItemId = (typeof SETTINGS_SEARCH_ITEMS)[number]["id"];
@@ -1577,6 +1621,7 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
   "/settings/devices": null,
   "/settings/source-control": "environment-defaults",
   "/settings/worktrees": "project-defaults",
+  "/settings/local-mirrors": null,
   "/settings/connections": "connections",
   "/settings/access": "connections",
   "/settings/secrets": null,
