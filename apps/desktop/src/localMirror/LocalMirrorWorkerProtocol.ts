@@ -7,6 +7,7 @@ import type {
   DesktopLocalMirrorMaterializeFileResult,
   DesktopLocalMirrorOpenWorkspaceInput,
   DesktopLocalMirrorOpenWorkspaceResult,
+  DesktopLocalMirrorRouteUpdateInput,
   DesktopLocalMirrorStopMirrorInput,
   DesktopLocalMirrorWorkspaceStatus,
   EnvironmentId,
@@ -52,6 +53,16 @@ export type LocalMirrorMainToWorkerMessage =
       readonly access: DesktopLocalMirrorAccessCredentials | null;
     }
   | {
+      readonly type: "route-change";
+      readonly input: DesktopLocalMirrorRouteUpdateInput;
+    }
+  | {
+      readonly type: "system-suspend";
+    }
+  | {
+      readonly type: "system-resume";
+    }
+  | {
       readonly type: "shutdown";
     };
 
@@ -95,6 +106,7 @@ export type LocalMirrorWorkerToMainMessage =
       readonly environmentId: EnvironmentId;
       readonly method: "GET" | "PUT" | "POST" | "DELETE" | "WS";
       readonly path: string;
+      readonly forceRefresh?: boolean;
     }
   | {
       readonly type: "status-change";

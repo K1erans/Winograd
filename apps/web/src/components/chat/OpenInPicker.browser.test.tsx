@@ -6,6 +6,7 @@ import {
   type CustomOpenProfile,
   type DesktopLocalLauncherBridge,
   type DesktopLocalMirrorBridge,
+  type DesktopLocalMirrorWorkspaceStatus,
   type EditorId,
 } from "@t3tools/contracts";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
@@ -83,6 +84,8 @@ vi.mock(import("../../state/session"), async (importOriginal) => {
         },
         () => readEnvironmentScope(environmentId, scope),
       )) as never,
+    // SAFETY: test stub defaults to false unless mirror status reports readOnly.
+    useEnvironmentScopeDenied: (() => false) as never,
   };
 });
 
@@ -505,6 +508,9 @@ describe("workspace Local Mirror default and SSH coexistence", () => {
       openInTerminal,
     };
 
+    let mirrorListener: ((mirrors: readonly DesktopLocalMirrorWorkspaceStatus[]) => void) | null =
+      null;
+
     const localMirror: DesktopLocalMirrorBridge = {
       materializeFile: vi.fn(async () => ({
         ok: true as const,
@@ -522,7 +528,13 @@ describe("workspace Local Mirror default and SSH coexistence", () => {
       onAccessRequest: vi.fn(() => () => undefined),
       resolveAccess: vi.fn(async () => undefined),
       onStatusChange: vi.fn(() => () => undefined),
-      onMirrorStateChange: vi.fn(() => () => undefined),
+      onMirrorStateChange: vi.fn((listener) => {
+        mirrorListener = listener;
+
+        return () => {
+          if (mirrorListener === listener) mirrorListener = null;
+        };
+      }),
     };
 
     const previousDesktopBridge = window.desktopBridge;
@@ -568,6 +580,44 @@ describe("workspace Local Mirror default and SSH coexistence", () => {
       await click(sshItem);
       await vi.waitFor(() => expect(state.openUrl).toHaveBeenCalledTimes(1));
       expect(state.openUrl).toHaveBeenCalledWith(expect.stringContaining("ssh-remote+prod"));
+
+      // Read-only mirror displays "Read-only access" badge
+      await act(async () => {
+        mirrorListener?.([
+          {
+            environmentId: selected,
+            workspaceRoot: "/srv/project",
+            localPath: "/cache/winograd/m/prod-box-1234/project-abcd",
+            state: "synced",
+            syncedFiles: 12,
+            skippedLargeFiles: 0,
+            conflicts: [],
+            readOnly: true,
+            pendingLocalChanges: 1,
+          },
+        ]);
+      });
+      await vi.waitFor(() => expect(document.body.textContent).toContain("Read-only access"));
+
+      // Disconnected mirror with local edits displays "Disconnected · Pending sync" badge
+      await act(async () => {
+        mirrorListener?.([
+          {
+            environmentId: selected,
+            workspaceRoot: "/srv/project",
+            localPath: "/cache/winograd/m/prod-box-1234/project-abcd",
+            state: "disconnected",
+            syncedFiles: 12,
+            skippedLargeFiles: 0,
+            conflicts: [],
+            readOnly: false,
+            pendingLocalChanges: 2,
+          },
+        ]);
+      });
+      await vi.waitFor(() =>
+        expect(document.body.textContent).toContain("Disconnected · Pending sync"),
+      );
     } finally {
       Object.defineProperty(window, "desktopBridge", {
         configurable: true,

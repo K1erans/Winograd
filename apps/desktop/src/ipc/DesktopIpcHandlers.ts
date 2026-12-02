@@ -29,6 +29,7 @@ import {
   listLocalMirrors,
   listLocalMirrorStatus,
   materializeLocalMirrorFile,
+  notifyLocalMirrorRouteChange,
   openLocalMirrorWorkspace,
   resolveLocalMirrorAccess,
   stopLocalMirror,
@@ -205,6 +206,7 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
   yield* ipc.handle(getLocalMirrorState);
   yield* ipc.handle(listLocalMirrors);
   yield* ipc.handle(resolveLocalMirrorAccess);
+  yield* ipc.handle(notifyLocalMirrorRouteChange);
   yield* ipc.handle(getUpdateState);
   yield* ipc.handle(setUpdateChannel);
   yield* ipc.handle(downloadUpdate);

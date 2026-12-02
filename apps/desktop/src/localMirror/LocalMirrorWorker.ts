@@ -3,6 +3,7 @@ import * as NodeCrypto from "node:crypto";
 import Electron from "electron";
 
 import type { DesktopLocalMirrorAccessCredentials, EnvironmentId } from "@t3tools/contracts";
+import type * as Types from "effect/Types";
 
 import { resolveLocalMirrorCacheRoot } from "./LocalMirrorCacheLayout.ts";
 import { createLocalMirrorSingleFileEngine } from "./LocalMirrorSingleFileEngine.ts";
@@ -47,17 +48,27 @@ const requestAccess = (request: {
   readonly environmentId: EnvironmentId;
   readonly method: "GET" | "PUT" | "POST" | "DELETE" | "WS";
   readonly path: string;
+  readonly forceRefresh?: boolean;
 }) =>
   new Promise<DesktopLocalMirrorAccessCredentials | null>((resolve) => {
     const requestId = NodeCrypto.randomUUID();
     pendingAccess.set(requestId, resolve);
-    postToMain({
+
+    const message: Types.Mutable<
+      Extract<LocalMirrorWorkerToMainMessage, { readonly type: "access-request" }>
+    > = {
       type: "access-request",
       requestId,
       environmentId: request.environmentId,
       method: request.method,
       path: request.path,
-    });
+    };
+
+    if (request.forceRefresh === true) {
+      message.forceRefresh = true;
+    }
+
+    postToMain(message);
   });
 
 const singleFileEngine = createLocalMirrorSingleFileEngine({
@@ -185,6 +196,33 @@ parentPort.on("message", (event) => {
       rpcId: message.rpcId,
       mirrors: workspaceEngine.listMirrors(),
     });
+
+    return;
+  }
+
+  if (message.type === "route-change") {
+    void Promise.all([
+      workspaceEngine.handleRouteChange(message.input),
+      singleFileEngine.handleRouteChange(message.input),
+    ]).catch(() => undefined);
+
+    return;
+  }
+
+  if (message.type === "system-suspend") {
+    void Promise.all([
+      workspaceEngine.handleSystemSuspend(),
+      singleFileEngine.handleSystemSuspend(),
+    ]).catch(() => undefined);
+
+    return;
+  }
+
+  if (message.type === "system-resume") {
+    void Promise.all([
+      workspaceEngine.handleSystemResume(),
+      singleFileEngine.handleSystemResume(),
+    ]).catch(() => undefined);
 
     return;
   }

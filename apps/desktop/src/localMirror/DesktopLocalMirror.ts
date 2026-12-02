@@ -12,6 +12,7 @@ import type {
   DesktopLocalMirrorMaterializeFileResult,
   DesktopLocalMirrorOpenWorkspaceInput,
   DesktopLocalMirrorOpenWorkspaceResult,
+  DesktopLocalMirrorRouteUpdateInput,
   DesktopLocalMirrorStopMirrorInput,
   DesktopLocalMirrorWorkspaceStatus,
 } from "@t3tools/contracts";
@@ -22,8 +23,10 @@ import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import type * as Types from "effect/Types";
 
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
+import * as ElectronPowerMonitor from "../electron/ElectronPowerMonitor.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import * as IpcChannels from "../ipc/channels.ts";
 import { resolveLocalMirrorCacheRoot } from "./LocalMirrorCacheLayout.ts";
@@ -61,12 +64,14 @@ export class DesktopLocalMirror extends Context.Service<
       requestId: string,
       access: DesktopLocalMirrorAccessCredentials | null,
     ) => Effect.Effect<void>;
+    readonly notifyRouteChange: (input: DesktopLocalMirrorRouteUpdateInput) => Effect.Effect<void>;
   }
 >()("@t3tools/desktop/localMirror/DesktopLocalMirror") {}
 
 const make = Effect.gen(function* () {
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
   const electronWindow = yield* ElectronWindow.ElectronWindow;
+  const powerMonitor = yield* Effect.serviceOption(ElectronPowerMonitor.ElectronPowerMonitor);
   const random = yield* SecureRandom.SecureRandom;
   const services = yield* Effect.context<never>();
   const runFork = Effect.runForkWith(services);
@@ -273,12 +278,16 @@ const make = Effect.gen(function* () {
       const deferred = Deferred.makeUnsafe<DesktopLocalMirrorAccessCredentials | null>();
       pendingAccess.set(message.requestId, deferred);
 
-      const requestPayload: DesktopLocalMirrorAccessRequest = {
+      const requestPayload: Types.Mutable<DesktopLocalMirrorAccessRequest> = {
         requestId: message.requestId,
         environmentId: message.environmentId,
         method: message.method,
         path: message.path,
       };
+
+      if (message.forceRefresh === true) {
+        requestPayload.forceRefresh = true;
+      }
 
       runFork(
         Effect.gen(function* () {
@@ -331,6 +340,20 @@ const make = Effect.gen(function* () {
 
     return spawned;
   });
+
+  if (Option.isSome(powerMonitor)) {
+    yield* powerMonitor.value.onSimpleEvent("suspend", () => {
+      if (worker !== null) {
+        postToWorker(worker, { type: "system-suspend" });
+      }
+    });
+
+    yield* powerMonitor.value.onSimpleEvent("resume", () => {
+      if (worker !== null) {
+        postToWorker(worker, { type: "system-resume" });
+      }
+    });
+  }
 
   yield* Effect.addFinalizer(() =>
     Effect.sync(() => {
@@ -533,6 +556,15 @@ const make = Effect.gen(function* () {
     }
   });
 
+  const notifyRouteChange: DesktopLocalMirror["Service"]["notifyRouteChange"] = Effect.fn(
+    "DesktopLocalMirror.notifyRouteChange",
+  )(function* (input) {
+    yield* Effect.sync(() => {
+      if (worker === null) return;
+      postToWorker(worker, { type: "route-change", input });
+    });
+  });
+
   return DesktopLocalMirror.of({
     materializeFile,
     closeFile,
@@ -542,6 +574,7 @@ const make = Effect.gen(function* () {
     getMirrorState,
     listMirrors,
     resolveAccess,
+    notifyRouteChange,
   });
 });
 

@@ -179,5 +179,6 @@ export const LOCAL_MIRROR_GET_MIRROR_STATE_CHANNEL = "desktop:local-mirror-get-m
 export const LOCAL_MIRROR_LIST_MIRRORS_CHANNEL = "desktop:local-mirror-list-mirrors";
 export const LOCAL_MIRROR_ACCESS_REQUEST_CHANNEL = "desktop:local-mirror-access-request";
 export const LOCAL_MIRROR_ACCESS_RESOLVE_CHANNEL = "desktop:local-mirror-access-resolve";
+export const LOCAL_MIRROR_NOTIFY_ROUTE_CHANGE_CHANNEL = "desktop:local-mirror-notify-route-change";
 export const LOCAL_MIRROR_STATUS_CHANGE_CHANNEL = "desktop:local-mirror-status-change";
 export const LOCAL_MIRROR_MIRROR_STATE_CHANGE_CHANNEL = "desktop:local-mirror-mirror-state-change";

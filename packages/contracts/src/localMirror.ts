@@ -8,6 +8,8 @@ export const LOCAL_MIRROR_OPS_ROUTE = "/api/local-mirror/ops" as const;
 export const LOCAL_MIRROR_WS_ROUTE = "/ws/local-mirror" as const;
 
 export const LOCAL_MIRROR_TICKET_HEADER = "x-t3-local-mirror-ticket" as const;
+export const LOCAL_MIRROR_ENVIRONMENT_ID_HEADER = "x-t3-local-mirror-environment-id" as const;
+export const LOCAL_MIRROR_WRITABLE_HEADER = "x-t3-local-mirror-writable" as const;
 export const LOCAL_MIRROR_SHA256_HEADER = "x-local-mirror-sha256" as const;
 export const LOCAL_MIRROR_EXECUTABLE_HEADER = "x-local-mirror-executable" as const;
 export const LOCAL_MIRROR_SIZE_HEADER = "x-local-mirror-size" as const;

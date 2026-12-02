@@ -7,6 +7,7 @@ import {
   DesktopLocalMirrorMaterializeFileResultSchema,
   DesktopLocalMirrorOpenWorkspaceInputSchema,
   DesktopLocalMirrorOpenWorkspaceResultSchema,
+  DesktopLocalMirrorRouteUpdateInputSchema,
   DesktopLocalMirrorStopMirrorInputSchema,
   DesktopLocalMirrorWorkspaceStatusSchema,
 } from "@t3tools/contracts";
@@ -99,5 +100,15 @@ export const resolveLocalMirrorAccess = DesktopIpc.makeIpcMethod({
   handler: Effect.fn("desktop.ipc.localMirror.resolveAccess")(function* ({ requestId, access }) {
     const localMirror = yield* DesktopLocalMirror.DesktopLocalMirror;
     yield* localMirror.resolveAccess(requestId, access);
+  }),
+});
+
+export const notifyLocalMirrorRouteChange = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.LOCAL_MIRROR_NOTIFY_ROUTE_CHANGE_CHANNEL,
+  payload: DesktopLocalMirrorRouteUpdateInputSchema,
+  result: Schema.Void,
+  handler: Effect.fn("desktop.ipc.localMirror.notifyRouteChange")(function* (input) {
+    const localMirror = yield* DesktopLocalMirror.DesktopLocalMirror;
+    yield* localMirror.notifyRouteChange(input);
   }),
 });
