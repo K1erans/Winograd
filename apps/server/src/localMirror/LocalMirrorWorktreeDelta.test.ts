@@ -243,9 +243,9 @@ function makeServerLayer(allowedRoots: readonly string[], watcher: WorkspaceWatc
   );
 
   const mirrorServicesLayer = Layer.mergeAll(
-    LocalMirrorFileService.layer(),
+    LocalMirrorFileService.layer().pipe(Layer.provide(packCacheLayer)),
     packCacheLayer,
-    LocalMirrorWorktreeDelta.layer().pipe(Layer.provide(packCacheLayer)),
+    LocalMirrorWorktreeDelta.layer.pipe(Layer.provide(packCacheLayer)),
     WorkspaceWatchService.layer({ watcher }),
   ).pipe(Layer.provide(Layer.mergeAll(coreLayer, fenceLayer)));
 

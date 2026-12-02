@@ -13,7 +13,6 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Redacted from "effect/Redacted";
-import * as Schema from "effect/Schema";
 import type * as Types from "effect/Types";
 import type { HttpClient } from "effect/http";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
@@ -28,12 +27,19 @@ import { sessionDeniesScope } from "./session.ts";
 const TICKET_TIMEOUT_MS = 8_000;
 const TICKET_REFRESH_MARGIN_MS = 30_000;
 
-const SignDpopKeySchema = Schema.fromJsonString(
-  Schema.Tuple([Schema.Literals(["GET", "PUT", "POST", "DELETE"]), Schema.String, Schema.String]),
-);
+const createFreshDpopProof = Effect.fn("clientRuntime.state.createFreshLocalMirrorDpopProof")(
+  function* (input: {
+    readonly method: "GET" | "PUT" | "POST" | "DELETE";
+    readonly url: string;
+    readonly accessToken: string;
+  }) {
+    const signer = yield* Effect.serviceOption(ManagedRelay.ManagedRelayDpopSigner);
 
-const decodeSignDpopKey = Schema.decodeUnknownOption(SignDpopKeySchema);
-const encodeSignDpopKey = Schema.encodeSync(SignDpopKeySchema);
+    if (Option.isNone(signer)) return undefined;
+
+    return yield* signer.value.createProof(input).pipe(Effect.orElseSucceed(() => undefined));
+  },
+);
 
 const mintLocalMirrorTicket = Effect.fn("clientRuntime.state.mintLocalMirrorTicket")(function* (
   prepared: PreparedConnection,
@@ -109,26 +115,6 @@ export function createLocalMirrorAccessReader<R, E>(input: {
       .pipe(Atom.setIdleTTL(60_000), Atom.withLabel(`local-mirror-access:${environmentId}`)),
   );
 
-  const signDpopAtom = Atom.family((key: string) =>
-    input.runtime.atom(() => {
-      const parsed = decodeSignDpopKey(key);
-
-      if (Option.isNone(parsed)) return Effect.undefined;
-
-      const [method, url, accessToken] = parsed.value;
-
-      return Effect.gen(function* () {
-        const signer = yield* Effect.serviceOption(ManagedRelay.ManagedRelayDpopSigner);
-
-        if (Option.isNone(signer)) return undefined;
-
-        return yield* signer.value
-          .createProof({ method, url, accessToken })
-          .pipe(Effect.orElseSucceed(() => undefined));
-      });
-    }),
-  );
-
   return (
     request: Pick<
       DesktopLocalMirrorAccessRequest,
@@ -165,11 +151,16 @@ export function createLocalMirrorAccessReader<R, E>(input: {
 
           const targetUrl = environmentEndpointUrl(access.httpBaseUrl, request.path);
 
-          dpopProof = yield* AtomRegistry.getResult(
-            input.registry,
-            signDpopAtom(encodeSignDpopKey([httpMethod, targetUrl, access.ticket])),
-            { suspendOnWaiting: true },
-          );
+          const runtimeContext = yield* AtomRegistry.getResult(input.registry, input.runtime, {
+            suspendOnWaiting: true,
+          });
+
+          // DPoP proofs carry a single-use `jti` checked by the server; mint fresh per request.
+          dpopProof = yield* createFreshDpopProof({
+            method: httpMethod,
+            url: targetUrl,
+            accessToken: access.ticket,
+          }).pipe(Effect.provide(runtimeContext));
         }
 
         const readOnly =

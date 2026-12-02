@@ -2,12 +2,12 @@
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 
+import { errnoCode } from "@t3tools/shared/localMirrorPath";
 import { isNetworkPath } from "@t3tools/shared/path";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
-import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import type * as Types from "effect/Types";
@@ -150,12 +150,6 @@ export class LocalMirrorWorkspaceFence extends Context.Service<
     }) => Effect.Effect<OpenedFencedFile, LocalMirrorFenceError, Scope.Scope>;
   }
 >()("wino/localMirror/LocalMirrorWorkspaceFence") {}
-
-function errnoCode(cause: unknown): string | undefined {
-  return Predicate.isObject(cause) && "code" in cause && Predicate.isString(cause.code)
-    ? cause.code
-    : undefined;
-}
 
 function validateLexicalRelativePath(relativePath: string):
   | { readonly ok: true; readonly segments: ReadonlyArray<string> }

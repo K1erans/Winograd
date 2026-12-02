@@ -194,6 +194,10 @@ export const LOCAL_MIRROR_REMOVE_MIRROR_CHANNEL = "desktop:local-mirror-remove-m
 export const LOCAL_MIRROR_CLEAR_CACHE_CHANNEL = "desktop:local-mirror-clear-cache";
 export const LOCAL_MIRROR_GET_CACHE_STATS_CHANNEL = "desktop:local-mirror-get-cache-stats";
 export const LOCAL_MIRROR_PURGE_ENVIRONMENT_CHANNEL = "desktop:local-mirror-purge-environment";
+
+export const LOCAL_MIRROR_NOTIFY_WORKTREE_DELETED_CHANNEL =
+  "desktop:local-mirror-notify-worktree-deleted";
+
 export const LOCAL_MIRROR_ACCESS_REQUEST_CHANNEL = "desktop:local-mirror-access-request";
 export const LOCAL_MIRROR_ACCESS_RESOLVE_CHANNEL = "desktop:local-mirror-access-resolve";
 export const LOCAL_MIRROR_NOTIFY_ROUTE_CHANGE_CHANNEL = "desktop:local-mirror-notify-route-change";

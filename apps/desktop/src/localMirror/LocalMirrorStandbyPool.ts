@@ -27,10 +27,9 @@ import {
   isExcludedLocalMirrorDirectory,
   isExcludedLocalMirrorPath,
 } from "@t3tools/shared/localMirrorFilter";
-import { toReadableSlug } from "@t3tools/shared/localMirrorPath";
+import { errnoCode, toReadableSlug } from "@t3tools/shared/localMirrorPath";
 import type { LocalMirrorEntrySnapshot } from "@t3tools/shared/localMirrorReconcile";
 import * as Option from "effect/Option";
-import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import type * as Types from "effect/Types";
 
@@ -84,6 +83,16 @@ type PersistedStandbyMetadata = typeof PersistedStandbyMetadataSchema.Type;
 const decodeStandbyMetadata = Schema.decodeUnknownOption(
   Schema.fromJsonString(PersistedStandbyMetadataSchema),
 );
+
+const PersistedAncestorEntriesOnlySchema = Schema.Struct({
+  entries: Schema.Record(Schema.String, PersistedStandbyEntrySchema),
+});
+
+const decodeAncestorEntriesOnly = Schema.decodeUnknownOption(
+  Schema.fromJsonString(PersistedAncestorEntriesOnlySchema),
+);
+
+export const STANDBY_META_DIR_NAME = ".standby-meta";
 
 export interface LocalMirrorStandbyPoolOptions {
   readonly cacheRoot: string;
@@ -173,19 +182,22 @@ function sha256Hex(bytes: Uint8Array): string {
   return NodeCrypto.createHash("sha256").update(bytes).digest("hex");
 }
 
-function errnoCode(error: NodeJS.ErrnoException | Error | null): string | undefined {
-  return Predicate.isObject(error) && "code" in error && Predicate.isString(error.code)
-    ? error.code
-    : undefined;
-}
-
 /** Matches `LocalMirrorCacheManager`'s `.meta/.standby-<slug>-<hash4>` naming convention. */
-function resolveStandbySlotName(projectId: string): string {
+export function resolveStandbySlotName(projectId: string): string {
   return `.standby-${toReadableSlug(projectId, "proj", 32)}-${shortHash4(projectId)}`;
 }
 
 export function resolveStandbySlotPath(cacheRoot: string, projectId: string): string {
   return NodePath.join(cacheRoot, ".meta", resolveStandbySlotName(projectId));
+}
+
+export function resolveStandbyMetadataPath(cacheRoot: string, projectId: string): string {
+  return NodePath.join(
+    cacheRoot,
+    ".meta",
+    STANDBY_META_DIR_NAME,
+    `${resolveStandbySlotName(projectId)}.json`,
+  );
 }
 
 async function pathExists(filePath: string): Promise<boolean> {
@@ -390,6 +402,66 @@ function estimateAncestorBytes(ancestor: ReadonlyMap<string, LocalMirrorEntrySna
   }
 
   return total;
+}
+
+export async function writeRecycledStandbySlotMetadata(input: {
+  readonly cacheRoot: string;
+  readonly projectId: string;
+  readonly environmentId: EnvironmentId;
+  readonly sourceWorkspaceRoot: string;
+  readonly slotPath: string;
+  readonly ancestorMetaPath?: string;
+  readonly estimatedBytes: number;
+  readonly createdAtMs: number;
+  readonly platform: NodeJS.Platform;
+}): Promise<void> {
+  let entriesObj: Record<string, LocalMirrorEntrySnapshot> | null = null;
+
+  if (input.ancestorMetaPath !== undefined) {
+    const candidateFiles = input.ancestorMetaPath.endsWith(".json")
+      ? [input.ancestorMetaPath]
+      : [NodePath.join(input.ancestorMetaPath, "ancestors.json")];
+
+    for (const candidate of candidateFiles) {
+      const raw = await NodeFSP.readFile(candidate, "utf8").catch(() => null);
+
+      if (raw === null) continue;
+      const decoded = decodeAncestorEntriesOnly(raw);
+
+      if (Option.isSome(decoded)) {
+        entriesObj = { ...decoded.value.entries };
+        break;
+      }
+    }
+  }
+
+  if (entriesObj === null) {
+    const scanned = await scanDirectoryAncestor(input.slotPath, input.platform);
+    entriesObj = {};
+
+    for (const [key, value] of scanned.entries()) {
+      entriesObj[key] = value;
+    }
+  }
+
+  const standbyMetaDir = NodePath.join(input.cacheRoot, ".meta", STANDBY_META_DIR_NAME);
+  await NodeFSP.mkdir(standbyMetaDir, { recursive: true, mode: 0o700 });
+
+  const meta: PersistedStandbyMetadata = {
+    version: 1,
+    projectId: input.projectId,
+    environmentId: input.environmentId,
+    sourceWorkspaceRoot: input.sourceWorkspaceRoot,
+    cowUsed: true,
+    estimatedBytes: Math.max(0, Math.floor(input.estimatedBytes)),
+    createdAtMs: input.createdAtMs,
+    entries: entriesObj,
+  };
+
+  const metaPath = resolveStandbyMetadataPath(input.cacheRoot, input.projectId);
+  const tmpMeta = NodePath.join(standbyMetaDir, `.wino-stage-${NodeCrypto.randomUUID()}`);
+  await NodeFSP.writeFile(tmpMeta, JSON.stringify(meta), { encoding: "utf8", mode: 0o600 });
+  await NodeFSP.rename(tmpMeta, metaPath);
 }
 
 function buildBaseEntriesFromAncestor(
@@ -657,7 +729,7 @@ export function createLocalMirrorStandbyPool(options: LocalMirrorStandbyPoolOpti
 
   const metaDir = NodePath.join(options.cacheRoot, ".meta");
   const stageDir = NodePath.join(metaDir, "stage");
-  const standbyMetaDir = NodePath.join(metaDir, ".standby-meta");
+  const standbyMetaDir = NodePath.join(metaDir, STANDBY_META_DIR_NAME);
 
   const projectActivity = new Map<string, ProjectActivity>();
   const activeStandbyMeta = new Map<string, PersistedStandbyMetadata>();
@@ -728,6 +800,25 @@ export function createLocalMirrorStandbyPool(options: LocalMirrorStandbyPoolOpti
 
   const listActiveStandbyProjectIds = async (): Promise<string[]> => {
     const ids = new Set<string>();
+
+    const diskMetaFiles = await NodeFSP.readdir(standbyMetaDir, { withFileTypes: true }).catch(
+      () => [],
+    );
+
+    for (const file of diskMetaFiles) {
+      if (!file.isFile() || !file.name.endsWith(".json")) continue;
+
+      const raw = await NodeFSP.readFile(NodePath.join(standbyMetaDir, file.name), "utf8").catch(
+        () => null,
+      );
+
+      if (raw === null) continue;
+      const decoded = decodeStandbyMetadata(raw);
+
+      if (Option.isSome(decoded) && !activeStandbyMeta.has(decoded.value.projectId)) {
+        activeStandbyMeta.set(decoded.value.projectId, decoded.value);
+      }
+    }
 
     for (const projectId of activeStandbyMeta.keys()) {
       if (await pathExists(resolveStandbySlotPath(options.cacheRoot, projectId))) {

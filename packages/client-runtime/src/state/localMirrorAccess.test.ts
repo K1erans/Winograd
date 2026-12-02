@@ -13,11 +13,13 @@ import * as Option from "effect/Option";
 import { HttpClient, HttpClientResponse } from "effect/http";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 
+import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
 import {
   BearerConnectionTarget,
   type PreparedConnection,
   type PreparedHttpAuthorization,
 } from "../connection/model.ts";
+import * as ManagedRelay from "../relay/managedRelay.ts";
 import {
   createLocalMirrorAccessReader,
   createLocalMirrorRouteWatcher,
@@ -138,6 +140,99 @@ describe("localMirrorAccess", () => {
 
         expect(writable?.readOnly).toBe(false);
       }),
+  );
+
+  it.live("mints a fresh DPoP proof on consecutive requests to the same route and ticket", () =>
+    Effect.gen(function* () {
+      const preparedDpop: PreparedConnection = {
+        ...makePrepared("https://relay.example.test"),
+        httpAuthorization: HttpAuthorization.Dpop({
+          accessToken: "dpop-access-token",
+          expiresAtEpochMs: Date.parse("2999-01-01T00:00:00.000Z"),
+        }),
+      };
+
+      const prepared = Atom.make(Option.some(preparedDpop));
+      let proofCounter = 0;
+
+      const signer = ManagedRelay.ManagedRelayDpopSigner.of({
+        thumbprint: Effect.succeed("test-thumbprint"),
+        createProof: (proofInput) =>
+          Effect.sync(() => {
+            proofCounter += 1;
+
+            return `dpop-proof-jti-${proofCounter}:${proofInput.method}:${proofInput.url}:${proofInput.accessToken ?? ""}`;
+          }),
+      });
+
+      const remoteAuthorization = RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization.of({
+        authorizeBearer: () => Effect.die("Unexpected bearer authorization."),
+        authorizeDpop: () => Effect.die("Unexpected DPoP socket authorization."),
+        authorizeDirectDpop: () => Effect.die("Unexpected direct DPoP socket authorization."),
+        authorizeDirectDpopHttp: () => Effect.die("Unexpected direct DPoP HTTP authorization."),
+        authorizeDpopHttp: () =>
+          Effect.succeed({
+            environmentId: ENVIRONMENT_ID,
+            label: "Remote environment",
+            httpBaseUrl: "https://relay.example.test",
+            httpAuthorization: {
+              _tag: "Dpop" as const,
+              accessToken: "dpop-access-token",
+              expiresAtEpochMs: Date.parse("2999-01-01T00:00:00.000Z"),
+            },
+          }),
+        rememberCheckedDescriptor: () => Effect.void,
+        renewDpopBeforeExpiry: () => Effect.die("Unexpected renewal."),
+      });
+
+      const client = HttpClient.make((request) =>
+        Effect.succeed(
+          HttpClientResponse.fromWeb(
+            request,
+            Response.json({
+              ticket: "dpop-mirror-ticket-1",
+              expiresAt: "2999-01-01T00:00:00.000Z",
+            }),
+          ),
+        ),
+      );
+
+      const registry = AtomRegistry.make();
+      yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
+
+      const read = createLocalMirrorAccessReader({
+        runtime: Atom.runtime(
+          Layer.mergeAll(
+            Layer.succeed(HttpClient.HttpClient, client),
+            Layer.succeed(ManagedRelay.ManagedRelayDpopSigner, signer),
+            Layer.succeed(
+              RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization,
+              remoteAuthorization,
+            ),
+          ),
+        ),
+        registry,
+        preparedConnectionAtom: () => prepared,
+      });
+
+      const first = yield* Effect.promise(() =>
+        read({ environmentId: ENVIRONMENT_ID, method: "GET", path: "/api/local-mirror/file" }),
+      );
+
+      const second = yield* Effect.promise(() =>
+        read({ environmentId: ENVIRONMENT_ID, method: "GET", path: "/api/local-mirror/file" }),
+      );
+
+      expect(first?.ticket).toBe("dpop-mirror-ticket-1");
+      expect(second?.ticket).toBe("dpop-mirror-ticket-1");
+      expect(first?.dpopProof).toBe(
+        "dpop-proof-jti-2:GET:https://relay.example.test/api/local-mirror/file:dpop-mirror-ticket-1",
+      );
+      expect(second?.dpopProof).toBe(
+        "dpop-proof-jti-3:GET:https://relay.example.test/api/local-mirror/file:dpop-mirror-ticket-1",
+      );
+      expect(first?.dpopProof).not.toBe(second?.dpopProof);
+    }),
   );
 
   it.effect("pushes deduplicated route and read-only scope transitions to Desktop main", () =>

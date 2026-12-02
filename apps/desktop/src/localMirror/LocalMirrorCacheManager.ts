@@ -23,9 +23,8 @@ import {
   type LocalMirrorCacheEntryKind,
   type LocalMirrorEvictionTrigger,
 } from "@t3tools/shared/localMirrorEviction";
-import { toReadableSlug } from "@t3tools/shared/localMirrorPath";
+import { errnoCode, toReadableSlug } from "@t3tools/shared/localMirrorPath";
 import * as Option from "effect/Option";
-import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import type * as Types from "effect/Types";
 
@@ -33,6 +32,12 @@ import {
   ensureLocalMirrorCacheDirectories,
   resolveWorkspaceMirrorKey,
 } from "./LocalMirrorCacheLayout.ts";
+import {
+  resolveStandbyMetadataPath,
+  resolveStandbySlotName,
+  STANDBY_META_DIR_NAME,
+  writeRecycledStandbySlotMetadata,
+} from "./LocalMirrorStandbyPool.ts";
 
 const DEFAULT_UNLINK_CONCURRENCY = 24;
 const MIN_UNLINK_CONCURRENCY = 16;
@@ -133,12 +138,6 @@ export interface LocalMirrorEvictionSweepReport {
   readonly remainingBytes: number;
 }
 
-function errnoCode(error: NodeJS.ErrnoException | Error | null): string | undefined {
-  return Predicate.isObject(error) && "code" in error && Predicate.isString(error.code)
-    ? error.code
-    : undefined;
-}
-
 function shortHash4(value: string): string {
   return NodeCrypto.createHash("sha256").update(value).digest("hex").slice(0, 4);
 }
@@ -175,10 +174,6 @@ function clampConcurrency(value?: number): number {
   if (value === undefined || !Number.isFinite(value)) return DEFAULT_UNLINK_CONCURRENCY;
 
   return Math.max(MIN_UNLINK_CONCURRENCY, Math.min(MAX_UNLINK_CONCURRENCY, Math.floor(value)));
-}
-
-function sanitizeStandbyDirName(projectId: string): string {
-  return `.standby-${toReadableSlug(projectId, "proj", 32)}-${shortHash4(projectId)}`;
 }
 
 async function pathExists(filePath: string): Promise<boolean> {
@@ -505,7 +500,7 @@ export function createLocalMirrorCacheManager(options: LocalMirrorCacheManagerOp
   };
 
   const standbyPathForProject = (projectId: string): string =>
-    NodePath.join(metaDir, sanitizeStandbyDirName(projectId));
+    NodePath.join(metaDir, resolveStandbySlotName(projectId));
 
   const hasStandbySlot = async (projectId: string): Promise<boolean> =>
     pathExists(standbyPathForProject(projectId));
@@ -520,6 +515,9 @@ export function createLocalMirrorCacheManager(options: LocalMirrorCacheManagerOp
 
     try {
       await runWithRetry(() => NodeFSP.rename(slotPath, targetPath));
+      await NodeFSP.rm(resolveStandbyMetadataPath(options.cacheRoot, projectId), {
+        force: true,
+      }).catch(() => undefined);
 
       return true;
     } catch (error) {
@@ -548,6 +546,25 @@ export function createLocalMirrorCacheManager(options: LocalMirrorCacheManagerOp
       if (!(await pathExists(candidateSlot)) && (await pathExists(entry.localPath))) {
         try {
           await runWithRetry(() => NodeFSP.rename(entry.localPath, candidateSlot));
+
+          const recycleMetaInput: Types.Mutable<
+            Parameters<typeof writeRecycledStandbySlotMetadata>[0]
+          > = {
+            cacheRoot: options.cacheRoot,
+            projectId: entry.projectId,
+            environmentId: entry.environmentId,
+            sourceWorkspaceRoot: entry.workspaceRoot,
+            slotPath: candidateSlot,
+            estimatedBytes: entry.sizeBytes,
+            createdAtMs: nowFn(),
+            platform,
+          };
+
+          if (entry.ancestorMetaPath !== undefined) {
+            recycleMetaInput.ancestorMetaPath = entry.ancestorMetaPath;
+          }
+
+          await writeRecycledStandbySlotMetadata(recycleMetaInput).catch(() => undefined);
           action = "recycled";
           standbyPath = candidateSlot;
         } catch {
@@ -1000,7 +1017,9 @@ export function createLocalMirrorCacheManager(options: LocalMirrorCacheManagerOp
   const countStandbySlots = async (): Promise<number> => {
     const metaEntries = await NodeFSP.readdir(metaDir, { withFileTypes: true }).catch(() => []);
 
-    return metaEntries.filter((e) => e.name.startsWith(".standby-")).length;
+    return metaEntries.filter(
+      (e) => e.isDirectory() && e.name.startsWith(".standby-") && e.name !== STANDBY_META_DIR_NAME,
+    ).length;
   };
 
   const getCacheStats = async (opts?: {

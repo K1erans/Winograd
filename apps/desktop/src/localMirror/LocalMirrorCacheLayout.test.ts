@@ -138,4 +138,71 @@ describe("LocalMirrorCacheLayout", () => {
       reason: "vcs_metadata",
     });
   });
+
+  it("applies best-effort macOS Time Machine exclusion (with xattr fallback) and Windows user-only DACLs", async () => {
+    const tmpRoot = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "wino-cache-attrs-"));
+
+    try {
+      const macCache = NodePath.join(tmpRoot, "mac");
+      const macCalls: Array<{ readonly file: string; readonly args: readonly string[] }> = [];
+
+      await ensureLocalMirrorCacheDirectories(macCache, "darwin", {
+        execFile: async (file, args) => {
+          macCalls.push({ file, args });
+        },
+      });
+
+      const markerStat = await NodeFSP.stat(
+        NodePath.join(macCache, ".meta", ".metadata_never_index"),
+      );
+
+      expect(markerStat.isFile()).toBe(true);
+      expect(macCalls).toEqual([{ file: "tmutil", args: ["addexclusion", macCache] }]);
+
+      // Fallback to xattr when tmutil fails, and stay non-fatal if both fail
+      const macFallbackCalls: Array<{ readonly file: string; readonly args: readonly string[] }> =
+        [];
+
+      await ensureLocalMirrorCacheDirectories(macCache, "darwin", {
+        execFile: async (file, args) => {
+          macFallbackCalls.push({ file, args });
+          throw new Error("command unavailable");
+        },
+      });
+
+      expect(macFallbackCalls).toEqual([
+        { file: "tmutil", args: ["addexclusion", macCache] },
+        {
+          file: "xattr",
+          args: [
+            "-w",
+            "com.apple.metadata:com_apple_backup_excludeItem",
+            "com.apple.backupd",
+            macCache,
+          ],
+        },
+      ]);
+
+      // Windows user-only DACL via icacls (non-fatal on error)
+      const winCache = NodePath.join(tmpRoot, "win");
+      const winCalls: Array<{ readonly file: string; readonly args: readonly string[] }> = [];
+
+      await ensureLocalMirrorCacheDirectories(winCache, "win32", {
+        currentUserName: () => "alice",
+        execFile: async (file, args) => {
+          winCalls.push({ file, args });
+          throw new Error("icacls unavailable");
+        },
+      });
+
+      expect(winCalls).toEqual([
+        {
+          file: "icacls",
+          args: [winCache, "/inheritance:r", "/grant:r", "alice:(OI)(CI)F"],
+        },
+      ]);
+    } finally {
+      await NodeFSP.rm(tmpRoot, { recursive: true, force: true });
+    }
+  });
 });

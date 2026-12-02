@@ -27,6 +27,7 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as KnownWorkspaces from "../workspace/KnownWorkspaces.ts";
 import * as LocalMirrorFileService from "./LocalMirrorFileService.ts";
+import * as LocalMirrorPackCache from "./LocalMirrorPackCache.ts";
 import * as LocalMirrorProjectFilterResolver from "./LocalMirrorProjectFilterResolver.ts";
 import * as LocalMirrorWorkspaceFence from "./LocalMirrorWorkspaceFence.ts";
 import * as WorkspaceWatchService from "./WorkspaceWatchService.ts";
@@ -112,6 +113,7 @@ function makeTestLayer(
         ? { maxSingleFileBytes: options.maxSingleFileBytes }
         : undefined,
     ),
+    LocalMirrorPackCache.layer(),
     WorkspaceWatchService.layer(options?.watcher ? { watcher: options.watcher } : undefined),
     filterLayer,
   ).pipe(
@@ -316,12 +318,14 @@ describe("LocalMirror safety valve, large-file skipping, and per-project filters
           expect(filePaths).toEqual(["dist/public/app.js", "src/main.ts"]);
 
           // Pack streams the exact same filtered set
-          const packStream = yield* fileService.streamPack({
+          const packCache = yield* LocalMirrorPackCache.LocalMirrorPackCache;
+
+          const packResult = yield* packCache.streamPack({
             workspaceRoot: root,
             encoding: "gzip",
           });
 
-          const packChunks = yield* Stream.runCollect(packStream);
+          const packChunks = yield* Stream.runCollect(packResult.stream);
           const decoder = createPackFrameDecoder();
           const packedPaths: string[] = [];
 

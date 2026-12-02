@@ -16,6 +16,8 @@ import {
   DesktopLocalMirrorListConflictsInputSchema,
   DesktopLocalMirrorMaterializeFileInputSchema,
   DesktopLocalMirrorMaterializeFileResultSchema,
+  DesktopLocalMirrorNotifyWorktreeDeletedInputSchema,
+  DesktopLocalMirrorNotifyWorktreeDeletedResultSchema,
   DesktopLocalMirrorOpenControlInputSchema,
   DesktopLocalMirrorOpenWorkspaceInputSchema,
   DesktopLocalMirrorOpenWorkspaceResultSchema,
@@ -310,6 +312,17 @@ export const purgeLocalMirrorEnvironment = DesktopIpc.makeIpcMethod({
     const localMirror = yield* DesktopLocalMirror.DesktopLocalMirror;
 
     return yield* localMirror.purgeEnvironment(input);
+  }),
+});
+
+export const notifyLocalMirrorWorktreeDeleted = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.LOCAL_MIRROR_NOTIFY_WORKTREE_DELETED_CHANNEL,
+  payload: DesktopLocalMirrorNotifyWorktreeDeletedInputSchema,
+  result: DesktopLocalMirrorNotifyWorktreeDeletedResultSchema,
+  handler: Effect.fn("desktop.ipc.localMirror.notifyWorktreeDeleted")(function* (input) {
+    const localMirror = yield* DesktopLocalMirror.DesktopLocalMirror;
+
+    return yield* localMirror.notifyWorktreeDeleted(input);
   }),
 });
 

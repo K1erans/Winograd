@@ -56,6 +56,7 @@ export interface WorkspaceWatchOptions {
 }
 
 export interface WorkspaceWatchHandle {
+  readonly ready?: Promise<void>;
   readonly close: () => Promise<void> | void;
 }
 

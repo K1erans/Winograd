@@ -42,6 +42,7 @@ import {
   LOCAL_MIRROR_PACK_FRAME_KIND,
   type LocalMirrorPackDedupRecord,
 } from "@t3tools/shared/localMirrorPack";
+import { errnoCode } from "@t3tools/shared/localMirrorPath";
 import type { LocalMirrorEntrySnapshot } from "@t3tools/shared/localMirrorReconcile";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
@@ -147,12 +148,6 @@ export type HydrateWorkspaceResult =
         | "sync-failed";
       readonly message: string;
     };
-
-function errnoCode(error: NodeJS.ErrnoException | Error | null): string | undefined {
-  return Predicate.isObject(error) && "code" in error && Predicate.isString(error.code)
-    ? error.code
-    : undefined;
-}
 
 function isAbortError(error: Error | DOMException | null): boolean {
   return (

@@ -65,7 +65,7 @@ import {
   isExcludedLocalMirrorPath,
   normalizeLocalMirrorFilterOverrides,
 } from "@t3tools/shared/localMirrorFilter";
-import { isIgnoredLocalMirrorFileName } from "@t3tools/shared/localMirrorPath";
+import { errnoCode, isIgnoredLocalMirrorFileName } from "@t3tools/shared/localMirrorPath";
 import {
   canonicalizeLocalMirrorPath,
   detectNfcCollisions,
@@ -97,11 +97,20 @@ import {
   normalizeConflictResolution,
   type LocalMirrorCircuitBreakerTrigger,
 } from "@t3tools/shared/localMirrorSafety";
-import { createNativeOrFallbackWorkspaceWatcher } from "@t3tools/shared/localMirrorNativeHelper";
-import type {
-  WorkspaceWatchEvent,
-  WorkspaceWatchHandle,
-  WorkspaceWatcher,
+import {
+  createNativeOrFallbackTreeScanner,
+  createNativeOrFallbackWorkspaceWatcher,
+} from "@t3tools/shared/localMirrorNativeHelper";
+import {
+  createWorkspaceSafetyScanScheduler,
+  type TreeScanner,
+  type TreeScanOptions,
+  type TreeScanStatCacheEntry,
+  type WorkspaceSafetyScanScheduler,
+  type WorkspaceSafetyScanSchedulerOptions,
+  type WorkspaceWatchEvent,
+  type WorkspaceWatchHandle,
+  type WorkspaceWatcher,
 } from "@t3tools/shared/localMirrorWatcher";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
@@ -156,15 +165,18 @@ export interface LocalMirrorWorkspaceEngineOptions {
     request: LocalMirrorWorkspaceAccessRequest,
   ) => Promise<DesktopLocalMirrorAccessCredentials | null>;
   readonly watcher?: WorkspaceWatcher;
+  readonly treeScanner?: TreeScanner;
   readonly fetchFn?: (input: string | URL, init?: RequestInit) => Promise<Response>;
   readonly createWebSocket?: (url: string) => LocalMirrorWebSocketLike;
   readonly onMirrorStateChange?: (mirrors: readonly DesktopLocalMirrorWorkspaceStatus[]) => void;
   readonly onOpenProgress?: (progress: DesktopLocalMirrorOpenProgress) => void;
+  readonly onSessionRevoked?: (environmentId: EnvironmentId) => void;
   readonly diagnostics?: LocalMirrorDiagnostics;
   readonly platform?: NodeJS.Platform;
   readonly fsCapabilities?: LocalMirrorFsCapabilities;
   readonly renameOptions?: RenameWithRetryOptions;
   readonly now?: () => number;
+  readonly scheduleSafetyScanTimer?: (callback: () => void, delayMs: number) => () => void;
   readonly probeCowSupport?: (stageDir: string) => Promise<boolean>;
   readonly cloneFileFn?: (srcPath: string, dstPath: string) => Promise<void>;
   readonly maxStandbyProjects?: number;
@@ -206,6 +218,8 @@ interface ActiveWorkspaceMirror {
   readonly skippedSymlinks: Map<string, LocalMirrorSkippedSymlink>;
   readonly notices: Set<string>;
   readonly dirWatchers: Map<string, WorkspaceWatchHandle>;
+  readonly statCache: Map<string, TreeScanStatCacheEntry>;
+  safetyScanScheduler?: WorkspaceSafetyScanScheduler;
   totalFiles?: number;
   paused: boolean;
   readonly skippedLargeFileEntries: Map<string, LocalMirrorSkippedLargeFile>;
@@ -349,12 +363,6 @@ function formatCircuitBreakerError(trigger: LocalMirrorCircuitBreakerTrigger): s
   const pct = Math.round(trigger.ratio * 100);
 
   return `Sync paused: ${trigger.deletedFileCount} of ${trigger.ancestorFileCount} files (${pct}%) were deleted locally.`;
-}
-
-function errnoCode(error: NodeJS.ErrnoException | Error | null): string | undefined {
-  return Predicate.isObject(error) && "code" in error && Predicate.isString(error.code)
-    ? error.code
-    : undefined;
 }
 
 function buildFileApiPath(workspaceRoot: string, relativePath: string): string {
@@ -552,6 +560,8 @@ async function scanLocalMirrorTree(
   ancestor: ReadonlyMap<string, LocalMirrorEntrySnapshot>,
   supportsExecBit: boolean,
   filterOverrides?: LocalMirrorFilterOverrides,
+  treeScanner?: TreeScanner,
+  statCache?: Map<string, TreeScanStatCacheEntry>,
 ): Promise<{
   readonly tree: Map<string, LocalMirrorEntrySnapshot>;
   readonly nfcCollisions: readonly LocalMirrorNfcCollision[];
@@ -560,6 +570,164 @@ async function scanLocalMirrorTree(
   const tree = new Map<string, LocalMirrorEntrySnapshot>();
   const rawDiskPaths: string[] = [];
   const skippedSymlinks: LocalMirrorSkippedSymlink[] = [];
+
+  // Use the Rust native (or pure-TS fallback) TreeScanner seam for parallel stat-cached file/symlink scanning & SHA-256.
+  const scanOptions: Types.Mutable<TreeScanOptions> = {
+    maxFileBytes: Number.MAX_SAFE_INTEGER,
+    computeSha256: true,
+  };
+
+  if (statCache !== undefined) {
+    scanOptions.statCache = statCache;
+  }
+
+  if (filterOverrides !== undefined && filterOverrides.includeGlobs.length > 0) {
+    scanOptions.ignoreDirs = [];
+  }
+
+  const scanResult =
+    treeScanner !== undefined
+      ? await treeScanner.scanTree(mirrorLocalPath, scanOptions).catch(() => null)
+      : null;
+
+  if (scanResult !== null) {
+    const sortedEntries = [...scanResult.entries].sort((a, b) =>
+      a.relativePath.localeCompare(b.relativePath),
+    );
+
+    const seenCacheKeys = new Set<string>();
+
+    for (const entry of sortedEntries) {
+      const rawRel = entry.relativePath.replace(/\\/g, "/");
+      const rel = canonicalizeLocalMirrorPath(rawRel);
+
+      if (entry.kind === "symlink") {
+        if (isExcludedLocalMirrorPath(rel, filterOverrides)) continue;
+        rawDiskPaths.push(rawRel);
+
+        if (tree.has(rel)) continue;
+
+        if (entry.symlinkTarget === undefined) continue;
+
+        const validated = validatePortableSymlinkTarget({
+          linkRelativePath: rel,
+          rawTarget: entry.symlinkTarget,
+        });
+
+        if (!validated.ok) {
+          skippedSymlinks.push({ relativePath: rel, reason: validated.reason });
+          continue;
+        }
+
+        tree.set(rel, {
+          kind: "symlink",
+          target: validated.portableTarget,
+          mtimeMs: entry.mtimeMs,
+        });
+        continue;
+      }
+
+      if (isExcludedLocalMirrorPath(rel, filterOverrides)) continue;
+      rawDiskPaths.push(rawRel);
+
+      if (tree.has(rel)) continue;
+
+      const ancEntry = ancestor.get(rel);
+      const ancExec = ancEntry?.kind === "file" ? ancEntry.executable : false;
+
+      let sha256 = entry.sha256;
+      let sizeBytes = entry.sizeBytes;
+      let mtimeMs = entry.mtimeMs;
+      let executable = supportsExecBit ? entry.executable : ancExec;
+
+      if (sha256 === undefined) {
+        const abs = NodePath.join(mirrorLocalPath, ...rawRel.split("/"));
+        const loaded = await readLocalFileSnapshot(abs, supportsExecBit, ancExec).catch(() => null);
+
+        if (loaded === null) continue;
+        sha256 = loaded.snapshot.sha256;
+        sizeBytes = loaded.snapshot.sizeBytes;
+        mtimeMs = loaded.snapshot.mtimeMs;
+        executable = loaded.snapshot.executable;
+      }
+
+      tree.set(rel, {
+        kind: "file",
+        sha256,
+        executable,
+        sizeBytes,
+        mtimeMs,
+      });
+
+      if (statCache !== undefined) {
+        seenCacheKeys.add(rawRel);
+        statCache.set(rawRel, {
+          sizeBytes,
+          mtimeMs,
+          ino: entry.ino,
+          sha256,
+        });
+      }
+    }
+
+    if (statCache !== undefined) {
+      for (const cachedKey of statCache.keys()) {
+        if (!seenCacheKeys.has(cachedKey)) {
+          statCache.delete(cachedKey);
+        }
+      }
+    }
+
+    // Lightweight directory-only walk (zero file opens/hashes) to retain empty dirs and detect dir NFC collisions.
+    const dirStack: Array<{
+      readonly absDir: string;
+      readonly relDir: string;
+      readonly rawDir: string;
+    }> = [{ absDir: mirrorLocalPath, relDir: "", rawDir: "" }];
+
+    while (dirStack.length > 0) {
+      const current = dirStack.pop()!;
+      let dirents;
+
+      try {
+        dirents = await NodeFSP.readdir(current.absDir, { withFileTypes: true });
+      } catch {
+        continue;
+      }
+
+      dirents.sort((a, b) => a.name.localeCompare(b.name));
+
+      for (const dirent of dirents) {
+        if (!dirent.isDirectory() || dirent.isSymbolicLink()) continue;
+
+        const name = canonicalizeLocalMirrorPath(dirent.name);
+        const rel = current.relDir.length === 0 ? name : `${current.relDir}/${name}`;
+
+        const rawRel =
+          current.rawDir.length === 0 ? dirent.name : `${current.rawDir}/${dirent.name}`;
+
+        if (isExcludedLocalMirrorDirectory(rel, filterOverrides)) continue;
+
+        rawDiskPaths.push(rawRel);
+
+        if (tree.has(rel)) continue;
+
+        const abs = NodePath.join(current.absDir, dirent.name);
+        const dirStat = await NodeFSP.lstat(abs).catch(() => null);
+
+        if (dirStat === null || !dirStat.isDirectory()) continue;
+
+        tree.set(rel, { kind: "dir", mtimeMs: dirStat.mtimeMs });
+        dirStack.push({ absDir: abs, relDir: rel, rawDir: rawRel });
+      }
+    }
+
+    return {
+      tree,
+      nfcCollisions: detectNfcCollisions(rawDiskPaths),
+      skippedSymlinks,
+    };
+  }
 
   const stack: Array<{
     readonly absDir: string;
@@ -668,7 +836,19 @@ async function scanLocalMirrorTree(
 
 export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEngineOptions) {
   const platform = options.platform ?? HostProcess.Platform.defaultValue();
-  const watcher = options.watcher ?? createNativeOrFallbackWorkspaceWatcher();
+
+  const ownedWatcher =
+    options.watcher === undefined ? createNativeOrFallbackWorkspaceWatcher() : null;
+
+  const watcher: WorkspaceWatcher =
+    ownedWatcher ?? options.watcher ?? createNativeOrFallbackWorkspaceWatcher();
+
+  const ownedTreeScanner =
+    options.treeScanner === undefined ? createNativeOrFallbackTreeScanner() : null;
+
+  const treeScanner: TreeScanner =
+    ownedTreeScanner ?? options.treeScanner ?? createNativeOrFallbackTreeScanner();
+
   const fetchFn = options.fetchFn ?? ((input, init) => globalThis.fetch(input, init));
   const createWebSocket = options.createWebSocket ?? wrapNativeWebSocket;
   const renameOptions = options.renameOptions;
@@ -811,6 +991,8 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
       mirror.ancestor,
       caps.supportsExecBit,
       mirror.filterOverrides,
+      treeScanner,
+      mirror.statCache,
     );
 
     const ops = reconcileWorkspaceTrees({
@@ -1403,12 +1585,19 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
 
         if (isExcludedLocalMirrorPath(rel, mirror.filterOverrides)) return;
 
+        mirror.safetyScanScheduler?.markActivity();
         scheduleLocalSync(mirror, rel);
 
         return;
       }
 
-      scheduleLocalSync(mirror);
+      options.diagnostics?.recordWatcherOverflow(event.reason);
+
+      if (mirror.safetyScanScheduler !== undefined) {
+        void trackPromise(mirror.safetyScanScheduler.triggerReconcile("overflow"));
+      } else {
+        scheduleLocalSync(mirror);
+      }
     });
 
     mirror.dirWatchers.set(dirPath, handle);
@@ -1514,6 +1703,7 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
     const manifest = decoded.value;
     const caps = await getFsCapabilities();
     mirror.totalFiles = manifest.totalFiles;
+    mirror.safetyScanScheduler?.updateFileCount(manifest.totalFiles);
 
     if (manifest.appliedFilter !== undefined) {
       mirror.filterOverrides = normalizeLocalMirrorFilterOverrides(manifest.appliedFilter);
@@ -1583,6 +1773,8 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
       mirror.ancestor,
       caps.supportsExecBit,
       mirror.filterOverrides,
+      treeScanner,
+      mirror.statCache,
     );
 
     await applyLocalScanDiagnostics(mirror, scannedLocal);
@@ -2170,6 +2362,8 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
       mirror.ancestor,
       caps.supportsExecBit,
       mirror.filterOverrides,
+      treeScanner,
+      mirror.statCache,
     );
 
     await applyLocalScanDiagnostics(mirror, scannedLocal);
@@ -2599,12 +2793,19 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
 
     if (message.type === "rescan_required") {
       options.diagnostics?.recordWatcherOverflow(message.reason);
-      enqueueMirrorWork(mirror, async () => {
-        await reconcileWithRemoteManifest(mirror);
-      });
+
+      if (mirror.safetyScanScheduler !== undefined) {
+        void trackPromise(mirror.safetyScanScheduler.triggerReconcile("overflow"));
+      } else {
+        enqueueMirrorWork(mirror, async () => {
+          await reconcileWithRemoteManifest(mirror);
+        });
+      }
 
       return;
     }
+
+    mirror.safetyScanScheduler?.markActivity();
 
     if (message.type === "delta") {
       enqueueMirrorWork(mirror, async () => {
@@ -2870,11 +3071,19 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
         }
       });
 
-      ws.addEventListener("close", () => {
+      ws.addEventListener("close", (event) => {
         if (currentSocket.ws === trackedWs) {
           currentSocket.ws = null;
 
           if (!disposed && !intentionalClose) {
+            if (event.code === 4401) {
+              connectionManager.invalidateTicket(environmentId);
+              connectionManager.markOffline(environmentId);
+              options.onSessionRevoked?.(environmentId);
+
+              return;
+            }
+
             connectionManager.markOffline(environmentId);
 
             for (const mirror of mirrors.values()) {
@@ -3140,6 +3349,7 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
       skippedSymlinks: new Map(),
       notices: new Set(),
       dirWatchers: new Map(),
+      statCache: new Map(),
       paused: false,
       skippedLargeFileEntries: new Map(),
       filterOverrides:
@@ -3512,10 +3722,52 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
       }
     }
 
-    // Attach watchers & WS watch subscription cleanly without blocking initial editor launch on 10k-file trees.
+    // Attach watchers, periodic idle safety-net scan scheduler, & WS watch subscription without blocking launch.
+    const ensureSafetyScanScheduler = (targetMirror: ActiveWorkspaceMirror) => {
+      if (targetMirror.safetyScanScheduler !== undefined || disposed) return;
+
+      const onReconcile = async () => {
+        if (
+          disposed ||
+          targetMirror.paused ||
+          targetMirror.hydratingBackground ||
+          !mirrors.has(targetMirror.mirrorKey)
+        ) {
+          return;
+        }
+
+        await enqueueMirrorWork(targetMirror, async () => {
+          if (targetMirror.paused || !mirrors.has(targetMirror.mirrorKey)) return;
+          await reconcileWithRemoteManifest(targetMirror);
+        });
+      };
+
+      const initialFileCount = targetMirror.totalFiles ?? targetMirror.ancestor.size;
+      const customScheduleTimer = options.scheduleSafetyScanTimer;
+
+      if (customScheduleTimer !== undefined) {
+        const customOptions: WorkspaceSafetyScanSchedulerOptions<() => void> = {
+          initialFileCount,
+          onReconcile,
+          scheduleTimer: (callback, delayMs) => customScheduleTimer(callback, delayMs),
+          clearScheduledTimer: (cancel) => {
+            cancel();
+          },
+        };
+
+        targetMirror.safetyScanScheduler = createWorkspaceSafetyScanScheduler(customOptions);
+      } else {
+        targetMirror.safetyScanScheduler = createWorkspaceSafetyScanScheduler({
+          initialFileCount,
+          onReconcile,
+        });
+      }
+    };
+
     const finalizeOpen = (async () => {
       await syncLocalDirWatchers(mirror);
       await subscribeMirrorWatch(mirror);
+      ensureSafetyScanScheduler(mirror);
       emitMirrorState();
     })().catch(() => undefined);
 
@@ -3725,6 +3977,7 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
     if (mirror === undefined) return;
 
     mirrors.delete(mirrorKey);
+    mirror.safetyScanScheduler?.dispose();
 
     for (const handle of mirror.dirWatchers.values()) {
       await Promise.resolve(handle.close()).catch(() => undefined);
@@ -3835,7 +4088,10 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
 
   const reconnectEnvironment = async (
     environmentId: EnvironmentId,
-    reconnectOptions?: { readonly forceRefresh?: boolean },
+    reconnectOptions?: {
+      readonly forceRefresh?: boolean;
+      readonly reason?: "sleep_wake";
+    },
   ): Promise<boolean> => {
     if (disposed) return false;
 
@@ -3848,13 +4104,21 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
     let allOk = true;
 
     for (const mirror of envMirrors) {
-      await enqueueMirrorWork(mirror, async () => {
-        const ok = await reconcileWithRemoteManifest(mirror);
+      if (reconnectOptions?.reason === "sleep_wake" && mirror.safetyScanScheduler !== undefined) {
+        await mirror.safetyScanScheduler.triggerReconcile("sleep_wake");
 
-        if (!ok) {
+        if (mirror.state === "disconnected" || mirror.state === "error") {
           allOk = false;
         }
-      });
+      } else {
+        await enqueueMirrorWork(mirror, async () => {
+          const ok = await reconcileWithRemoteManifest(mirror);
+
+          if (!ok) {
+            allOk = false;
+          }
+        });
+      }
     }
 
     if (allOk) {
@@ -3953,7 +4217,7 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
 
     for (const environmentId of envIds) {
       connectionManager.invalidateTicket(environmentId);
-      await reconnectEnvironment(environmentId, { forceRefresh: true });
+      await reconnectEnvironment(environmentId, { forceRefresh: true, reason: "sleep_wake" });
     }
   };
 
@@ -4481,6 +4745,8 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
           mirror.ancestor,
           caps.supportsExecBit,
           mirror.filterOverrides,
+          treeScanner,
+          mirror.statCache,
         );
 
         for (const [relativePath, ancEntry] of mirror.ancestor.entries()) {
@@ -4592,6 +4858,8 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
     }
 
     for (const mirror of mirrors.values()) {
+      mirror.safetyScanScheduler?.dispose();
+
       for (const handle of mirror.dirWatchers.values()) {
         await Promise.resolve(handle.close()).catch(() => undefined);
       }
@@ -4605,6 +4873,14 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
 
     envSockets.clear();
     mirrors.clear();
+
+    if (ownedTreeScanner !== null) {
+      await ownedTreeScanner.dispose().catch(() => undefined);
+    }
+
+    if (ownedWatcher !== null) {
+      await ownedWatcher.dispose().catch(() => undefined);
+    }
   };
 
   return {

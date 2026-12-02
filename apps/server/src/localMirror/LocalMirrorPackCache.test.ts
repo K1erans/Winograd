@@ -3,6 +3,7 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
+import * as PlatformNodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { LocalMirrorPackMetaSchema } from "@t3tools/contracts";
 import {
@@ -12,8 +13,11 @@ import {
   LOCAL_MIRROR_PACK_ENCODING,
   LOCAL_MIRROR_PACK_FRAME_KIND,
 } from "@t3tools/shared/localMirrorPack";
+import type { WorkspaceWatchEvent, WorkspaceWatcher } from "@t3tools/shared/localMirrorWatcher";
 import { describe, expect, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -23,6 +27,7 @@ import * as ServerConfig from "../config.ts";
 import * as KnownWorkspaces from "../workspace/KnownWorkspaces.ts";
 import * as LocalMirrorPackCache from "./LocalMirrorPackCache.ts";
 import * as LocalMirrorWorkspaceFence from "./LocalMirrorWorkspaceFence.ts";
+import * as WorkspaceWatchService from "./WorkspaceWatchService.ts";
 
 const decodePackMeta = Schema.decodeUnknownSync(Schema.fromJsonString(LocalMirrorPackMetaSchema));
 
@@ -408,6 +413,199 @@ describe("LocalMirrorPackCache", () => {
             expect(afterRebuild?.rebuildCount).toBe(2);
             expect(afterRebuild?.dirtyCount).toBe(0);
           }).pipe(Effect.provide(makePackCacheTestLayer(realWorkspace))),
+          Effect.promise(() => NodeFSP.rm(workspace, { recursive: true, force: true })),
+        );
+      }),
+  );
+
+  it.live(
+    "invalidates warm pack cache automatically when external remote disk edits fire through WorkspaceWatchService",
+    () =>
+      Effect.gen(function* () {
+        const workspace = yield* Effect.promise(() =>
+          NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "wino-pack-watch-")),
+        );
+
+        const realWorkspace = yield* Effect.promise(() => NodeFSP.realpath(workspace));
+
+        const listeners = new Map<string, Set<(event: WorkspaceWatchEvent) => void>>();
+
+        const watcher: WorkspaceWatcher = {
+          watchDirectory(directoryPath, onEvent) {
+            let set = listeners.get(directoryPath);
+
+            if (!set) {
+              set = new Set();
+              listeners.set(directoryPath, set);
+            }
+
+            set.add(onEvent);
+
+            return {
+              close() {
+                set?.delete(onEvent);
+              },
+            };
+          },
+        };
+
+        const emit = (directoryPath: string, event: WorkspaceWatchEvent) => {
+          const set = listeners.get(directoryPath);
+
+          if (!set) return;
+
+          for (const listener of set) listener(event);
+        };
+
+        const secondEventPulled = yield* Deferred.make<void>();
+        let watchCalls = 0;
+        let pulledEvents = 0;
+
+        const knownWorkspacesLayer = Layer.succeed(
+          KnownWorkspaces.KnownWorkspaces,
+          KnownWorkspaces.KnownWorkspaces.of({
+            contains: (candidate) =>
+              Effect.sync(() => {
+                const resolvedAllowed = NodePath.resolve(realWorkspace);
+                const resolvedCandidate = NodePath.resolve(candidate);
+
+                return (
+                  resolvedCandidate === resolvedAllowed ||
+                  resolvedCandidate.startsWith(`${resolvedAllowed}${NodePath.sep}`)
+                );
+              }),
+            assertContains: (candidate) =>
+              Effect.gen(function* () {
+                const resolvedAllowed = NodePath.resolve(realWorkspace);
+                const resolvedCandidate = NodePath.resolve(candidate);
+
+                if (
+                  resolvedCandidate !== resolvedAllowed &&
+                  !resolvedCandidate.startsWith(`${resolvedAllowed}${NodePath.sep}`)
+                ) {
+                  return yield* new KnownWorkspaces.UnknownWorkspaceError({ cwd: candidate });
+                }
+
+                return resolvedCandidate;
+              }),
+          }),
+        );
+
+        const baseLayer = Layer.mergeAll(
+          NodeServices.layer,
+          PlatformNodeCrypto.layer,
+          ServerConfig.layerTest(realWorkspace, { prefix: "wino-pack-watch-test-" }).pipe(
+            Layer.provide(NodeServices.layer),
+          ),
+          knownWorkspacesLayer,
+        );
+
+        const fenceLayer = LocalMirrorWorkspaceFence.layer.pipe(
+          Layer.provide(
+            Layer.mergeAll(baseLayer, ServerInternalPaths.layer.pipe(Layer.provide(baseLayer))),
+          ),
+        );
+
+        const watchLayer = Layer.effect(
+          WorkspaceWatchService.WorkspaceWatchService,
+          Effect.gen(function* () {
+            const inner = yield* WorkspaceWatchService.WorkspaceWatchService;
+
+            return WorkspaceWatchService.WorkspaceWatchService.of({
+              watch: (input) => {
+                watchCalls += 1;
+
+                return inner.watch(input).pipe(
+                  Effect.map((stream) =>
+                    Stream.tap(stream, () =>
+                      Effect.sync(() => {
+                        pulledEvents += 1;
+
+                        if (pulledEvents >= 2) {
+                          Deferred.doneUnsafe(secondEventPulled, Exit.void);
+                        }
+                      }),
+                    ),
+                  ),
+                );
+              },
+            });
+          }),
+        ).pipe(
+          Layer.provide(
+            WorkspaceWatchService.layer({ watcher }).pipe(
+              Layer.provide(Layer.mergeAll(baseLayer, fenceLayer)),
+            ),
+          ),
+        );
+
+        const testLayer = LocalMirrorPackCache.layer().pipe(
+          Layer.provide(Layer.mergeAll(baseLayer, fenceLayer, watchLayer)),
+        );
+
+        yield* Effect.ensuring(
+          Effect.gen(function* () {
+            const srcDir = NodePath.join(realWorkspace, "src");
+
+            yield* Effect.promise(async () => {
+              await NodeFSP.mkdir(srcDir, { recursive: true });
+
+              for (let i = 0; i < 40; i++) {
+                await NodeFSP.writeFile(
+                  NodePath.join(srcDir, `file-${i}.ts`),
+                  `export const v${i} = "initial";\n`,
+                );
+              }
+            });
+
+            const cache = yield* LocalMirrorPackCache.LocalMirrorPackCache;
+            const initial = yield* cache.warmWorkspace({ workspaceRoot: realWorkspace });
+            expect(initial.isWarm).toBe(true);
+            expect(watchCalls).toBe(1);
+
+            // Simulate external agent/git edits directly on disk (without calling HTTP endpoints).
+            yield* Effect.promise(() =>
+              NodeFSP.writeFile(
+                NodePath.join(srcDir, "file-0.ts"),
+                'export const v0 = "edited-by-agent";\n',
+              ),
+            );
+            emit(srcDir, { kind: "change", fileName: "file-0.ts" });
+
+            // Second event acts as a deterministic Stream.runForEach completion barrier for event 1.
+            yield* Effect.promise(() =>
+              NodeFSP.writeFile(
+                NodePath.join(srcDir, "file-1.ts"),
+                'export const v1 = "edited-by-git";\n',
+              ),
+            );
+            emit(srcDir, { kind: "change", fileName: "file-1.ts" });
+
+            yield* Deferred.await(secondEventPulled);
+
+            const statsAfterEdit = yield* cache.getCacheStats(realWorkspace);
+            expect(statsAfterEdit?.dirtyCount).toBeGreaterThanOrEqual(1);
+
+            const packRes = yield* cache.streamPack({
+              workspaceRoot: realWorkspace,
+              encoding: "zstd",
+              wave: "all",
+            });
+
+            expect(packRes.cacheStatus).toBe("warm");
+            const frames = yield* collectFrames(packRes.stream);
+
+            const overlayRecords = frames
+              .filter((f) => f.kind === LOCAL_MIRROR_PACK_FRAME_KIND.OVERLAY)
+              .flatMap((f) =>
+                decodeDedupFileRecords(decodePackFramePayload(f.encoding, f.payload)),
+              );
+
+            const editedRec = overlayRecords.find((r) => r.paths.includes("src/file-0.ts"));
+            expect(new TextDecoder().decode(editedRec?.bytes)).toBe(
+              'export const v0 = "edited-by-agent";\n',
+            );
+          }).pipe(Effect.provide(testLayer)),
           Effect.promise(() => NodeFSP.rm(workspace, { recursive: true, force: true })),
         );
       }),

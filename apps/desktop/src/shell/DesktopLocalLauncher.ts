@@ -494,6 +494,7 @@ function isAbsoluteForPlatform(targetPath: string, platform: NodeJS.Platform): b
   return targetPath.startsWith("/");
 }
 
+// Internal path validation helper covered by its calling DesktopLocalLauncher operation span.
 const resolveValidatedLocalPath = Effect.fnUntraced(function* (rawPath: string) {
   const trimmed = rawPath.trim();
 
@@ -543,6 +544,7 @@ const make = Effect.gen(function* () {
   const path = yield* Path.Path;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
 
+  // Internal detached-spawn helper covered by its calling openPath/openProfile/openInTerminal span.
   const spawnDetached = Effect.fnUntraced(function* (
     spec: LocalSpawnSpec,
     targetKind: "editor" | "terminal" | "profile",

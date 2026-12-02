@@ -375,6 +375,7 @@ interface ActiveNativeWatch {
   readonly watchId: string;
   readonly directoryPath: string;
   readonly onEvent: (event: WorkspaceWatchEvent) => void;
+  readonly resolveReady: () => void;
   options?: WorkspaceWatchOptions;
   closed: boolean;
 }
@@ -461,6 +462,13 @@ export function createLocalMirrorNativeHelperClient(
       watch.onEvent(overflowEvent);
 
       return;
+    }
+
+    if (event.type === "watchAck") {
+      const watch = activeWatches.get(event.watchId);
+      watch?.resolveReady();
+
+      if (!event.requestId) return;
     }
 
     if (event.type === "hello") return;
@@ -557,6 +565,10 @@ export function createLocalMirrorNativeHelperClient(
       const orphaned = Array.from(activeWatches.values()).filter((watch) => !watch.closed);
       activeWatches.clear();
 
+      for (const watch of orphaned) {
+        watch.resolveReady();
+      }
+
       if (orphaned.length > 0) {
         if (options.onUnexpectedExit) {
           options.onUnexpectedExit(reason, orphaned);
@@ -611,11 +623,17 @@ export function createLocalMirrorNativeHelperClient(
   return {
     watchDirectory(directoryPath, onEvent, watchOptions): WorkspaceWatchHandle {
       const watchId = `w-${nextWatchSeq++}`;
+      let resolveReady!: () => void;
+
+      const ready = new Promise<void>((resolve) => {
+        resolveReady = resolve;
+      });
 
       const record: ActiveNativeWatch = {
         watchId,
         directoryPath,
         onEvent,
+        resolveReady,
         closed: false,
       };
 
@@ -643,6 +661,7 @@ export function createLocalMirrorNativeHelperClient(
         sendCommand(command);
       } catch (error) {
         activeWatches.delete(watchId);
+        resolveReady();
         queueMicrotask(() => {
           if (record.closed) return;
 
@@ -655,9 +674,11 @@ export function createLocalMirrorNativeHelperClient(
       }
 
       return {
+        ready,
         close() {
           if (record.closed) return;
           record.closed = true;
+          resolveReady();
           const wasActive = activeWatches.delete(watchId);
 
           if (wasActive && child && child.exitCode === null && !child.killed) {
@@ -931,6 +952,7 @@ export function createNativeOrFallbackWorkspaceWatcher(
       managedWatches.add(entry);
 
       return {
+        ready: entry.handle.ready ?? Promise.resolve(),
         async close() {
           if (entry.closed) return;
           entry.closed = true;

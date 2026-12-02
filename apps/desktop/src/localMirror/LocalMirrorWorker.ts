@@ -90,11 +90,25 @@ const requestAccess = (request: {
   });
 
 const diagnostics = createLocalMirrorDiagnostics();
+const pendingRevocationPurges = new Set<EnvironmentId>();
+
+const triggerSessionRevokedPurge = (environmentId: EnvironmentId) => {
+  if (pendingRevocationPurges.has(environmentId)) return;
+  pendingRevocationPurges.add(environmentId);
+
+  void cacheManager
+    .purgeEnvironmentOnRevocation({ environmentId, reason: "revoked" })
+    .catch(() => undefined)
+    .finally(() => {
+      pendingRevocationPurges.delete(environmentId);
+    });
+};
 
 const singleFileEngine = createLocalMirrorSingleFileEngine({
   cacheRoot,
   fetchFn: electronFetch,
   requestAccess,
+  onSessionRevoked: triggerSessionRevokedPurge,
   onStatusChange: (statuses) => {
     for (const status of statuses) {
       void cacheManager
@@ -125,6 +139,7 @@ const workspaceEngine = createLocalMirrorWorkspaceEngine({
   requestAccess,
   standbyPool,
   diagnostics,
+  onSessionRevoked: triggerSessionRevokedPurge,
   onMirrorStateChange: (mirrors) => {
     for (const mirror of mirrors) {
       void cacheManager
@@ -742,6 +757,28 @@ parentPort.on("message", (event) => {
     void cacheManager.purgeEnvironmentOnRevocation(message.input).then((result) => {
       postToMain({ type: "purge-environment-result", rpcId: message.rpcId, result });
     });
+
+    return;
+  }
+
+  if (message.type === "notify-worktree-deleted") {
+    void cacheManager
+      .notifyWorktreeDeleted(message.input)
+      .then((res) => {
+        const action = res.action === "protected" ? ("preserved-dirty" as const) : res.action;
+
+        const result =
+          res.standbyPath !== undefined ? { action, standbyPath: res.standbyPath } : { action };
+
+        postToMain({ type: "notify-worktree-deleted-result", rpcId: message.rpcId, result });
+      })
+      .catch(() => {
+        postToMain({
+          type: "notify-worktree-deleted-result",
+          rpcId: message.rpcId,
+          result: { action: "not-found" },
+        });
+      });
 
     return;
   }
