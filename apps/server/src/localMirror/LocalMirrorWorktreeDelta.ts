@@ -46,7 +46,7 @@ const ZERO_GIT_OID = "0".repeat(40);
 const GIT_CAT_FILE_MAX_BUFFER = 128 * 1024 * 1024;
 const DELTA_RECORD_BATCH_SIZE = 128;
 const DELTA_RECORD_BATCH_BYTES = 2 * 1024 * 1024;
-const DELTA_ENCODE_CONCURRENCY = 8;
+const DELTA_ENCODE_CONCURRENCY = 16;
 const READ_CONCURRENCY = 16;
 
 const textEncoder = new TextEncoder();
@@ -620,12 +620,15 @@ const make = Effect.fn("LocalMirrorWorktreeDelta.make")(function* () {
       });
     }
 
-    const authorizedTarget = yield* fence.authorizeWorkspaceRoot(input.workspaceRoot);
-
-    const authorizedBase =
-      input.baseWorkspaceRoot !== undefined
-        ? yield* fence.authorizeWorkspaceRoot(input.baseWorkspaceRoot)
-        : null;
+    const [authorizedTarget, authorizedBase] = yield* Effect.all(
+      [
+        fence.authorizeWorkspaceRoot(input.workspaceRoot),
+        input.baseWorkspaceRoot !== undefined
+          ? fence.authorizeWorkspaceRoot(input.baseWorkspaceRoot)
+          : Effect.succeed(null),
+      ],
+      { concurrency: "unbounded" },
+    );
 
     const records: LocalMirrorWorktreeDeltaRecord[] = [];
     const skippedLargeFiles: LocalMirrorSkippedLargeFile[] = [];
@@ -639,107 +642,9 @@ const make = Effect.fn("LocalMirrorWorktreeDelta.make")(function* () {
       }
     };
 
-    if (authorizedBase !== null) {
-      // Strategy 2: Live fenced base worktree vs target worktree (supports dotfiles, uncommitted edits, non-git).
-      const [baseTree, targetTree] = yield* Effect.tryPromise({
-        try: () =>
-          Promise.all([
-            scanWorkspaceTree(path, authorizedBase.realWorkspaceRoot, maxBulkFileBytes),
-            scanWorkspaceTree(path, authorizedTarget.realWorkspaceRoot, maxBulkFileBytes),
-          ]),
-        catch: (cause) =>
-          new LocalMirrorWorktreeDeltaIoError({
-            workspaceRoot: input.workspaceRoot,
-            operation: "readdir",
-            cause,
-          }),
-      });
-
-      for (const d of targetTree.dirs) dirSet.add(d);
-
-      for (const skipped of targetTree.skippedLargeFiles) skippedLargeFiles.push(skipped);
-
-      const targetEntries = [...targetTree.files.values()];
-
-      const computed = yield* Effect.forEach(
-        targetEntries,
-        (targetFile) =>
-          Effect.tryPromise({
-            try: async (): Promise<LocalMirrorWorktreeDeltaRecord | null> => {
-              const baseFile = baseTree.files.get(targetFile.relativePath);
-
-              if (baseFile !== undefined && baseFile.sha256 === targetFile.sha256) {
-                if (baseFile.executable === targetFile.executable) return null;
-
-                return {
-                  op: LOCAL_MIRROR_DELTA_OP.CHMOD,
-                  relativePath: targetFile.relativePath,
-                  sha256: targetFile.sha256,
-                  executable: targetFile.executable,
-                  payload: new Uint8Array(0),
-                };
-              }
-
-              const targetRead = await readRegularFileNoFollow(
-                targetFile.absPath,
-                maxBulkFileBytes,
-              );
-
-              if (targetRead.kind !== "ok") return null;
-
-              const targetSha = sha256Hex(targetRead.bytes);
-
-              if (baseFile !== undefined) {
-                const baseRead = await readRegularFileNoFollow(baseFile.absPath, maxBulkFileBytes);
-
-                if (baseRead.kind === "ok") {
-                  return encodeModifiedRecordWithDict({
-                    relativePath: targetFile.relativePath,
-                    oldBytes: baseRead.bytes,
-                    oldSha256: sha256Hex(baseRead.bytes),
-                    newBytes: targetRead.bytes,
-                    newSha256: targetSha,
-                    executable: targetRead.executable,
-                  });
-                }
-              }
-
-              return encodeAddedOrReplacedRecord({
-                relativePath: targetFile.relativePath,
-                bytes: targetRead.bytes,
-                sha256: targetSha,
-                executable: targetRead.executable,
-              });
-            },
-            catch: (cause) =>
-              new LocalMirrorWorktreeDeltaIoError({
-                workspaceRoot: input.workspaceRoot,
-                operation: "compress",
-                cause,
-              }),
-          }),
-        { concurrency: DELTA_ENCODE_CONCURRENCY },
-      );
-
-      for (const rec of computed) {
-        if (rec !== null) {
-          records.push(rec);
-          collectParentDirs(rec.relativePath);
-        }
-      }
-
-      for (const baseRel of baseTree.files.keys()) {
-        if (!targetTree.files.has(baseRel)) {
-          records.push({
-            op: LOCAL_MIRROR_DELTA_OP.DELETE,
-            relativePath: baseRel,
-            sha256: ZERO_SHA256,
-            executable: false,
-            payload: new Uint8Array(0),
-          });
-        }
-      }
-    } else if (input.baseCommitSha !== undefined) {
+    // Always prefer Strategy 1 (O(changed) git diff + cat-file --batch, <5 ms) when baseCommitSha is
+    // provided, falling back to Strategy 2 (full base-vs-target tree scan) only when no git base commit exists.
+    if (input.baseCommitSha !== undefined) {
       // Strategy 1: Fast git diff (--raw -z --no-renames --no-abbrev) + single git cat-file --batch.
       const diffArgs =
         input.targetCommitSha !== undefined
@@ -754,8 +659,19 @@ const make = Effect.fn("LocalMirrorWorktreeDelta.make")(function* () {
             ]
           : ["diff", "--raw", "-z", "--no-renames", "--no-abbrev", input.baseCommitSha];
 
-      const diffBuf = yield* Effect.tryPromise({
-        try: () => execGitBuffer(authorizedTarget.realWorkspaceRoot, diffArgs),
+      const [diffBuf, untrackedBuf] = yield* Effect.tryPromise({
+        try: () =>
+          Promise.all([
+            execGitBuffer(authorizedTarget.realWorkspaceRoot, diffArgs),
+            input.targetCommitSha === undefined
+              ? execGitBuffer(authorizedTarget.realWorkspaceRoot, [
+                  "ls-files",
+                  "--others",
+                  "--exclude-standard",
+                  "-z",
+                ])
+              : Promise.resolve(Buffer.alloc(0)),
+          ]),
         catch: (cause) =>
           new LocalMirrorWorktreeDeltaIoError({
             workspaceRoot: input.workspaceRoot,
@@ -905,22 +821,6 @@ const make = Effect.fn("LocalMirrorWorktreeDelta.make")(function* () {
 
       // When diffing against the live working tree, include newly created untracked files as well.
       if (input.targetCommitSha === undefined) {
-        const untrackedBuf = yield* Effect.tryPromise({
-          try: () =>
-            execGitBuffer(authorizedTarget.realWorkspaceRoot, [
-              "ls-files",
-              "--others",
-              "--exclude-standard",
-              "-z",
-            ]),
-          catch: (cause) =>
-            new LocalMirrorWorktreeDeltaIoError({
-              workspaceRoot: input.workspaceRoot,
-              operation: "git",
-              cause,
-            }),
-        });
-
         const untrackedPaths = parseGitNulPathList(untrackedBuf).filter(
           (rel) => !handledPaths.has(rel),
         );
@@ -994,10 +894,30 @@ const make = Effect.fn("LocalMirrorWorktreeDelta.make")(function* () {
         }
 
         // Catch any client baseEntries (e.g. untracked/dotfile entries) removed or modified outside git diff.
-        if (input.baseEntries !== undefined) {
+        // Skip files tracked at baseCommitSha: git diff --raw already accounted for every change among them.
+        if (input.baseEntries !== undefined && input.baseEntries.length > 0) {
+          const baseCommitSha = input.baseCommitSha;
+
+          const trackedAtBase = yield* Effect.tryPromise({
+            try: async () => {
+              const out = await execGitBuffer(authorizedTarget.realWorkspaceRoot, [
+                "ls-tree",
+                "-r",
+                "--name-only",
+                "-z",
+                baseCommitSha,
+              ]);
+
+              return new Set(parseGitNulPathList(out));
+            },
+            catch: () => new Set<string>(),
+          }).pipe(Effect.orElseSucceed(() => new Set<string>()));
+
           const extraChecks = input.baseEntries.filter(
             (be) =>
-              !handledPaths.has(be.relativePath) && !isExcludedLocalMirrorPath(be.relativePath),
+              !handledPaths.has(be.relativePath) &&
+              !trackedAtBase.has(be.relativePath) &&
+              !isExcludedLocalMirrorPath(be.relativePath),
           );
 
           const extraRecords = yield* Effect.forEach(
@@ -1069,6 +989,106 @@ const make = Effect.fn("LocalMirrorWorktreeDelta.make")(function* () {
               collectParentDirs(rec.relativePath);
             }
           }
+        }
+      }
+    } else if (authorizedBase !== null) {
+      // Strategy 2: Live fenced base worktree vs target worktree (supports dotfiles, uncommitted edits, non-git).
+      const [baseTree, targetTree] = yield* Effect.tryPromise({
+        try: () =>
+          Promise.all([
+            scanWorkspaceTree(path, authorizedBase.realWorkspaceRoot, maxBulkFileBytes),
+            scanWorkspaceTree(path, authorizedTarget.realWorkspaceRoot, maxBulkFileBytes),
+          ]),
+        catch: (cause) =>
+          new LocalMirrorWorktreeDeltaIoError({
+            workspaceRoot: input.workspaceRoot,
+            operation: "readdir",
+            cause,
+          }),
+      });
+
+      for (const d of targetTree.dirs) dirSet.add(d);
+
+      for (const skipped of targetTree.skippedLargeFiles) skippedLargeFiles.push(skipped);
+
+      const targetEntries = [...targetTree.files.values()];
+
+      const computed = yield* Effect.forEach(
+        targetEntries,
+        (targetFile) =>
+          Effect.tryPromise({
+            try: async (): Promise<LocalMirrorWorktreeDeltaRecord | null> => {
+              const baseFile = baseTree.files.get(targetFile.relativePath);
+
+              if (baseFile !== undefined && baseFile.sha256 === targetFile.sha256) {
+                if (baseFile.executable === targetFile.executable) return null;
+
+                return {
+                  op: LOCAL_MIRROR_DELTA_OP.CHMOD,
+                  relativePath: targetFile.relativePath,
+                  sha256: targetFile.sha256,
+                  executable: targetFile.executable,
+                  payload: new Uint8Array(0),
+                };
+              }
+
+              const targetRead = await readRegularFileNoFollow(
+                targetFile.absPath,
+                maxBulkFileBytes,
+              );
+
+              if (targetRead.kind !== "ok") return null;
+
+              const targetSha = sha256Hex(targetRead.bytes);
+
+              if (baseFile !== undefined) {
+                const baseRead = await readRegularFileNoFollow(baseFile.absPath, maxBulkFileBytes);
+
+                if (baseRead.kind === "ok") {
+                  return encodeModifiedRecordWithDict({
+                    relativePath: targetFile.relativePath,
+                    oldBytes: baseRead.bytes,
+                    oldSha256: sha256Hex(baseRead.bytes),
+                    newBytes: targetRead.bytes,
+                    newSha256: targetSha,
+                    executable: targetRead.executable,
+                  });
+                }
+              }
+
+              return encodeAddedOrReplacedRecord({
+                relativePath: targetFile.relativePath,
+                bytes: targetRead.bytes,
+                sha256: targetSha,
+                executable: targetRead.executable,
+              });
+            },
+            catch: (cause) =>
+              new LocalMirrorWorktreeDeltaIoError({
+                workspaceRoot: input.workspaceRoot,
+                operation: "compress",
+                cause,
+              }),
+          }),
+        { concurrency: DELTA_ENCODE_CONCURRENCY },
+      );
+
+      for (const rec of computed) {
+        if (rec !== null) {
+          records.push(rec);
+          collectParentDirs(rec.relativePath);
+        }
+      }
+
+      for (const baseRel of baseTree.files.keys()) {
+        if (!targetTree.files.has(baseRel)) {
+          records.push({
+            op: LOCAL_MIRROR_DELTA_OP.DELETE,
+            relativePath: baseRel,
+            sha256: ZERO_SHA256,
+            executable: false,
+            payload: new Uint8Array(0),
+          });
         }
       }
     } else {

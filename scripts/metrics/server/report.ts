@@ -47,6 +47,10 @@ const Soak = Schema.Struct({
   rssMBPerHour: Schema.Number,
   /** Processes below the server, so agent or git children that outlive their thread show. */
   childProcessesPerHour: Schema.optional(Schema.Number),
+  /** Open file descriptors held by the server, so leaked watches or sockets show. */
+  openFdsPerHour: Schema.optional(Schema.Number),
+  /** Local Mirror churn/revocation cycles completed during the soak; not compared. */
+  localMirrorCycles: Schema.optional(Schema.Number),
 });
 
 const WorkingPoint = Schema.Struct({
@@ -319,6 +323,7 @@ export const NOISE_RULES: ReadonlyArray<NoiseRule> = [
   informational(/^(firstWord\..*|pipeline\.turnEndMs)\.p90$/),
   { pattern: /^scaling\.heapMBPerThread$/, floor: 0.06, gate: true },
   { pattern: /^scaling\.rssMBPerThread$/, floor: 0.2, gate: true },
+  { pattern: /^soak\.openFdsPerHour$/, floor: 10, gate: true },
   { pattern: /^soak\./, floor: 20, gate: true },
   informational(/^working\.(cpuPct|loopDelayP99Ms)PerThread$/),
   informational(/^working\.active\.\d+\.(wakeupsPerSec|loopDelayMaxMs|gcPauseMs)$/),
@@ -418,6 +423,7 @@ export const higherIsBetter = (metric: string) => metric.endsWith("PerMin");
 const isMetric = (metric: string) =>
   !(
     metric === "soak.minutes" ||
+    metric === "soak.localMirrorCycles" ||
     metric.startsWith("machine.") ||
     metric.endsWith("loopSamples") ||
     metric === "busy.projects" ||

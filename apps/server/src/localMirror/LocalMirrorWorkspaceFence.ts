@@ -214,12 +214,54 @@ const make = Effect.gen(function* () {
   const isInBlockedVcsPath = async (
     absolutePath: string,
     includeSelfAsDirectory: boolean,
+    stopAtDir?: string,
   ): Promise<boolean> => {
     const rawSegments = absolutePath.split(path.sep).filter((segment) => segment.length > 0);
 
     if (rawSegments.some(isBlockedVcsSegment)) return true;
 
     let folder = includeSelfAsDirectory ? absolutePath : path.dirname(absolutePath);
+
+    // When bounded by an already-verified workspace root, check all intermediate folders in one batch.
+    if (stopAtDir !== undefined) {
+      const folders: string[] = [];
+
+      while (folder !== stopAtDir) {
+        folders.push(folder);
+        const parent = path.dirname(folder);
+
+        if (parent === folder) break;
+        folder = parent;
+      }
+
+      if (folders.length === 0) return false;
+
+      const checks = await Promise.all(
+        folders.map(async (dir) => {
+          const [head, commondir, objects, refs, dotGit] = await Promise.all(
+            ["HEAD", "commondir", "objects", "refs", ".git"].map((name) =>
+              NodeFSP.lstat(path.join(dir, name)).catch((error: NodeJS.ErrnoException) => {
+                if (error.code === "ENOENT" || error.code === "ENOTDIR") return null;
+                throw error;
+              }),
+            ),
+          );
+
+          return {
+            isBare: Boolean(head && (commondir || (objects && refs))),
+            isWorktreeRoot: Boolean(dotGit?.isFile() || dotGit?.isDirectory()),
+          };
+        }),
+      );
+
+      for (const check of checks) {
+        if (check.isBare) return true;
+
+        if (check.isWorktreeRoot) return false;
+      }
+
+      return false;
+    }
 
     while (true) {
       const [head, commondir, objects, refs, dotGit] = await Promise.all(
@@ -233,8 +275,9 @@ const make = Effect.gen(function* () {
 
       if (head && (commondir || (objects && refs))) return true;
 
-      // Linked worktrees can live inside bare repos; stop walking at their `.git` pointer file.
-      if (dotGit?.isFile()) return false;
+      // Normal git repos (`.git/` dir) and linked worktrees (`.git` pointer file) are working trees,
+      // not bare repos; stop walking upward once we reach their root.
+      if (dotGit?.isFile() || dotGit?.isDirectory()) return false;
 
       const parent = path.dirname(folder);
 
@@ -250,9 +293,11 @@ const make = Effect.gen(function* () {
       readonly relativePath: string;
       readonly checkedPath: string;
       readonly includeSelfAsDirectory: boolean;
+      readonly stopAtDir?: string;
     }) {
       return yield* Effect.tryPromise({
-        try: () => isInBlockedVcsPath(input.checkedPath, input.includeSelfAsDirectory),
+        try: () =>
+          isInBlockedVcsPath(input.checkedPath, input.includeSelfAsDirectory, input.stopAtDir),
         catch: (cause) =>
           new LocalMirrorFenceOperationError({
             workspaceRoot: input.workspaceRoot,
@@ -344,6 +389,7 @@ const make = Effect.gen(function* () {
         relativePath,
         checkedPath: namedTargetPath,
         includeSelfAsDirectory: false,
+        stopAtDir: realWorkspaceRoot,
       })
     ) {
       return yield* new LocalMirrorPathBlockedError({
@@ -353,44 +399,54 @@ const make = Effect.gen(function* () {
       });
     }
 
+    const prefixPaths = segments.map((_, idx) =>
+      path.join(realWorkspaceRoot, ...segments.slice(0, idx + 1)),
+    );
+
+    const prefixStats = yield* Effect.promise(() =>
+      Promise.all(
+        prefixPaths.map(async (prefixPath) => {
+          try {
+            return { ok: true as const, stat: await NodeFSP.lstat(prefixPath) };
+          } catch (cause) {
+            return { ok: false as const, cause };
+          }
+        }),
+      ),
+    );
+
     let isSymlink = false;
     let symlinkTarget: string | undefined;
 
     for (let depth = 1; depth <= segments.length; depth++) {
-      const prefixPath = path.join(realWorkspaceRoot, ...segments.slice(0, depth));
+      const prefixPath = prefixPaths[depth - 1]!;
+      const probe = prefixStats[depth - 1]!;
+      let entryStat: NodeFS.Stats | null;
 
-      const entryStat = yield* Effect.tryPromise({
-        try: async () => {
-          try {
-            return await NodeFSP.lstat(prefixPath);
-          } catch (error) {
-            if (errnoCode(error) === "ENOENT" && mode !== "read") return null;
-            throw error;
-          }
-        },
-        catch: (cause): LocalMirrorFenceError => {
-          const code = errnoCode(cause);
+      if (probe.ok) {
+        entryStat = probe.stat;
+      } else {
+        const code = errnoCode(probe.cause);
 
-          if (code === "ENOENT") {
-            return new LocalMirrorFileNotFoundError({ workspaceRoot, relativePath });
-          }
-
-          if (code === "ENOTDIR") {
-            return new LocalMirrorPathBlockedError({
-              workspaceRoot,
-              relativePath,
-              reason: "invalid_path",
-            });
-          }
-
-          return new LocalMirrorFenceOperationError({
+        if (code === "ENOENT" && mode !== "read") {
+          entryStat = null;
+        } else if (code === "ENOENT") {
+          return yield* new LocalMirrorFileNotFoundError({ workspaceRoot, relativePath });
+        } else if (code === "ENOTDIR") {
+          return yield* new LocalMirrorPathBlockedError({
+            workspaceRoot,
+            relativePath,
+            reason: "invalid_path",
+          });
+        } else {
+          return yield* new LocalMirrorFenceOperationError({
             workspaceRoot,
             relativePath,
             operation: "lstat",
-            cause,
+            cause: probe.cause,
           });
-        },
-      });
+        }
+      }
 
       if (entryStat === null) break;
 
@@ -524,7 +580,8 @@ const make = Effect.gen(function* () {
 
     if (
       (yield* serverInternalPaths.isServerInternalPath(realPath)) ||
-      (yield* serverInternalPaths.isServerInternalPath(namedTargetPath))
+      (namedTargetPath !== realPath &&
+        (yield* serverInternalPaths.isServerInternalPath(namedTargetPath)))
     ) {
       return yield* new LocalMirrorPathBlockedError({
         workspaceRoot,
@@ -537,12 +594,14 @@ const make = Effect.gen(function* () {
 
     if (
       (relativeReal.length > 0 && relativeReal.split(path.sep).some(isBlockedVcsSegment)) ||
-      (yield* checkBlockedVcs({
-        workspaceRoot,
-        relativePath,
-        checkedPath: realPath,
-        includeSelfAsDirectory: false,
-      }))
+      (realPath !== namedTargetPath &&
+        (yield* checkBlockedVcs({
+          workspaceRoot,
+          relativePath,
+          checkedPath: realPath,
+          includeSelfAsDirectory: false,
+          stopAtDir: realWorkspaceRoot,
+        })))
     ) {
       return yield* new LocalMirrorPathBlockedError({
         workspaceRoot,

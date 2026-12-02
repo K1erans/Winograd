@@ -850,6 +850,7 @@ const make = Effect.gen(function* () {
 
     const spawned = Electron.utilityProcess.fork(workerPath, [cacheRoot], {
       serviceName: "Winograd Local Mirror",
+      execArgv: ["--max-old-space-size=128", "--max-semi-space-size=4"],
     });
 
     spawned.on("message", (raw) => {

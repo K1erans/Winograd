@@ -705,9 +705,9 @@ export function createStreamingPackDecoder(handlers: StreamingPackDecoderHandler
 
     if (payloadLen > 0) {
       if (encoding === LOCAL_MIRROR_PACK_ENCODING.ZSTD) {
-        decompressor = NodeZlib.createZstdDecompress();
+        decompressor = NodeZlib.createZstdDecompress({ chunkSize: 256 * 1024 });
       } else if (encoding === LOCAL_MIRROR_PACK_ENCODING.GZIP) {
-        decompressor = NodeZlib.createGunzip();
+        decompressor = NodeZlib.createGunzip({ chunkSize: 256 * 1024 });
       } else if (encoding !== LOCAL_MIRROR_PACK_ENCODING.RAW) {
         throw new Error(`Unsupported Local Mirror pack encoding: ${encoding}`);
       }
@@ -809,6 +809,9 @@ export function createStreamingPackDecoder(handlers: StreamingPackDecoderHandler
         frame.rejectEnd = reject;
         frame.decompressor!.end();
       });
+      frame.decompressor.close();
+    } else if (frame.decompressor !== null) {
+      frame.decompressor.close();
     }
 
     await drainFrameOutputs(frame);

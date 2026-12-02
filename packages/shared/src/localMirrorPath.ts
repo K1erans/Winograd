@@ -4,11 +4,25 @@ const WINDOWS_DRIVE_PREFIX = /^[A-Za-z]:/;
 const WINDOWS_GIT_SHORT_NAME = /^GIT~\d+$/;
 const WINDOWS_RESERVED_BASENAME = /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)/i;
 
+const NON_ASCII = /[^\x00-\x7f]/;
+
 export function isBlockedLocalMirrorVcsSegment(segment: string): boolean {
-  const candidates = [segment, segment.normalize("NFC")];
+  if (segment.length === 0) return false;
+
+  const first = segment.charCodeAt(0);
+
+  // Fast reject: ASCII segments not starting with '.', 'G', or 'g' cannot match .git/.hg/.svn/GIT~N.
+  if (first !== 46 && first !== 71 && first !== 103 && !NON_ASCII.test(segment)) {
+    return false;
+  }
+
+  const normalized = NON_ASCII.test(segment) ? segment.normalize("NFC") : segment;
+  const candidates = normalized === segment ? [segment] : [segment, normalized];
 
   for (const candidate of candidates) {
-    const base = (candidate.split(":")[0] ?? "").replace(/[. ]+$/, "").toUpperCase();
+    const colon = candidate.indexOf(":");
+    const beforeColon = colon === -1 ? candidate : candidate.slice(0, colon);
+    const base = beforeColon.replace(/[. ]+$/, "").toUpperCase();
 
     if (base === ".GIT" || base === ".HG" || base === ".SVN" || WINDOWS_GIT_SHORT_NAME.test(base)) {
       return true;
@@ -90,7 +104,7 @@ export function validateUntrustedRelativePath(relativePath: string): UntrustedRe
     return { ok: false, reason: "invalid_path" };
   }
 
-  const normalized = relativePath.normalize("NFC");
+  const normalized = NON_ASCII.test(relativePath) ? relativePath.normalize("NFC") : relativePath;
   const segments = normalized.split("/");
 
   for (const segment of segments) {

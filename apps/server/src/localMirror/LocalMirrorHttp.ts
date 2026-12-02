@@ -20,6 +20,8 @@ import {
   LOCAL_MIRROR_PACK_CACHE_HEADER,
   LOCAL_MIRROR_PACK_REVISION_HEADER,
   LOCAL_MIRROR_PACK_ROUTE,
+  LOCAL_MIRROR_SAFETY_VALVE_MAX_BYTES,
+  LOCAL_MIRROR_SAFETY_VALVE_MAX_FILES,
   LOCAL_MIRROR_SHA256_HEADER,
   LOCAL_MIRROR_SIZE_HEADER,
   LOCAL_MIRROR_WORKTREE_DELTA_ROUTE,
@@ -34,6 +36,7 @@ import {
   LocalMirrorWatchClientMessageSchema,
   LocalMirrorWorktreeDeltaRequestSchema,
   type LocalMirrorConflictResponse,
+  type LocalMirrorManifestResponse,
   type LocalMirrorWatchServerMessage,
 } from "@t3tools/contracts";
 import * as ByteSize from "effect/ByteSize";
@@ -627,6 +630,57 @@ const handlePostManifest = Effect.gen(function* () {
 
   const identityHeaders = yield* buildIdentityAndAccessHeaders(authResult.session);
   const fileService = yield* LocalMirrorFileService.LocalMirrorFileService;
+  const packCache = yield* LocalMirrorPackCache.LocalMirrorPackCache;
+
+  // Fast path: when preflight safety-valve summaryOnly is requested on a clean warm workspace
+  // under the safety limits, serve directly from the warm pack metadata without re-walking disk.
+  if (
+    parsed.value.summaryOnly === true &&
+    parsed.value.filterOverrides === undefined &&
+    parsed.value.maxBulkFileBytes === undefined
+  ) {
+    const warmMeta = yield* packCache.getWarmPackMeta(parsed.value.workspaceRoot);
+    const maxFiles = parsed.value.safetyValveMaxFiles ?? LOCAL_MIRROR_SAFETY_VALVE_MAX_FILES;
+    const maxBytes = parsed.value.safetyValveMaxBytes ?? LOCAL_MIRROR_SAFETY_VALVE_MAX_BYTES;
+
+    if (warmMeta !== null && warmMeta.totalFiles <= maxFiles && warmMeta.totalBytes <= maxBytes) {
+      const manifestBody: Types.Mutable<LocalMirrorManifestResponse> = {
+        workspaceRoot: parsed.value.workspaceRoot,
+        entries: [],
+        skippedLargeFiles: warmMeta.skippedLargeFiles,
+        totalFiles: warmMeta.totalFiles,
+        totalBytes: warmMeta.totalBytes,
+        safetyValve: {
+          exceeded: false,
+          totalFiles: warmMeta.totalFiles,
+          totalBytes: warmMeta.totalBytes,
+          maxFiles,
+          maxBytes,
+          topDirectories: [],
+        },
+      };
+
+      if (warmMeta.skippedSymlinks !== undefined) {
+        manifestBody.skippedSymlinks = warmMeta.skippedSymlinks;
+      }
+
+      if (warmMeta.appliedFilter !== undefined) {
+        manifestBody.appliedFilter = warmMeta.appliedFilter;
+      }
+
+      return HttpServerResponse.jsonUnsafe(manifestBody, {
+        status: 200,
+        headers: {
+          ...identityHeaders,
+          "Cache-Control": "no-store",
+          [LOCAL_MIRROR_PACK_CACHE_HEADER]: "warm",
+          "x-t3-local-mirror-wave1-shards": String(
+            warmMeta.wave1Shards ?? LOCAL_MIRROR_DEFAULT_WAVE1_SHARDS,
+          ),
+        },
+      });
+    }
+  }
 
   return yield* fileService.scanManifest(parsed.value).pipe(
     Effect.map((manifest) =>
@@ -731,12 +785,18 @@ const handleGetPack = Effect.gen(function* () {
   const includeGlobs = parsedUrl?.searchParams.getAll("includeGlob") ?? [];
   const excludeGlobs = parsedUrl?.searchParams.getAll("excludeGlob") ?? [];
 
+  const includeWave0 = parsedUrl?.searchParams.get("includeWave0") === "1";
+
   const packInput: Types.Mutable<LocalMirrorPackCache.LocalMirrorPackStreamInput> = {
     workspaceRoot,
     encoding: encodingOption.value,
     wave: waveOption.value,
     shards,
   };
+
+  if (includeWave0) {
+    packInput.includeWave0 = true;
+  }
 
   if (shard !== undefined) {
     packInput.shard = shard;
