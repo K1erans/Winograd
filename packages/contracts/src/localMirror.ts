@@ -4,6 +4,7 @@ import { NonNegativeInt, PositiveInt, TrimmedNonEmptyString } from "./baseSchema
 export const LOCAL_MIRROR_FILE_ROUTE = "/api/local-mirror/file" as const;
 export const LOCAL_MIRROR_MANIFEST_ROUTE = "/api/local-mirror/manifest" as const;
 export const LOCAL_MIRROR_PACK_ROUTE = "/api/local-mirror/pack" as const;
+export const LOCAL_MIRROR_WORKTREE_DELTA_ROUTE = "/api/local-mirror/worktree-delta" as const;
 export const LOCAL_MIRROR_OPS_ROUTE = "/api/local-mirror/ops" as const;
 export const LOCAL_MIRROR_WS_ROUTE = "/ws/local-mirror" as const;
 
@@ -16,6 +17,9 @@ export const LOCAL_MIRROR_SIZE_HEADER = "x-local-mirror-size" as const;
 export const LOCAL_MIRROR_MTIME_HEADER = "x-local-mirror-mtime-ms" as const;
 export const LOCAL_MIRROR_PACK_CACHE_HEADER = "x-local-mirror-pack-cache" as const;
 export const LOCAL_MIRROR_PACK_REVISION_HEADER = "x-local-mirror-pack-revision" as const;
+export const LOCAL_MIRROR_DELTA_ENCODING_HEADER = "x-local-mirror-delta" as const;
+export const LOCAL_MIRROR_DELTA_COUNT_HEADER = "x-local-mirror-delta-count" as const;
+export const LOCAL_MIRROR_ZSTD_DICT_ENCODING = "zstd-dict" as const;
 
 export const LOCAL_MIRROR_DEFAULT_WAVE1_SHARDS = 4;
 
@@ -70,6 +74,8 @@ export const LocalMirrorWatchClientMessageSchema = Schema.Union([
     workspaceRoot: TrimmedNonEmptyString,
     /** When provided, watches only the listed workspace-relative file paths (On-Demand Local File). */
     paths: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
+    /** When true, the server may emit per-file Zstd dictionary delta frames against prior known blobs. */
+    supportsZstdDictDelta: Schema.optional(Schema.Boolean),
   }),
   Schema.Struct({
     type: Schema.Literal("unsubscribe"),
@@ -81,6 +87,10 @@ export const LocalMirrorWatchClientMessageSchema = Schema.Union([
 ]);
 
 export type LocalMirrorWatchClientMessage = typeof LocalMirrorWatchClientMessageSchema.Type;
+
+export const LocalMirrorWatchDeltaEncoding = Schema.Literals(["raw", "gzip", "zstd", "zstd-dict"]);
+
+export type LocalMirrorWatchDeltaEncoding = typeof LocalMirrorWatchDeltaEncoding.Type;
 
 export const LocalMirrorWatchServerMessageSchema = Schema.Union([
   Schema.Struct({
@@ -96,10 +106,11 @@ export const LocalMirrorWatchServerMessageSchema = Schema.Union([
     watchId: TrimmedNonEmptyString,
     relativePath: TrimmedNonEmptyString,
     sha256: LocalMirrorSha256,
+    baseSha256: Schema.optional(LocalMirrorSha256),
     sizeBytes: NonNegativeInt,
     mtimeMs: Schema.Number,
     executable: Schema.Boolean,
-    encoding: Schema.Literals(["raw", "gzip"]),
+    encoding: LocalMirrorWatchDeltaEncoding,
     contentBase64: Schema.String,
   }),
   Schema.Struct({
@@ -242,3 +253,37 @@ export const LocalMirrorOpsResponseSchema = Schema.Struct({
 });
 
 export type LocalMirrorOpsResponse = typeof LocalMirrorOpsResponseSchema.Type;
+
+export const LocalMirrorWorktreeDeltaBaseEntrySchema = Schema.Struct({
+  relativePath: TrimmedNonEmptyString,
+  sha256: LocalMirrorSha256,
+  executable: Schema.Boolean,
+});
+
+export type LocalMirrorWorktreeDeltaBaseEntry = typeof LocalMirrorWorktreeDeltaBaseEntrySchema.Type;
+
+export const LocalMirrorWorktreeDeltaRequestSchema = Schema.Struct({
+  workspaceRoot: TrimmedNonEmptyString,
+  baseWorkspaceRoot: Schema.optionalKey(TrimmedNonEmptyString),
+  baseCommitSha: Schema.optionalKey(TrimmedNonEmptyString),
+  targetCommitSha: Schema.optionalKey(TrimmedNonEmptyString),
+  baseManifestRev: Schema.optionalKey(NonNegativeInt),
+  baseEntries: Schema.optionalKey(Schema.Array(LocalMirrorWorktreeDeltaBaseEntrySchema)),
+  maxBulkFileBytes: Schema.optionalKey(NonNegativeInt),
+});
+
+export type LocalMirrorWorktreeDeltaRequest = typeof LocalMirrorWorktreeDeltaRequestSchema.Type;
+
+export const LocalMirrorWorktreeDeltaMetaSchema = Schema.Struct({
+  workspaceRoot: TrimmedNonEmptyString,
+  baseWorkspaceRoot: Schema.optionalKey(TrimmedNonEmptyString),
+  baseCommitSha: Schema.optionalKey(TrimmedNonEmptyString),
+  targetCommitSha: Schema.optionalKey(TrimmedNonEmptyString),
+  baseManifestRev: Schema.optionalKey(NonNegativeInt),
+  targetManifestRev: Schema.optionalKey(NonNegativeInt),
+  deltaCount: NonNegativeInt,
+  skippedLargeFiles: Schema.Array(LocalMirrorSkippedLargeFileSchema),
+  dirs: Schema.Array(TrimmedNonEmptyString),
+});
+
+export type LocalMirrorWorktreeDeltaMeta = typeof LocalMirrorWorktreeDeltaMetaSchema.Type;

@@ -1325,6 +1325,10 @@ export const DesktopLocalMirrorOpenWorkspaceInputSchema = Schema.Struct({
   environmentLabel: Schema.optional(TrimmedNonEmptyString),
   workspaceRoot: TrimmedNonEmptyString,
   workspaceLabel: Schema.optional(TrimmedNonEmptyString),
+  projectId: Schema.optional(TrimmedNonEmptyString),
+  baseWorkspaceRoot: Schema.optional(TrimmedNonEmptyString),
+  baseCommitSha: Schema.optional(TrimmedNonEmptyString),
+  targetCommitSha: Schema.optional(TrimmedNonEmptyString),
   openSessionId: Schema.optional(TrimmedNonEmptyString),
   editor: Schema.optional(TrimmedNonEmptyString),
   isCustomTerminalProfile: Schema.optional(Schema.Boolean),
@@ -1345,6 +1349,9 @@ export const DesktopLocalMirrorOpenWorkspaceResultSchema = Schema.Union([
     readOnly: Schema.optional(Schema.Boolean),
     launchWave: Schema.optional(Schema.Literals([0, 1])),
     backgroundSyncing: Schema.optional(Schema.Boolean),
+    hydrationSource: Schema.optional(
+      Schema.Literals(["warm", "pack", "standby-hit", "standby-miss-cow"]),
+    ),
   }),
   Schema.Struct({
     ok: Schema.Literal(false),

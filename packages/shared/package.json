@@ -711,6 +711,10 @@
       "types": "./src/localMirrorPack.ts",
       "import": "./src/localMirrorPack.ts"
     },
+    "./localMirrorDictDelta": {
+      "types": "./src/localMirrorDictDelta.ts",
+      "import": "./src/localMirrorDictDelta.ts"
+    },
     "./localMirrorWatcher": {
       "types": "./src/localMirrorWatcher.ts",
       "import": "./src/localMirrorWatcher.ts"
