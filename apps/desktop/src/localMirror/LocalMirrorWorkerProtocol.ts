@@ -8,6 +8,7 @@ import type {
   DesktopLocalMirrorCloseFileInput,
   DesktopLocalMirrorConflictDiffInput,
   DesktopLocalMirrorConflictDiffResult,
+  DesktopLocalMirrorDownloadSkippedFileInput,
   DesktopLocalMirrorFileStatus,
   DesktopLocalMirrorGetMirrorStateInput,
   DesktopLocalMirrorListConflictsInput,
@@ -36,6 +37,11 @@ export type LocalMirrorMainToWorkerMessage =
       readonly type: "materialize-file";
       readonly rpcId: string;
       readonly input: DesktopLocalMirrorMaterializeFileInput;
+    }
+  | {
+      readonly type: "download-skipped-file";
+      readonly rpcId: string;
+      readonly input: DesktopLocalMirrorDownloadSkippedFileInput;
     }
   | {
       readonly type: "close-file";

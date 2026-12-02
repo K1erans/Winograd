@@ -9,6 +9,7 @@ import {
   LOCAL_MIRROR_DELTA_ENCODING_HEADER,
   LOCAL_MIRROR_EXECUTABLE_HEADER,
   LOCAL_MIRROR_FILE_ROUTE,
+  LOCAL_MIRROR_MANIFEST_ROUTE,
   LOCAL_MIRROR_PACK_ROUTE,
   LOCAL_MIRROR_SHA256_HEADER,
   LOCAL_MIRROR_WORKTREE_DELTA_ROUTE,
@@ -289,6 +290,7 @@ describe("LocalMirrorWorkspaceEngine worktree standby pool & live Zstd dict delt
       let deltaCalls = 0;
       let capturedPutDeltaHeader: string | null = null;
       let capturedPutBodyLength = 0;
+      let manifestCalls = 0;
 
       const engine = createLocalMirrorWorkspaceEngine({
         cacheRoot,
@@ -311,6 +313,21 @@ describe("LocalMirrorWorkspaceEngine worktree standby pool & live Zstd dict delt
         fetchFn: async (input, init) => {
           const url = new URL(Predicate.isString(input) ? input : input.toString());
           const method = (init?.method ?? "GET").toUpperCase();
+
+          if (method === "POST" && url.pathname === LOCAL_MIRROR_MANIFEST_ROUTE) {
+            manifestCalls += 1;
+
+            return new Response(
+              JSON.stringify({
+                workspaceRoot: "/srv/repo",
+                entries: [],
+                skippedLargeFiles: [],
+                totalFiles: 1,
+                totalBytes: baseBytes.byteLength,
+              }),
+              { status: 200, headers: { "Content-Type": "application/json" } },
+            );
+          }
 
           if (method === "GET" && url.pathname === LOCAL_MIRROR_PACK_ROUTE) {
             packCalls += 1;
@@ -427,6 +444,7 @@ describe("LocalMirrorWorkspaceEngine worktree standby pool & live Zstd dict delt
 
         await engine.flushPending();
         const packsAfterMain = packCalls;
+        const manifestsAfterMain = manifestCalls;
 
         // Verify WS subscribe advertises supportsZstdDictDelta: true
         const subMsgs = sockets.flatMap((ws) =>
@@ -439,7 +457,7 @@ describe("LocalMirrorWorkspaceEngine worktree standby pool & live Zstd dict delt
 
         expect(subMsgs.some((msg) => msg.supportsZstdDictDelta === true)).toBe(true);
 
-        // 2. Open new worktree of same Project -> Standby Hit via /worktree-delta (zero /pack calls!)
+        // 2. Open new worktree of same Project -> Standby Hit via /worktree-delta (zero /pack or /manifest calls!)
         const wt1Res = await engine.openWorkspace({
           environmentId: envId,
           workspaceRoot: "/srv/repo-wt1",
@@ -448,6 +466,7 @@ describe("LocalMirrorWorkspaceEngine worktree standby pool & live Zstd dict delt
 
         expect(wt1Res.ok).toBe(true);
         expect(packCalls).toBe(packsAfterMain);
+        expect(manifestCalls).toBe(manifestsAfterMain);
         expect(deltaCalls).toBe(1);
 
         if (wt1Res.ok) {

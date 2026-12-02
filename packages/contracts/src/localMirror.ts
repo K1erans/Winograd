@@ -25,10 +25,44 @@ export const LOCAL_MIRROR_DEFAULT_WAVE1_SHARDS = 4;
 
 export const LOCAL_MIRROR_DEFAULT_BULK_FILE_BYTES = 10 * 1024 * 1024;
 export const LOCAL_MIRROR_MAX_SINGLE_FILE_BYTES = 100 * 1024 * 1024;
+export const LOCAL_MIRROR_SAFETY_VALVE_MAX_FILES = 25_000;
+export const LOCAL_MIRROR_SAFETY_VALVE_MAX_BYTES = 500 * 1024 * 1024;
+export const LOCAL_MIRROR_SAFETY_VALVE_TOP_DIRS_LIMIT = 10;
 export const LOCAL_MIRROR_INLINE_DELTA_MAX_BYTES = 64 * 1024;
 export const LOCAL_MIRROR_WATCH_MAX_QUEUED_EVENTS = 500;
 export const LOCAL_MIRROR_WATCH_MAX_QUEUED_BYTES = 2 * 1024 * 1024;
 export const LOCAL_MIRROR_IF_MATCH_NONE = "NONE" as const;
+
+export const LocalMirrorFilterOverridesSchema = Schema.Struct({
+  includeGlobs: Schema.Array(TrimmedNonEmptyString),
+  excludeGlobs: Schema.Array(TrimmedNonEmptyString),
+});
+
+export type LocalMirrorFilterOverrides = typeof LocalMirrorFilterOverridesSchema.Type;
+
+export const DEFAULT_LOCAL_MIRROR_FILTER_OVERRIDES: LocalMirrorFilterOverrides = {
+  includeGlobs: [],
+  excludeGlobs: [],
+};
+
+export const LocalMirrorHeavyDirectorySchema = Schema.Struct({
+  path: TrimmedNonEmptyString,
+  fileCount: NonNegativeInt,
+  totalBytes: NonNegativeInt,
+});
+
+export type LocalMirrorHeavyDirectory = typeof LocalMirrorHeavyDirectorySchema.Type;
+
+export const LocalMirrorSafetyValveSummarySchema = Schema.Struct({
+  exceeded: Schema.Boolean,
+  totalFiles: NonNegativeInt,
+  totalBytes: NonNegativeInt,
+  maxFiles: NonNegativeInt,
+  maxBytes: NonNegativeInt,
+  topDirectories: Schema.Array(LocalMirrorHeavyDirectorySchema),
+});
+
+export type LocalMirrorSafetyValveSummary = typeof LocalMirrorSafetyValveSummarySchema.Type;
 
 export const LocalMirrorSha256 = Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/));
 
@@ -118,11 +152,12 @@ export const LocalMirrorWatchServerMessageSchema = Schema.Union([
     watchId: TrimmedNonEmptyString,
     relativePath: TrimmedNonEmptyString,
     kind: Schema.Literals(["modified", "deleted"]),
-    entryKind: Schema.optional(Schema.Literals(["file", "dir"])),
+    entryKind: Schema.optional(Schema.Literals(["file", "dir", "symlink"])),
     sha256: Schema.optional(LocalMirrorSha256),
     sizeBytes: Schema.optional(NonNegativeInt),
     mtimeMs: Schema.optional(Schema.Number),
     executable: Schema.optional(Schema.Boolean),
+    symlinkTarget: Schema.optional(TrimmedNonEmptyString),
   }),
   Schema.Struct({
     type: Schema.Literal("rescan_required"),
@@ -145,6 +180,10 @@ export type LocalMirrorWatchServerMessage = typeof LocalMirrorWatchServerMessage
 export const LocalMirrorManifestRequestSchema = Schema.Struct({
   workspaceRoot: TrimmedNonEmptyString,
   maxBulkFileBytes: Schema.optionalKey(NonNegativeInt),
+  summaryOnly: Schema.optionalKey(Schema.Boolean),
+  filterOverrides: Schema.optionalKey(LocalMirrorFilterOverridesSchema),
+  safetyValveMaxFiles: Schema.optionalKey(NonNegativeInt),
+  safetyValveMaxBytes: Schema.optionalKey(NonNegativeInt),
 });
 
 export type LocalMirrorManifestRequest = typeof LocalMirrorManifestRequestSchema.Type;
@@ -168,9 +207,19 @@ export const LocalMirrorManifestDirEntrySchema = Schema.Struct({
 
 export type LocalMirrorManifestDirEntry = typeof LocalMirrorManifestDirEntrySchema.Type;
 
+export const LocalMirrorManifestSymlinkEntrySchema = Schema.Struct({
+  kind: Schema.Literal("symlink"),
+  relativePath: TrimmedNonEmptyString,
+  target: TrimmedNonEmptyString,
+  mtimeMs: Schema.Number,
+});
+
+export type LocalMirrorManifestSymlinkEntry = typeof LocalMirrorManifestSymlinkEntrySchema.Type;
+
 export const LocalMirrorManifestEntrySchema = Schema.Union([
   LocalMirrorManifestFileEntrySchema,
   LocalMirrorManifestDirEntrySchema,
+  LocalMirrorManifestSymlinkEntrySchema,
 ]);
 
 export type LocalMirrorManifestEntry = typeof LocalMirrorManifestEntrySchema.Type;
@@ -179,16 +228,37 @@ export const LocalMirrorSkippedLargeFileSchema = Schema.Struct({
   relativePath: TrimmedNonEmptyString,
   sizeBytes: NonNegativeInt,
   mtimeMs: Schema.Number,
+  sha256: Schema.optionalKey(LocalMirrorSha256),
 });
 
 export type LocalMirrorSkippedLargeFile = typeof LocalMirrorSkippedLargeFileSchema.Type;
+
+export const LocalMirrorSkippedSymlinkReason = Schema.Literals([
+  "invalid_target",
+  "absolute_target",
+  "escapes_root",
+  "vcs_metadata",
+  "symlinks_unsupported",
+]);
+
+export type LocalMirrorSkippedSymlinkReason = typeof LocalMirrorSkippedSymlinkReason.Type;
+
+export const LocalMirrorSkippedSymlinkSchema = Schema.Struct({
+  relativePath: TrimmedNonEmptyString,
+  reason: LocalMirrorSkippedSymlinkReason,
+});
+
+export type LocalMirrorSkippedSymlink = typeof LocalMirrorSkippedSymlinkSchema.Type;
 
 export const LocalMirrorManifestResponseSchema = Schema.Struct({
   workspaceRoot: TrimmedNonEmptyString,
   entries: Schema.Array(LocalMirrorManifestEntrySchema),
   skippedLargeFiles: Schema.Array(LocalMirrorSkippedLargeFileSchema),
+  skippedSymlinks: Schema.optionalKey(Schema.Array(LocalMirrorSkippedSymlinkSchema)),
   totalFiles: NonNegativeInt,
   totalBytes: NonNegativeInt,
+  safetyValve: Schema.optionalKey(LocalMirrorSafetyValveSummarySchema),
+  appliedFilter: Schema.optionalKey(LocalMirrorFilterOverridesSchema),
 });
 
 export type LocalMirrorManifestResponse = typeof LocalMirrorManifestResponseSchema.Type;
@@ -197,6 +267,13 @@ export const LocalMirrorPackEncodingName = Schema.Literals(["zstd", "gzip"]);
 
 export type LocalMirrorPackEncodingName = typeof LocalMirrorPackEncodingName.Type;
 
+export const LocalMirrorPackSymlinkEntrySchema = Schema.Struct({
+  relativePath: TrimmedNonEmptyString,
+  target: TrimmedNonEmptyString,
+});
+
+export type LocalMirrorPackSymlinkEntry = typeof LocalMirrorPackSymlinkEntrySchema.Type;
+
 export const LocalMirrorPackWaveQuery = Schema.Literals(["0", "1", "2", "3", "all"]);
 
 export type LocalMirrorPackWaveQuery = typeof LocalMirrorPackWaveQuery.Type;
@@ -204,7 +281,9 @@ export type LocalMirrorPackWaveQuery = typeof LocalMirrorPackWaveQuery.Type;
 export const LocalMirrorPackMetaSchema = Schema.Struct({
   workspaceRoot: TrimmedNonEmptyString,
   dirs: Schema.Array(TrimmedNonEmptyString),
+  symlinks: Schema.optionalKey(Schema.Array(LocalMirrorPackSymlinkEntrySchema)),
   skippedLargeFiles: Schema.Array(LocalMirrorSkippedLargeFileSchema),
+  skippedSymlinks: Schema.optionalKey(Schema.Array(LocalMirrorSkippedSymlinkSchema)),
   totalFiles: NonNegativeInt,
   totalBytes: NonNegativeInt,
   revision: Schema.optionalKey(NonNegativeInt),
@@ -214,6 +293,7 @@ export const LocalMirrorPackMetaSchema = Schema.Struct({
   wave1Shards: Schema.optionalKey(PositiveInt),
   leafDirs: Schema.optionalKey(Schema.Array(TrimmedNonEmptyString)),
   prodLeafDirs: Schema.optionalKey(Schema.Array(TrimmedNonEmptyString)),
+  appliedFilter: Schema.optionalKey(LocalMirrorFilterOverridesSchema),
 });
 
 export type LocalMirrorPackMeta = typeof LocalMirrorPackMetaSchema.Type;
@@ -243,13 +323,19 @@ export const LocalMirrorOpsRequestSchema = Schema.Union([
     toRelativePath: TrimmedNonEmptyString,
     expectedFromSha256: Schema.optional(LocalMirrorSha256),
   }),
+  Schema.Struct({
+    op: Schema.Literal("symlink"),
+    workspaceRoot: TrimmedNonEmptyString,
+    relativePath: TrimmedNonEmptyString,
+    target: TrimmedNonEmptyString,
+  }),
 ]);
 
 export type LocalMirrorOpsRequest = typeof LocalMirrorOpsRequestSchema.Type;
 
 export const LocalMirrorOpsResponseSchema = Schema.Struct({
   ok: Schema.Literal(true),
-  op: Schema.Literals(["mkdir", "rmdir", "rename"]),
+  op: Schema.Literals(["mkdir", "rmdir", "rename", "symlink"]),
 });
 
 export type LocalMirrorOpsResponse = typeof LocalMirrorOpsResponseSchema.Type;

@@ -4,19 +4,25 @@ import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 
 import {
+  DEFAULT_LOCAL_MIRROR_FILTER_OVERRIDES,
   LOCAL_MIRROR_DEFAULT_BULK_FILE_BYTES,
   LOCAL_MIRROR_DEFAULT_WAVE1_SHARDS,
   LocalMirrorPackMetaSchema,
+  type LocalMirrorFilterOverrides,
   type LocalMirrorPackEncodingName,
   type LocalMirrorPackMeta,
+  type LocalMirrorPackSymlinkEntry,
   type LocalMirrorPackWaveQuery,
   type LocalMirrorSkippedLargeFile,
+  type LocalMirrorSkippedSymlink,
 } from "@t3tools/contracts";
 import {
   isExcludedLocalMirrorDirectory,
   isExcludedLocalMirrorPath,
   isPrecompressedLocalMirrorPath,
+  normalizeLocalMirrorFilterOverrides,
 } from "@t3tools/shared/localMirrorFilter";
+import { validatePortableSymlinkTarget } from "@t3tools/shared/localMirrorFsTranslation";
 import {
   classifyLocalMirrorWave,
   dedupeLeafDirectories,
@@ -35,12 +41,15 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
+import type * as Types from "effect/Types";
 
+import * as LocalMirrorProjectFilterResolver from "./LocalMirrorProjectFilterResolver.ts";
 import * as LocalMirrorWorkspaceFence from "./LocalMirrorWorkspaceFence.ts";
 
 const DEFAULT_DIRTY_REBUILD_RATIO = 0.05;
@@ -89,6 +98,7 @@ export interface LocalMirrorPackStreamInput {
   readonly shard?: number;
   readonly shards?: number;
   readonly maxBulkFileBytes?: number;
+  readonly filterOverrides?: LocalMirrorFilterOverrides;
 }
 
 export interface LocalMirrorPackStreamResult {
@@ -119,6 +129,7 @@ export class LocalMirrorPackCache extends Context.Service<
       readonly encoding?: LocalMirrorPackEncodingName;
       readonly shards?: number;
       readonly maxBulkFileBytes?: number;
+      readonly filterOverrides?: LocalMirrorFilterOverrides;
     }) => Effect.Effect<LocalMirrorPackCacheStats, LocalMirrorPackCacheError>;
     readonly markDirty: (input: {
       readonly workspaceRoot: string;
@@ -144,6 +155,7 @@ interface ScannedPackFile {
 interface ScannedWorkspaceSnapshot {
   readonly realWorkspaceRoot: string;
   readonly dirs: readonly string[];
+  readonly symlinks: readonly LocalMirrorPackSymlinkEntry[];
   readonly leafDirs: readonly string[];
   readonly prodLeafDirs: readonly string[];
   readonly waves: readonly [
@@ -153,6 +165,7 @@ interface ScannedWorkspaceSnapshot {
     readonly ScannedPackFile[],
   ];
   readonly skippedLargeFiles: readonly LocalMirrorSkippedLargeFile[];
+  readonly skippedSymlinks: readonly LocalMirrorSkippedSymlink[];
   readonly totalFiles: number;
   readonly totalBytes: number;
   readonly waveBytes: readonly [number, number, number, number];
@@ -178,6 +191,7 @@ interface WorkspacePackCacheEntry {
   readonly originalWorkspaceRoot: string;
   readonly maxBulkFileBytes: number;
   readonly shards: number;
+  readonly filter: LocalMirrorFilterOverrides;
   revision: number;
   rebuildCount: number;
   warmPacks: Map<LocalMirrorPackEncodingName, WarmPackData>;
@@ -401,6 +415,11 @@ const make = Effect.fn("LocalMirrorPackCache.make")(function* (
 ) {
   const path = yield* Path.Path;
   const fence = yield* LocalMirrorWorkspaceFence.LocalMirrorWorkspaceFence;
+
+  const projectFilterResolver = yield* Effect.serviceOption(
+    LocalMirrorProjectFilterResolver.LocalMirrorProjectFilterResolver,
+  );
+
   const serviceScope = yield* Scope.Scope;
 
   const dirtyRebuildThresholdRatio =
@@ -423,8 +442,32 @@ const make = Effect.fn("LocalMirrorPackCache.make")(function* (
   const pendingRebuilds = new Set<Deferred.Deferred<void>>();
   let accessSeq = 0;
 
-  const cacheKeyFor = (realWorkspaceRoot: string, maxBulkFileBytes: number, shards: number) =>
-    `${realWorkspaceRoot}\0${maxBulkFileBytes}\0${shards}`;
+  const filterKeyFor = (filter: LocalMirrorFilterOverrides) =>
+    JSON.stringify([filter.includeGlobs, filter.excludeGlobs]);
+
+  const resolveEffectiveFilter =
+    /* Shares caller's warmWorkspace or streamPack span. */
+    Effect.fnUntraced(function* (
+      workspaceRoot: string,
+      explicit?: LocalMirrorFilterOverrides,
+    ): Effect.fn.Return<LocalMirrorFilterOverrides> {
+      if (explicit !== undefined) {
+        return normalizeLocalMirrorFilterOverrides(explicit);
+      }
+
+      if (Option.isSome(projectFilterResolver)) {
+        return yield* projectFilterResolver.value.resolveForWorkspace(workspaceRoot);
+      }
+
+      return DEFAULT_LOCAL_MIRROR_FILTER_OVERRIDES;
+    });
+
+  const cacheKeyFor = (
+    realWorkspaceRoot: string,
+    maxBulkFileBytes: number,
+    shards: number,
+    filter: LocalMirrorFilterOverrides,
+  ) => `${realWorkspaceRoot}\0${maxBulkFileBytes}\0${shards}\0${filterKeyFor(filter)}`;
 
   const evictIfOverCapacity = () => {
     while (entries.size > maxCachedWorkspaces) {
@@ -449,8 +492,9 @@ const make = Effect.fn("LocalMirrorPackCache.make")(function* (
       workspaceRoot: string,
       realWorkspaceRoot: string,
       maxBulkFileBytes: number,
+      filter: LocalMirrorFilterOverrides,
     ) {
-      const scanKey = `${realWorkspaceRoot}\0${maxBulkFileBytes}`;
+      const scanKey = `${realWorkspaceRoot}\0${maxBulkFileBytes}\0${filterKeyFor(filter)}`;
       const existing = inFlightScans.get(scanKey);
 
       if (existing !== undefined) {
@@ -463,6 +507,7 @@ const make = Effect.fn("LocalMirrorPackCache.make")(function* (
       const result = yield* Effect.tryPromise({
         try: async (): Promise<ScannedWorkspaceSnapshot> => {
           const dirs: string[] = [];
+          const symlinks: LocalMirrorPackSymlinkEntry[] = [];
 
           const waves: [
             ScannedPackFile[],
@@ -472,6 +517,7 @@ const make = Effect.fn("LocalMirrorPackCache.make")(function* (
           ] = [[], [], [], []];
 
           const skippedLargeFiles: LocalMirrorSkippedLargeFile[] = [];
+          const skippedSymlinks: LocalMirrorSkippedSymlink[] = [];
 
           const stack: Array<{ readonly absDir: string; readonly relDir: string }> = [
             { absDir: realWorkspaceRoot, relDir: "" },
@@ -491,14 +537,37 @@ const make = Effect.fn("LocalMirrorPackCache.make")(function* (
             dirents.sort((a, b) => a.name.localeCompare(b.name));
 
             for (const dirent of dirents) {
-              if (dirent.isSymbolicLink()) continue;
-
               const name = dirent.name.normalize("NFC");
               const rel = current.relDir.length === 0 ? name : `${current.relDir}/${name}`;
               const abs = path.join(current.absDir, dirent.name);
 
+              if (dirent.isSymbolicLink()) {
+                if (isExcludedLocalMirrorPath(rel, filter)) continue;
+
+                let linkTarget: string;
+
+                try {
+                  linkTarget = await NodeFSP.readlink(abs);
+                } catch {
+                  continue;
+                }
+
+                const validated = validatePortableSymlinkTarget({
+                  linkRelativePath: rel,
+                  rawTarget: linkTarget,
+                });
+
+                if (validated.ok) {
+                  symlinks.push({ relativePath: rel, target: validated.portableTarget });
+                } else {
+                  skippedSymlinks.push({ relativePath: rel, reason: validated.reason });
+                }
+
+                continue;
+              }
+
               if (dirent.isDirectory()) {
-                if (isExcludedLocalMirrorDirectory(rel)) continue;
+                if (isExcludedLocalMirrorDirectory(rel, filter)) continue;
 
                 let dirStat: NodeFS.Stats;
 
@@ -515,7 +584,7 @@ const make = Effect.fn("LocalMirrorPackCache.make")(function* (
                 continue;
               }
 
-              if (!dirent.isFile() || isExcludedLocalMirrorPath(rel)) continue;
+              if (!dirent.isFile() || isExcludedLocalMirrorPath(rel, filter)) continue;
 
               let fileStat: NodeFS.Stats;
 
@@ -550,7 +619,9 @@ const make = Effect.fn("LocalMirrorPackCache.make")(function* (
           }
 
           dirs.sort((a, b) => a.localeCompare(b));
+          symlinks.sort((a, b) => a.relativePath.localeCompare(b.relativePath));
           skippedLargeFiles.sort((a, b) => a.relativePath.localeCompare(b.relativePath));
+          skippedSymlinks.sort((a, b) => a.relativePath.localeCompare(b.relativePath));
 
           for (const waveFiles of waves) {
             sortFilesForCompression(waveFiles);
@@ -584,10 +655,12 @@ const make = Effect.fn("LocalMirrorPackCache.make")(function* (
           return {
             realWorkspaceRoot,
             dirs,
+            symlinks,
             leafDirs,
             prodLeafDirs,
             waves,
             skippedLargeFiles,
+            skippedSymlinks,
             totalFiles,
             totalBytes,
             waveBytes,
@@ -616,6 +689,7 @@ const make = Effect.fn("LocalMirrorPackCache.make")(function* (
       readonly shards: number;
       readonly maxBulkFileBytes: number;
       readonly revision: number;
+      readonly filter: LocalMirrorFilterOverrides;
     }) {
       const packEncoding =
         input.encoding === "gzip"
@@ -694,7 +768,7 @@ const make = Effect.fn("LocalMirrorPackCache.make")(function* (
             w3Files.length,
           ];
 
-          const meta: LocalMirrorPackMeta = {
+          const meta: Types.Mutable<LocalMirrorPackMeta> = {
             workspaceRoot: input.workspaceRoot,
             dirs: [...input.snapshot.dirs],
             skippedLargeFiles: [...input.snapshot.skippedLargeFiles],
@@ -707,7 +781,16 @@ const make = Effect.fn("LocalMirrorPackCache.make")(function* (
             wave1Shards: input.shards,
             leafDirs: [...input.snapshot.leafDirs],
             prodLeafDirs: [...input.snapshot.prodLeafDirs],
+            appliedFilter: input.filter,
           };
+
+          if (input.snapshot.symlinks.length > 0) {
+            meta.symlinks = [...input.snapshot.symlinks];
+          }
+
+          if (input.snapshot.skippedSymlinks.length > 0) {
+            meta.skippedSymlinks = [...input.snapshot.skippedSymlinks];
+          }
 
           const metaFrame = await encodePackFrameAsync(
             LOCAL_MIRROR_PACK_FRAME_KIND.META,
@@ -759,7 +842,7 @@ const make = Effect.fn("LocalMirrorPackCache.make")(function* (
       const deletedPaths: string[] = [];
 
       for (const [relPath, kind] of input.entry.dirtyOverlay.entries()) {
-        if (isExcludedLocalMirrorPath(relPath)) continue;
+        if (isExcludedLocalMirrorPath(relPath, input.entry.filter)) continue;
 
         if (kind === "deleted") {
           deletedPaths.push(relPath);
@@ -919,6 +1002,7 @@ const make = Effect.fn("LocalMirrorPackCache.make")(function* (
             entry.originalWorkspaceRoot,
             entry.realWorkspaceRoot,
             entry.maxBulkFileBytes,
+            entry.filter,
           );
 
           const targetEncodings: readonly LocalMirrorPackEncodingName[] =
@@ -938,6 +1022,7 @@ const make = Effect.fn("LocalMirrorPackCache.make")(function* (
               shards: entry.shards,
               maxBulkFileBytes: entry.maxBulkFileBytes,
               revision: nextRevision,
+              filter: entry.filter,
             });
 
             entry.warmPacks.set(enc, warm);
@@ -974,8 +1059,15 @@ const make = Effect.fn("LocalMirrorPackCache.make")(function* (
     readonly originalWorkspaceRoot: string;
     readonly maxBulkFileBytes: number;
     readonly shards: number;
+    readonly filter: LocalMirrorFilterOverrides;
   }): WorkspacePackCacheEntry => {
-    const key = cacheKeyFor(input.realWorkspaceRoot, input.maxBulkFileBytes, input.shards);
+    const key = cacheKeyFor(
+      input.realWorkspaceRoot,
+      input.maxBulkFileBytes,
+      input.shards,
+      input.filter,
+    );
+
     let entry = entries.get(key);
 
     if (entry === undefined) {
@@ -984,6 +1076,7 @@ const make = Effect.fn("LocalMirrorPackCache.make")(function* (
         originalWorkspaceRoot: input.originalWorkspaceRoot,
         maxBulkFileBytes: input.maxBulkFileBytes,
         shards: input.shards,
+        filter: input.filter,
         revision: 0,
         rebuildCount: 0,
         warmPacks: new Map(),
@@ -1008,18 +1101,21 @@ const make = Effect.fn("LocalMirrorPackCache.make")(function* (
     const maxBulkFileBytes = input.maxBulkFileBytes ?? LOCAL_MIRROR_DEFAULT_BULK_FILE_BYTES;
     const shards = input.shards ?? defaultWave1Shards;
     const encoding = input.encoding ?? "zstd";
+    const filter = yield* resolveEffectiveFilter(input.workspaceRoot, input.filterOverrides);
 
     const entry = getOrCreateEntry({
       realWorkspaceRoot: authorized.realWorkspaceRoot,
       originalWorkspaceRoot: input.workspaceRoot,
       maxBulkFileBytes,
       shards,
+      filter,
     });
 
     const snapshot = yield* scanWorkspace(
       input.workspaceRoot,
       authorized.realWorkspaceRoot,
       maxBulkFileBytes,
+      filter,
     );
 
     const nextRevision = entry.revision + 1;
@@ -1031,6 +1127,7 @@ const make = Effect.fn("LocalMirrorPackCache.make")(function* (
       shards,
       maxBulkFileBytes,
       revision: nextRevision,
+      filter,
     });
 
     entry.warmPacks.set(encoding, warm);
@@ -1049,12 +1146,14 @@ const make = Effect.fn("LocalMirrorPackCache.make")(function* (
     const shards = input.shards ?? defaultWave1Shards;
     const wave: LocalMirrorPackWaveQuery = input.wave ?? "all";
     const shard = input.shard;
+    const filter = yield* resolveEffectiveFilter(input.workspaceRoot, input.filterOverrides);
 
     const entry = getOrCreateEntry({
       realWorkspaceRoot: authorized.realWorkspaceRoot,
       originalWorkspaceRoot: input.workspaceRoot,
       maxBulkFileBytes,
       shards,
+      filter,
     });
 
     const warm = entry.warmPacks.get(input.encoding);
@@ -1135,6 +1234,7 @@ const make = Effect.fn("LocalMirrorPackCache.make")(function* (
       input.workspaceRoot,
       authorized.realWorkspaceRoot,
       maxBulkFileBytes,
+      filter,
     );
 
     yield* scheduleAsyncRebuild(entry, [input.encoding]);
@@ -1144,7 +1244,7 @@ const make = Effect.fn("LocalMirrorPackCache.make")(function* (
 
     const wave1Shards = shardPackFiles(snapshot.waves[1], shards);
 
-    const coldMeta: LocalMirrorPackMeta = {
+    const coldMeta: Types.Mutable<LocalMirrorPackMeta> = {
       workspaceRoot: input.workspaceRoot,
       dirs: [...snapshot.dirs],
       skippedLargeFiles: [...snapshot.skippedLargeFiles],
@@ -1161,7 +1261,16 @@ const make = Effect.fn("LocalMirrorPackCache.make")(function* (
       wave1Shards: shards,
       leafDirs: [...snapshot.leafDirs],
       prodLeafDirs: [...snapshot.prodLeafDirs],
+      appliedFilter: filter,
     };
+
+    if (snapshot.symlinks.length > 0) {
+      coldMeta.symlinks = [...snapshot.symlinks];
+    }
+
+    if (snapshot.skippedSymlinks.length > 0) {
+      coldMeta.skippedSymlinks = [...snapshot.skippedSymlinks];
+    }
 
     const metaFrame = encodePackFrame(
       LOCAL_MIRROR_PACK_FRAME_KIND.META,
@@ -1297,7 +1406,9 @@ const make = Effect.fn("LocalMirrorPackCache.make")(function* (
           .replace(/^\/+|\/+$/g, "")
           .normalize("NFC");
 
-        if (normalized.length === 0 || isExcludedLocalMirrorPath(normalized)) continue;
+        if (normalized.length === 0 || isExcludedLocalMirrorPath(normalized, entry.filter)) {
+          continue;
+        }
 
         entry.dirtyOverlay.set(normalized, kind);
         changed = true;

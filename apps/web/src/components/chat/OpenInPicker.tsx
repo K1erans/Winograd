@@ -32,6 +32,8 @@ import {
 import type * as Types from "effect/Types";
 import { useRemoteOpenHint } from "../../remoteOpen";
 import { useEnvironment } from "../../state/environments";
+import { useLocalMirrorWorkspaceStatus } from "../../state/localMirrorState";
+import { LocalMirrorSkippedFilesControl } from "../localMirror/LocalMirrorSkippedFilesControl";
 import { ChevronDownIcon, CopyIcon, SquareArrowOutUpRightIcon, TerminalIcon } from "lucide-react";
 
 import { Group, GroupSeparator } from "../ui/group";
@@ -135,6 +137,13 @@ export const OpenInPicker = memo(function OpenInPicker({
   const [menuOpen, setMenuOpen] = useComposerMenuState(isHostEditorDenied);
   const [remoteHintSeen, markRemoteHintSeen] = useRemoteOpenHint();
   const environmentLabel = useEnvironment(environmentId)?.label ?? null;
+
+  const activeMirrorStatus = useLocalMirrorWorkspaceStatus(
+    openIn.mode.kind === "local-mirror" && !openInCwdIsFile ? environmentId : null,
+    openInCwd,
+  );
+
+  const skippedLargeFileEntries = activeMirrorStatus?.skippedLargeFileEntries ?? [];
 
   // Remote editors run on the viewing machine; only desktop can probe that PATH.
   const effectiveEditors = resolveOpenInAvailableEditors({
@@ -667,6 +676,16 @@ export const OpenInPicker = memo(function OpenInPicker({
       />
     ) : null;
 
+  const skippedLargeFilesControl =
+    skippedLargeFileEntries.length > 0 && openInCwd ? (
+      <LocalMirrorSkippedFilesControl
+        environmentId={environmentId}
+        environmentLabel={environmentLabel}
+        workspaceRoot={openInCwd}
+        skippedFiles={skippedLargeFileEntries}
+      />
+    ) : null;
+
   return (
     <>
       {mirrorStatusBadge}
@@ -722,6 +741,7 @@ export const OpenInPicker = memo(function OpenInPicker({
           </MenuPopup>
         </Menu>
       </ActionGroup>
+      {skippedLargeFilesControl}
     </>
   );
 });

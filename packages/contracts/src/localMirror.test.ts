@@ -5,12 +5,23 @@ import {
   ClientSettingsPatch,
   ClientSettingsSchema,
   DEFAULT_CLIENT_SETTINGS,
+  DEFAULT_LOCAL_MIRROR_FILTER_OVERRIDES,
   DEFAULT_LOCAL_MIRROR_MAX_CACHE_BYTES,
+  DEFAULT_SERVER_SETTINGS,
   DesktopLocalMirrorCacheStatsSchema,
   DesktopLocalMirrorClearCacheResultSchema,
+  DesktopLocalMirrorDownloadSkippedFileInputSchema,
+  DesktopLocalMirrorOpenWorkspaceInputSchema,
+  DesktopLocalMirrorOpenWorkspaceResultSchema,
   DesktopLocalMirrorPinMirrorInputSchema,
   DesktopLocalMirrorPurgeEnvironmentResultSchema,
   DesktopLocalMirrorRemoveMirrorResultSchema,
+  DesktopLocalMirrorWorkspaceStatusSchema,
+  EnvironmentId,
+  LOCAL_MIRROR_SAFETY_VALVE_MAX_BYTES,
+  LOCAL_MIRROR_SAFETY_VALVE_MAX_FILES,
+  LocalMirrorFilterOverridesSchema,
+  LocalMirrorManifestRequestSchema,
   LocalMirrorManifestResponseSchema,
   LocalMirrorOpsRequestSchema,
   LocalMirrorPackMetaSchema,
@@ -18,15 +29,36 @@ import {
   LocalMirrorWatchServerMessageSchema,
   LocalMirrorWorktreeDeltaMetaSchema,
   LocalMirrorWorktreeDeltaRequestSchema,
+  PROJECT_SCOPED_SERVER_SETTING_KEYS,
+  ProjectId,
   ServerSettings,
+  ServerSettingsPatch,
 } from "./index.ts";
 
+const decodeManifestRequest = Schema.decodeUnknownSync(LocalMirrorManifestRequestSchema);
 const decodeManifestResponse = Schema.decodeUnknownSync(LocalMirrorManifestResponseSchema);
 const decodePackMeta = Schema.decodeUnknownSync(LocalMirrorPackMetaSchema);
 const decodeOpsRequest = Schema.decodeUnknownSync(LocalMirrorOpsRequestSchema);
 const decodeClientSettings = Schema.decodeUnknownSync(ClientSettingsSchema);
 const decodeClientSettingsPatch = Schema.decodeUnknownSync(ClientSettingsPatch);
 const decodeServerSettings = Schema.decodeUnknownSync(ServerSettings);
+const decodeServerSettingsPatch = Schema.decodeUnknownSync(ServerSettingsPatch);
+const decodeFilterOverrides = Schema.decodeUnknownSync(LocalMirrorFilterOverridesSchema);
+
+const decodeOpenWorkspaceInput = Schema.decodeUnknownSync(
+  DesktopLocalMirrorOpenWorkspaceInputSchema,
+);
+
+const decodeOpenWorkspaceResult = Schema.decodeUnknownSync(
+  DesktopLocalMirrorOpenWorkspaceResultSchema,
+);
+
+const decodeWorkspaceStatus = Schema.decodeUnknownSync(DesktopLocalMirrorWorkspaceStatusSchema);
+
+const decodeDownloadSkippedFileInput = Schema.decodeUnknownSync(
+  DesktopLocalMirrorDownloadSkippedFileInputSchema,
+);
+
 const decodePinMirrorInput = Schema.decodeUnknownSync(DesktopLocalMirrorPinMirrorInputSchema);
 
 const decodeRemoveMirrorResult = Schema.decodeUnknownSync(
@@ -98,6 +130,122 @@ describe("localMirror contracts & preferSshOpen setting", () => {
     });
 
     expect("preferSshOpen" in serverDecoded).toBe(false);
+  });
+
+  it("decodes safety valve, per-project localMirrorFilter settings, and skipped-file IPC schemas", () => {
+    expect(LOCAL_MIRROR_SAFETY_VALVE_MAX_FILES).toBe(25_000);
+    expect(LOCAL_MIRROR_SAFETY_VALVE_MAX_BYTES).toBe(500 * 1024 * 1024);
+    expect(DEFAULT_LOCAL_MIRROR_FILTER_OVERRIDES).toEqual({
+      includeGlobs: [],
+      excludeGlobs: [],
+    });
+    expect(DEFAULT_SERVER_SETTINGS.localMirrorFilter).toEqual({
+      includeGlobs: [],
+      excludeGlobs: [],
+    });
+    expect(PROJECT_SCOPED_SERVER_SETTING_KEYS).toContain("localMirrorFilter");
+
+    const filter = decodeFilterOverrides({
+      includeGlobs: ["dist/public/**"],
+      excludeGlobs: ["datasets/**"],
+    });
+
+    expect(filter.includeGlobs).toEqual(["dist/public/**"]);
+
+    const projectId = ProjectId.make("proj-1");
+
+    const serverPatch = decodeServerSettingsPatch({
+      localMirrorFilter: filter,
+      projectSettingsOverrides: {
+        [projectId]: { localMirrorFilter: filter },
+      },
+    });
+
+    expect(serverPatch.localMirrorFilter).toEqual(filter);
+    expect(serverPatch.projectSettingsOverrides?.[projectId]?.localMirrorFilter).toEqual(filter);
+
+    const manifestReq = decodeManifestRequest({
+      workspaceRoot: "/work/repo",
+      summaryOnly: true,
+      filterOverrides: filter,
+      safetyValveMaxFiles: 100,
+      safetyValveMaxBytes: 1024,
+    });
+
+    expect(manifestReq.summaryOnly).toBe(true);
+
+    const manifestResp = decodeManifestResponse({
+      workspaceRoot: "/work/repo",
+      entries: [],
+      skippedLargeFiles: [
+        {
+          relativePath: "data/big.bin",
+          sizeBytes: 15_000_000,
+          mtimeMs: 300,
+          sha256: "c".repeat(64),
+        },
+      ],
+      totalFiles: 30_000,
+      totalBytes: 600 * 1024 * 1024,
+      safetyValve: {
+        exceeded: true,
+        totalFiles: 30_000,
+        totalBytes: 600 * 1024 * 1024,
+        maxFiles: 25_000,
+        maxBytes: 500 * 1024 * 1024,
+        topDirectories: [{ path: "datasets", fileCount: 28_000, totalBytes: 550 * 1024 * 1024 }],
+      },
+      appliedFilter: filter,
+    });
+
+    expect(manifestResp.safetyValve?.exceeded).toBe(true);
+    expect(manifestResp.safetyValve?.topDirectories[0]?.path).toBe("datasets");
+    expect(manifestResp.appliedFilter).toEqual(filter);
+
+    const openInput = decodeOpenWorkspaceInput({
+      environmentId: EnvironmentId.make("env-1"),
+      workspaceRoot: "/work/repo",
+      proceedDespiteSafetyValve: true,
+      filterOverrides: filter,
+    });
+
+    expect(openInput.proceedDespiteSafetyValve).toBe(true);
+
+    const paused = decodeOpenWorkspaceResult({
+      ok: false,
+      code: "safety-valve-exceeded",
+      message: "Workspace exceeds safety valve",
+      safetyValve: manifestResp.safetyValve!,
+    });
+
+    expect(paused.ok).toBe(false);
+
+    if (!paused.ok && paused.code === "safety-valve-exceeded") {
+      expect(paused.safetyValve.totalFiles).toBe(30_000);
+    }
+
+    const status = decodeWorkspaceStatus({
+      environmentId: EnvironmentId.make("env-1"),
+      workspaceRoot: "/work/repo",
+      localPath: "/cache/m/env-1/repo",
+      state: "synced",
+      syncedFiles: 10,
+      skippedLargeFiles: 1,
+      skippedLargeFileEntries: [
+        { relativePath: "data/big.bin", sizeBytes: 15_000_000, mtimeMs: 300 },
+      ],
+      conflicts: [],
+    });
+
+    expect(status.skippedLargeFileEntries).toHaveLength(1);
+
+    const downloadInput = decodeDownloadSkippedFileInput({
+      environmentId: EnvironmentId.make("env-1"),
+      workspaceRoot: "/work/repo",
+      relativePath: "data/big.bin",
+    });
+
+    expect(downloadInput.relativePath).toBe("data/big.bin");
   });
 
   it("defaults Local Mirror cache cap & retention toggles in ClientSettings and excludes them from ServerSettings", () => {

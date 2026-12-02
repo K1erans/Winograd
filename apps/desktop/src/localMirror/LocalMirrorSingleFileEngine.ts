@@ -20,6 +20,15 @@ import {
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { decompressZstd, decompressZstdWithDictionary } from "@t3tools/shared/localMirrorDictDelta";
+import {
+  canonicalizeLocalMirrorPath,
+  modeForExecutableBit,
+  probeFsCapabilities,
+  renameWithRetry,
+  resolveLocalExecutableBit,
+  type LocalMirrorFsCapabilities,
+  type RenameWithRetryOptions,
+} from "@t3tools/shared/localMirrorFsTranslation";
 import { isIgnoredLocalMirrorFileName } from "@t3tools/shared/localMirrorPath";
 import { createNativeOrFallbackWorkspaceWatcher } from "@t3tools/shared/localMirrorNativeHelper";
 import type {
@@ -40,8 +49,6 @@ import {
   createLocalMirrorConnectionManager,
   type LocalMirrorRouteDecision,
 } from "./LocalMirrorConnectionManager.ts";
-
-const WINDOWS_RENAME_RETRY_MS = [20, 50, 100, 250] as const;
 
 const decodeServerMessage = Schema.decodeUnknownOption(
   Schema.fromJsonString(LocalMirrorWatchServerMessageSchema),
@@ -79,6 +86,8 @@ export interface LocalMirrorSingleFileEngineOptions {
   readonly createWebSocket?: (url: string) => LocalMirrorWebSocketLike;
   readonly onStatusChange?: (statuses: readonly DesktopLocalMirrorFileStatus[]) => void;
   readonly platform?: NodeJS.Platform;
+  readonly fsCapabilities?: LocalMirrorFsCapabilities;
+  readonly renameOptions?: RenameWithRetryOptions;
   readonly now?: () => number;
 }
 
@@ -173,61 +182,33 @@ function wrapNativeWebSocket(url: string): LocalMirrorWebSocketLike {
   };
 }
 
-async function renameWithWindowsRetry(
-  from: string,
-  to: string,
-  platform: NodeJS.Platform,
-): Promise<void> {
-  try {
-    await NodeFSP.rename(from, to);
-
-    return;
-  } catch (error) {
-    const code = error instanceof Error ? errnoCode(error) : undefined;
-
-    if (platform !== "win32" || (code !== "EACCES" && code !== "EBUSY")) {
-      throw error;
-    }
-  }
-
-  for (let i = 0; i < WINDOWS_RENAME_RETRY_MS.length; i++) {
-    const delay = WINDOWS_RENAME_RETRY_MS[i]!;
-    await new Promise<void>((resolve) => setTimeout(resolve, delay));
-
-    try {
-      await NodeFSP.rename(from, to);
-
-      return;
-    } catch (error) {
-      const code = error instanceof Error ? errnoCode(error) : undefined;
-
-      if ((code !== "EACCES" && code !== "EBUSY") || i === WINDOWS_RENAME_RETRY_MS.length - 1) {
-        throw error;
-      }
-    }
-  }
-}
-
 async function atomicWriteBytes(input: {
   readonly targetPath: string;
   readonly stagingDirPath: string;
   readonly bytes: Uint8Array;
   readonly executable?: boolean;
+  readonly supportsExecBit: boolean;
   readonly platform: NodeJS.Platform;
+  readonly renameOptions?: RenameWithRetryOptions | undefined;
 }): Promise<{ readonly mtimeMs: number }> {
   await NodeFSP.mkdir(NodePath.dirname(input.targetPath), { recursive: true, mode: 0o700 });
 
   const stagePath = NodePath.join(input.stagingDirPath, `.wino-stage-${NodeCrypto.randomUUID()}`);
 
+  const retryOptions: RenameWithRetryOptions = {
+    ...input.renameOptions,
+    platform: input.platform,
+  };
+
   try {
     await NodeFSP.writeFile(stagePath, input.bytes, { mode: 0o600 });
 
-    if (input.platform !== "win32" && input.executable !== undefined) {
-      await NodeFSP.chmod(stagePath, input.executable ? 0o755 : 0o644);
+    if (input.supportsExecBit && input.executable !== undefined) {
+      await NodeFSP.chmod(stagePath, modeForExecutableBit(input.executable));
     }
 
     try {
-      await renameWithWindowsRetry(stagePath, input.targetPath, input.platform);
+      await renameWithRetry(stagePath, input.targetPath, retryOptions);
     } catch (error) {
       if (!(error instanceof Error) || errnoCode(error) !== "EXDEV") throw error;
 
@@ -239,11 +220,11 @@ async function atomicWriteBytes(input: {
       try {
         await NodeFSP.writeFile(sameDirStage, input.bytes, { mode: 0o600 });
 
-        if (input.platform !== "win32" && input.executable !== undefined) {
-          await NodeFSP.chmod(sameDirStage, input.executable ? 0o755 : 0o644);
+        if (input.supportsExecBit && input.executable !== undefined) {
+          await NodeFSP.chmod(sameDirStage, modeForExecutableBit(input.executable));
         }
 
-        await renameWithWindowsRetry(sameDirStage, input.targetPath, input.platform);
+        await renameWithRetry(sameDirStage, input.targetPath, retryOptions);
       } catch (innerError) {
         await NodeFSP.unlink(sameDirStage).catch(() => undefined);
         throw innerError;
@@ -265,20 +246,24 @@ async function persistAncestor(
   ancestorFilePath: string,
   stagingDirPath: string,
   record: AncestorRecord,
+  supportsExecBit: boolean,
   platform: NodeJS.Platform,
+  renameOptions?: RenameWithRetryOptions,
 ): Promise<void> {
   const bytes = new TextEncoder().encode(JSON.stringify(record));
   await atomicWriteBytes({
     targetPath: ancestorFilePath,
     stagingDirPath,
     bytes,
+    supportsExecBit,
     platform,
+    renameOptions,
   });
 }
 
 async function readLocalFileState(
   localPath: string,
-  platform: NodeJS.Platform,
+  supportsExecBit: boolean,
   ancestorExecutable: boolean,
 ): Promise<{
   readonly bytes: Uint8Array;
@@ -296,8 +281,11 @@ async function readLocalFileState(
     return {
       bytes,
       sha256: sha256Hex(bytes),
-      // On Windows NTFS, inherit +x from Ancestor O so Windows saves never strip +x on Linux.
-      executable: platform === "win32" ? ancestorExecutable : (stat.mode & 0o111) !== 0,
+      executable: resolveLocalExecutableBit({
+        mode: stat.mode,
+        supportsExecBit,
+        ancestorExecutable,
+      }),
     };
   } catch (error) {
     if (error instanceof Error && errnoCode(error) === "ENOENT") return null;
@@ -311,6 +299,27 @@ export function createLocalMirrorSingleFileEngine(options: LocalMirrorSingleFile
   const watcher = options.watcher ?? ownedWatcher!;
   const fetchFn = options.fetchFn ?? ((input, init) => globalThis.fetch(input, init));
   const createWebSocket = options.createWebSocket ?? wrapNativeWebSocket;
+  const renameOptions = options.renameOptions;
+
+  let cachedCapabilities: LocalMirrorFsCapabilities | null = options.fsCapabilities ?? null;
+
+  const getFsCapabilities = async (): Promise<LocalMirrorFsCapabilities> => {
+    if (cachedCapabilities !== null) return cachedCapabilities;
+
+    try {
+      cachedCapabilities = await probeFsCapabilities(options.cacheRoot, { platform });
+    } catch {
+      cachedCapabilities = {
+        dev: 0,
+        caseSensitive: platform === "linux",
+        supportsSymlinks: platform !== "win32",
+        supportsExecBit: platform !== "win32",
+        supportsClone: false,
+      };
+    }
+
+    return cachedCapabilities;
+  };
 
   const connectionManagerOptions: Types.Mutable<
     Parameters<typeof createLocalMirrorConnectionManager>[0]
@@ -479,9 +488,11 @@ export function createLocalMirrorSingleFileEngine(options: LocalMirrorSingleFile
       readonly mtimeMs: number;
     },
   ) => {
+    const caps = await getFsCapabilities();
+
     const localState = await readLocalFileState(
       entry.localPath,
-      platform,
+      caps.supportsExecBit,
       entry.ancestor.executable,
     );
 
@@ -498,7 +509,14 @@ export function createLocalMirrorSingleFileEngine(options: LocalMirrorSingleFile
         sizeBytes: remote.bytes.byteLength,
         mtimeMs: remote.mtimeMs,
       };
-      await persistAncestor(entry.ancestorFilePath, entry.stagingDirPath, entry.ancestor, platform);
+      await persistAncestor(
+        entry.ancestorFilePath,
+        entry.stagingDirPath,
+        entry.ancestor,
+        caps.supportsExecBit,
+        platform,
+        renameOptions,
+      );
 
       if (entry.state !== "synced") {
         entry.state = "synced";
@@ -520,7 +538,9 @@ export function createLocalMirrorSingleFileEngine(options: LocalMirrorSingleFile
         targetPath: NodePath.join(entry.conflictDirPath, "remote.blob"),
         stagingDirPath: entry.stagingDirPath,
         bytes: remote.bytes,
+        supportsExecBit: caps.supportsExecBit,
         platform,
+        renameOptions,
       });
       await atomicWriteBytes({
         targetPath: NodePath.join(entry.conflictDirPath, "remote.json"),
@@ -533,7 +553,9 @@ export function createLocalMirrorSingleFileEngine(options: LocalMirrorSingleFile
             mtimeMs: remote.mtimeMs,
           }),
         ),
+        supportsExecBit: caps.supportsExecBit,
         platform,
+        renameOptions,
       });
       entry.state = "conflict";
       entry.lastError = "Concurrent remote and local edits detected.";
@@ -548,7 +570,9 @@ export function createLocalMirrorSingleFileEngine(options: LocalMirrorSingleFile
       stagingDirPath: entry.stagingDirPath,
       bytes: remote.bytes,
       executable: remote.executable,
+      supportsExecBit: caps.supportsExecBit,
       platform,
+      renameOptions,
     });
 
     entry.ancestor = {
@@ -558,7 +582,14 @@ export function createLocalMirrorSingleFileEngine(options: LocalMirrorSingleFile
       sizeBytes: remote.bytes.byteLength,
       mtimeMs: written.mtimeMs,
     };
-    await persistAncestor(entry.ancestorFilePath, entry.stagingDirPath, entry.ancestor, platform);
+    await persistAncestor(
+      entry.ancestorFilePath,
+      entry.stagingDirPath,
+      entry.ancestor,
+      caps.supportsExecBit,
+      platform,
+      renameOptions,
+    );
     entry.state = "synced";
     delete entry.lastError;
     emitStatus();
@@ -567,9 +598,11 @@ export function createLocalMirrorSingleFileEngine(options: LocalMirrorSingleFile
   const handleLocalChange = async (entry: TrackedFileEntry) => {
     if (disposed || !trackedFiles.has(entry.key) || entry.state === "conflict") return;
 
+    const caps = await getFsCapabilities();
+
     const localState = await readLocalFileState(
       entry.localPath,
-      platform,
+      caps.supportsExecBit,
       entry.ancestor.executable,
     );
 
@@ -659,7 +692,9 @@ export function createLocalMirrorSingleFileEngine(options: LocalMirrorSingleFile
         targetPath: NodePath.join(entry.conflictDirPath, "remote.json"),
         stagingDirPath: entry.stagingDirPath,
         bytes: new TextEncoder().encode(conflictText),
+        supportsExecBit: caps.supportsExecBit,
         platform,
+        renameOptions,
       });
       entry.state = "conflict";
       entry.lastError = "Remote file changed before local save could be uploaded.";
@@ -684,7 +719,14 @@ export function createLocalMirrorSingleFileEngine(options: LocalMirrorSingleFile
       mtimeMs: Date.now(),
     };
     entry.pendingLocalChanges = 0;
-    await persistAncestor(entry.ancestorFilePath, entry.stagingDirPath, entry.ancestor, platform);
+    await persistAncestor(
+      entry.ancestorFilePath,
+      entry.stagingDirPath,
+      entry.ancestor,
+      caps.supportsExecBit,
+      platform,
+      renameOptions,
+    );
     entry.state = "synced";
     delete entry.lastError;
     emitStatus();
@@ -761,9 +803,11 @@ export function createLocalMirrorSingleFileEngine(options: LocalMirrorSingleFile
 
       if (message.kind === "deleted") {
         enqueueFileWork(entry, async () => {
+          const caps = await getFsCapabilities();
+
           const localState = await readLocalFileState(
             entry.localPath,
-            platform,
+            caps.supportsExecBit,
             entry.ancestor.executable,
           );
 
@@ -898,9 +942,11 @@ export function createLocalMirrorSingleFileEngine(options: LocalMirrorSingleFile
             for (const entry of trackedFiles.values()) {
               if (entry.environmentId === environmentId) {
                 enqueueFileWork(entry, async () => {
+                  const caps = await getFsCapabilities();
+
                   const localState = await readLocalFileState(
                     entry.localPath,
-                    platform,
+                    caps.supportsExecBit,
                     entry.ancestor.executable,
                   ).catch(() => null);
 
@@ -959,7 +1005,7 @@ export function createLocalMirrorSingleFileEngine(options: LocalMirrorSingleFile
           return;
         }
 
-        const baseName = NodePath.basename(event.fileName);
+        const baseName = canonicalizeLocalMirrorPath(NodePath.basename(event.fileName));
 
         if (isIgnoredLocalMirrorFileName(baseName)) return;
 
@@ -1029,12 +1075,16 @@ export function createLocalMirrorSingleFileEngine(options: LocalMirrorSingleFile
       };
     }
 
+    const caps = await getFsCapabilities();
+
     const written = await atomicWriteBytes({
       targetPath: paths.localPath,
       stagingDirPath: paths.stagingDirPath,
       bytes: fetched.bytes,
       executable: fetched.executable,
+      supportsExecBit: caps.supportsExecBit,
       platform,
+      renameOptions,
     });
 
     const ancestor: AncestorRecord = {
@@ -1048,7 +1098,14 @@ export function createLocalMirrorSingleFileEngine(options: LocalMirrorSingleFile
       mtimeMs: written.mtimeMs,
     };
 
-    await persistAncestor(paths.ancestorFilePath, paths.stagingDirPath, ancestor, platform);
+    await persistAncestor(
+      paths.ancestorFilePath,
+      paths.stagingDirPath,
+      ancestor,
+      caps.supportsExecBit,
+      platform,
+      renameOptions,
+    );
 
     const entry: TrackedFileEntry = {
       key: paths.ancestorKey,
@@ -1162,10 +1219,12 @@ export function createLocalMirrorSingleFileEngine(options: LocalMirrorSingleFile
       entry.relativePath,
     );
 
+    const caps = await getFsCapabilities();
+
     if (!fetched.ok) {
       const localState = await readLocalFileState(
         entry.localPath,
-        platform,
+        caps.supportsExecBit,
         entry.ancestor.executable,
       ).catch(() => null);
 
@@ -1210,7 +1269,7 @@ export function createLocalMirrorSingleFileEngine(options: LocalMirrorSingleFile
 
     const localState = await readLocalFileState(
       entry.localPath,
-      platform,
+      caps.supportsExecBit,
       entry.ancestor.executable,
     ).catch(() => null);
 
@@ -1325,9 +1384,11 @@ export function createLocalMirrorSingleFileEngine(options: LocalMirrorSingleFile
       for (const entry of entries) {
         await new Promise<void>((resolve) => {
           enqueueFileWork(entry, async () => {
+            const caps = await getFsCapabilities();
+
             const localState = await readLocalFileState(
               entry.localPath,
-              platform,
+              caps.supportsExecBit,
               entry.ancestor.executable,
             ).catch(() => null);
 
@@ -1379,9 +1440,11 @@ export function createLocalMirrorSingleFileEngine(options: LocalMirrorSingleFile
     for (const entry of trackedFiles.values()) {
       await new Promise<void>((resolve) => {
         enqueueFileWork(entry, async () => {
+          const caps = await getFsCapabilities();
+
           const localState = await readLocalFileState(
             entry.localPath,
-            platform,
+            caps.supportsExecBit,
             entry.ancestor.executable,
           ).catch(() => null);
 

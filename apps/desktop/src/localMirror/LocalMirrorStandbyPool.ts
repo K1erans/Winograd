@@ -7,6 +7,7 @@ import * as NodePath from "node:path";
 import {
   EnvironmentId,
   LocalMirrorWorktreeDeltaMetaSchema,
+  type LocalMirrorSkippedLargeFile,
   type LocalMirrorWorktreeDeltaBaseEntry,
   type LocalMirrorWorktreeDeltaMeta,
   type LocalMirrorWorktreeDeltaRequest,
@@ -56,6 +57,11 @@ const PersistedStandbyEntrySchema = Schema.Union([
   }),
   Schema.Struct({
     kind: Schema.Literal("dir"),
+    mtimeMs: Schema.optionalKey(Schema.Number),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("symlink"),
+    target: Schema.String,
     mtimeMs: Schema.optionalKey(Schema.Number),
   }),
 ]);
@@ -125,6 +131,7 @@ export type HydrateWorktreeResult =
       readonly hydrationSource: "standby-hit" | "standby-miss-cow";
       readonly appliedDeltas: number;
       readonly skippedLargeFiles: number;
+      readonly skippedLargeFileEntries: readonly LocalMirrorSkippedLargeFile[];
       readonly targetCommitSha?: string;
       readonly targetManifestRev?: number;
     }
@@ -1111,6 +1118,7 @@ export function createLocalMirrorStandbyPool(options: LocalMirrorStandbyPoolOpti
       hydrationSource,
       appliedDeltas: decoded.records.length,
       skippedLargeFiles: decoded.meta.skippedLargeFiles.length,
+      skippedLargeFileEntries: decoded.meta.skippedLargeFiles,
     };
 
     if (decoded.meta.targetCommitSha !== undefined) {

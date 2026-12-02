@@ -22,6 +22,12 @@ import { ExecutionEnvironmentDescriptor } from "./environment.ts";
 import { type ClientSettings, type QuitConfirmationMode, SnapShotShortcut } from "./settings.ts";
 import { EditorId } from "./editor.ts";
 import { CustomOpenProfileId } from "./customOpenProfile.ts";
+import {
+  LocalMirrorFilterOverridesSchema,
+  LocalMirrorSafetyValveSummarySchema,
+  LocalMirrorSkippedLargeFileSchema,
+  LocalMirrorSkippedSymlinkSchema,
+} from "./localMirror.ts";
 import { KeybindingShortcut, type PreviewForwardedShortcut } from "./keybindings.ts";
 
 import type {
@@ -1334,6 +1340,8 @@ export const DesktopLocalMirrorOpenWorkspaceInputSchema = Schema.Struct({
   isCustomTerminalProfile: Schema.optional(Schema.Boolean),
   isSingleFile: Schema.optional(Schema.Boolean),
   isTerminal: Schema.optional(Schema.Boolean),
+  proceedDespiteSafetyValve: Schema.optional(Schema.Boolean),
+  filterOverrides: Schema.optional(LocalMirrorFilterOverridesSchema),
 });
 
 export type DesktopLocalMirrorOpenWorkspaceInput =
@@ -1352,6 +1360,12 @@ export const DesktopLocalMirrorOpenWorkspaceResultSchema = Schema.Union([
     hydrationSource: Schema.optional(
       Schema.Literals(["warm", "pack", "standby-hit", "standby-miss-cow"]),
     ),
+  }),
+  Schema.Struct({
+    ok: Schema.Literal(false),
+    code: Schema.Literal("safety-valve-exceeded"),
+    message: Schema.String,
+    safetyValve: LocalMirrorSafetyValveSummarySchema,
   }),
   Schema.Struct({
     ok: Schema.Literal(false),
@@ -1405,6 +1419,16 @@ export const DesktopLocalMirrorOpenControlInputSchema = Schema.Struct({
 export type DesktopLocalMirrorOpenControlInput =
   typeof DesktopLocalMirrorOpenControlInputSchema.Type;
 
+export const DesktopLocalMirrorDownloadSkippedFileInputSchema = Schema.Struct({
+  environmentId: EnvironmentId,
+  environmentLabel: Schema.optional(TrimmedNonEmptyString),
+  workspaceRoot: TrimmedNonEmptyString,
+  relativePath: TrimmedNonEmptyString,
+});
+
+export type DesktopLocalMirrorDownloadSkippedFileInput =
+  typeof DesktopLocalMirrorDownloadSkippedFileInputSchema.Type;
+
 export const DesktopLocalMirrorStopMirrorInputSchema = Schema.Struct({
   environmentId: EnvironmentId,
   workspaceRoot: TrimmedNonEmptyString,
@@ -1426,6 +1450,8 @@ export const DesktopLocalMirrorWorkspaceConflictReason = Schema.Literals([
   "modify-delete-local",
   "modify-delete-remote",
   "type-mismatch",
+  "case-conflict",
+  "nfc-collision",
 ]);
 
 export type DesktopLocalMirrorWorkspaceConflictReason =
@@ -1436,6 +1462,7 @@ export const DesktopLocalMirrorWorkspaceConflictSchema = Schema.Struct({
   reason: DesktopLocalMirrorWorkspaceConflictReason,
   localPath: TrimmedNonEmptyString,
   conflictDirPath: TrimmedNonEmptyString,
+  collidingPaths: Schema.optionalKey(Schema.Array(Schema.String)),
   detectedAtMs: Schema.optional(Schema.Number),
 });
 
@@ -1477,6 +1504,9 @@ export const DesktopLocalMirrorWorkspaceStatusSchema = Schema.Struct({
   state: DesktopLocalMirrorFileSyncState,
   syncedFiles: NonNegativeInt,
   skippedLargeFiles: NonNegativeInt,
+  skippedSymlinks: Schema.optionalKey(Schema.Array(LocalMirrorSkippedSymlinkSchema)),
+  notices: Schema.optionalKey(Schema.Array(Schema.String)),
+  skippedLargeFileEntries: Schema.optionalKey(Schema.Array(LocalMirrorSkippedLargeFileSchema)),
   conflicts: Schema.Array(DesktopLocalMirrorWorkspaceConflictSchema),
   readOnly: Schema.optional(Schema.Boolean),
   pendingLocalChanges: Schema.optional(NonNegativeInt),
@@ -1706,6 +1736,9 @@ export type DesktopLocalMirrorPurgeEnvironmentResult =
 export interface DesktopLocalMirrorBridge {
   materializeFile: (
     input: DesktopLocalMirrorMaterializeFileInput,
+  ) => Promise<DesktopLocalMirrorMaterializeFileResult>;
+  downloadSkippedFile?: (
+    input: DesktopLocalMirrorDownloadSkippedFileInput,
   ) => Promise<DesktopLocalMirrorMaterializeFileResult>;
   closeFile: (input: DesktopLocalMirrorCloseFileInput) => Promise<void>;
   listStatus: () => Promise<readonly DesktopLocalMirrorFileStatus[]>;

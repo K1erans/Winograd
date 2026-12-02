@@ -14,6 +14,7 @@ import {
   type DesktopLocalMirrorCloseFileInput,
   type DesktopLocalMirrorConflictDiffInput,
   type DesktopLocalMirrorConflictDiffResult,
+  type DesktopLocalMirrorDownloadSkippedFileInput,
   type DesktopLocalMirrorFileStatus,
   type DesktopLocalMirrorGetMirrorStateInput,
   type DesktopLocalMirrorListConflictsInput,
@@ -68,6 +69,9 @@ export class DesktopLocalMirror extends Context.Service<
   {
     readonly materializeFile: (
       input: DesktopLocalMirrorMaterializeFileInput,
+    ) => Effect.Effect<DesktopLocalMirrorMaterializeFileResult>;
+    readonly downloadSkippedFile: (
+      input: DesktopLocalMirrorDownloadSkippedFileInput,
     ) => Effect.Effect<DesktopLocalMirrorMaterializeFileResult>;
     readonly closeFile: (input: DesktopLocalMirrorCloseFileInput) => Effect.Effect<void>;
     readonly listStatus: () => Effect.Effect<readonly DesktopLocalMirrorFileStatus[]>;
@@ -800,6 +804,32 @@ const make = Effect.gen(function* () {
     }));
   });
 
+  const downloadSkippedFile: DesktopLocalMirror["Service"]["downloadSkippedFile"] = Effect.fn(
+    "DesktopLocalMirror.downloadSkippedFile",
+  )(function* (input) {
+    const proc = yield* ensureWorker;
+    const rpcId = yield* random.uuidV4();
+    const deferred = yield* Deferred.make<DesktopLocalMirrorMaterializeFileResult>();
+    pendingMaterialize.set(rpcId, deferred);
+
+    postToWorker(proc, {
+      type: "download-skipped-file",
+      rpcId,
+      input,
+    });
+
+    const result = yield* Deferred.await(deferred).pipe(
+      Effect.timeoutOption(WORKSPACE_OPEN_TIMEOUT),
+      Effect.ensuring(Effect.sync(() => pendingMaterialize.delete(rpcId))),
+    );
+
+    return Option.getOrElse(result, (): DesktopLocalMirrorMaterializeFileResult => ({
+      ok: false,
+      code: "sync-failed",
+      message: "Timed out downloading skipped file.",
+    }));
+  });
+
   const closeFile: DesktopLocalMirror["Service"]["closeFile"] = Effect.fn(
     "DesktopLocalMirror.closeFile",
   )(function* (input) {
@@ -1296,6 +1326,7 @@ const make = Effect.gen(function* () {
 
   return DesktopLocalMirror.of({
     materializeFile,
+    downloadSkippedFile,
     closeFile,
     listStatus,
     openWorkspace,

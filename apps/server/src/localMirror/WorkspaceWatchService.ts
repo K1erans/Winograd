@@ -3,16 +3,24 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 
 import {
+  DEFAULT_LOCAL_MIRROR_FILTER_OVERRIDES,
   LOCAL_MIRROR_INLINE_DELTA_MAX_BYTES,
   LOCAL_MIRROR_WATCH_MAX_QUEUED_BYTES,
   LOCAL_MIRROR_WATCH_MAX_QUEUED_EVENTS,
+  type LocalMirrorFilterOverrides,
   type LocalMirrorWatchServerMessage,
 } from "@t3tools/contracts";
 import { compressZstdWithDictionary } from "@t3tools/shared/localMirrorDictDelta";
 import {
   isExcludedLocalMirrorDirectory,
   isExcludedLocalMirrorPath,
+  normalizeLocalMirrorFilterOverrides,
 } from "@t3tools/shared/localMirrorFilter";
+import {
+  canonicalizeLocalMirrorPath,
+  hasExecutableBit,
+  validatePortableSymlinkTarget,
+} from "@t3tools/shared/localMirrorFsTranslation";
 import { isIgnoredLocalMirrorFileName } from "@t3tools/shared/localMirrorPath";
 import { createNativeOrFallbackWorkspaceWatcher } from "@t3tools/shared/localMirrorNativeHelper";
 import type {
@@ -23,11 +31,13 @@ import type {
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
+import * as LocalMirrorProjectFilterResolver from "./LocalMirrorProjectFilterResolver.ts";
 import * as LocalMirrorWorkspaceFence from "./LocalMirrorWorkspaceFence.ts";
 
 const HASH_CHUNK_BYTES = 64 * 1024;
@@ -93,6 +103,7 @@ export interface WorkspaceWatchInput {
   readonly workspaceRoot: string;
   readonly paths?: readonly string[];
   readonly supportsZstdDictDelta?: boolean;
+  readonly filterOverrides?: LocalMirrorFilterOverrides;
 }
 
 export interface WorkspaceWatchServiceOptions {
@@ -159,6 +170,11 @@ const make = Effect.fn("WorkspaceWatchService.make")(function* (
 ) {
   const path = yield* Path.Path;
   const fence = yield* LocalMirrorWorkspaceFence.LocalMirrorWorkspaceFence;
+
+  const projectFilterResolver = yield* Effect.serviceOption(
+    LocalMirrorProjectFilterResolver.LocalMirrorProjectFilterResolver,
+  );
+
   const watcher = options?.watcher ?? createNativeOrFallbackWorkspaceWatcher();
   const inlineDeltaMaxBytes = options?.inlineDeltaMaxBytes ?? LOCAL_MIRROR_INLINE_DELTA_MAX_BYTES;
   const maxQueuedEvents = options?.maxQueuedEvents ?? LOCAL_MIRROR_WATCH_MAX_QUEUED_EVENTS;
@@ -168,6 +184,7 @@ const make = Effect.fn("WorkspaceWatchService.make")(function* (
     realWorkspaceRoot: string,
     startDir: string,
     startRel: string,
+    filter: LocalMirrorFilterOverrides,
   ): Promise<readonly string[]> => {
     const collected: string[] = [startDir];
 
@@ -190,7 +207,7 @@ const make = Effect.fn("WorkspaceWatchService.make")(function* (
         const name = dirent.name.normalize("NFC");
         const rel = current.rel.length === 0 ? name : `${current.rel}/${name}`;
 
-        if (isExcludedLocalMirrorDirectory(rel)) continue;
+        if (isExcludedLocalMirrorDirectory(rel, filter)) continue;
 
         const abs = path.join(current.abs, dirent.name);
         collected.push(abs);
@@ -210,13 +227,34 @@ const make = Effect.fn("WorkspaceWatchService.make")(function* (
       workspaceRoot: string,
       relativePath: string,
       knownBlobs: BoundedWatchBlobCache | null,
+      filter: LocalMirrorFilterOverrides,
       onDirectoryDiscovered?: (absDir: string, relDir: string) => Effect.Effect<void>,
     ): Effect.fn.Return<LocalMirrorWatchServerMessage | null> {
       const resolved = yield* fence
         .resolvePath({ workspaceRoot, relativePath, mode: "stat" })
         .pipe(Effect.orElseSucceed(() => null));
 
-      if (resolved === null || resolved.isSymlink) return null;
+      if (resolved === null) return null;
+
+      if (resolved.isSymlink) {
+        if (resolved.symlinkTarget === undefined) return null;
+
+        const validated = validatePortableSymlinkTarget({
+          linkRelativePath: relativePath,
+          rawTarget: resolved.symlinkTarget,
+        });
+
+        if (!validated.ok) return null;
+
+        return {
+          type: "invalidate",
+          watchId,
+          relativePath: canonicalizeLocalMirrorPath(relativePath),
+          kind: "modified",
+          entryKind: "symlink",
+          symlinkTarget: validated.portableTarget,
+        } satisfies LocalMirrorWatchServerMessage;
+      }
 
       const statResult = yield* Effect.promise(() =>
         NodeFSP.lstat(resolved.realPath).catch(() => null),
@@ -234,7 +272,10 @@ const make = Effect.fn("WorkspaceWatchService.make")(function* (
       }
 
       if (statResult.isDirectory()) {
-        if (onDirectoryDiscovered !== undefined && !isExcludedLocalMirrorDirectory(relativePath)) {
+        if (
+          onDirectoryDiscovered !== undefined &&
+          !isExcludedLocalMirrorDirectory(relativePath, filter)
+        ) {
           yield* onDirectoryDiscovered(resolved.realPath, relativePath);
         }
 
@@ -250,7 +291,7 @@ const make = Effect.fn("WorkspaceWatchService.make")(function* (
       return yield* fence.openFile({ workspaceRoot, relativePath, mode: "read" }).pipe(
         Effect.flatMap((opened) =>
           Effect.gen(function* () {
-            const executable = (opened.stat.mode & 0o111) !== 0;
+            const executable = hasExecutableBit(opened.stat.mode);
             const priorBlob = knownBlobs?.get(relativePath);
 
             const canReadForInlineOrDict =
@@ -374,10 +415,17 @@ const make = Effect.fn("WorkspaceWatchService.make")(function* (
     });
 
   const watch: WorkspaceWatchService["Service"]["watch"] = Effect.fn("WorkspaceWatchService.watch")(
-    function* ({ watchId, workspaceRoot, paths, supportsZstdDictDelta }) {
+    function* ({ watchId, workspaceRoot, paths, supportsZstdDictDelta, filterOverrides }) {
       const authorized = yield* fence.authorizeWorkspaceRoot(workspaceRoot);
       const isFullWorkspaceWatch = paths === undefined || paths.length === 0;
       const knownBlobs = supportsZstdDictDelta === true ? new BoundedWatchBlobCache() : null;
+
+      const effectiveFilter: LocalMirrorFilterOverrides =
+        filterOverrides !== undefined
+          ? normalizeLocalMirrorFilterOverrides(filterOverrides)
+          : Option.isSome(projectFilterResolver)
+            ? yield* projectFilterResolver.value.resolveForWorkspace(workspaceRoot)
+            : DEFAULT_LOCAL_MIRROR_FILTER_OVERRIDES;
 
       // Map watched directory -> tracked filenames -> workspace-relative path (null value = watch all files in dir).
       const watchedDirectories = new Map<string, Map<string, string> | null>();
@@ -434,7 +482,12 @@ const make = Effect.fn("WorkspaceWatchService.make")(function* (
         }
       } else {
         const dirs = yield* Effect.promise(() =>
-          collectNonExcludedDirs(authorized.realWorkspaceRoot, authorized.realWorkspaceRoot, ""),
+          collectNonExcludedDirs(
+            authorized.realWorkspaceRoot,
+            authorized.realWorkspaceRoot,
+            "",
+            effectiveFilter,
+          ),
         );
 
         for (const dir of dirs) {
@@ -515,7 +568,7 @@ const make = Effect.fn("WorkspaceWatchService.make")(function* (
 
             if (rel.length === 0 || rel.startsWith("../") || rel === "..") return;
 
-            if (isExcludedLocalMirrorPath(rel)) return;
+            if (isExcludedLocalMirrorPath(rel, effectiveFilter)) return;
 
             Queue.offerUnsafe(rawQueue, { kind: "file", relativePath: rel });
           },
@@ -532,7 +585,7 @@ const make = Effect.fn("WorkspaceWatchService.make")(function* (
       const onDirectoryDiscovered = isFullWorkspaceWatch
         ? (absDir: string, relDir: string) =>
             Effect.promise(() =>
-              collectNonExcludedDirs(authorized.realWorkspaceRoot, absDir, relDir),
+              collectNonExcludedDirs(authorized.realWorkspaceRoot, absDir, relDir, effectiveFilter),
             ).pipe(
               Effect.tap((subDirs) =>
                 Effect.sync(() => {
@@ -574,6 +627,7 @@ const make = Effect.fn("WorkspaceWatchService.make")(function* (
             workspaceRoot,
             item.relativePath,
             knownBlobs,
+            effectiveFilter,
             onDirectoryDiscovered,
           );
 
