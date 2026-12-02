@@ -291,7 +291,9 @@ export function reconcileWorkspaceTrees(input: {
   readonly ancestor: LocalMirrorTreeMap;
   readonly local: LocalMirrorTreeMap;
   readonly remote: LocalMirrorTreeMap;
+  readonly heldPaths?: ReadonlySet<string>;
 }): readonly WorkspaceReconcileOp[] {
+  const heldPaths = input.heldPaths;
   const allPaths = new Set<string>();
 
   for (const key of input.ancestor.keys()) allPaths.add(key);
@@ -335,6 +337,15 @@ export function reconcileWorkspaceTrees(input: {
     const local = input.local.get(relativePath) ?? null;
     const remote = input.remote.get(relativePath) ?? null;
     const action = reconcileThreeWayEntry({ ancestor, local, remote });
+
+    if (
+      heldPaths !== undefined &&
+      heldPaths.has(relativePath) &&
+      action.kind !== "advance-ancestor" &&
+      action.kind !== "conflict"
+    ) {
+      continue;
+    }
 
     switch (action.kind) {
       case "noop":

@@ -678,6 +678,16 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     getMirrorState: (input) =>
       ipcRenderer.invoke(IpcChannels.LOCAL_MIRROR_GET_MIRROR_STATE_CHANNEL, input),
     listMirrors: () => ipcRenderer.invoke(IpcChannels.LOCAL_MIRROR_LIST_MIRRORS_CHANNEL),
+    listConflicts: (input) =>
+      ipcRenderer.invoke(IpcChannels.LOCAL_MIRROR_LIST_CONFLICTS_CHANNEL, input),
+    getConflictDiff: (input) =>
+      ipcRenderer.invoke(IpcChannels.LOCAL_MIRROR_GET_CONFLICT_DIFF_CHANNEL, input),
+    resolveConflict: (input) =>
+      ipcRenderer.invoke(IpcChannels.LOCAL_MIRROR_RESOLVE_CONFLICT_CHANNEL, input),
+    confirmMassDelete: (input) =>
+      ipcRenderer.invoke(IpcChannels.LOCAL_MIRROR_CONFIRM_MASS_DELETE_CHANNEL, input),
+    abortMassDelete: (input) =>
+      ipcRenderer.invoke(IpcChannels.LOCAL_MIRROR_ABORT_MASS_DELETE_CHANNEL, input),
     pinMirror: (input) => ipcRenderer.invoke(IpcChannels.LOCAL_MIRROR_PIN_MIRROR_CHANNEL, input),
     removeMirror: (input) =>
       ipcRenderer.invoke(IpcChannels.LOCAL_MIRROR_REMOVE_MIRROR_CHANNEL, input),
