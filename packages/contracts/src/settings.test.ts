@@ -22,6 +22,8 @@ import {
   resolveProviderInstanceEnabled,
   ServerSettings,
   ServerSettingsPatch,
+  SidebarView,
+  DEFAULT_SIDEBAR_VIEW,
   withIdleCompaction,
 } from "./settings.ts";
 
@@ -55,6 +57,41 @@ it("drops theme defaults from a client's settings patch", () => {
       defaultAppearanceSetAt: "2026-11-13T00:00:00.000Z",
     }),
   ).toEqual({ newWorktreesStartFromOrigin: false });
+});
+
+describe("SidebarView", () => {
+  const decodeSidebarView = Schema.decodeUnknownSync(SidebarView);
+  const encodeSidebarView = Schema.encodeSync(SidebarView);
+
+  const view = {
+    id: "focus",
+    name: "Focus",
+    status: ["active", "working"],
+    lastActivity: "7d",
+    groupBy: "project",
+    sortBy: "created_at",
+  };
+
+  it("round-trips a valid view", () => {
+    expect(encodeSidebarView(decodeSidebarView(view))).toEqual(view);
+  });
+
+  it("round-trips the built-in default view", () => {
+    expect(decodeSidebarView(encodeSidebarView(DEFAULT_SIDEBAR_VIEW))).toEqual(
+      DEFAULT_SIDEBAR_VIEW,
+    );
+  });
+
+  it("rejects an unknown groupBy or lastActivity", () => {
+    expect(() => decodeSidebarView({ ...view, groupBy: "folder" })).toThrow();
+    expect(() => decodeSidebarView({ ...view, lastActivity: "1y" })).toThrow();
+  });
+
+  it("rejects an empty or repeated status set", () => {
+    expect(() => decodeSidebarView({ ...view, status: [] })).toThrow();
+    expect(() => decodeSidebarView({ ...view, status: ["active", "active"] })).toThrow();
+    expect(() => decodeSidebarView({ ...view, status: ["pinned"] })).toThrow();
+  });
 });
 
 describe("storage cleanup settings", () => {

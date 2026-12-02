@@ -98,6 +98,47 @@ export const SidebarProjectGroupingMode = Schema.Literals([
 export type SidebarProjectGroupingMode = typeof SidebarProjectGroupingMode.Type;
 
 const DEFAULT_SIDEBAR_PROJECT_GROUPING_MODE: SidebarProjectGroupingMode = "repository";
+
+export const SidebarViewThreadState = Schema.Literals(["active", "working", "snoozed", "settled"]);
+
+export type SidebarViewThreadState = typeof SidebarViewThreadState.Type;
+
+export const SidebarViewStatus = Schema.Union([
+  Schema.Literal("all"),
+  Schema.NonEmptyArray(SidebarViewThreadState).check(Schema.isUnique()),
+]);
+
+export type SidebarViewStatus = typeof SidebarViewStatus.Type;
+
+export const SidebarViewLastActivity = Schema.Literals(["24h", "7d", "30d", "any"]);
+
+export type SidebarViewLastActivity = typeof SidebarViewLastActivity.Type;
+
+export const SidebarViewGroupBy = Schema.Literals(["state", "project"]);
+
+export type SidebarViewGroupBy = typeof SidebarViewGroupBy.Type;
+
+export const SidebarView = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  name: TrimmedNonEmptyString,
+  status: SidebarViewStatus,
+  lastActivity: SidebarViewLastActivity,
+  groupBy: SidebarViewGroupBy,
+  sortBy: SidebarThreadSortOrder,
+});
+
+export type SidebarView = typeof SidebarView.Type;
+
+/** The built-in view is synthesized here and never stored, so it cannot be deleted or corrupted. */
+export const DEFAULT_SIDEBAR_VIEW: SidebarView = {
+  id: "default",
+  name: "Default",
+  status: "all",
+  lastActivity: "any",
+  groupBy: "state",
+  sortBy: DEFAULT_SIDEBAR_THREAD_SORT_ORDER,
+};
+
 export const MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS = 1;
 export const MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS = 90;
 
