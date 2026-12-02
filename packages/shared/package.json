@@ -738,6 +738,10 @@
     "./localMirrorEviction": {
       "types": "./src/localMirrorEviction.ts",
       "import": "./src/localMirrorEviction.ts"
+    },
+    "./localMirrorPrewarm": {
+      "types": "./src/localMirrorPrewarm.ts",
+      "import": "./src/localMirrorPrewarm.ts"
     }
   },
   "scripts": {

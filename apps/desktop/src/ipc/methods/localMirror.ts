@@ -1,6 +1,7 @@
 import {
   DesktopLocalMirrorAccessResolutionInputSchema,
   DesktopLocalMirrorCacheStatsSchema,
+  DesktopLocalMirrorCancelPrewarmInputSchema,
   DesktopLocalMirrorCircuitBreakerActionInputSchema,
   DesktopLocalMirrorCircuitBreakerActionResultSchema,
   DesktopLocalMirrorClearCacheInputSchema,
@@ -20,6 +21,9 @@ import {
   DesktopLocalMirrorOpenWorkspaceResultSchema,
   DesktopLocalMirrorPauseMirrorInputSchema,
   DesktopLocalMirrorPinMirrorInputSchema,
+  DesktopLocalMirrorPrewarmProjectInputSchema,
+  DesktopLocalMirrorPrewarmResultSchema,
+  DesktopLocalMirrorPrewarmWorktreeInputSchema,
   DesktopLocalMirrorPurgeEnvironmentInputSchema,
   DesktopLocalMirrorPurgeEnvironmentResultSchema,
   DesktopLocalMirrorRemoveMirrorInputSchema,
@@ -28,6 +32,7 @@ import {
   DesktopLocalMirrorResolveConflictResultSchema,
   DesktopLocalMirrorResumeMirrorInputSchema,
   DesktopLocalMirrorRouteUpdateInputSchema,
+  DesktopLocalMirrorSetPrewarmEnabledInputSchema,
   DesktopLocalMirrorStopMirrorInputSchema,
   DesktopLocalMirrorWorkspaceConflictSchema,
   DesktopLocalMirrorWorkspaceStatusSchema,
@@ -305,5 +310,47 @@ export const purgeLocalMirrorEnvironment = DesktopIpc.makeIpcMethod({
     const localMirror = yield* DesktopLocalMirror.DesktopLocalMirror;
 
     return yield* localMirror.purgeEnvironment(input);
+  }),
+});
+
+export const prewarmLocalMirrorProject = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.LOCAL_MIRROR_PREWARM_PROJECT_CHANNEL,
+  payload: DesktopLocalMirrorPrewarmProjectInputSchema,
+  result: DesktopLocalMirrorPrewarmResultSchema,
+  handler: Effect.fn("desktop.ipc.localMirror.prewarmProject")(function* (input) {
+    const localMirror = yield* DesktopLocalMirror.DesktopLocalMirror;
+
+    return yield* localMirror.prewarmProject(input);
+  }),
+});
+
+export const prewarmLocalMirrorWorktree = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.LOCAL_MIRROR_PREWARM_WORKTREE_CHANNEL,
+  payload: DesktopLocalMirrorPrewarmWorktreeInputSchema,
+  result: DesktopLocalMirrorPrewarmResultSchema,
+  handler: Effect.fn("desktop.ipc.localMirror.prewarmWorktree")(function* (input) {
+    const localMirror = yield* DesktopLocalMirror.DesktopLocalMirror;
+
+    return yield* localMirror.prewarmWorktree(input);
+  }),
+});
+
+export const cancelLocalMirrorPrewarm = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.LOCAL_MIRROR_CANCEL_PREWARM_CHANNEL,
+  payload: Schema.UndefinedOr(DesktopLocalMirrorCancelPrewarmInputSchema),
+  result: Schema.Void,
+  handler: Effect.fn("desktop.ipc.localMirror.cancelPrewarm")(function* (input) {
+    const localMirror = yield* DesktopLocalMirror.DesktopLocalMirror;
+    yield* localMirror.cancelPrewarm(input);
+  }),
+});
+
+export const setLocalMirrorPrewarmEnabled = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.LOCAL_MIRROR_SET_PREWARM_ENABLED_CHANNEL,
+  payload: DesktopLocalMirrorSetPrewarmEnabledInputSchema,
+  result: Schema.Void,
+  handler: Effect.fn("desktop.ipc.localMirror.setPrewarmEnabled")(function* (input) {
+    const localMirror = yield* DesktopLocalMirror.DesktopLocalMirror;
+    yield* localMirror.setPrewarmEnabled(input);
   }),
 });

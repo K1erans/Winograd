@@ -122,6 +122,9 @@ export interface HydrateWorkspaceInput {
   readonly onCaseCollision?: (collision: HydrateCaseCollision) => void | Promise<void>;
   readonly onBackgroundComplete?: () => void | Promise<void>;
   readonly onBackgroundError?: (message: string) => void;
+  readonly stopAfterWave1?: boolean;
+  readonly signal?: AbortSignal;
+  readonly emitProgress?: boolean;
 }
 
 export type HydrateWorkspaceResult =
@@ -443,6 +446,10 @@ export function createLocalMirrorPackHydrator(options: LocalMirrorPackHydratorOp
   const hydrateWorkspace = async (
     input: HydrateWorkspaceInput,
   ): Promise<HydrateWorkspaceResult> => {
+    if (input.signal?.aborted) {
+      return mapHttpError(null, true);
+    }
+
     const target: LocalMirrorEditorLaunchTarget = input.target ?? {};
     const caseSensitive = input.caseSensitive ?? true;
     const supportsExecBit = input.supportsExecBit ?? platform !== "win32";
@@ -504,7 +511,7 @@ export function createLocalMirrorPackHydrator(options: LocalMirrorPackHydratorOp
       etaMs: number | null,
       decision?: ReturnType<typeof evaluateLocalMirrorLaunchGate>,
     ) => {
-      if (options.onOpenProgress === undefined) return;
+      if (options.onOpenProgress === undefined || input.emitProgress === false) return;
 
       options.onOpenProgress({
         openSessionId: input.openSessionId,
@@ -589,6 +596,16 @@ export function createLocalMirrorPackHydrator(options: LocalMirrorPackHydratorOp
 
     activeSessions.set(input.openSessionId, session);
     activeSessionsByWorkspace.set(wsKey, session);
+
+    const onExternalAbort = () => {
+      cancel(input.openSessionId);
+    };
+
+    input.signal?.addEventListener("abort", onExternalAbort, { once: true });
+
+    const detachExternalSignal = () => {
+      input.signal?.removeEventListener("abort", onExternalAbort);
+    };
 
     const promoteStageToLive = async () => {
       if (rootPhase === "live") return;
@@ -1029,6 +1046,7 @@ export function createLocalMirrorPackHydrator(options: LocalMirrorPackHydratorOp
     };
 
     const cleanupOnFailure = async () => {
+      detachExternalSignal();
       activeSessions.delete(input.openSessionId);
 
       if (activeSessionsByWorkspace.get(wsKey) === session) {
@@ -1073,23 +1091,36 @@ export function createLocalMirrorPackHydrator(options: LocalMirrorPackHydratorOp
     const isShardedServer = !sawLegacyCombinedWave1 && metaAfterWave0?.wave1Shards !== undefined;
 
     if (!isShardedServer) {
+      if (session.cancelled) {
+        emitProgress("cancelled", null);
+        await cleanupOnFailure();
+
+        return mapHttpError(null, true);
+      }
+
       // Legacy combined single-stream server response (already delivered all waves).
       wave1Complete = true;
       input.onPackComplete?.(wave0ElapsedMs, { fileCount: totalFiles, skippedLargeFiles });
       await promoteStageToLive();
       await applyPendingSymlinks();
       emitProgress("complete", 0);
+      detachExternalSignal();
       activeSessions.delete(input.openSessionId);
 
       if (activeSessionsByWorkspace.get(wsKey) === session) {
         activeSessionsByWorkspace.delete(wsKey);
       }
 
-      trackBackground(
-        runLazyPostLaunchLstat()
-          .then(() => input.onBackgroundComplete?.())
-          .catch(() => undefined),
-      );
+      if (input.stopAfterWave1 === true) {
+        await runLazyPostLaunchLstat();
+        await input.onBackgroundComplete?.();
+      } else {
+        trackBackground(
+          runLazyPostLaunchLstat()
+            .then(() => input.onBackgroundComplete?.())
+            .catch(() => undefined),
+        );
+      }
 
       return {
         ok: true,
@@ -1102,8 +1133,12 @@ export function createLocalMirrorPackHydrator(options: LocalMirrorPackHydratorOp
     const shardCount = metaAfterWave0.wave1Shards ?? defaultWave1Shards;
     const waveCounts = metaAfterWave0.waveCounts;
     const hasWave1Files = waveCounts === undefined || (waveCounts[1] ?? 0) > 0;
-    const hasWave2Files = waveCounts === undefined || (waveCounts[2] ?? 0) > 0;
-    const hasWave3Files = waveCounts === undefined || (waveCounts[3] ?? 0) > 0;
+
+    const hasWave2Files =
+      input.stopAfterWave1 !== true && (waveCounts === undefined || (waveCounts[2] ?? 0) > 0);
+
+    const hasWave3Files =
+      input.stopAfterWave1 !== true && (waveCounts === undefined || (waveCounts[3] ?? 0) > 0);
 
     if (!hasWave1Files) {
       wave1Complete = true;
@@ -1171,6 +1206,43 @@ export function createLocalMirrorPackHydrator(options: LocalMirrorPackHydratorOp
     }
 
     const launchWave: 0 | 1 = gateOutcome === "launch-0" ? 0 : 1;
+
+    if (input.stopAfterWave1 === true) {
+      const wave1Outcome = await wave1Promise;
+
+      if (session.cancelled || !wave1Outcome.ok) {
+        const failure: Extract<HydrateWorkspaceResult, { readonly ok: false }> = session.cancelled
+          ? { ok: false, code: "cancelled", message: "Workspace open was cancelled." }
+          : !wave1Outcome.ok
+            ? wave1Outcome
+            : { ok: false, code: "sync-failed", message: "Workspace pack transfer failed." };
+
+        emitProgress(failure.code === "cancelled" ? "cancelled" : "error", null);
+        await cleanupOnFailure();
+
+        return failure;
+      }
+
+      await promoteStageToLive();
+      await applyPendingSymlinks();
+      await runLazyPostLaunchLstat();
+      detachExternalSignal();
+      activeSessions.delete(input.openSessionId);
+
+      if (activeSessionsByWorkspace.get(wsKey) === session) {
+        activeSessionsByWorkspace.delete(wsKey);
+      }
+
+      emitProgress("complete", 0);
+      await input.onBackgroundComplete?.();
+
+      return {
+        ok: true,
+        launchWave: 1,
+        backgroundSyncing: false,
+        skippedLargeFiles,
+      };
+    }
 
     // Single atomic root rename (.stage-<uuid>/ -> localPath) right before launching editor!
     await promoteStageToLive();
@@ -1246,6 +1318,7 @@ export function createLocalMirrorPackHydrator(options: LocalMirrorPackHydratorOp
           await input.onBackgroundComplete?.();
         }
       } finally {
+        detachExternalSignal();
         activeSessions.delete(input.openSessionId);
 
         if (activeSessionsByWorkspace.get(wsKey) === session) {

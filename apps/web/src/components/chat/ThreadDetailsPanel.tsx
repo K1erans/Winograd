@@ -59,6 +59,7 @@ interface ThreadDetailsPanelProps extends Pick<
   draftId?: DraftId;
   composerDraftTarget: ComposerThreadTarget;
   activeProjectName: string | undefined;
+  activeProjectWorkspaceRoot?: string | null;
   activeProjectScripts: ReadonlyArray<ProjectScript> | undefined;
   preferredScriptId: string | null;
   keybindings: ResolvedKeybindingsConfig;
@@ -243,6 +244,8 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
                         environmentId={props.environmentId}
                         availableEditors={props.availableEditors}
                         openInCwd={props.gitCwd}
+                        projectId={props.projectId}
+                        projectWorkspaceRoot={props.activeProjectWorkspaceRoot ?? null}
                         enableShortcut={props.openInShortcutEnabled}
                         displayMode="panel"
                       />

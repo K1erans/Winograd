@@ -764,5 +764,13 @@ contextBridge.exposeInMainWorld("desktopBridge", {
       return () =>
         ipcRenderer.removeListener(IpcChannels.LOCAL_MIRROR_OPEN_PROGRESS_CHANNEL, wrappedListener);
     },
+    prewarmProject: (input) =>
+      ipcRenderer.invoke(IpcChannels.LOCAL_MIRROR_PREWARM_PROJECT_CHANNEL, input),
+    prewarmWorktree: (input) =>
+      ipcRenderer.invoke(IpcChannels.LOCAL_MIRROR_PREWARM_WORKTREE_CHANNEL, input),
+    cancelPrewarm: (input) =>
+      ipcRenderer.invoke(IpcChannels.LOCAL_MIRROR_CANCEL_PREWARM_CHANNEL, input),
+    setPrewarmEnabled: (input) =>
+      ipcRenderer.invoke(IpcChannels.LOCAL_MIRROR_SET_PREWARM_ENABLED_CHANNEL, input),
   },
 } satisfies DesktopBridge);
