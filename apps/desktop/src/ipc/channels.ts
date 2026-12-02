@@ -202,3 +202,7 @@ export const LOCAL_MIRROR_CANCEL_OPEN_WORKSPACE_CHANNEL =
 
 export const LOCAL_MIRROR_OPEN_WORKSPACE_NOW_CHANNEL = "desktop:local-mirror-open-workspace-now";
 export const LOCAL_MIRROR_OPEN_PROGRESS_CHANNEL = "desktop:local-mirror-open-progress";
+export const LOCAL_MIRROR_PREWARM_PROJECT_CHANNEL = "desktop:local-mirror-prewarm-project";
+export const LOCAL_MIRROR_PREWARM_WORKTREE_CHANNEL = "desktop:local-mirror-prewarm-worktree";
+export const LOCAL_MIRROR_CANCEL_PREWARM_CHANNEL = "desktop:local-mirror-cancel-prewarm";
+export const LOCAL_MIRROR_SET_PREWARM_ENABLED_CHANNEL = "desktop:local-mirror-set-prewarm-enabled";

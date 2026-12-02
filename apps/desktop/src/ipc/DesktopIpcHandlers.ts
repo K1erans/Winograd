@@ -26,6 +26,7 @@ import {
 import {
   abortLocalMirrorMassDelete,
   cancelLocalMirrorOpenWorkspace,
+  cancelLocalMirrorPrewarm,
   clearLocalMirrorCache,
   closeLocalMirrorFile,
   confirmLocalMirrorMassDelete,
@@ -41,10 +42,13 @@ import {
   openLocalMirrorWorkspace,
   openLocalMirrorWorkspaceNow,
   pinLocalMirror,
+  prewarmLocalMirrorProject,
+  prewarmLocalMirrorWorktree,
   purgeLocalMirrorEnvironment,
   removeLocalMirror,
   resolveLocalMirrorAccess,
   resolveLocalMirrorConflict,
+  setLocalMirrorPrewarmEnabled,
   stopLocalMirror,
 } from "./methods/localMirror.ts";
 import {
@@ -233,6 +237,10 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
   yield* ipc.handle(purgeLocalMirrorEnvironment);
   yield* ipc.handle(resolveLocalMirrorAccess);
   yield* ipc.handle(notifyLocalMirrorRouteChange);
+  yield* ipc.handle(prewarmLocalMirrorProject);
+  yield* ipc.handle(prewarmLocalMirrorWorktree);
+  yield* ipc.handle(cancelLocalMirrorPrewarm);
+  yield* ipc.handle(setLocalMirrorPrewarmEnabled);
   yield* ipc.handle(getUpdateState);
   yield* ipc.handle(setUpdateChannel);
   yield* ipc.handle(downloadUpdate);

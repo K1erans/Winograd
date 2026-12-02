@@ -163,6 +163,7 @@ export interface LocalMirrorWorkspaceEngineOptions {
   readonly cloneFileFn?: (srcPath: string, dstPath: string) => Promise<void>;
   readonly maxStandbyProjects?: number;
   readonly maxNonCowStandbyBytes?: number;
+  readonly standbyPool?: ReturnType<typeof createLocalMirrorStandbyPool>;
 }
 
 interface PersistedWorkspaceAncestorDb {
@@ -862,7 +863,52 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
     standbyPoolOptions.maxNonCowStandbyBytes = options.maxNonCowStandbyBytes;
   }
 
-  const standbyPool = createLocalMirrorStandbyPool(standbyPoolOptions);
+  const ownsStandbyPool = options.standbyPool === undefined;
+  const standbyPool = options.standbyPool ?? createLocalMirrorStandbyPool(standbyPoolOptions);
+
+  const hasActiveMirror = (environmentId: EnvironmentId, workspaceRoot: string): boolean => {
+    const mirrorKey = resolveWorkspaceMirrorKey(environmentId, workspaceRoot);
+
+    return mirrors.has(mirrorKey);
+  };
+
+  const findCleanSiblingForProject = (
+    environmentId: EnvironmentId,
+    projectId: string,
+    excludeMirrorKey?: string,
+  ): StandbySiblingSource | undefined => {
+    for (const candidate of mirrors.values()) {
+      if (
+        (excludeMirrorKey !== undefined && candidate.mirrorKey === excludeMirrorKey) ||
+        candidate.environmentId !== environmentId ||
+        candidate.projectId !== projectId ||
+        candidate.state !== "synced" ||
+        candidate.conflicts.size > 0 ||
+        candidate.pendingLocalChanges > 0 ||
+        candidate.circuitBreaker !== null
+      ) {
+        continue;
+      }
+
+      const sibling: Types.Mutable<StandbySiblingSource> = {
+        workspaceRoot: candidate.workspaceRoot,
+        localPath: candidate.localPath,
+        ancestor: candidate.ancestor,
+      };
+
+      if (candidate.commitSha !== undefined) {
+        sibling.baseCommitSha = candidate.commitSha;
+      }
+
+      if (candidate.manifestRev !== undefined) {
+        sibling.baseManifestRev = candidate.manifestRev;
+      }
+
+      return sibling;
+    }
+
+    return undefined;
+  };
 
   const uploadFileWithOptionalDictDelta = async (input: {
     readonly mirror: ActiveWorkspaceMirror;
@@ -2846,44 +2892,6 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
       standbyPool.scheduleReplenish(warmInput);
     };
 
-    const findCleanSiblingForProject = (
-      environmentId: EnvironmentId,
-      projectId: string,
-      excludeMirrorKey: string,
-    ): StandbySiblingSource | undefined => {
-      for (const candidate of mirrors.values()) {
-        if (
-          candidate.mirrorKey === excludeMirrorKey ||
-          candidate.environmentId !== environmentId ||
-          candidate.projectId !== projectId ||
-          candidate.state !== "synced" ||
-          candidate.conflicts.size > 0 ||
-          candidate.pendingLocalChanges > 0 ||
-          candidate.circuitBreaker !== null
-        ) {
-          continue;
-        }
-
-        const sibling: Types.Mutable<StandbySiblingSource> = {
-          workspaceRoot: candidate.workspaceRoot,
-          localPath: candidate.localPath,
-          ancestor: candidate.ancestor,
-        };
-
-        if (candidate.commitSha !== undefined) {
-          sibling.baseCommitSha = candidate.commitSha;
-        }
-
-        if (candidate.manifestRev !== undefined) {
-          sibling.baseManifestRev = candidate.manifestRev;
-        }
-
-        return sibling;
-      }
-
-      return undefined;
-    };
-
     // Reload any out-of-tree held conflicts from `.meta/conflicts/<mirrorKey>/`.
     const persistedConflictDirs = await NodeFSP.readdir(paths.conflictDirPath, {
       withFileTypes: true,
@@ -4180,7 +4188,10 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
   const dispose = async (): Promise<void> => {
     disposed = true;
     packHydrator.cancelAll();
-    await standbyPool.dispose();
+
+    if (ownsStandbyPool) {
+      await standbyPool.dispose();
+    }
 
     for (const mirror of mirrors.values()) {
       for (const handle of mirror.dirWatchers.values()) {
@@ -4215,6 +4226,9 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
     resolveConflict,
     confirmMassDelete,
     abortMassDelete,
+    authedFetch,
+    hasActiveMirror,
+    findCleanSiblingForProject,
     flushPending,
     dispose,
   };

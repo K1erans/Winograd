@@ -7,6 +7,7 @@ import {
   type DesktopLocalMirrorAccessCredentials,
   type DesktopLocalMirrorAccessRequest,
   type DesktopLocalMirrorCacheStats,
+  type DesktopLocalMirrorCancelPrewarmInput,
   type DesktopLocalMirrorCircuitBreakerActionInput,
   type DesktopLocalMirrorCircuitBreakerActionResult,
   type DesktopLocalMirrorClearCacheInput,
@@ -24,6 +25,9 @@ import {
   type DesktopLocalMirrorOpenWorkspaceInput,
   type DesktopLocalMirrorOpenWorkspaceResult,
   type DesktopLocalMirrorPinMirrorInput,
+  type DesktopLocalMirrorPrewarmProjectInput,
+  type DesktopLocalMirrorPrewarmResult,
+  type DesktopLocalMirrorPrewarmWorktreeInput,
   type DesktopLocalMirrorPurgeEnvironmentInput,
   type DesktopLocalMirrorPurgeEnvironmentResult,
   type DesktopLocalMirrorRemoveMirrorInput,
@@ -31,6 +35,7 @@ import {
   type DesktopLocalMirrorResolveConflictInput,
   type DesktopLocalMirrorResolveConflictResult,
   type DesktopLocalMirrorRouteUpdateInput,
+  type DesktopLocalMirrorSetPrewarmEnabledInput,
   type DesktopLocalMirrorStopMirrorInput,
   type DesktopLocalMirrorWorkspaceConflict,
   type DesktopLocalMirrorWorkspaceStatus,
@@ -118,6 +123,16 @@ export class DesktopLocalMirror extends Context.Service<
       access: DesktopLocalMirrorAccessCredentials | null,
     ) => Effect.Effect<void>;
     readonly notifyRouteChange: (input: DesktopLocalMirrorRouteUpdateInput) => Effect.Effect<void>;
+    readonly prewarmProject: (
+      input: DesktopLocalMirrorPrewarmProjectInput,
+    ) => Effect.Effect<DesktopLocalMirrorPrewarmResult>;
+    readonly prewarmWorktree: (
+      input: DesktopLocalMirrorPrewarmWorktreeInput,
+    ) => Effect.Effect<DesktopLocalMirrorPrewarmResult>;
+    readonly cancelPrewarm: (input?: DesktopLocalMirrorCancelPrewarmInput) => Effect.Effect<void>;
+    readonly setPrewarmEnabled: (
+      input: DesktopLocalMirrorSetPrewarmEnabledInput,
+    ) => Effect.Effect<void>;
   }
 >()("@t3tools/desktop/localMirror/DesktopLocalMirror") {}
 
@@ -140,6 +155,7 @@ const make = Effect.gen(function* () {
   });
 
   let worker: Electron.UtilityProcess | null = null;
+  let prewarmEnabledOverride: boolean | null = null;
   let lastStatuses: readonly DesktopLocalMirrorFileStatus[] = [];
   let lastMirrors: readonly DesktopLocalMirrorWorkspaceStatus[] = [];
 
@@ -219,6 +235,16 @@ const make = Effect.gen(function* () {
   const pendingAccess = new Map<
     string,
     Deferred.Deferred<DesktopLocalMirrorAccessCredentials | null>
+  >();
+
+  const pendingPrewarmProject = new Map<
+    string,
+    Deferred.Deferred<DesktopLocalMirrorPrewarmResult>
+  >();
+
+  const pendingPrewarmWorktree = new Map<
+    string,
+    Deferred.Deferred<DesktopLocalMirrorPrewarmResult>
   >();
 
   const failPendingOnExit = () => {
@@ -407,6 +433,18 @@ const make = Effect.gen(function* () {
     }
 
     pendingPurgeEnvironment.clear();
+
+    for (const deferred of pendingPrewarmProject.values()) {
+      Deferred.doneUnsafe(deferred, Exit.succeed({ status: "cancelled" }));
+    }
+
+    pendingPrewarmProject.clear();
+
+    for (const deferred of pendingPrewarmWorktree.values()) {
+      Deferred.doneUnsafe(deferred, Exit.succeed({ status: "cancelled" }));
+    }
+
+    pendingPrewarmWorktree.clear();
   };
 
   const handleWorkerMessage = (message: LocalMirrorWorkerToMainMessage) => {
@@ -629,6 +667,28 @@ const make = Effect.gen(function* () {
       return;
     }
 
+    if (message.type === "prewarm-project-result") {
+      const deferred = pendingPrewarmProject.get(message.rpcId);
+
+      if (deferred) {
+        pendingPrewarmProject.delete(message.rpcId);
+        Deferred.doneUnsafe(deferred, Exit.succeed(message.result));
+      }
+
+      return;
+    }
+
+    if (message.type === "prewarm-worktree-result") {
+      const deferred = pendingPrewarmWorktree.get(message.rpcId);
+
+      if (deferred) {
+        pendingPrewarmWorktree.delete(message.rpcId);
+        Deferred.doneUnsafe(deferred, Exit.succeed(message.result));
+      }
+
+      return;
+    }
+
     if (message.type === "access-request") {
       const deferred = Deferred.makeUnsafe<DesktopLocalMirrorAccessCredentials | null>();
       pendingAccess.set(message.requestId, deferred);
@@ -676,6 +736,7 @@ const make = Effect.gen(function* () {
         configuredCapBytes: DEFAULT_LOCAL_MIRROR_MAX_CACHE_BYTES,
         autoEvict: true,
         sweepSingleFilesOnQuit: true,
+        prewarmEnabled: true,
       };
     }
 
@@ -688,6 +749,7 @@ const make = Effect.gen(function* () {
         configuredCapBytes: DEFAULT_LOCAL_MIRROR_MAX_CACHE_BYTES,
         autoEvict: true,
         sweepSingleFilesOnQuit: true,
+        prewarmEnabled: true,
       };
     }
 
@@ -695,6 +757,7 @@ const make = Effect.gen(function* () {
       configuredCapBytes: stored.value.localMirrorMaxCacheBytes,
       autoEvict: stored.value.localMirrorAutoEvict,
       sweepSingleFilesOnQuit: stored.value.localMirrorSweepSingleFilesOnQuit,
+      prewarmEnabled: stored.value.localMirrorPrewarmEnabled,
     };
   });
 
@@ -731,6 +794,10 @@ const make = Effect.gen(function* () {
                 configuredCapBytes: policy.configuredCapBytes,
                 autoEvict: policy.autoEvict,
                 sweepSingleFilesOnQuit: policy.sweepSingleFilesOnQuit,
+              });
+              postToWorker(spawned, {
+                type: "set-prewarm-enabled",
+                enabled: prewarmEnabledOverride ?? policy.prewarmEnabled,
               });
             }
           }),
@@ -1324,6 +1391,98 @@ const make = Effect.gen(function* () {
     });
   });
 
+  const isPrewarmAllowed = Effect.gen(function* () {
+    if (prewarmEnabledOverride !== null) {
+      return prewarmEnabledOverride;
+    }
+
+    const policy = yield* readCachePolicySettings;
+
+    return policy.prewarmEnabled;
+  });
+
+  const prewarmProject: DesktopLocalMirror["Service"]["prewarmProject"] = Effect.fn(
+    "DesktopLocalMirror.prewarmProject",
+  )(function* (input) {
+    if (!(yield* isPrewarmAllowed)) {
+      return { status: "skipped-disabled" };
+    }
+
+    const proc = yield* ensureWorker;
+    const rpcId = yield* random.uuidV4();
+    const deferred = yield* Deferred.make<DesktopLocalMirrorPrewarmResult>();
+    pendingPrewarmProject.set(rpcId, deferred);
+
+    postToWorker(proc, {
+      type: "prewarm-project",
+      rpcId,
+      input,
+    });
+
+    const result = yield* Deferred.await(deferred).pipe(
+      Effect.timeoutOption(WORKSPACE_OPEN_TIMEOUT),
+      Effect.ensuring(Effect.sync(() => pendingPrewarmProject.delete(rpcId))),
+    );
+
+    return Option.getOrElse(result, (): DesktopLocalMirrorPrewarmResult => ({
+      status: "cancelled",
+      reason: "Timed out waiting for background project pre-warm.",
+    }));
+  });
+
+  const prewarmWorktree: DesktopLocalMirror["Service"]["prewarmWorktree"] = Effect.fn(
+    "DesktopLocalMirror.prewarmWorktree",
+  )(function* (input) {
+    if (!(yield* isPrewarmAllowed)) {
+      return { status: "skipped-disabled" };
+    }
+
+    const proc = yield* ensureWorker;
+    const rpcId = yield* random.uuidV4();
+    const deferred = yield* Deferred.make<DesktopLocalMirrorPrewarmResult>();
+    pendingPrewarmWorktree.set(rpcId, deferred);
+
+    postToWorker(proc, {
+      type: "prewarm-worktree",
+      rpcId,
+      input,
+    });
+
+    const result = yield* Deferred.await(deferred).pipe(
+      Effect.timeoutOption(RPC_TIMEOUT),
+      Effect.ensuring(Effect.sync(() => pendingPrewarmWorktree.delete(rpcId))),
+    );
+
+    return Option.getOrElse(result, (): DesktopLocalMirrorPrewarmResult => ({
+      status: "cancelled",
+      reason: "Timed out waiting for worktree delta pre-warm.",
+    }));
+  });
+
+  const cancelPrewarm: DesktopLocalMirror["Service"]["cancelPrewarm"] = Effect.fn(
+    "DesktopLocalMirror.cancelPrewarm",
+  )(function* (input) {
+    yield* Effect.sync(() => {
+      if (worker === null) return;
+
+      const message: LocalMirrorMainToWorkerMessage =
+        input !== undefined ? { type: "cancel-prewarm", input } : { type: "cancel-prewarm" };
+
+      postToWorker(worker, message);
+    });
+  });
+
+  const setPrewarmEnabled: DesktopLocalMirror["Service"]["setPrewarmEnabled"] = Effect.fn(
+    "DesktopLocalMirror.setPrewarmEnabled",
+  )(function* ({ enabled }) {
+    yield* Effect.sync(() => {
+      prewarmEnabledOverride = enabled;
+
+      if (worker === null) return;
+      postToWorker(worker, { type: "set-prewarm-enabled", enabled });
+    });
+  });
+
   return DesktopLocalMirror.of({
     materializeFile,
     downloadSkippedFile,
@@ -1347,6 +1506,10 @@ const make = Effect.gen(function* () {
     purgeEnvironment,
     resolveAccess,
     notifyRouteChange,
+    prewarmProject,
+    prewarmWorktree,
+    cancelPrewarm,
+    setPrewarmEnabled,
   });
 });
 

@@ -1733,6 +1733,67 @@ export const DesktopLocalMirrorPurgeEnvironmentResultSchema = Schema.Struct({
 export type DesktopLocalMirrorPurgeEnvironmentResult =
   typeof DesktopLocalMirrorPurgeEnvironmentResultSchema.Type;
 
+export const DesktopLocalMirrorPrewarmProjectInputSchema = Schema.Struct({
+  environmentId: EnvironmentId,
+  projectId: TrimmedNonEmptyString,
+  workspaceRoot: TrimmedNonEmptyString,
+  environmentLabel: Schema.optional(TrimmedNonEmptyString),
+  workspaceLabel: Schema.optional(TrimmedNonEmptyString),
+  filterOverrides: Schema.optional(LocalMirrorFilterOverridesSchema),
+  baseCommitSha: Schema.optional(TrimmedNonEmptyString),
+});
+
+export type DesktopLocalMirrorPrewarmProjectInput =
+  typeof DesktopLocalMirrorPrewarmProjectInputSchema.Type;
+
+export const DesktopLocalMirrorPrewarmWorktreeInputSchema = Schema.Struct({
+  environmentId: EnvironmentId,
+  projectId: TrimmedNonEmptyString,
+  workspaceRoot: TrimmedNonEmptyString,
+  environmentLabel: Schema.optional(TrimmedNonEmptyString),
+  workspaceLabel: Schema.optional(TrimmedNonEmptyString),
+  targetCommitSha: Schema.optional(TrimmedNonEmptyString),
+});
+
+export type DesktopLocalMirrorPrewarmWorktreeInput =
+  typeof DesktopLocalMirrorPrewarmWorktreeInputSchema.Type;
+
+export const DesktopLocalMirrorCancelPrewarmInputSchema = Schema.Struct({
+  environmentId: Schema.optional(EnvironmentId),
+  projectId: Schema.optional(TrimmedNonEmptyString),
+  workspaceRoot: Schema.optional(TrimmedNonEmptyString),
+  kind: Schema.optional(Schema.Literals(["project", "worktree", "all"])),
+});
+
+export type DesktopLocalMirrorCancelPrewarmInput =
+  typeof DesktopLocalMirrorCancelPrewarmInputSchema.Type;
+
+export const DesktopLocalMirrorSetPrewarmEnabledInputSchema = Schema.Struct({
+  enabled: Schema.Boolean,
+});
+
+export type DesktopLocalMirrorSetPrewarmEnabledInput =
+  typeof DesktopLocalMirrorSetPrewarmEnabledInputSchema.Type;
+
+export const DesktopLocalMirrorPrewarmStatusSchema = Schema.Literals([
+  "warmed",
+  "already-warm",
+  "skipped-disabled",
+  "skipped-safety-valve",
+  "skipped-no-standby",
+  "cancelled",
+  "failed",
+]);
+
+export type DesktopLocalMirrorPrewarmStatus = typeof DesktopLocalMirrorPrewarmStatusSchema.Type;
+
+export const DesktopLocalMirrorPrewarmResultSchema = Schema.Struct({
+  status: DesktopLocalMirrorPrewarmStatusSchema,
+  reason: Schema.optional(Schema.String),
+});
+
+export type DesktopLocalMirrorPrewarmResult = typeof DesktopLocalMirrorPrewarmResultSchema.Type;
+
 export interface DesktopLocalMirrorBridge {
   materializeFile: (
     input: DesktopLocalMirrorMaterializeFileInput,
@@ -1788,6 +1849,14 @@ export interface DesktopLocalMirrorBridge {
   cancelOpenWorkspace?: (input: DesktopLocalMirrorOpenControlInput) => Promise<void>;
   openWorkspaceNow?: (input: DesktopLocalMirrorOpenControlInput) => Promise<void>;
   onOpenProgress?: (listener: (progress: DesktopLocalMirrorOpenProgress) => void) => () => void;
+  prewarmProject?: (
+    input: DesktopLocalMirrorPrewarmProjectInput,
+  ) => Promise<DesktopLocalMirrorPrewarmResult>;
+  prewarmWorktree?: (
+    input: DesktopLocalMirrorPrewarmWorktreeInput,
+  ) => Promise<DesktopLocalMirrorPrewarmResult>;
+  cancelPrewarm?: (input?: DesktopLocalMirrorCancelPrewarmInput) => Promise<void>;
+  setPrewarmEnabled?: (input: DesktopLocalMirrorSetPrewarmEnabledInput) => Promise<void>;
 }
 
 export interface DesktopBridge {

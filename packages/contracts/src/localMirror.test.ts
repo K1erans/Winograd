@@ -9,13 +9,18 @@ import {
   DEFAULT_LOCAL_MIRROR_MAX_CACHE_BYTES,
   DEFAULT_SERVER_SETTINGS,
   DesktopLocalMirrorCacheStatsSchema,
+  DesktopLocalMirrorCancelPrewarmInputSchema,
   DesktopLocalMirrorClearCacheResultSchema,
   DesktopLocalMirrorDownloadSkippedFileInputSchema,
   DesktopLocalMirrorOpenWorkspaceInputSchema,
   DesktopLocalMirrorOpenWorkspaceResultSchema,
   DesktopLocalMirrorPinMirrorInputSchema,
+  DesktopLocalMirrorPrewarmProjectInputSchema,
+  DesktopLocalMirrorPrewarmResultSchema,
+  DesktopLocalMirrorPrewarmWorktreeInputSchema,
   DesktopLocalMirrorPurgeEnvironmentResultSchema,
   DesktopLocalMirrorRemoveMirrorResultSchema,
+  DesktopLocalMirrorSetPrewarmEnabledInputSchema,
   DesktopLocalMirrorWorkspaceStatusSchema,
   EnvironmentId,
   LOCAL_MIRROR_SAFETY_VALVE_MAX_BYTES,
@@ -52,6 +57,16 @@ const decodeOpenWorkspaceInput = Schema.decodeUnknownSync(
 const decodeOpenWorkspaceResult = Schema.decodeUnknownSync(
   DesktopLocalMirrorOpenWorkspaceResultSchema,
 );
+
+const decodePrewarmProjectInput = Schema.decodeSync(DesktopLocalMirrorPrewarmProjectInputSchema);
+const decodePrewarmWorktreeInput = Schema.decodeSync(DesktopLocalMirrorPrewarmWorktreeInputSchema);
+const decodeCancelPrewarmInput = Schema.decodeSync(DesktopLocalMirrorCancelPrewarmInputSchema);
+
+const decodeSetPrewarmEnabledInput = Schema.decodeSync(
+  DesktopLocalMirrorSetPrewarmEnabledInputSchema,
+);
+
+const decodePrewarmResult = Schema.decodeSync(DesktopLocalMirrorPrewarmResultSchema);
 
 const decodeWorkspaceStatus = Schema.decodeUnknownSync(DesktopLocalMirrorWorkspaceStatusSchema);
 
@@ -418,5 +433,45 @@ describe("localMirror contracts & preferSshOpen setting", () => {
     });
 
     expect(deltaFrame.type).toBe("delta");
+  });
+
+  it("decodes Local Mirror predictive pre-warm IPC schemas", () => {
+    const projectInput = decodePrewarmProjectInput({
+      environmentId: "env-1",
+      projectId: "proj-1",
+      workspaceRoot: "/srv/repo",
+      environmentLabel: "Prod Box",
+    });
+
+    expect(projectInput.projectId).toBe("proj-1");
+
+    const worktreeInput = decodePrewarmWorktreeInput({
+      environmentId: "env-1",
+      projectId: "proj-1",
+      workspaceRoot: "/srv/wt-feature",
+      targetCommitSha: "b".repeat(40),
+    });
+
+    expect(worktreeInput.workspaceRoot).toBe("/srv/wt-feature");
+
+    const cancelInput = decodeCancelPrewarmInput({
+      environmentId: "env-1",
+      kind: "worktree",
+    });
+
+    expect(cancelInput.kind).toBe("worktree");
+
+    const enabledInput = decodeSetPrewarmEnabledInput({
+      enabled: false,
+    });
+
+    expect(enabledInput.enabled).toBe(false);
+
+    const result = decodePrewarmResult({
+      status: "skipped-safety-valve",
+      reason: "exceeded 25000 files",
+    });
+
+    expect(result.status).toBe("skipped-safety-valve");
   });
 });

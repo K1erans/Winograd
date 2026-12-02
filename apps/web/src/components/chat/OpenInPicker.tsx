@@ -32,6 +32,7 @@ import {
 import type * as Types from "effect/Types";
 import { useRemoteOpenHint } from "../../remoteOpen";
 import { useEnvironment } from "../../state/environments";
+import { useOpenInPrewarmHover } from "../../state/localMirrorPrewarm";
 import { useLocalMirrorWorkspaceStatus } from "../../state/localMirrorState";
 import { LocalMirrorSkippedFilesControl } from "../localMirror/LocalMirrorSkippedFilesControl";
 import { ChevronDownIcon, CopyIcon, SquareArrowOutUpRightIcon, TerminalIcon } from "lucide-react";
@@ -92,6 +93,8 @@ export const OpenInPicker = memo(function OpenInPicker({
   openInCwd,
   openInCwdIsFile = false,
   openInWorkspaceRoot = null,
+  projectId = null,
+  projectWorkspaceRoot = null,
   presentation = "toolbar",
   compact = false,
   enableShortcut = true,
@@ -106,6 +109,8 @@ export const OpenInPicker = memo(function OpenInPicker({
   openInCwd: string | null;
   openInCwdIsFile?: boolean;
   openInWorkspaceRoot?: string | null;
+  projectId?: string | null;
+  projectWorkspaceRoot?: string | null;
   presentation?: "toolbar" | "menu";
   compact?: boolean;
   enableShortcut?: boolean;
@@ -310,6 +315,16 @@ export const OpenInPicker = memo(function OpenInPicker({
   );
 
   const backgroundThread = use(BackgroundThreadContext);
+
+  const handlePrewarmHover = useOpenInPrewarmHover({
+    enabled: openIn.mode.kind === "local-mirror" && !openInCwdIsFile && !backgroundThread,
+    environmentId,
+    environmentLabel,
+    projectId,
+    workspaceRoot: openInCwd,
+    projectWorkspaceRoot,
+  });
+
   const options = resolveOpenInOptions(navigator.platform, effectiveEditors, messages);
 
   const sshOptions = openIn.canOpenOverSsh
@@ -585,6 +600,8 @@ export const OpenInPicker = memo(function OpenInPicker({
             density={presentation === "menu" ? "touch" : "default"}
             disabled={!openInCwd || !canOpenEditor || isTargetUnavailable(preferredTarget)}
             onClick={() => openInTarget(preferredTarget)}
+            onPointerEnter={handlePrewarmHover}
+            onFocus={handlePrewarmHover}
           >
             <primaryOption.Icon className={cn("size-4", getOpenInIconClass(primaryOption.kind))} />
             <MenuItemLabel>
@@ -598,7 +615,12 @@ export const OpenInPicker = memo(function OpenInPicker({
           </MenuItem>
         )}
         <MenuSub>
-          <MenuSubTrigger density="touch" disabled={isHostEditorDenied}>
+          <MenuSubTrigger
+            density="touch"
+            disabled={isHostEditorDenied}
+            onPointerEnter={handlePrewarmHover}
+            onFocus={handlePrewarmHover}
+          >
             <SquareArrowOutUpRightIcon className="size-4" />
             <MenuItemLabel>
               <T>Open in…</T>
@@ -692,6 +714,8 @@ export const OpenInPicker = memo(function OpenInPicker({
       <ActionGroup
         aria-label={gt("Open in editor")}
         role="group"
+        onPointerEnter={handlePrewarmHover}
+        onFocus={handlePrewarmHover}
         {...(isPanel
           ? { className: THREAD_DETAILS_PANEL_SPLIT_GROUP_CLASS, ref: panelAnchorRef }
           : {})}

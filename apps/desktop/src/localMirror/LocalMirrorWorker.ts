@@ -16,7 +16,9 @@ import {
   estimatePathSizeBytes,
   type RecordLocalMirrorOpenInput,
 } from "./LocalMirrorCacheManager.ts";
+import { createLocalMirrorPrewarmCoordinator } from "./LocalMirrorPrewarmCoordinator.ts";
 import { createLocalMirrorSingleFileEngine } from "./LocalMirrorSingleFileEngine.ts";
+import { createLocalMirrorStandbyPool } from "./LocalMirrorStandbyPool.ts";
 import { createLocalMirrorWorkspaceEngine } from "./LocalMirrorWorkspaceEngine.ts";
 import type {
   LocalMirrorMainToWorkerMessage,
@@ -110,10 +112,15 @@ const singleFileEngine = createLocalMirrorSingleFileEngine({
   },
 });
 
+const standbyPool = createLocalMirrorStandbyPool({
+  cacheRoot,
+});
+
 const workspaceEngine = createLocalMirrorWorkspaceEngine({
   cacheRoot,
   fetchFn: electronFetch,
   requestAccess,
+  standbyPool,
   onMirrorStateChange: (mirrors) => {
     for (const mirror of mirrors) {
       void cacheManager
@@ -136,6 +143,41 @@ const workspaceEngine = createLocalMirrorWorkspaceEngine({
   },
 });
 
+const prewarmCoordinator = createLocalMirrorPrewarmCoordinator({
+  cacheRoot,
+  authedFetch: (req) => workspaceEngine.authedFetch(req),
+  standbyPool,
+  hasActiveMirror: (environmentId, workspaceRoot) =>
+    workspaceEngine.hasActiveMirror(environmentId, workspaceRoot),
+  findCleanSiblingForProject: (environmentId, projectId) =>
+    workspaceEngine.findCleanSiblingForProject(environmentId, projectId),
+  onProjectPrewarmed: async (info) => {
+    const openInput: Types.Mutable<RecordLocalMirrorOpenInput> = {
+      kind: "mirror",
+      environmentId: info.environmentId,
+      workspaceRoot: info.workspaceRoot,
+      localPath: info.localPath,
+      ancestorMetaPath: info.ancestorMetaPath,
+      conflictDirPath: info.conflictDirPath,
+      sizeBytes: info.sizeBytes,
+      projectId: info.projectId,
+    };
+
+    if (info.environmentLabel !== undefined) {
+      openInput.environmentLabel = info.environmentLabel;
+    }
+
+    await cacheManager.recordOpen(openInput).catch(() => undefined);
+    await cacheManager
+      .updateMirrorState({
+        environmentId: info.environmentId,
+        workspaceRoot: info.workspaceRoot,
+        active: false,
+      })
+      .catch(() => undefined);
+  },
+});
+
 const cacheManager = createLocalMirrorCacheManager({
   cacheRoot,
   onStopMirror: async (input) => {
@@ -149,6 +191,8 @@ const cacheManager = createLocalMirrorCacheManager({
     await singleFileEngine.closeFile(input);
   },
   onStopEnvironmentSync: async (environmentId) => {
+    prewarmCoordinator.cancelPrewarm({ environmentId, kind: "all" });
+
     for (const [requestId, pending] of pendingAccess) {
       if (pending.environmentId === environmentId) {
         pendingAccess.delete(requestId);
@@ -343,6 +387,12 @@ parentPort.on("message", (event) => {
   }
 
   if (message.type === "open-workspace") {
+    // Cancel any background pre-warm for this environment so interactive opens are never starved.
+    prewarmCoordinator.cancelPrewarm({
+      environmentId: message.input.environmentId,
+      kind: "all",
+    });
+
     void workspaceEngine
       .openWorkspace(message.input)
       .then(async (result) => {
@@ -472,10 +522,52 @@ parentPort.on("message", (event) => {
   }
 
   if (message.type === "system-suspend") {
+    prewarmCoordinator.cancelPrewarm({ kind: "all" });
+
     void Promise.all([
       workspaceEngine.handleSystemSuspend(),
       singleFileEngine.handleSystemSuspend(),
     ]).catch(() => undefined);
+
+    return;
+  }
+
+  if (message.type === "prewarm-project") {
+    void prewarmCoordinator
+      .prewarmProject(message.input)
+      .catch((error: Error) => ({
+        status: "failed" as const,
+        reason: error instanceof Error ? error.message : "Failed to pre-warm project.",
+      }))
+      .then((result) => {
+        postToMain({ type: "prewarm-project-result", rpcId: message.rpcId, result });
+      });
+
+    return;
+  }
+
+  if (message.type === "prewarm-worktree") {
+    void prewarmCoordinator
+      .prewarmWorktree(message.input)
+      .catch((error: Error) => ({
+        status: "failed" as const,
+        reason: error instanceof Error ? error.message : "Failed to pre-warm worktree.",
+      }))
+      .then((result) => {
+        postToMain({ type: "prewarm-worktree-result", rpcId: message.rpcId, result });
+      });
+
+    return;
+  }
+
+  if (message.type === "cancel-prewarm") {
+    prewarmCoordinator.cancelPrewarm(message.input);
+
+    return;
+  }
+
+  if (message.type === "set-prewarm-enabled") {
+    prewarmCoordinator.setEnabled(message.enabled);
 
     return;
   }
@@ -652,11 +744,12 @@ parentPort.on("message", (event) => {
 
   if (message.type === "shutdown") {
     clearInterval(evictionTimer);
+    prewarmCoordinator.dispose();
 
     for (const pending of pendingAccess.values()) pending.resolve(null);
     pendingAccess.clear();
 
-    void Promise.all([singleFileEngine.dispose(), workspaceEngine.dispose()])
+    void Promise.all([singleFileEngine.dispose(), workspaceEngine.dispose(), standbyPool.dispose()])
       .then(() => cacheManager.runEvictionSweep({ trigger: "quit" }))
       .catch(() => undefined)
       .finally(() => {

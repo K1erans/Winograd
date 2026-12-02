@@ -1,6 +1,7 @@
 import type {
   DesktopLocalMirrorAccessCredentials,
   DesktopLocalMirrorCacheStats,
+  DesktopLocalMirrorCancelPrewarmInput,
   DesktopLocalMirrorCircuitBreakerActionInput,
   DesktopLocalMirrorCircuitBreakerActionResult,
   DesktopLocalMirrorClearCacheInput,
@@ -19,6 +20,9 @@ import type {
   DesktopLocalMirrorOpenWorkspaceInput,
   DesktopLocalMirrorOpenWorkspaceResult,
   DesktopLocalMirrorPinMirrorInput,
+  DesktopLocalMirrorPrewarmProjectInput,
+  DesktopLocalMirrorPrewarmResult,
+  DesktopLocalMirrorPrewarmWorktreeInput,
   DesktopLocalMirrorPurgeEnvironmentInput,
   DesktopLocalMirrorPurgeEnvironmentResult,
   DesktopLocalMirrorRemoveMirrorInput,
@@ -145,6 +149,24 @@ export type LocalMirrorMainToWorkerMessage =
       readonly input: DesktopLocalMirrorRouteUpdateInput;
     }
   | {
+      readonly type: "prewarm-project";
+      readonly rpcId: string;
+      readonly input: DesktopLocalMirrorPrewarmProjectInput;
+    }
+  | {
+      readonly type: "prewarm-worktree";
+      readonly rpcId: string;
+      readonly input: DesktopLocalMirrorPrewarmWorktreeInput;
+    }
+  | {
+      readonly type: "cancel-prewarm";
+      readonly input?: DesktopLocalMirrorCancelPrewarmInput;
+    }
+  | {
+      readonly type: "set-prewarm-enabled";
+      readonly enabled: boolean;
+    }
+  | {
       readonly type: "system-suspend";
     }
   | {
@@ -257,4 +279,14 @@ export type LocalMirrorWorkerToMainMessage =
   | {
       readonly type: "open-progress";
       readonly progress: DesktopLocalMirrorOpenProgress;
+    }
+  | {
+      readonly type: "prewarm-project-result";
+      readonly rpcId: string;
+      readonly result: DesktopLocalMirrorPrewarmResult;
+    }
+  | {
+      readonly type: "prewarm-worktree-result";
+      readonly rpcId: string;
+      readonly result: DesktopLocalMirrorPrewarmResult;
     };
