@@ -35,6 +35,10 @@ import type {
   LocalMirrorWebSocketEvent,
   LocalMirrorWebSocketLike,
 } from "./LocalMirrorSingleFileEngine.ts";
+import {
+  createLocalMirrorDiagnostics,
+  serializeLocalMirrorDiagnostics,
+} from "./LocalMirrorDiagnostics.ts";
 import { createLocalMirrorWorkspaceEngine } from "./LocalMirrorWorkspaceEngine.ts";
 
 const decodeClientMessage = Schema.decodeUnknownSync(
@@ -984,6 +988,121 @@ describe("LocalMirrorWorkspaceEngine", () => {
           { relativePath: "src/local-escape.ts", reason: "escapes_root" },
         ]),
       );
+    } finally {
+      await engine.dispose();
+      await NodeFSP.rm(cacheRoot, { recursive: true, force: true });
+    }
+  });
+
+  it("pauses and resumes sync while recording PII-safe diagnostics for waves, echoes, overflows, and skipped files", async () => {
+    const cacheRoot = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "wino-ws-pause-diag-"));
+    const manual = createManualWatcher();
+    const envId = EnvironmentId.make("env-remote-pause");
+    const workspaceRoot = "/srv/private-repo-secret";
+    const remote = createFakeRemoteServer(workspaceRoot);
+    remote.setFile("src/secret-file.ts", "export const v = 1;\n");
+
+    let activeSocket: FakeWebSocket | null = null;
+    let clock = 10_000;
+
+    const nowFn = () => {
+      clock += 12;
+
+      return clock;
+    };
+
+    const diagnostics = createLocalMirrorDiagnostics({ nowMs: nowFn });
+
+    const engine = createLocalMirrorWorkspaceEngine({
+      cacheRoot,
+      watcher: manual.watcher,
+      fetchFn: remote.fetchFn,
+      createWebSocket: () => {
+        activeSocket = new FakeWebSocket();
+
+        return activeSocket;
+      },
+      diagnostics,
+      now: nowFn,
+      requestAccess: async (): Promise<DesktopLocalMirrorAccessCredentials> => ({
+        httpBaseUrl: "https://remote.example",
+        ticket: "scoped-ticket",
+        expiresAtMillis: FIXED_EXPIRES_AT_MS,
+      }),
+    });
+
+    try {
+      const opened = await engine.openWorkspace({ environmentId: envId, workspaceRoot });
+      expect(opened.ok).toBe(true);
+
+      if (!opened.ok) return;
+
+      // Echo from watcher with unchanged disk bytes -> absorbed and recorded
+      manual.emit(NodePath.join(opened.localPath, "src"), {
+        kind: "change",
+        fileName: "secret-file.ts",
+      });
+      await engine.flushPending();
+
+      // Pause sync: local edits must NOT push while paused
+      const paused = await engine.pauseMirror({ environmentId: envId, workspaceRoot });
+      expect(paused).toBe(true);
+      expect(engine.getMirrorState({ environmentId: envId, workspaceRoot })?.state).toBe("paused");
+
+      const opsWhilePaused = remote.recordedOps.length;
+      await NodeFSP.writeFile(
+        NodePath.join(opened.localPath, "src", "secret-file.ts"),
+        "export const v = 2;\n",
+      );
+      manual.emit(NodePath.join(opened.localPath, "src"), {
+        kind: "change",
+        fileName: "secret-file.ts",
+      });
+      await engine.flushPending();
+      expect(remote.recordedOps.length).toBe(opsWhilePaused);
+      expect(new TextDecoder().decode(remote.files.get("src/secret-file.ts")?.bytes)).toBe(
+        "export const v = 1;\n",
+      );
+
+      // Resume sync: pending local edit reconciles to remote and state returns to synced
+      const resumed = await engine.resumeMirror({ environmentId: envId, workspaceRoot });
+      expect(resumed).toBe(true);
+      await engine.flushPending();
+      expect(engine.getMirrorState({ environmentId: envId, workspaceRoot })?.state).toBe("synced");
+      expect(new TextDecoder().decode(remote.files.get("src/secret-file.ts")?.bytes)).toBe(
+        "export const v = 2;\n",
+      );
+
+      // Trigger watcher overflow rescan_required
+      const subscribeSent = decodeClientMessage(activeSocket!.sent.at(-1)!);
+
+      if (subscribeSent.type === "subscribe") {
+        activeSocket!.receiveServerMessage({
+          type: "rescan_required",
+          watchId: subscribeSent.watchId,
+          reason: "watcher_overflow",
+        });
+      }
+
+      await engine.flushPending();
+
+      const snapshot = diagnostics.snapshot({
+        activeMirrorCount: engine.listMirrors().length,
+        activeSingleFileCount: 0,
+        activeConflictCount: 0,
+        totalSkippedLargeFiles: 0,
+      });
+
+      expect(snapshot.echoesAbsorbed).toBeGreaterThanOrEqual(1);
+      expect(snapshot.watcherOverflows).toBe(1);
+      expect(snapshot.lastRttMs).not.toBeNull();
+      expect(snapshot.lastWaveTimings).not.toBeNull();
+      expect(snapshot.entries.some((entry) => entry.kind === "pause")).toBe(true);
+      expect(snapshot.entries.some((entry) => entry.kind === "resume")).toBe(true);
+
+      const serialized = serializeLocalMirrorDiagnostics(snapshot);
+      expect(serialized).not.toContain("secret-file.ts");
+      expect(serialized).not.toContain("private-repo-secret");
     } finally {
       await engine.dispose();
       await NodeFSP.rm(cacheRoot, { recursive: true, force: true });

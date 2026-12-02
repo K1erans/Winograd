@@ -148,6 +148,7 @@ vi.mock(import("../../remoteOpen"), async (importOriginal) => ({
 }));
 
 import { OpenInPicker } from "./OpenInPicker";
+import { LOCAL_MIRROR_FOCUS_CONFLICTS_EVENT } from "./LocalMirrorStatusBadge.logic";
 import type { FileManagerAction } from "./OpenInPicker.logic";
 import {
   registerOpenFavoriteEditorCommand,
@@ -621,6 +622,256 @@ describe("workspace Local Mirror default and SSH coexistence", () => {
         expect(document.body.textContent).toContain("Disconnected · Pending sync"),
       );
     } finally {
+      Object.defineProperty(window, "desktopBridge", {
+        configurable: true,
+        value: previousDesktopBridge,
+      });
+    }
+  });
+
+  it("shows zero extra chrome when idle and exposes badge states, conflict jump, and dropdown reverse controls when a Local Mirror is active", async () => {
+    await using fixture = await setup();
+    const { renderPicker, byLabel, menuItems, click } = fixture;
+
+    const openPath = vi.fn(async () => ({ ok: true as const }));
+    const copyPath = vi.fn(async () => ({ ok: true as const }));
+    const pauseMirror = vi.fn(async () => true);
+    const resumeMirror = vi.fn(async () => true);
+
+    const removeMirror = vi.fn(async () => ({
+      removed: true,
+      action: "trashed" as const,
+      reclaimedBytes: 1024,
+    }));
+
+    const localLauncher: DesktopLocalLauncherBridge = {
+      probeEditors: vi.fn(async () => ["vscode", "file-manager"] as const),
+      openPath,
+      openProfile: vi.fn(async () => ({ ok: true as const })),
+      copyPath,
+      openInTerminal: vi.fn(async () => ({ ok: true as const })),
+    };
+
+    let mirrorListener: ((mirrors: readonly DesktopLocalMirrorWorkspaceStatus[]) => void) | null =
+      null;
+
+    const localMirror: DesktopLocalMirrorBridge = {
+      materializeFile: vi.fn(async () => ({
+        ok: true as const,
+        localPath: "/cache/winograd/m/prod/proj/README.md",
+        sha256: "a".repeat(64),
+        executable: false,
+        sizeBytes: 10,
+      })),
+      closeFile: vi.fn(async () => undefined),
+      listStatus: vi.fn(async () => []),
+      openWorkspace: vi.fn(async () => ({
+        ok: true as const,
+        localPath: "/cache/winograd/m/prod/proj",
+        syncedFiles: 10,
+        skippedLargeFiles: 0,
+        conflictCount: 0,
+      })),
+      stopMirror: vi.fn(async () => undefined),
+      pauseMirror,
+      resumeMirror,
+      removeMirror,
+      getMirrorState: vi.fn(async () => null),
+      listMirrors: vi.fn(async () => []),
+      onAccessRequest: vi.fn(() => () => undefined),
+      resolveAccess: vi.fn(async () => undefined),
+      onStatusChange: vi.fn(() => () => undefined),
+      onMirrorStateChange: vi.fn((listener) => {
+        mirrorListener = listener;
+
+        return () => {
+          if (mirrorListener === listener) mirrorListener = null;
+        };
+      }),
+    };
+
+    const previousDesktopBridge = window.desktopBridge;
+
+    Object.defineProperty(window, "desktopBridge", {
+      configurable: true,
+      value: { localLauncher, localMirror },
+    });
+
+    const onFocusConflicts = vi.fn();
+    window.addEventListener(LOCAL_MIRROR_FOCUS_CONFLICTS_EVENT, onFocusConflicts);
+
+    try {
+      state.remote = { mode: "remote-unavailable" };
+      state.serverSupportsLocalMirror = true;
+      state.allowedRead.add(selected);
+      state.desktopLocalEditors = ["vscode", "file-manager"];
+
+      await renderPicker([], false, { openInCwd: "/srv/project" });
+
+      // Idle: zero extra toolbar badge chrome
+      expect(document.querySelector('[data-slot="badge"]')).toBeNull();
+
+      // Syncing with progress
+      await act(async () => {
+        mirrorListener?.([
+          {
+            environmentId: selected,
+            workspaceRoot: "/srv/project",
+            localPath: "/cache/winograd/m/prod/proj",
+            state: "syncing",
+            syncedFiles: 18,
+            totalFiles: 60,
+            skippedLargeFiles: 0,
+            conflicts: [],
+            readOnly: false,
+          },
+        ]);
+      });
+      await vi.waitFor(() => expect(document.body.textContent).toContain("Syncing 18/60"));
+
+      // Synced
+      await act(async () => {
+        mirrorListener?.([
+          {
+            environmentId: selected,
+            workspaceRoot: "/srv/project",
+            localPath: "/cache/winograd/m/prod/proj",
+            state: "synced",
+            syncedFiles: 60,
+            totalFiles: 60,
+            skippedLargeFiles: 0,
+            conflicts: [],
+            readOnly: false,
+          },
+        ]);
+      });
+      await vi.waitFor(() => expect(document.body.textContent).toContain("Synced"));
+
+      // Dropdown reverse controls: Reveal, Copy Local Path, Pause Sync, Stop & Remove Mirror
+      await click(byLabel("Choose editor"));
+      await vi.waitFor(() =>
+        expect(menuItems().some((item) => item.textContent?.includes("Pause Sync"))).toBe(true),
+      );
+      expect(menuItems().some((item) => item.textContent?.includes("Reveal in"))).toBe(true);
+      expect(menuItems().some((item) => item.textContent?.includes("Copy Local Path"))).toBe(true);
+      expect(menuItems().some((item) => item.textContent?.includes("Stop & Remove Mirror"))).toBe(
+        true,
+      );
+
+      await click(menuItems().find((item) => item.textContent?.includes("Reveal in"))!);
+      await vi.waitFor(() =>
+        expect(openPath).toHaveBeenCalledWith({
+          path: "/cache/winograd/m/prod/proj",
+          editor: "file-manager",
+          reveal: true,
+        }),
+      );
+
+      await click(byLabel("Choose editor"));
+      await vi.waitFor(() =>
+        expect(menuItems().some((item) => item.textContent?.includes("Copy Local Path"))).toBe(
+          true,
+        ),
+      );
+      await click(menuItems().find((item) => item.textContent?.includes("Copy Local Path"))!);
+      await vi.waitFor(() => expect(copyPath).toHaveBeenCalledWith("/cache/winograd/m/prod/proj"));
+
+      await click(byLabel("Choose editor"));
+      await vi.waitFor(() =>
+        expect(menuItems().some((item) => item.textContent?.includes("Pause Sync"))).toBe(true),
+      );
+      await click(menuItems().find((item) => item.textContent?.includes("Pause Sync"))!);
+      await vi.waitFor(() =>
+        expect(pauseMirror).toHaveBeenCalledWith({
+          environmentId: selected,
+          workspaceRoot: "/srv/project",
+        }),
+      );
+
+      // Transition to Paused -> badge says Paused & dropdown shows Resume Sync
+      await act(async () => {
+        mirrorListener?.([
+          {
+            environmentId: selected,
+            workspaceRoot: "/srv/project",
+            localPath: "/cache/winograd/m/prod/proj",
+            state: "paused",
+            syncedFiles: 60,
+            skippedLargeFiles: 0,
+            conflicts: [],
+            readOnly: false,
+          },
+        ]);
+      });
+      await vi.waitFor(() => expect(document.body.textContent).toContain("Paused"));
+
+      await click(byLabel("Choose editor"));
+      await vi.waitFor(() =>
+        expect(menuItems().some((item) => item.textContent?.includes("Resume Sync"))).toBe(true),
+      );
+      await click(menuItems().find((item) => item.textContent?.includes("Resume Sync"))!);
+      await vi.waitFor(() =>
+        expect(resumeMirror).toHaveBeenCalledWith({
+          environmentId: selected,
+          workspaceRoot: "/srv/project",
+        }),
+      );
+
+      // Conflicts badge -> clicking jumps directly to conflict resolution
+      await act(async () => {
+        mirrorListener?.([
+          {
+            environmentId: selected,
+            workspaceRoot: "/srv/project",
+            localPath: "/cache/winograd/m/prod/proj",
+            state: "conflict",
+            syncedFiles: 60,
+            skippedLargeFiles: 0,
+            conflicts: [
+              {
+                relativePath: "src/app.ts",
+                reason: "divergent-edit",
+                localPath: "/cache/winograd/m/prod/proj/src/app.ts",
+                conflictDirPath: "/cache/winograd/.meta/conflicts/1",
+              },
+              {
+                relativePath: "src/util.ts",
+                reason: "modify-delete-local",
+                localPath: "/cache/winograd/m/prod/proj/src/util.ts",
+                conflictDirPath: "/cache/winograd/.meta/conflicts/2",
+              },
+            ],
+            readOnly: false,
+          },
+        ]);
+      });
+
+      await vi.waitFor(() => expect(document.body.textContent).toContain("2 conflicts"));
+
+      const conflictButton = Array.from(document.querySelectorAll("button")).find((button) =>
+        button.textContent?.includes("2 conflicts"),
+      )!;
+
+      await click(conflictButton);
+      expect(onFocusConflicts).toHaveBeenCalledTimes(1);
+
+      // Stop & Remove Mirror
+      await click(byLabel("Choose editor"));
+      await vi.waitFor(() =>
+        expect(menuItems().some((item) => item.textContent?.includes("Stop & Remove Mirror"))).toBe(
+          true,
+        ),
+      );
+      await click(menuItems().find((item) => item.textContent?.includes("Stop & Remove Mirror"))!);
+      await vi.waitFor(() =>
+        expect(removeMirror).toHaveBeenCalledWith({
+          environmentId: selected,
+          workspaceRoot: "/srv/project",
+          force: true,
+        }),
+      );
+    } finally {
+      window.removeEventListener(LOCAL_MIRROR_FOCUS_CONFLICTS_EVENT, onFocusConflicts);
       Object.defineProperty(window, "desktopBridge", {
         configurable: true,
         value: previousDesktopBridge,

@@ -9,6 +9,7 @@ import type {
   DesktopLocalMirrorCloseFileInput,
   DesktopLocalMirrorConflictDiffInput,
   DesktopLocalMirrorConflictDiffResult,
+  DesktopLocalMirrorDiagnosticsSnapshot,
   DesktopLocalMirrorDownloadSkippedFileInput,
   DesktopLocalMirrorFileStatus,
   DesktopLocalMirrorGetMirrorStateInput,
@@ -19,6 +20,7 @@ import type {
   DesktopLocalMirrorOpenProgress,
   DesktopLocalMirrorOpenWorkspaceInput,
   DesktopLocalMirrorOpenWorkspaceResult,
+  DesktopLocalMirrorPauseMirrorInput,
   DesktopLocalMirrorPinMirrorInput,
   DesktopLocalMirrorPrewarmProjectInput,
   DesktopLocalMirrorPrewarmResult,
@@ -29,6 +31,7 @@ import type {
   DesktopLocalMirrorRemoveMirrorResult,
   DesktopLocalMirrorResolveConflictInput,
   DesktopLocalMirrorResolveConflictResult,
+  DesktopLocalMirrorResumeMirrorInput,
   DesktopLocalMirrorRouteUpdateInput,
   DesktopLocalMirrorStopMirrorInput,
   DesktopLocalMirrorWorkspaceConflict,
@@ -73,6 +76,20 @@ export type LocalMirrorMainToWorkerMessage =
       readonly type: "stop-mirror";
       readonly rpcId: string;
       readonly input: DesktopLocalMirrorStopMirrorInput;
+    }
+  | {
+      readonly type: "pause-mirror";
+      readonly rpcId: string;
+      readonly input: DesktopLocalMirrorPauseMirrorInput;
+    }
+  | {
+      readonly type: "resume-mirror";
+      readonly rpcId: string;
+      readonly input: DesktopLocalMirrorResumeMirrorInput;
+    }
+  | {
+      readonly type: "get-diagnostics";
+      readonly rpcId: string;
     }
   | {
       readonly type: "get-mirror-state";
@@ -199,6 +216,21 @@ export type LocalMirrorWorkerToMainMessage =
   | {
       readonly type: "stop-mirror-result";
       readonly rpcId: string;
+    }
+  | {
+      readonly type: "pause-mirror-result";
+      readonly rpcId: string;
+      readonly paused: boolean;
+    }
+  | {
+      readonly type: "resume-mirror-result";
+      readonly rpcId: string;
+      readonly resumed: boolean;
+    }
+  | {
+      readonly type: "get-diagnostics-result";
+      readonly rpcId: string;
+      readonly snapshot: DesktopLocalMirrorDiagnosticsSnapshot;
     }
   | {
       readonly type: "get-mirror-state-result";

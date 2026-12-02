@@ -12,6 +12,10 @@ import { useEffect, useState } from "react";
 
 import { cn } from "~/lib/utils";
 import { ComposerBanner } from "../chat/ComposerBanner";
+import {
+  LOCAL_MIRROR_FOCUS_CONFLICTS_EVENT,
+  type LocalMirrorFocusConflictsDetail,
+} from "../chat/LocalMirrorStatusBadge.logic";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import {
@@ -142,6 +146,29 @@ export function LocalMirrorConflictPanel({
     return () => {
       cancelled = true;
       unsubscribe();
+    };
+  }, [environmentId, workspaceRoot]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to window focus-conflicts custom event from OpenInPicker badge
+  useEffect(() => {
+    const handleFocus = (event: Event) => {
+      if (!(event instanceof CustomEvent)) return;
+      // SAFETY: LOCAL_MIRROR_FOCUS_CONFLICTS_EVENT carries LocalMirrorFocusConflictsDetail.
+      const detail = event.detail as LocalMirrorFocusConflictsDetail | undefined;
+
+      if (
+        detail &&
+        detail.environmentId === environmentId &&
+        detail.workspaceRoot === workspaceRoot
+      ) {
+        setExpanded(true);
+      }
+    };
+
+    window.addEventListener(LOCAL_MIRROR_FOCUS_CONFLICTS_EVENT, handleFocus);
+
+    return () => {
+      window.removeEventListener(LOCAL_MIRROR_FOCUS_CONFLICTS_EVENT, handleFocus);
     };
   }, [environmentId, workspaceRoot]);
 

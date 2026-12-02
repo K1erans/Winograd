@@ -677,6 +677,11 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     openWorkspace: (input) =>
       ipcRenderer.invoke(IpcChannels.LOCAL_MIRROR_OPEN_WORKSPACE_CHANNEL, input),
     stopMirror: (input) => ipcRenderer.invoke(IpcChannels.LOCAL_MIRROR_STOP_MIRROR_CHANNEL, input),
+    pauseMirror: (input) =>
+      ipcRenderer.invoke(IpcChannels.LOCAL_MIRROR_PAUSE_MIRROR_CHANNEL, input),
+    resumeMirror: (input) =>
+      ipcRenderer.invoke(IpcChannels.LOCAL_MIRROR_RESUME_MIRROR_CHANNEL, input),
+    getDiagnostics: () => ipcRenderer.invoke(IpcChannels.LOCAL_MIRROR_GET_DIAGNOSTICS_CHANNEL),
     getMirrorState: (input) =>
       ipcRenderer.invoke(IpcChannels.LOCAL_MIRROR_GET_MIRROR_STATE_CHANNEL, input),
     listMirrors: () => ipcRenderer.invoke(IpcChannels.LOCAL_MIRROR_LIST_MIRRORS_CHANNEL),
