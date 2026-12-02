@@ -10,15 +10,18 @@ import {
   LocalMirrorPackMetaSchema,
   type DesktopLocalMirrorOpenProgress,
   type EnvironmentId,
+  type LocalMirrorFilterOverrides,
   type LocalMirrorPackMeta,
   type LocalMirrorPackSymlinkEntry,
   type LocalMirrorPackWaveQuery,
+  type LocalMirrorSkippedLargeFile,
   type LocalMirrorSkippedSymlink,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
   isExcludedLocalMirrorDirectory,
   isExcludedLocalMirrorPath,
+  normalizeLocalMirrorFilterOverrides,
 } from "@t3tools/shared/localMirrorFilter";
 import {
   findCaseCollidingSibling,
@@ -96,8 +99,12 @@ export interface HydrateWorkspaceInput {
   readonly caseSensitive?: boolean;
   readonly supportsExecBit?: boolean;
   readonly renameOptions?: RenameWithRetryOptions;
+  readonly filterOverrides?: LocalMirrorFilterOverrides;
+  readonly sendFilterQueryParams?: boolean;
   readonly onFileBlobHydrated?: (sha256: string, bytes: Uint8Array) => void | Promise<void>;
+  readonly onAppliedFilter?: (filter: LocalMirrorFilterOverrides) => void;
   readonly onSkippedLargeFiles?: (count: number) => void;
+  readonly onSkippedLargeFileEntries?: (entries: readonly LocalMirrorSkippedLargeFile[]) => void;
   readonly onSkippedSymlinks?: (skipped: readonly LocalMirrorSkippedSymlink[]) => void;
   readonly onSymlinksReady?: (
     symlinks: readonly LocalMirrorPackSymlinkEntry[],
@@ -245,6 +252,7 @@ interface PackQueryPathInput {
   readonly wave: LocalMirrorPackWaveQuery;
   readonly shard?: number;
   readonly shards?: number;
+  readonly filterOverrides?: LocalMirrorFilterOverrides;
 }
 
 function buildPackQueryPath(input: PackQueryPathInput): string {
@@ -260,6 +268,16 @@ function buildPackQueryPath(input: PackQueryPathInput): string {
 
   if (input.shards !== undefined) {
     params.set("shards", String(input.shards));
+  }
+
+  if (input.filterOverrides !== undefined) {
+    for (const glob of input.filterOverrides.includeGlobs) {
+      params.append("includeGlob", glob);
+    }
+
+    for (const glob of input.filterOverrides.excludeGlobs) {
+      params.append("excludeGlob", glob);
+    }
   }
 
   return `${LOCAL_MIRROR_PACK_ROUTE}?${params.toString()}`;
@@ -424,6 +442,11 @@ export function createLocalMirrorPackHydrator(options: LocalMirrorPackHydratorOp
     const preemptedPaths = new Set<string>();
     const coldWrittenPaths = new Set<string>();
     let pendingSymlinks: readonly LocalMirrorPackSymlinkEntry[] = [];
+
+    let effectiveFilter: LocalMirrorFilterOverrides | undefined =
+      input.filterOverrides !== undefined
+        ? normalizeLocalMirrorFilterOverrides(input.filterOverrides)
+        : undefined;
 
     const wsKey = workspaceKey(input.environmentId, input.workspaceRoot);
 
@@ -610,7 +633,7 @@ export function createLocalMirrorPackHydrator(options: LocalMirrorPackHydratorOp
       const acceptedDirs: string[] = [];
 
       for (const dirRel of dirs) {
-        if (isExcludedLocalMirrorDirectory(dirRel)) continue;
+        if (isExcludedLocalMirrorDirectory(dirRel, effectiveFilter)) continue;
 
         const child = resolveWorkspaceMirrorChildPath(input.localPath, dirRel);
 
@@ -656,7 +679,7 @@ export function createLocalMirrorPackHydrator(options: LocalMirrorPackHydratorOp
       const validPaths: string[] = [];
 
       for (const rel of record.paths) {
-        if (isExcludedLocalMirrorPath(rel)) continue;
+        if (isExcludedLocalMirrorPath(rel, effectiveFilter)) continue;
 
         const validated = resolveWorkspaceMirrorChildPath(input.localPath, rel);
 
@@ -844,6 +867,10 @@ export function createLocalMirrorPackHydrator(options: LocalMirrorPackHydratorOp
 
         if (req.shards !== undefined) queryInput.shards = req.shards;
 
+        if (input.sendFilterQueryParams === true && effectiveFilter !== undefined) {
+          queryInput.filterOverrides = effectiveFilter;
+        }
+
         let response: Response | null;
 
         try {
@@ -876,10 +903,17 @@ export function createLocalMirrorPackHydrator(options: LocalMirrorPackHydratorOp
 
               if (Option.isSome(parsed)) {
                 packMeta = parsed.value;
+
+                if (parsed.value.appliedFilter !== undefined) {
+                  effectiveFilter = normalizeLocalMirrorFilterOverrides(parsed.value.appliedFilter);
+                  input.onAppliedFilter?.(effectiveFilter);
+                }
+
                 skippedLargeFiles = parsed.value.skippedLargeFiles.length;
                 totalFiles = parsed.value.totalFiles;
                 wave1TotalBytes = parsed.value.wave1WireBytes ?? 0;
                 input.onSkippedLargeFiles?.(skippedLargeFiles);
+                input.onSkippedLargeFileEntries?.(parsed.value.skippedLargeFiles);
 
                 if (parsed.value.skippedSymlinks !== undefined) {
                   input.onSkippedSymlinks?.(parsed.value.skippedSymlinks);

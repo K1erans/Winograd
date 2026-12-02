@@ -329,6 +329,18 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("name icon emoji image checkout remove delete")],
   },
   {
+    id: "project-local-mirror-include-globs",
+    title: msg("Local Mirror include globs"),
+    to: "/settings/projects",
+    searchTerms: [msg("open locally sync mirror filter include glob dist node_modules")],
+  },
+  {
+    id: "project-local-mirror-exclude-globs",
+    title: msg("Local Mirror exclude globs"),
+    to: "/settings/projects",
+    searchTerms: [msg("open locally sync mirror filter exclude glob ignore large heavy directory")],
+  },
+  {
     id: "default-model",
     title: msg("Default model"),
     to: "/settings/threads",

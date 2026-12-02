@@ -670,6 +670,8 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   localMirror: {
     materializeFile: (input) =>
       ipcRenderer.invoke(IpcChannels.LOCAL_MIRROR_MATERIALIZE_FILE_CHANNEL, input),
+    downloadSkippedFile: (input) =>
+      ipcRenderer.invoke(IpcChannels.LOCAL_MIRROR_DOWNLOAD_SKIPPED_FILE_CHANNEL, input),
     closeFile: (input) => ipcRenderer.invoke(IpcChannels.LOCAL_MIRROR_CLOSE_FILE_CHANNEL, input),
     listStatus: () => ipcRenderer.invoke(IpcChannels.LOCAL_MIRROR_LIST_STATUS_CHANNEL),
     openWorkspace: (input) =>
