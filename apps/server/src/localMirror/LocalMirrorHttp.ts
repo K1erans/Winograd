@@ -547,6 +547,9 @@ const handleGetPack = Effect.gen(function* () {
   const parsedMaxBytes =
     rawMaxBytes !== undefined && /^\d+$/.test(rawMaxBytes) ? Number(rawMaxBytes) : undefined;
 
+  const includeGlobs = parsedUrl?.searchParams.getAll("includeGlob") ?? [];
+  const excludeGlobs = parsedUrl?.searchParams.getAll("excludeGlob") ?? [];
+
   const packInput: Types.Mutable<
     Parameters<LocalMirrorFileService.LocalMirrorFileService["Service"]["streamPack"]>[0]
   > = {
@@ -556,6 +559,10 @@ const handleGetPack = Effect.gen(function* () {
 
   if (parsedMaxBytes !== undefined && Number.isSafeInteger(parsedMaxBytes) && parsedMaxBytes > 0) {
     packInput.maxBulkFileBytes = parsedMaxBytes;
+  }
+
+  if (includeGlobs.length > 0 || excludeGlobs.length > 0) {
+    packInput.filterOverrides = { includeGlobs, excludeGlobs };
   }
 
   const fileService = yield* LocalMirrorFileService.LocalMirrorFileService;

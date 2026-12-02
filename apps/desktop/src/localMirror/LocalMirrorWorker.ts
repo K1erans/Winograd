@@ -115,6 +115,34 @@ parentPort.on("message", (event) => {
     return;
   }
 
+  if (message.type === "download-skipped-file") {
+    void workspaceEngine
+      .downloadSkippedFile(message.input)
+      .then((result) => {
+        if (!result.ok && result.code === "not-found") {
+          return singleFileEngine.materializeFile(message.input);
+        }
+
+        return result;
+      })
+      .then((result) => {
+        postToMain({ type: "materialize-file-result", rpcId: message.rpcId, result });
+      })
+      .catch((error: Error) => {
+        postToMain({
+          type: "materialize-file-result",
+          rpcId: message.rpcId,
+          result: {
+            ok: false,
+            code: "sync-failed",
+            message: error instanceof Error ? error.message : "Failed to download skipped file.",
+          },
+        });
+      });
+
+    return;
+  }
+
   if (message.type === "close-file") {
     void singleFileEngine
       .closeFile(message.input)

@@ -4,11 +4,15 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
 import {
+  DEFAULT_LOCAL_MIRROR_FILTER_OVERRIDES,
+  LOCAL_MIRROR_DEFAULT_BULK_FILE_BYTES,
   LOCAL_MIRROR_EXECUTABLE_HEADER,
   LOCAL_MIRROR_FILE_ROUTE,
   LOCAL_MIRROR_MANIFEST_ROUTE,
   LOCAL_MIRROR_OPS_ROUTE,
   LOCAL_MIRROR_PACK_ROUTE,
+  LOCAL_MIRROR_SAFETY_VALVE_MAX_BYTES,
+  LOCAL_MIRROR_SAFETY_VALVE_MAX_FILES,
   LOCAL_MIRROR_SHA256_HEADER,
   LOCAL_MIRROR_TICKET_HEADER,
   LOCAL_MIRROR_WS_ROUTE,
@@ -16,6 +20,7 @@ import {
   LocalMirrorPackMetaSchema,
   LocalMirrorWatchServerMessageSchema,
   type DesktopLocalMirrorAccessCredentials,
+  type DesktopLocalMirrorDownloadSkippedFileInput,
   type DesktopLocalMirrorFileSyncState,
   type DesktopLocalMirrorGetMirrorStateInput,
   type DesktopLocalMirrorMaterializeFileInput,
@@ -26,13 +31,18 @@ import {
   type DesktopLocalMirrorWorkspaceConflict,
   type DesktopLocalMirrorWorkspaceStatus,
   type EnvironmentId,
+  type LocalMirrorFilterOverrides,
+  type LocalMirrorManifestRequest,
   type LocalMirrorOpsRequest,
+  type LocalMirrorSafetyValveSummary,
+  type LocalMirrorSkippedLargeFile,
   type LocalMirrorWatchServerMessage,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
   isExcludedLocalMirrorDirectory,
   isExcludedLocalMirrorPath,
+  normalizeLocalMirrorFilterOverrides,
 } from "@t3tools/shared/localMirrorFilter";
 import {
   createPackFrameDecoder,
@@ -113,7 +123,9 @@ interface ActiveWorkspaceMirror {
   readonly ancestor: Map<string, LocalMirrorEntrySnapshot>;
   readonly conflicts: Map<string, DesktopLocalMirrorWorkspaceConflict>;
   readonly dirWatchers: Map<string, WorkspaceWatchHandle>;
-  skippedLargeFiles: number;
+  readonly skippedLargeFileEntries: Map<string, LocalMirrorSkippedLargeFile>;
+  filterOverrides: LocalMirrorFilterOverrides;
+  hasExplicitFilterOverrides: boolean;
   state: DesktopLocalMirrorFileSyncState;
   lastError?: string;
   queue: Promise<void>;
@@ -170,8 +182,22 @@ function buildFileApiPath(workspaceRoot: string, relativePath: string): string {
   return `${LOCAL_MIRROR_FILE_ROUTE}?${params.toString()}`;
 }
 
-function buildPackApiPath(workspaceRoot: string, encoding: "zstd" | "gzip" = "zstd"): string {
+function buildPackApiPath(
+  workspaceRoot: string,
+  encoding: "zstd" | "gzip" = "zstd",
+  filterOverrides?: LocalMirrorFilterOverrides,
+): string {
   const params = new URLSearchParams({ workspaceRoot, encoding });
+
+  if (filterOverrides !== undefined) {
+    for (const glob of filterOverrides.includeGlobs) {
+      params.append("includeGlob", glob);
+    }
+
+    for (const glob of filterOverrides.excludeGlobs) {
+      params.append("excludeGlob", glob);
+    }
+  }
 
   return `${LOCAL_MIRROR_PACK_ROUTE}?${params.toString()}`;
 }
@@ -379,6 +405,7 @@ async function scanLocalMirrorTree(
   mirrorLocalPath: string,
   ancestor: ReadonlyMap<string, LocalMirrorEntrySnapshot>,
   platform: NodeJS.Platform,
+  filterOverrides?: LocalMirrorFilterOverrides,
 ): Promise<Map<string, LocalMirrorEntrySnapshot>> {
   const tree = new Map<string, LocalMirrorEntrySnapshot>();
 
@@ -404,7 +431,7 @@ async function scanLocalMirrorTree(
       const abs = NodePath.join(current.absDir, dirent.name);
 
       if (dirent.isDirectory()) {
-        if (isExcludedLocalMirrorDirectory(rel)) continue;
+        if (isExcludedLocalMirrorDirectory(rel, filterOverrides)) continue;
 
         let dirStat;
 
@@ -421,7 +448,7 @@ async function scanLocalMirrorTree(
         continue;
       }
 
-      if (!dirent.isFile() || isExcludedLocalMirrorPath(rel)) continue;
+      if (!dirent.isFile() || isExcludedLocalMirrorPath(rel, filterOverrides)) continue;
 
       const ancEntry = ancestor.get(rel);
       const ancExec = ancEntry?.kind === "file" ? ancEntry.executable : false;
@@ -463,13 +490,18 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
       if (entry.kind === "file") syncedFiles += 1;
     }
 
+    const skippedEntries = [...mirror.skippedLargeFileEntries.values()].sort((a, b) =>
+      a.relativePath.localeCompare(b.relativePath),
+    );
+
     const status: Types.Mutable<DesktopLocalMirrorWorkspaceStatus> = {
       environmentId: mirror.environmentId,
       workspaceRoot: mirror.workspaceRoot,
       localPath: mirror.localPath,
       state: mirror.conflicts.size > 0 ? "conflict" : mirror.state,
       syncedFiles,
-      skippedLargeFiles: mirror.skippedLargeFiles,
+      skippedLargeFiles: skippedEntries.length,
+      skippedLargeFileEntries: skippedEntries,
       conflicts: [...mirror.conflicts.values()],
     };
 
@@ -696,7 +728,7 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
 
         if (rel.length === 0 || rel.startsWith("../") || rel === "..") return;
 
-        if (isExcludedLocalMirrorPath(rel)) return;
+        if (isExcludedLocalMirrorPath(rel, mirror.filterOverrides)) return;
       }
 
       enqueueMirrorWork(mirror, () => syncLocalChangesToRemote(mirror));
@@ -730,7 +762,7 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
         const name = dirent.name.normalize("NFC");
         const rel = current.rel.length === 0 ? name : `${current.rel}/${name}`;
 
-        if (isExcludedLocalMirrorDirectory(rel)) continue;
+        if (isExcludedLocalMirrorDirectory(rel, mirror.filterOverrides)) continue;
 
         const abs = NodePath.join(current.abs, dirent.name);
         activeDirs.add(abs);
@@ -785,12 +817,15 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
     }
 
     const manifest = decoded.value;
-    mirror.skippedLargeFiles = manifest.skippedLargeFiles.length;
+
+    if (manifest.appliedFilter !== undefined) {
+      mirror.filterOverrides = normalizeLocalMirrorFilterOverrides(manifest.appliedFilter);
+    }
 
     const remoteTree = new Map<string, LocalMirrorEntrySnapshot>();
 
     for (const entry of manifest.entries) {
-      if (isExcludedLocalMirrorPath(entry.relativePath)) continue;
+      if (isExcludedLocalMirrorPath(entry.relativePath, mirror.filterOverrides)) continue;
 
       if (entry.kind === "dir") {
         remoteTree.set(entry.relativePath, { kind: "dir", mtimeMs: entry.mtimeMs });
@@ -805,7 +840,25 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
       }
     }
 
-    const localTree = await scanLocalMirrorTree(mirror.localPath, mirror.ancestor, platform);
+    // Track pending >10MB skipped files, while preserving any that the user explicitly downloaded.
+    mirror.skippedLargeFileEntries.clear();
+
+    for (const skipped of manifest.skippedLargeFiles) {
+      const existingAncestor = mirror.ancestor.get(skipped.relativePath);
+
+      if (existingAncestor?.kind === "file") {
+        remoteTree.set(skipped.relativePath, existingAncestor);
+      } else {
+        mirror.skippedLargeFileEntries.set(skipped.relativePath, skipped);
+      }
+    }
+
+    const localTree = await scanLocalMirrorTree(
+      mirror.localPath,
+      mirror.ancestor,
+      platform,
+      mirror.filterOverrides,
+    );
 
     const ops = reconcileWorkspaceTrees({
       ancestor: mirror.ancestor,
@@ -1034,7 +1087,12 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
 
     await syncLocalDirWatchers(mirror);
 
-    const localTree = await scanLocalMirrorTree(mirror.localPath, mirror.ancestor, platform);
+    const localTree = await scanLocalMirrorTree(
+      mirror.localPath,
+      mirror.ancestor,
+      platform,
+      mirror.filterOverrides,
+    );
 
     const ops = reconcileWorkspaceTrees({
       ancestor: mirror.ancestor,
@@ -1190,7 +1248,7 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
       readonly mtimeMs: number;
     },
   ) => {
-    if (isExcludedLocalMirrorPath(relativePath)) return;
+    if (isExcludedLocalMirrorPath(relativePath, mirror.filterOverrides)) return;
 
     const child = resolveWorkspaceMirrorChildPath(mirror.localPath, relativePath);
 
@@ -1300,7 +1358,7 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
     }
 
     if (message.type === "invalidate") {
-      if (isExcludedLocalMirrorPath(message.relativePath)) return;
+      if (isExcludedLocalMirrorPath(message.relativePath, mirror.filterOverrides)) return;
 
       const child = resolveWorkspaceMirrorChildPath(mirror.localPath, message.relativePath);
 
@@ -1308,9 +1366,14 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
 
       if (message.kind === "deleted") {
         enqueueMirrorWork(mirror, async () => {
+          const hadSkipped = mirror.skippedLargeFileEntries.delete(child.normalizedRelativePath);
           const ancEntry = mirror.ancestor.get(child.normalizedRelativePath) ?? null;
 
-          if (ancEntry === null) return;
+          if (ancEntry === null) {
+            if (hadSkipped) emitMirrorState();
+
+            return;
+          }
 
           if (ancEntry.kind === "dir") {
             await NodeFSP.rmdir(child.localPath).catch(() => undefined);
@@ -1365,6 +1428,26 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
       }
 
       enqueueMirrorWork(mirror, async () => {
+        // Do not auto-download >10 MB files unless the user already downloaded them into this mirror.
+        if (
+          message.sizeBytes !== undefined &&
+          message.sizeBytes > LOCAL_MIRROR_DEFAULT_BULK_FILE_BYTES &&
+          !mirror.ancestor.has(child.normalizedRelativePath)
+        ) {
+          const skippedEntry: Types.Mutable<LocalMirrorSkippedLargeFile> = {
+            relativePath: child.normalizedRelativePath,
+            sizeBytes: message.sizeBytes,
+            mtimeMs: message.mtimeMs ?? Date.now(),
+          };
+
+          if (message.sha256 !== undefined) skippedEntry.sha256 = message.sha256;
+
+          mirror.skippedLargeFileEntries.set(child.normalizedRelativePath, skippedEntry);
+          emitMirrorState();
+
+          return;
+        }
+
         const fetched = await fetchRemoteFile(
           mirror.environmentId,
           mirror.workspaceRoot,
@@ -1373,6 +1456,7 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
 
         if (!fetched.ok) return;
 
+        mirror.skippedLargeFileEntries.delete(child.normalizedRelativePath);
         await applyIncomingRemoteFile(mirror, child.normalizedRelativePath, fetched);
       });
     }
@@ -1478,6 +1562,102 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
     }
   };
 
+  const preflightSafetyValve = async (
+    mirror: ActiveWorkspaceMirror,
+  ): Promise<
+    | { readonly ok: true }
+    | {
+        readonly ok: false;
+        readonly code: "safety-valve-exceeded";
+        readonly message: string;
+        readonly safetyValve: LocalMirrorSafetyValveSummary;
+      }
+    | {
+        readonly ok: false;
+        readonly code: "no-access" | "not-found" | "blocked" | "unauthorized" | "sync-failed";
+        readonly message: string;
+      }
+  > => {
+    const bodyPayload: Types.Mutable<LocalMirrorManifestRequest> = {
+      workspaceRoot: mirror.workspaceRoot,
+      summaryOnly: true,
+    };
+
+    if (mirror.hasExplicitFilterOverrides) {
+      bodyPayload.filterOverrides = mirror.filterOverrides;
+    }
+
+    const response = await authedFetch({
+      environmentId: mirror.environmentId,
+      method: "POST",
+      path: LOCAL_MIRROR_MANIFEST_ROUTE,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(bodyPayload),
+    });
+
+    if (response === null) {
+      return {
+        ok: false,
+        code: "no-access",
+        message: "No authenticated connection is available for this environment.",
+      };
+    }
+
+    if (response.status === 401 || response.status === 403) {
+      return {
+        ok: false,
+        code: response.status === 401 ? "unauthorized" : "blocked",
+        message: `Remote server denied Local Mirror access (${response.status}).`,
+      };
+    }
+
+    if (response.status === 404) {
+      return { ok: false, code: "not-found", message: "Remote workspace was not found." };
+    }
+
+    if (!response.ok) {
+      return {
+        ok: false,
+        code: "sync-failed",
+        message: `Workspace preflight failed (HTTP ${response.status}).`,
+      };
+    }
+
+    const decoded = decodeManifestResponse(await response.json());
+
+    if (Option.isNone(decoded)) {
+      return { ok: true };
+    }
+
+    const manifest = decoded.value;
+
+    if (manifest.appliedFilter !== undefined) {
+      mirror.filterOverrides = normalizeLocalMirrorFilterOverrides(manifest.appliedFilter);
+    }
+
+    const safetyValve: LocalMirrorSafetyValveSummary = manifest.safetyValve ?? {
+      exceeded:
+        manifest.totalFiles > LOCAL_MIRROR_SAFETY_VALVE_MAX_FILES ||
+        manifest.totalBytes > LOCAL_MIRROR_SAFETY_VALVE_MAX_BYTES,
+      totalFiles: manifest.totalFiles,
+      totalBytes: manifest.totalBytes,
+      maxFiles: LOCAL_MIRROR_SAFETY_VALVE_MAX_FILES,
+      maxBytes: LOCAL_MIRROR_SAFETY_VALVE_MAX_BYTES,
+      topDirectories: [],
+    };
+
+    if (safetyValve.exceeded) {
+      return {
+        ok: false,
+        code: "safety-valve-exceeded",
+        message: `Workspace has ${safetyValve.totalFiles.toLocaleString()} files (${Math.round(safetyValve.totalBytes / (1024 * 1024))} MB), exceeding the Local Mirror safety limit.`,
+        safetyValve,
+      };
+    }
+
+    return { ok: true };
+  };
+
   const hydrateFromPack = async (
     mirror: ActiveWorkspaceMirror,
   ): Promise<
@@ -1491,7 +1671,11 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
     const response = await authedFetch({
       environmentId: mirror.environmentId,
       method: "GET",
-      path: buildPackApiPath(mirror.workspaceRoot, "zstd"),
+      path: buildPackApiPath(
+        mirror.workspaceRoot,
+        "zstd",
+        mirror.hasExplicitFilterOverrides ? mirror.filterOverrides : undefined,
+      ),
     });
 
     if (response === null) {
@@ -1543,10 +1727,22 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
         const parsed = decodePackMeta(metaRaw);
 
         if (Option.isSome(parsed)) {
-          mirror.skippedLargeFiles = parsed.value.skippedLargeFiles.length;
+          if (parsed.value.appliedFilter !== undefined) {
+            mirror.filterOverrides = normalizeLocalMirrorFilterOverrides(
+              parsed.value.appliedFilter,
+            );
+          }
+
+          mirror.skippedLargeFileEntries.clear();
+
+          for (const skipped of parsed.value.skippedLargeFiles) {
+            if (!mirror.ancestor.has(skipped.relativePath)) {
+              mirror.skippedLargeFileEntries.set(skipped.relativePath, skipped);
+            }
+          }
 
           for (const dirRel of parsed.value.dirs) {
-            if (isExcludedLocalMirrorDirectory(dirRel)) continue;
+            if (isExcludedLocalMirrorDirectory(dirRel, mirror.filterOverrides)) continue;
 
             const child = resolveWorkspaceMirrorChildPath(mirror.localPath, dirRel);
 
@@ -1575,7 +1771,7 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
 
         for (const rec of records) {
           for (const rel of rec.paths) {
-            if (isExcludedLocalMirrorPath(rel)) continue;
+            if (isExcludedLocalMirrorPath(rel, mirror.filterOverrides)) continue;
 
             const child = resolveWorkspaceMirrorChildPath(mirror.localPath, rel);
 
@@ -1647,6 +1843,11 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
     const existing = mirrors.get(paths.mirrorKey);
 
     if (existing !== undefined) {
+      if (input.filterOverrides !== undefined) {
+        existing.filterOverrides = normalizeLocalMirrorFilterOverrides(input.filterOverrides);
+        existing.hasExplicitFilterOverrides = true;
+      }
+
       await enqueueMirrorWork(existing, async () => {
         await reconcileWithRemoteManifest(existing);
       });
@@ -1680,7 +1881,12 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
       ancestor: persistedAncestor ?? new Map(),
       conflicts: new Map(),
       dirWatchers: new Map(),
-      skippedLargeFiles: 0,
+      skippedLargeFileEntries: new Map(),
+      filterOverrides:
+        input.filterOverrides !== undefined
+          ? normalizeLocalMirrorFilterOverrides(input.filterOverrides)
+          : DEFAULT_LOCAL_MIRROR_FILTER_OVERRIDES,
+      hasExplicitFilterOverrides: input.filterOverrides !== undefined,
       state: "syncing",
       queue: Promise.resolve(),
     };
@@ -1698,6 +1904,16 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
         };
       }
     } else {
+      if (input.proceedDespiteSafetyValve !== true) {
+        const preflight = await preflightSafetyValve(mirror);
+
+        if (!preflight.ok) {
+          mirrors.delete(mirror.mirrorKey);
+
+          return preflight;
+        }
+      }
+
       const hydrated = await hydrateFromPack(mirror);
 
       if (!hydrated.ok) {
@@ -1724,11 +1940,7 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
     };
   };
 
-  /**
-   * Reuses an active Local Mirror directly when opening an individual file inside that workspace
-   * instead of creating a duplicate On-Demand Local File in `f/`. Returns `null` if no active
-   * Local Mirror exists for `(environmentId, workspaceRoot)`.
-   */
+  /** Reuses an active workspace mirror for non-excluded single-file opens; returns `null` otherwise. */
   const resolveFileInActiveMirror = async (
     input: DesktopLocalMirrorMaterializeFileInput,
   ): Promise<DesktopLocalMirrorMaterializeFileResult | null> => {
@@ -1747,6 +1959,10 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
       };
     }
 
+    if (isExcludedLocalMirrorPath(child.normalizedRelativePath, mirror.filterOverrides)) {
+      return null;
+    }
+
     const ancEntry = mirror.ancestor.get(child.normalizedRelativePath);
     const ancExec = ancEntry?.kind === "file" ? ancEntry.executable : false;
 
@@ -1755,6 +1971,10 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
     );
 
     if (localLoaded !== null) {
+      if (mirror.skippedLargeFileEntries.delete(child.normalizedRelativePath)) {
+        emitMirrorState();
+      }
+
       return {
         ok: true,
         localPath: child.localPath,
@@ -1789,6 +2009,73 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
       sizeBytes: fetched.bytes.byteLength,
       mtimeMs: written.mtimeMs,
     });
+    mirror.skippedLargeFileEntries.delete(child.normalizedRelativePath);
+    await persistAncestorDb(mirror, platform);
+    await syncLocalDirWatchers(mirror);
+    emitMirrorState();
+
+    return {
+      ok: true,
+      localPath: child.localPath,
+      sha256: fetched.sha256,
+      executable: fetched.executable,
+      sizeBytes: fetched.bytes.byteLength,
+      reusedWorkspaceMirror: true,
+    };
+  };
+
+  /**
+   * Downloads a skipped >10 MB file (up to the 100 MB explicit single-file cap) directly into
+   * the active workspace Local Mirror and marks it synced so subsequent reconciles preserve it.
+   */
+  const downloadSkippedFile = async (
+    input: DesktopLocalMirrorDownloadSkippedFileInput,
+  ): Promise<DesktopLocalMirrorMaterializeFileResult> => {
+    const mirrorKey = resolveWorkspaceMirrorKey(input.environmentId, input.workspaceRoot);
+    const mirror = mirrors.get(mirrorKey);
+
+    if (mirror === undefined) {
+      return {
+        ok: false,
+        code: "not-found",
+        message: "No active Local Mirror exists for this workspace.",
+      };
+    }
+
+    const child = resolveWorkspaceMirrorChildPath(mirror.localPath, input.relativePath);
+
+    if (!child.ok) {
+      return {
+        ok: false,
+        code: "blocked",
+        message: `Blocked remote file path (${child.reason}).`,
+      };
+    }
+
+    const fetched = await fetchRemoteFile(
+      mirror.environmentId,
+      mirror.workspaceRoot,
+      child.normalizedRelativePath,
+    );
+
+    if (!fetched.ok) return fetched;
+
+    const written = await atomicWriteBytes({
+      targetPath: child.localPath,
+      stagingDirPath: mirror.stagingDirPath,
+      bytes: fetched.bytes,
+      executable: fetched.executable,
+      platform,
+    });
+
+    mirror.ancestor.set(child.normalizedRelativePath, {
+      kind: "file",
+      sha256: fetched.sha256,
+      executable: fetched.executable,
+      sizeBytes: fetched.bytes.byteLength,
+      mtimeMs: written.mtimeMs,
+    });
+    mirror.skippedLargeFileEntries.delete(child.normalizedRelativePath);
     await persistAncestorDb(mirror, platform);
     await syncLocalDirWatchers(mirror);
     emitMirrorState();
@@ -1880,6 +2167,7 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
   return {
     openWorkspace,
     resolveFileInActiveMirror,
+    downloadSkippedFile,
     stopMirror,
     getMirrorState,
     listMirrors,

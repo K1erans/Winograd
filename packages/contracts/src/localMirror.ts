@@ -15,10 +15,44 @@ export const LOCAL_MIRROR_MTIME_HEADER = "x-local-mirror-mtime-ms" as const;
 
 export const LOCAL_MIRROR_DEFAULT_BULK_FILE_BYTES = 10 * 1024 * 1024;
 export const LOCAL_MIRROR_MAX_SINGLE_FILE_BYTES = 100 * 1024 * 1024;
+export const LOCAL_MIRROR_SAFETY_VALVE_MAX_FILES = 25_000;
+export const LOCAL_MIRROR_SAFETY_VALVE_MAX_BYTES = 500 * 1024 * 1024;
+export const LOCAL_MIRROR_SAFETY_VALVE_TOP_DIRS_LIMIT = 10;
 export const LOCAL_MIRROR_INLINE_DELTA_MAX_BYTES = 64 * 1024;
 export const LOCAL_MIRROR_WATCH_MAX_QUEUED_EVENTS = 500;
 export const LOCAL_MIRROR_WATCH_MAX_QUEUED_BYTES = 2 * 1024 * 1024;
 export const LOCAL_MIRROR_IF_MATCH_NONE = "NONE" as const;
+
+export const LocalMirrorFilterOverridesSchema = Schema.Struct({
+  includeGlobs: Schema.Array(TrimmedNonEmptyString),
+  excludeGlobs: Schema.Array(TrimmedNonEmptyString),
+});
+
+export type LocalMirrorFilterOverrides = typeof LocalMirrorFilterOverridesSchema.Type;
+
+export const DEFAULT_LOCAL_MIRROR_FILTER_OVERRIDES: LocalMirrorFilterOverrides = {
+  includeGlobs: [],
+  excludeGlobs: [],
+};
+
+export const LocalMirrorHeavyDirectorySchema = Schema.Struct({
+  path: TrimmedNonEmptyString,
+  fileCount: NonNegativeInt,
+  totalBytes: NonNegativeInt,
+});
+
+export type LocalMirrorHeavyDirectory = typeof LocalMirrorHeavyDirectorySchema.Type;
+
+export const LocalMirrorSafetyValveSummarySchema = Schema.Struct({
+  exceeded: Schema.Boolean,
+  totalFiles: NonNegativeInt,
+  totalBytes: NonNegativeInt,
+  maxFiles: NonNegativeInt,
+  maxBytes: NonNegativeInt,
+  topDirectories: Schema.Array(LocalMirrorHeavyDirectorySchema),
+});
+
+export type LocalMirrorSafetyValveSummary = typeof LocalMirrorSafetyValveSummarySchema.Type;
 
 export const LocalMirrorSha256 = Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/));
 
@@ -128,6 +162,10 @@ export type LocalMirrorWatchServerMessage = typeof LocalMirrorWatchServerMessage
 export const LocalMirrorManifestRequestSchema = Schema.Struct({
   workspaceRoot: TrimmedNonEmptyString,
   maxBulkFileBytes: Schema.optionalKey(NonNegativeInt),
+  summaryOnly: Schema.optionalKey(Schema.Boolean),
+  filterOverrides: Schema.optionalKey(LocalMirrorFilterOverridesSchema),
+  safetyValveMaxFiles: Schema.optionalKey(NonNegativeInt),
+  safetyValveMaxBytes: Schema.optionalKey(NonNegativeInt),
 });
 
 export type LocalMirrorManifestRequest = typeof LocalMirrorManifestRequestSchema.Type;
@@ -162,6 +200,7 @@ export const LocalMirrorSkippedLargeFileSchema = Schema.Struct({
   relativePath: TrimmedNonEmptyString,
   sizeBytes: NonNegativeInt,
   mtimeMs: Schema.Number,
+  sha256: Schema.optionalKey(LocalMirrorSha256),
 });
 
 export type LocalMirrorSkippedLargeFile = typeof LocalMirrorSkippedLargeFileSchema.Type;
@@ -172,6 +211,8 @@ export const LocalMirrorManifestResponseSchema = Schema.Struct({
   skippedLargeFiles: Schema.Array(LocalMirrorSkippedLargeFileSchema),
   totalFiles: NonNegativeInt,
   totalBytes: NonNegativeInt,
+  safetyValve: Schema.optionalKey(LocalMirrorSafetyValveSummarySchema),
+  appliedFilter: Schema.optionalKey(LocalMirrorFilterOverridesSchema),
 });
 
 export type LocalMirrorManifestResponse = typeof LocalMirrorManifestResponseSchema.Type;
@@ -186,6 +227,7 @@ export const LocalMirrorPackMetaSchema = Schema.Struct({
   skippedLargeFiles: Schema.Array(LocalMirrorSkippedLargeFileSchema),
   totalFiles: NonNegativeInt,
   totalBytes: NonNegativeInt,
+  appliedFilter: Schema.optionalKey(LocalMirrorFilterOverridesSchema),
 });
 
 export type LocalMirrorPackMeta = typeof LocalMirrorPackMetaSchema.Type;

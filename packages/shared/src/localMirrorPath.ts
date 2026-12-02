@@ -4,7 +4,7 @@ const WINDOWS_DRIVE_PREFIX = /^[A-Za-z]:/;
 const WINDOWS_GIT_SHORT_NAME = /^GIT~\d+$/;
 const WINDOWS_RESERVED_BASENAME = /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)/i;
 
-function isBlockedLocalMirrorVcsSegment(segment: string): boolean {
+export function isBlockedLocalMirrorVcsSegment(segment: string): boolean {
   const candidates = [segment, segment.normalize("NFC")];
 
   for (const candidate of candidates) {

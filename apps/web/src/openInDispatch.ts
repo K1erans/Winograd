@@ -20,6 +20,7 @@ import {
   type DesktopOpenLocalProfileInput,
   type EnvironmentId,
   type LaunchEditorInput,
+  type LocalMirrorSafetyValveSummary,
 } from "@t3tools/contracts";
 import { parseFileUrlHref, splitFilePathPosition } from "@t3tools/shared/fileLinks";
 import { relativePathWithinWorkspace } from "@t3tools/shared/localMirrorPath";
@@ -40,6 +41,10 @@ import {
   type RemoteOpenHost,
   type RemoteOpenResolution,
 } from "./remoteOpen";
+import {
+  requestLocalMirrorSafetyValveDecision,
+  type LocalMirrorSafetyValveDecision,
+} from "./state/localMirrorSafetyValve";
 import { readEnvironmentScope, useEnvironmentScope } from "./state/session";
 import { shellEnvironment } from "./state/shell";
 import { useAtomCommand } from "./state/use-atom-command";
@@ -194,6 +199,13 @@ export interface OpenInDispatchExecutor<ServerError = unknown> {
   readonly openRemoteUrl: (url: string) => Promise<boolean>;
   readonly desktopLocalLauncher?: DesktopLocalLauncherBridge;
   readonly desktopLocalMirror?: DesktopLocalMirrorBridge;
+  readonly onSafetyValveExceeded?: (input: {
+    readonly environmentId: EnvironmentId;
+    readonly environmentLabel: string | null;
+    readonly workspaceRoot: string;
+    readonly safetyValve: LocalMirrorSafetyValveSummary;
+    readonly excludedDirectories: readonly string[];
+  }) => Promise<LocalMirrorSafetyValveDecision>;
 }
 
 const LOCAL_EXEC_MODE: OpenInDispatchMode = { kind: "local-exec" };
@@ -485,9 +497,39 @@ async function materializeRemoteWorkspace<ServerError>(input: {
     openInput.environmentLabel = executor.environmentLabel;
   }
 
-  const materialized = await mirror.openWorkspace(openInput);
+  const excludedDirectories: string[] = [];
 
-  if (!materialized.ok) {
+  while (true) {
+    const materialized = await mirror.openWorkspace(openInput);
+
+    if (materialized.ok) {
+      return { ok: true, localPath: materialized.localPath };
+    }
+
+    if (
+      materialized.code === "safety-valve-exceeded" &&
+      executor.onSafetyValveExceeded !== undefined
+    ) {
+      const decision = await executor.onSafetyValveExceeded({
+        environmentId,
+        environmentLabel: executor.environmentLabel ?? null,
+        workspaceRoot: input.workspaceRoot,
+        safetyValve: materialized.safetyValve,
+        excludedDirectories: [...excludedDirectories],
+      });
+
+      if (decision.action === "proceed") {
+        openInput.proceedDespiteSafetyValve = true;
+        continue;
+      }
+
+      if (decision.action === "exclude-directory") {
+        excludedDirectories.push(decision.directoryPath);
+        openInput.filterOverrides = decision.nextFilter;
+        continue;
+      }
+    }
+
     const errorInput: Types.Mutable<ConstructorParameters<typeof OpenInDispatchFailedError>[0]> = {
       targetPath: input.targetPath,
       detail: materialized.message,
@@ -502,8 +544,6 @@ async function materializeRemoteWorkspace<ServerError>(input: {
       failure: AsyncResult.failure(Cause.fail(new OpenInDispatchFailedError(errorInput))),
     };
   }
-
-  return { ok: true, localPath: materialized.localPath };
 }
 
 export async function executeOpenInDispatch<ServerError>(
@@ -904,6 +944,7 @@ export function useOpenInDispatch(
       preferSshOpen,
       openInServerEditor,
       openRemoteUrl: openRemoteEditorUrl,
+      onSafetyValveExceeded: requestLocalMirrorSafetyValveDecision,
     };
 
     if (desktopLocalLauncher !== undefined) {
