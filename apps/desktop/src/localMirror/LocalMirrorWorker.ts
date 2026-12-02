@@ -63,17 +63,27 @@ const requestAccess = (request: {
   readonly environmentId: EnvironmentId;
   readonly method: "GET" | "PUT" | "POST" | "DELETE" | "WS";
   readonly path: string;
+  readonly forceRefresh?: boolean;
 }) =>
   new Promise<DesktopLocalMirrorAccessCredentials | null>((resolve) => {
     const requestId = NodeCrypto.randomUUID();
     pendingAccess.set(requestId, { environmentId: request.environmentId, resolve });
-    postToMain({
+
+    const message: Types.Mutable<
+      Extract<LocalMirrorWorkerToMainMessage, { readonly type: "access-request" }>
+    > = {
       type: "access-request",
       requestId,
       environmentId: request.environmentId,
       method: request.method,
       path: request.path,
-    });
+    };
+
+    if (request.forceRefresh === true) {
+      message.forceRefresh = true;
+    }
+
+    postToMain(message);
   });
 
 const singleFileEngine = createLocalMirrorSingleFileEngine({
@@ -87,7 +97,10 @@ const singleFileEngine = createLocalMirrorSingleFileEngine({
           environmentId: status.environmentId,
           workspaceRoot: status.workspaceRoot,
           relativePath: status.relativePath,
-          dirty: status.state === "syncing" || status.state === "disconnected",
+          dirty:
+            status.state === "syncing" ||
+            status.state === "disconnected" ||
+            (status.pendingLocalChanges ?? 0) > 0,
           conflictCount: status.state === "conflict" ? 1 : 0,
         })
         .catch(() => undefined);
@@ -107,7 +120,10 @@ const workspaceEngine = createLocalMirrorWorkspaceEngine({
         .updateMirrorState({
           environmentId: mirror.environmentId,
           workspaceRoot: mirror.workspaceRoot,
-          dirty: mirror.state === "syncing" || mirror.state === "disconnected",
+          dirty:
+            mirror.state === "syncing" ||
+            mirror.state === "disconnected" ||
+            (mirror.pendingLocalChanges ?? 0) > 0,
           conflictCount: mirror.conflicts.length,
         })
         .catch(() => undefined);
@@ -395,6 +411,33 @@ parentPort.on("message", (event) => {
       rpcId: message.rpcId,
       mirrors: workspaceEngine.listMirrors(),
     });
+
+    return;
+  }
+
+  if (message.type === "route-change") {
+    void Promise.all([
+      workspaceEngine.handleRouteChange(message.input),
+      singleFileEngine.handleRouteChange(message.input),
+    ]).catch(() => undefined);
+
+    return;
+  }
+
+  if (message.type === "system-suspend") {
+    void Promise.all([
+      workspaceEngine.handleSystemSuspend(),
+      singleFileEngine.handleSystemSuspend(),
+    ]).catch(() => undefined);
+
+    return;
+  }
+
+  if (message.type === "system-resume") {
+    void Promise.all([
+      workspaceEngine.handleSystemResume(),
+      singleFileEngine.handleSystemResume(),
+    ]).catch(() => undefined);
 
     return;
   }

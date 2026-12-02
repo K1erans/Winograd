@@ -10,8 +10,6 @@ import {
   LOCAL_MIRROR_OPS_ROUTE,
   LOCAL_MIRROR_PACK_ROUTE,
   LOCAL_MIRROR_SHA256_HEADER,
-  LOCAL_MIRROR_TICKET_HEADER,
-  LOCAL_MIRROR_WS_ROUTE,
   LocalMirrorManifestResponseSchema,
   LocalMirrorPackMetaSchema,
   LocalMirrorWatchServerMessageSchema,
@@ -22,6 +20,7 @@ import {
   type DesktopLocalMirrorMaterializeFileResult,
   type DesktopLocalMirrorOpenWorkspaceInput,
   type DesktopLocalMirrorOpenWorkspaceResult,
+  type DesktopLocalMirrorRouteUpdateInput,
   type DesktopLocalMirrorStopMirrorInput,
   type DesktopLocalMirrorWorkspaceConflict,
   type DesktopLocalMirrorWorkspaceStatus,
@@ -64,6 +63,11 @@ import {
   resolveWorkspaceMirrorChildPath,
   resolveWorkspaceMirrorKey,
 } from "./LocalMirrorCacheLayout.ts";
+import {
+  createLocalMirrorConnectionManager,
+  type LocalMirrorAuthedFetchResult,
+  type LocalMirrorRouteDecision,
+} from "./LocalMirrorConnectionManager.ts";
 import type { LocalMirrorWebSocketLike } from "./LocalMirrorSingleFileEngine.ts";
 
 const WINDOWS_RENAME_RETRY_MS = [20, 50, 100, 250] as const;
@@ -80,6 +84,7 @@ export interface LocalMirrorWorkspaceAccessRequest {
   readonly environmentId: EnvironmentId;
   readonly method: "GET" | "PUT" | "POST" | "DELETE" | "WS";
   readonly path: string;
+  readonly forceRefresh?: boolean;
 }
 
 export interface LocalMirrorWorkspaceEngineOptions {
@@ -92,6 +97,7 @@ export interface LocalMirrorWorkspaceEngineOptions {
   readonly createWebSocket?: (url: string) => LocalMirrorWebSocketLike;
   readonly onMirrorStateChange?: (mirrors: readonly DesktopLocalMirrorWorkspaceStatus[]) => void;
   readonly platform?: NodeJS.Platform;
+  readonly now?: () => number;
 }
 
 interface PersistedWorkspaceAncestorDb {
@@ -114,6 +120,8 @@ interface ActiveWorkspaceMirror {
   readonly conflicts: Map<string, DesktopLocalMirrorWorkspaceConflict>;
   readonly dirWatchers: Map<string, WorkspaceWatchHandle>;
   skippedLargeFiles: number;
+  readOnly: boolean;
+  pendingLocalChanges: number;
   state: DesktopLocalMirrorFileSyncState;
   lastError?: string;
   queue: Promise<void>;
@@ -160,10 +168,6 @@ function errnoCode(error: NodeJS.ErrnoException | Error | null): string | undefi
     : undefined;
 }
 
-function joinOriginAndPath(httpBaseUrl: string, pathAndQuery: string): string {
-  return `${httpBaseUrl.replace(/\/+$/, "")}${pathAndQuery}`;
-}
-
 function buildFileApiPath(workspaceRoot: string, relativePath: string): string {
   const params = new URLSearchParams({ workspaceRoot, relativePath });
 
@@ -176,14 +180,14 @@ function buildPackApiPath(workspaceRoot: string, encoding: "zstd" | "gzip" = "zs
   return `${LOCAL_MIRROR_PACK_ROUTE}?${params.toString()}`;
 }
 
-function toWebSocketUrl(httpBaseUrl: string, ticket: string, dpopProof?: string): string {
-  const wsBase = httpBaseUrl.replace(/\/+$/, "").replace(/^http/i, "ws");
-  const url = new URL(`${wsBase}${LOCAL_MIRROR_WS_ROUTE}`);
-  url.searchParams.set("wsTicket", ticket);
-
-  if (dpopProof) url.searchParams.set("dpop", dpopProof);
-
-  return url.toString();
+function isRemoteMutationOpKind(kind: string): boolean {
+  return (
+    kind === "create-remote-dir" ||
+    kind === "rename-remote" ||
+    kind === "push-file" ||
+    kind === "delete-remote-file" ||
+    kind === "delete-remote-dir"
+  );
 }
 
 function wrapNativeWebSocket(url: string): LocalMirrorWebSocketLike {
@@ -442,6 +446,19 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
   const fetchFn = options.fetchFn ?? ((input, init) => globalThis.fetch(input, init));
   const createWebSocket = options.createWebSocket ?? wrapNativeWebSocket;
 
+  const connectionManagerOptions: Types.Mutable<
+    Parameters<typeof createLocalMirrorConnectionManager>[0]
+  > = {
+    requestAccess: options.requestAccess,
+    fetchFn,
+  };
+
+  if (options.now !== undefined) {
+    connectionManagerOptions.now = options.now;
+  }
+
+  const connectionManager = createLocalMirrorConnectionManager(connectionManagerOptions);
+
   const mirrors = new Map<string, ActiveWorkspaceMirror>();
   const envSockets = new Map<EnvironmentId, EnvironmentWatchSocket>();
   const pendingWork = new Set<Promise<void>>();
@@ -467,10 +484,17 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
       environmentId: mirror.environmentId,
       workspaceRoot: mirror.workspaceRoot,
       localPath: mirror.localPath,
-      state: mirror.conflicts.size > 0 ? "conflict" : mirror.state,
+      state:
+        mirror.state === "disconnected"
+          ? "disconnected"
+          : mirror.conflicts.size > 0
+            ? "conflict"
+            : mirror.state,
       syncedFiles,
       skippedLargeFiles: mirror.skippedLargeFiles,
       conflicts: [...mirror.conflicts.values()],
+      readOnly: mirror.readOnly,
+      pendingLocalChanges: mirror.pendingLocalChanges,
     };
 
     if (mirror.lastError !== undefined) {
@@ -495,6 +519,41 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
     return next;
   };
 
+  const syncReadOnlyForEnvironment = (environmentId: EnvironmentId) => {
+    const readOnly = connectionManager.isReadOnly(environmentId);
+
+    for (const mirror of mirrors.values()) {
+      if (mirror.environmentId === environmentId) {
+        mirror.readOnly = readOnly;
+      }
+    }
+  };
+
+  const computePendingLocalChanges = async (mirror: ActiveWorkspaceMirror): Promise<number> => {
+    const localTree = await scanLocalMirrorTree(mirror.localPath, mirror.ancestor, platform);
+
+    const ops = reconcileWorkspaceTrees({
+      ancestor: mirror.ancestor,
+      local: localTree,
+      remote: mirror.ancestor,
+    });
+
+    return ops.filter((op) => isRemoteMutationOpKind(op.kind)).length;
+  };
+
+  const authedFetchResult = async (input: {
+    readonly environmentId: EnvironmentId;
+    readonly method: "GET" | "PUT" | "POST" | "DELETE";
+    readonly path: string;
+    readonly headers?: Record<string, string>;
+    readonly body?: BodyInit | Uint8Array;
+  }): Promise<LocalMirrorAuthedFetchResult> => {
+    const result = await connectionManager.authedFetch(input);
+    syncReadOnlyForEnvironment(input.environmentId);
+
+    return result;
+  };
+
   const authedFetch = async (input: {
     readonly environmentId: EnvironmentId;
     readonly method: "GET" | "PUT" | "POST" | "DELETE";
@@ -502,31 +561,9 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
     readonly headers?: Record<string, string>;
     readonly body?: BodyInit | Uint8Array;
   }): Promise<Response | null> => {
-    const access = await options.requestAccess({
-      environmentId: input.environmentId,
-      method: input.method,
-      path: input.path,
-    });
+    const result = await authedFetchResult(input);
 
-    if (access === null) return null;
-
-    const headers = new Headers(input.headers);
-    headers.set(LOCAL_MIRROR_TICKET_HEADER, access.ticket);
-
-    if (access.dpopProof) {
-      headers.set("DPoP", access.dpopProof);
-    }
-
-    const fetchInit: RequestInit = {
-      method: input.method,
-      headers,
-    };
-
-    if (input.body !== undefined) {
-      fetchInit.body = input.body instanceof Uint8Array ? Buffer.from(input.body) : input.body;
-    }
-
-    return fetchFn(joinOriginAndPath(access.httpBaseUrl, input.path), fetchInit);
+    return result.ok ? result.response : null;
   };
 
   const fetchRemoteFile = async (
@@ -667,7 +704,7 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
   const sendRemoteOp = async (
     environmentId: EnvironmentId,
     op: LocalMirrorOpsRequest,
-  ): Promise<{ readonly status: number } | null> => {
+  ): Promise<{ readonly status: number; readonly response: Response } | null> => {
     const response = await authedFetch({
       environmentId,
       method: "POST",
@@ -678,7 +715,7 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
 
     if (response === null) return null;
 
-    return { status: response.status };
+    return { status: response.status, response };
   };
 
   const attachLocalDirWatcher = (mirror: ActiveWorkspaceMirror, dirPath: string) => {
@@ -750,7 +787,7 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
   const reconcileWithRemoteManifest = async (mirror: ActiveWorkspaceMirror): Promise<boolean> => {
     if (disposed || !mirrors.has(mirror.mirrorKey)) return false;
 
-    const response = await authedFetch({
+    const fetchResult = await authedFetchResult({
       environmentId: mirror.environmentId,
       method: "POST",
       path: LOCAL_MIRROR_MANIFEST_ROUTE,
@@ -758,13 +795,24 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
       body: JSON.stringify({ workspaceRoot: mirror.workspaceRoot }),
     });
 
-    if (response === null) {
-      mirror.state = "disconnected";
-      mirror.lastError = "Disconnected while reconciling Local Mirror.";
+    if (!fetchResult.ok) {
+      mirror.pendingLocalChanges = await computePendingLocalChanges(mirror);
+
+      if (fetchResult.reason === "offline" || fetchResult.reason === "network-error") {
+        mirror.state = "disconnected";
+        mirror.lastError = "Disconnected while reconciling Local Mirror.";
+      } else {
+        mirror.state = "error";
+        mirror.lastError = fetchResult.message;
+      }
+
       emitMirrorState();
 
       return false;
     }
+
+    const response = fetchResult.response;
+    mirror.readOnly = fetchResult.readOnly;
 
     if (!response.ok) {
       mirror.state = "error";
@@ -813,7 +861,24 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
       remote: remoteTree,
     });
 
+    const handleWriteScopeDenied = async (resp: Response | null): Promise<boolean> => {
+      if (resp === null || resp.status !== 403) return false;
+
+      if (await connectionManager.inspectForbiddenScopeNarrowing(resp)) {
+        connectionManager.markReadOnly(mirror.environmentId);
+        syncReadOnlyForEnvironment(mirror.environmentId);
+
+        return true;
+      }
+
+      return false;
+    };
+
     for (const op of ops) {
+      if (mirror.readOnly && isRemoteMutationOpKind(op.kind)) {
+        continue;
+      }
+
       if (op.kind === "create-local-dir") {
         const child = resolveWorkspaceMirrorChildPath(mirror.localPath, op.relativePath);
 
@@ -831,6 +896,8 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
 
         if (res && res.status === 200) {
           mirror.ancestor.set(op.relativePath, { kind: "dir", mtimeMs: Date.now() });
+        } else if (res) {
+          await handleWriteScopeDenied(res.response);
         }
       } else if (op.kind === "rename-local") {
         const fromChild = resolveWorkspaceMirrorChildPath(mirror.localPath, op.fromRelativePath);
@@ -856,6 +923,8 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
         if (res && res.status === 200) {
           mirror.ancestor.delete(op.fromRelativePath);
           mirror.ancestor.set(op.toRelativePath, op.local);
+        } else if (res) {
+          await handleWriteScopeDenied(res.response);
         }
       } else if (op.kind === "pull-file") {
         if (mirror.conflicts.has(op.relativePath)) continue;
@@ -916,6 +985,8 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
 
         if (putResp && putResp.ok) {
           mirror.ancestor.set(child.normalizedRelativePath, loaded.snapshot);
+        } else if (putResp && (await handleWriteScopeDenied(putResp))) {
+          continue;
         } else if (putResp && putResp.status === 409) {
           const fetched = await fetchRemoteFile(
             mirror.environmentId,
@@ -971,6 +1042,8 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
 
         if (delResp && (delResp.ok || delResp.status === 404)) {
           mirror.ancestor.delete(op.relativePath);
+        } else if (delResp && (await handleWriteScopeDenied(delResp))) {
+          continue;
         } else if (delResp && delResp.status === 409) {
           await holdPathConflict(mirror, {
             relativePath: op.relativePath,
@@ -993,6 +1066,8 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
 
         if (res && res.status === 200) {
           mirror.ancestor.delete(op.relativePath);
+        } else if (res) {
+          await handleWriteScopeDenied(res.response);
         }
       } else if (op.kind === "conflict") {
         const fetched =
@@ -1016,6 +1091,7 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
 
     await syncLocalDirWatchers(mirror);
     await persistAncestorDb(mirror, platform);
+    mirror.pendingLocalChanges = await computePendingLocalChanges(mirror);
 
     if (mirror.conflicts.size === 0) {
       mirror.state = "synced";
@@ -1042,7 +1118,53 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
       remote: mirror.ancestor,
     });
 
-    if (ops.length === 0) return;
+    const pendingCount = ops.filter((op) => isRemoteMutationOpKind(op.kind)).length;
+
+    if (ops.length === 0) {
+      if (mirror.pendingLocalChanges !== 0) {
+        mirror.pendingLocalChanges = 0;
+        emitMirrorState();
+      }
+
+      return;
+    }
+
+    mirror.pendingLocalChanges = pendingCount;
+
+    if (mirror.readOnly || connectionManager.isReadOnly(mirror.environmentId)) {
+      mirror.readOnly = true;
+      emitMirrorState();
+
+      return;
+    }
+
+    if (mirror.state === "disconnected" || connectionManager.isOffline(mirror.environmentId)) {
+      mirror.state = "disconnected";
+      emitMirrorState();
+
+      return;
+    }
+
+    const handleWriteScopeDenied = async (resp: Response): Promise<boolean> => {
+      if (resp.status !== 403) return false;
+
+      if (await connectionManager.inspectForbiddenScopeNarrowing(resp)) {
+        connectionManager.markReadOnly(mirror.environmentId);
+        syncReadOnlyForEnvironment(mirror.environmentId);
+        mirror.pendingLocalChanges = await computePendingLocalChanges(mirror);
+
+        if (mirror.conflicts.size === 0) {
+          mirror.state = "synced";
+          delete mirror.lastError;
+        }
+
+        emitMirrorState();
+
+        return true;
+      }
+
+      return false;
+    };
 
     let needsFullReconcile = false;
     let mutatedAncestor = false;
@@ -1057,6 +1179,7 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
 
         if (res === null) {
           mirror.state = "disconnected";
+          mirror.pendingLocalChanges = await computePendingLocalChanges(mirror);
           emitMirrorState();
 
           return;
@@ -1065,6 +1188,8 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
         if (res.status === 200) {
           mirror.ancestor.set(op.relativePath, { kind: "dir", mtimeMs: Date.now() });
           mutatedAncestor = true;
+        } else if (await handleWriteScopeDenied(res.response)) {
+          return;
         }
       } else if (op.kind === "rename-remote") {
         if (mirror.conflicts.has(op.fromRelativePath) || mirror.conflicts.has(op.toRelativePath)) {
@@ -1081,6 +1206,7 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
 
         if (res === null) {
           mirror.state = "disconnected";
+          mirror.pendingLocalChanges = await computePendingLocalChanges(mirror);
           emitMirrorState();
 
           return;
@@ -1090,6 +1216,8 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
           mirror.ancestor.delete(op.fromRelativePath);
           mirror.ancestor.set(op.toRelativePath, op.local);
           mutatedAncestor = true;
+        } else if (await handleWriteScopeDenied(res.response)) {
+          return;
         } else if (res.status === 409) {
           needsFullReconcile = true;
         }
@@ -1122,6 +1250,7 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
 
         if (putResp === null) {
           mirror.state = "disconnected";
+          mirror.pendingLocalChanges = await computePendingLocalChanges(mirror);
           emitMirrorState();
 
           return;
@@ -1130,6 +1259,8 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
         if (putResp.ok) {
           mirror.ancestor.set(child.normalizedRelativePath, loaded.snapshot);
           mutatedAncestor = true;
+        } else if (await handleWriteScopeDenied(putResp)) {
+          return;
         } else if (putResp.status === 409) {
           needsFullReconcile = true;
         }
@@ -1145,6 +1276,7 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
 
         if (delResp === null) {
           mirror.state = "disconnected";
+          mirror.pendingLocalChanges = await computePendingLocalChanges(mirror);
           emitMirrorState();
 
           return;
@@ -1153,6 +1285,8 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
         if (delResp.ok || delResp.status === 404) {
           mirror.ancestor.delete(op.relativePath);
           mutatedAncestor = true;
+        } else if (await handleWriteScopeDenied(delResp)) {
+          return;
         } else if (delResp.status === 409) {
           needsFullReconcile = true;
         }
@@ -1163,15 +1297,26 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
           relativePath: op.relativePath,
         });
 
-        if (res && res.status === 200) {
+        if (res === null) {
+          mirror.state = "disconnected";
+          mirror.pendingLocalChanges = await computePendingLocalChanges(mirror);
+          emitMirrorState();
+
+          return;
+        }
+
+        if (res.status === 200) {
           mirror.ancestor.delete(op.relativePath);
           mutatedAncestor = true;
+        } else if (await handleWriteScopeDenied(res.response)) {
+          return;
         }
       }
     }
 
     if (mutatedAncestor) {
       await persistAncestorDb(mirror, platform);
+      mirror.pendingLocalChanges = await computePendingLocalChanges(mirror);
       emitMirrorState();
     }
 
@@ -1380,6 +1525,7 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
 
   const ensureEnvironmentWatchSocket = async (
     environmentId: EnvironmentId,
+    wsOptions?: { readonly forceRefresh?: boolean },
   ): Promise<EnvironmentWatchSocket> => {
     let envSocket = envSockets.get(environmentId);
 
@@ -1399,17 +1545,42 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
     const currentSocket = envSocket;
 
     currentSocket.connecting = (async () => {
-      const access = await options.requestAccess({
-        environmentId,
-        method: "WS",
-        path: LOCAL_MIRROR_WS_ROUTE,
-      });
+      const wsAccess = await connectionManager.resolveWebSocketUrl(environmentId, wsOptions);
 
-      if (access === null || disposed) return null;
+      if (!wsAccess.ok || disposed) {
+        if (!wsAccess.ok && wsAccess.reason !== "offline") {
+          for (const mirror of mirrors.values()) {
+            if (mirror.environmentId === environmentId) {
+              mirror.state = "error";
+              mirror.lastError = wsAccess.message;
+            }
+          }
 
-      const wsUrl = toWebSocketUrl(access.httpBaseUrl, access.ticket, access.dpopProof);
-      const ws = createWebSocket(wsUrl);
-      currentSocket.ws = ws;
+          emitMirrorState();
+        }
+
+        return null;
+      }
+
+      syncReadOnlyForEnvironment(environmentId);
+
+      const ws = createWebSocket(wsAccess.wsUrl);
+      let intentionalClose = false;
+      const originalClose = ws.close.bind(ws);
+
+      const trackedWs: LocalMirrorWebSocketLike = {
+        get readyState() {
+          return ws.readyState;
+        },
+        addEventListener: ws.addEventListener.bind(ws),
+        send: ws.send.bind(ws),
+        close() {
+          intentionalClose = true;
+          originalClose();
+        },
+      };
+
+      currentSocket.ws = trackedWs;
 
       ws.addEventListener("message", (event) => {
         if (!Predicate.isString(event.data)) return;
@@ -1422,8 +1593,22 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
       });
 
       ws.addEventListener("close", () => {
-        if (currentSocket.ws === ws) {
+        if (currentSocket.ws === trackedWs) {
           currentSocket.ws = null;
+
+          if (!disposed && !intentionalClose) {
+            connectionManager.markOffline(environmentId);
+
+            for (const mirror of mirrors.values()) {
+              if (mirror.environmentId === environmentId) {
+                enqueueMirrorWork(mirror, async () => {
+                  mirror.state = "disconnected";
+                  mirror.pendingLocalChanges = await computePendingLocalChanges(mirror);
+                  emitMirrorState();
+                });
+              }
+            }
+          }
         }
       });
 
@@ -1442,7 +1627,7 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
       if (ws.readyState !== 1) return null;
 
       for (const mirror of currentSocket.subscriptions.values()) {
-        ws.send(
+        trackedWs.send(
           JSON.stringify({
             type: "subscribe",
             watchId: mirror.watchId,
@@ -1451,7 +1636,7 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
         );
       }
 
-      return ws;
+      return trackedWs;
     })();
 
     try {
@@ -1659,6 +1844,7 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
         syncedFiles: status.syncedFiles,
         skippedLargeFiles: status.skippedLargeFiles,
         conflictCount: status.conflicts.length,
+        readOnly: existing.readOnly,
       };
     }
 
@@ -1681,6 +1867,8 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
       conflicts: new Map(),
       dirWatchers: new Map(),
       skippedLargeFiles: 0,
+      readOnly: connectionManager.isReadOnly(input.environmentId),
+      pendingLocalChanges: 0,
       state: "syncing",
       queue: Promise.resolve(),
     };
@@ -1706,6 +1894,7 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
         return hydrated;
       }
 
+      mirror.readOnly = connectionManager.isReadOnly(input.environmentId);
       mirror.state = "synced";
     }
 
@@ -1721,6 +1910,7 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
       syncedFiles: status.syncedFiles,
       skippedLargeFiles: status.skippedLargeFiles,
       conflictCount: status.conflicts.length,
+      readOnly: mirror.readOnly,
     };
   };
 
@@ -1852,6 +2042,139 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
     return mirror ? toWorkspaceStatus(mirror) : null;
   };
 
+  const closeEnvironmentWatchSocket = (environmentId: EnvironmentId) => {
+    const envSocket = envSockets.get(environmentId);
+
+    if (envSocket?.ws) {
+      const ws = envSocket.ws;
+      envSocket.ws = null;
+      ws.close();
+    }
+  };
+
+  const reconnectEnvironment = async (
+    environmentId: EnvironmentId,
+    reconnectOptions?: { readonly forceRefresh?: boolean },
+  ): Promise<boolean> => {
+    if (disposed) return false;
+
+    const envMirrors = [...mirrors.values()].filter((m) => m.environmentId === environmentId);
+
+    if (envMirrors.length === 0) return true;
+
+    closeEnvironmentWatchSocket(environmentId);
+
+    let allOk = true;
+
+    for (const mirror of envMirrors) {
+      await enqueueMirrorWork(mirror, async () => {
+        const ok = await reconcileWithRemoteManifest(mirror);
+
+        if (!ok) {
+          allOk = false;
+        }
+      });
+    }
+
+    if (allOk) {
+      const envSocket = await ensureEnvironmentWatchSocket(environmentId, reconnectOptions);
+
+      for (const mirror of envMirrors) {
+        envSocket.subscriptions.set(mirror.watchId, mirror);
+      }
+
+      if (envSocket.ws && envSocket.ws.readyState === 1) {
+        for (const mirror of envMirrors) {
+          envSocket.ws.send(
+            JSON.stringify({
+              type: "subscribe",
+              watchId: mirror.watchId,
+              workspaceRoot: mirror.workspaceRoot,
+            }),
+          );
+        }
+      }
+    }
+
+    return allOk;
+  };
+
+  const handleRouteChange = async (
+    input: DesktopLocalMirrorRouteUpdateInput,
+  ): Promise<LocalMirrorRouteDecision> => {
+    const decision = connectionManager.applyRouteUpdate(input);
+    syncReadOnlyForEnvironment(input.environmentId);
+
+    if (!decision.ok) {
+      return decision;
+    }
+
+    const envMirrors = [...mirrors.values()].filter((m) => m.environmentId === input.environmentId);
+
+    if (decision.offline) {
+      closeEnvironmentWatchSocket(input.environmentId);
+
+      for (const mirror of envMirrors) {
+        await enqueueMirrorWork(mirror, async () => {
+          mirror.state = "disconnected";
+          mirror.pendingLocalChanges = await computePendingLocalChanges(mirror);
+          emitMirrorState();
+        });
+      }
+
+      return decision;
+    }
+
+    const needsReconnect =
+      decision.changed ||
+      envMirrors.some(
+        (m) =>
+          m.state === "disconnected" || (input.readOnly === false && m.pendingLocalChanges > 0),
+      );
+
+    if (needsReconnect && envMirrors.length > 0) {
+      await reconnectEnvironment(input.environmentId, { forceRefresh: true });
+    } else if (input.readOnly !== undefined && envMirrors.length > 0) {
+      emitMirrorState();
+    }
+
+    return decision;
+  };
+
+  const handleSystemSuspend = async (): Promise<void> => {
+    const envIds = new Set<EnvironmentId>();
+
+    for (const mirror of mirrors.values()) {
+      envIds.add(mirror.environmentId);
+    }
+
+    for (const environmentId of envIds) {
+      connectionManager.markOffline(environmentId);
+      closeEnvironmentWatchSocket(environmentId);
+    }
+
+    for (const mirror of mirrors.values()) {
+      await enqueueMirrorWork(mirror, async () => {
+        mirror.state = "disconnected";
+        mirror.pendingLocalChanges = await computePendingLocalChanges(mirror);
+        emitMirrorState();
+      });
+    }
+  };
+
+  const handleSystemResume = async (): Promise<void> => {
+    const envIds = new Set<EnvironmentId>();
+
+    for (const mirror of mirrors.values()) {
+      envIds.add(mirror.environmentId);
+    }
+
+    for (const environmentId of envIds) {
+      connectionManager.invalidateTicket(environmentId);
+      await reconnectEnvironment(environmentId, { forceRefresh: true });
+    }
+  };
+
   const flushPending = async (): Promise<void> => {
     while (pendingWork.size > 0) {
       await Promise.all(pendingWork);
@@ -1883,6 +2206,9 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
     stopMirror,
     getMirrorState,
     listMirrors,
+    handleRouteChange,
+    handleSystemSuspend,
+    handleSystemResume,
     flushPending,
     dispose,
   };

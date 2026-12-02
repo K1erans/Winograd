@@ -702,6 +702,8 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     },
     resolveAccess: (input) =>
       ipcRenderer.invoke(IpcChannels.LOCAL_MIRROR_ACCESS_RESOLVE_CHANNEL, input),
+    notifyRouteChange: (input) =>
+      ipcRenderer.invoke(IpcChannels.LOCAL_MIRROR_NOTIFY_ROUTE_CHANGE_CHANNEL, input),
     onStatusChange: (listener) => {
       const wrappedListener = (_event: Electron.IpcRendererEvent, statuses: unknown) => {
         if (!Array.isArray(statuses)) return;

@@ -11,11 +11,13 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   AuthFilesystemReadScope,
   AuthFilesystemWriteScope,
+  LOCAL_MIRROR_ENVIRONMENT_ID_HEADER,
   LOCAL_MIRROR_EXECUTABLE_HEADER,
   LOCAL_MIRROR_FILE_ROUTE,
   LOCAL_MIRROR_INLINE_DELTA_MAX_BYTES,
   LOCAL_MIRROR_SHA256_HEADER,
   LOCAL_MIRROR_TICKET_HEADER,
+  LOCAL_MIRROR_WRITABLE_HEADER,
   LOCAL_MIRROR_WS_ROUTE,
   LocalMirrorConflictResponseSchema,
   LocalMirrorWatchServerMessageSchema,
@@ -245,6 +247,8 @@ describe("LocalMirrorHttp", () => {
             const baseUrl = `http://127.0.0.1:${address.port}`;
             const sessions = yield* SessionStore.SessionStore;
             const auth = yield* EnvironmentAuth.EnvironmentAuth;
+            const identity = yield* ServerEnvironment.ServerEnvironmentIdentity;
+            const expectedEnvironmentId = yield* identity.getEnvironmentId;
 
             const roToken = yield* auth.exchangeBootstrapCredentialForAccessToken(
               BOOTSTRAP_TOKEN,
@@ -271,6 +275,10 @@ describe("LocalMirrorHttp", () => {
             expect(getResp.headers.get("content-encoding")).toBeNull();
             expect(getResp.headers.get(LOCAL_MIRROR_SHA256_HEADER)).toBe(sha256Hex(initialBytes));
             expect(getResp.headers.get(LOCAL_MIRROR_EXECUTABLE_HEADER)).toBe("0");
+            expect(getResp.headers.get(LOCAL_MIRROR_ENVIRONMENT_ID_HEADER)).toBe(
+              expectedEnvironmentId,
+            );
+            expect(getResp.headers.get(LOCAL_MIRROR_WRITABLE_HEADER)).toBe("0");
             const bodyBytes = new Uint8Array(yield* Effect.promise(() => getResp.arrayBuffer()));
             expect(Buffer.from(bodyBytes).equals(Buffer.from(initialBytes))).toBe(true);
 
@@ -313,6 +321,10 @@ describe("LocalMirrorHttp", () => {
 
             expect(putResp.status).toBe(200);
             expect(putResp.headers.get(LOCAL_MIRROR_SHA256_HEADER)).toBe(sha256Hex(updatedBytes));
+            expect(putResp.headers.get(LOCAL_MIRROR_ENVIRONMENT_ID_HEADER)).toBe(
+              expectedEnvironmentId,
+            );
+            expect(putResp.headers.get(LOCAL_MIRROR_WRITABLE_HEADER)).toBe("1");
 
             // 3. Stale CAS PUT fails with 409 Conflict carrying current remote sha256
             const conflictResp = yield* Effect.promise(() =>
