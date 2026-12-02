@@ -52,6 +52,7 @@ import { resolveWorkspaceMirrorChildPath } from "./LocalMirrorCacheLayout.ts";
 
 const DEFAULT_MAX_CONCURRENT_STREAMS_PER_ENV = 4;
 const DIR_CREATE_CONCURRENCY = 32;
+const FILE_WRITE_CONCURRENCY = 24;
 const LSTAT_CONCURRENCY = 32;
 
 const decodePackMeta = Schema.decodeUnknownOption(Schema.fromJsonString(LocalMirrorPackMetaSchema));
@@ -123,6 +124,7 @@ export interface HydrateWorkspaceInput {
   readonly onBackgroundComplete?: () => void | Promise<void>;
   readonly onBackgroundError?: (message: string) => void;
   readonly stopAfterWave1?: boolean;
+  readonly preflightWarmWave1Shards?: number;
   readonly signal?: AbortSignal;
   readonly emitProgress?: boolean;
 }
@@ -265,6 +267,7 @@ interface PackQueryPathInput {
   readonly wave: LocalMirrorPackWaveQuery;
   readonly shard?: number;
   readonly shards?: number;
+  readonly includeWave0?: boolean;
   readonly filterOverrides?: LocalMirrorFilterOverrides;
 }
 
@@ -281,6 +284,10 @@ function buildPackQueryPath(input: PackQueryPathInput): string {
 
   if (input.shards !== undefined) {
     params.set("shards", String(input.shards));
+  }
+
+  if (input.includeWave0 === true) {
+    params.set("includeWave0", "1");
   }
 
   if (input.filterOverrides !== undefined) {
@@ -384,9 +391,10 @@ export function createLocalMirrorPackHydrator(options: LocalMirrorPackHydratorOp
   const encoding = options.encoding ?? "zstd";
   const defaultWave1Shards = options.wave1Shards ?? LOCAL_MIRROR_DEFAULT_WAVE1_SHARDS;
 
-  const limiter = new EnvironmentStreamLimiter(
-    options.maxConcurrentStreamsPerEnv ?? DEFAULT_MAX_CONCURRENT_STREAMS_PER_ENV,
-  );
+  const maxConcurrentStreams =
+    options.maxConcurrentStreamsPerEnv ?? DEFAULT_MAX_CONCURRENT_STREAMS_PER_ENV;
+
+  const limiter = new EnvironmentStreamLimiter(maxConcurrentStreams);
 
   const activeSessions = new Map<string, ActiveOpenSession>();
   const activeSessionsByWorkspace = new Map<string, ActiveOpenSession>();
@@ -691,14 +699,43 @@ export function createLocalMirrorPackHydrator(options: LocalMirrorPackHydratorOp
 
       const leaves = dedupeLeafDirectories(acceptedDirs);
 
-      await runWithConcurrency(leaves, DIR_CREATE_CONCURRENCY, async (dirRel) => {
-        const child = resolveWorkspaceMirrorChildPath(targetRoot, dirRel);
+      if (rootPhase === "staging") {
+        for (const dirRel of leaves) {
+          const child = resolveWorkspaceMirrorChildPath(targetRoot, dirRel);
 
-        if (!child.ok) return;
+          if (!child.ok) continue;
 
-        await NodeFSP.mkdir(child.localPath, { recursive: true, mode: 0o700 });
-      });
+          NodeFS.mkdirSync(child.localPath, { recursive: true, mode: 0o700 });
+
+          let cursor = child.localPath;
+
+          while (cursor.length >= targetRoot.length && !createdStageDirs.has(cursor)) {
+            createdStageDirs.add(cursor);
+            const parent = NodePath.dirname(cursor);
+
+            if (parent === cursor) break;
+            cursor = parent;
+          }
+        }
+      } else {
+        await runWithConcurrency(leaves, DIR_CREATE_CONCURRENCY, async (dirRel) => {
+          const child = resolveWorkspaceMirrorChildPath(targetRoot, dirRel);
+
+          if (!child.ok) return;
+
+          await NodeFSP.mkdir(child.localPath, { recursive: true, mode: 0o700 });
+        });
+      }
     };
+
+    const createdStageDirs = new Set<string>([stageDir]);
+
+    const pendingBlobCacheTasks: Array<{ readonly sha256: string; readonly bytes: Uint8Array }> =
+      [];
+
+    const MAX_PRECACHE_HYDRATED_BLOBS = 256;
+    const SYNC_STAGE_WRITE_MAX_BYTES = 64 * 1024;
+    let syncWritesSinceYield = 0;
 
     const writeRecord = async (kind: number, record: LocalMirrorPackDedupRecord) => {
       if (session.cancelled) return;
@@ -754,20 +791,44 @@ export function createLocalMirrorPackHydrator(options: LocalMirrorPackHydratorOp
 
         try {
           const [firstRel, ...dupRels] = validPaths;
-          const firstChild = resolveWorkspaceMirrorChildPath(stageDir, firstRel!);
+          const firstAbsPath = NodePath.join(stageDir, ...firstRel!.split("/"));
+          const parentDir = NodePath.dirname(firstAbsPath);
+          const fileMode = modeForExecutableBit(record.executable);
 
-          if (!firstChild.ok) return;
+          // Small staging writes use synchronous kernel page-cache writes in short batches (yielding
+          // every 128 files) to avoid 18k+ libuv threadpool hops during cold 10k-file Wave 1 opens.
+          if (record.bytes.byteLength <= SYNC_STAGE_WRITE_MAX_BYTES && dupRels.length === 0) {
+            if (!createdStageDirs.has(parentDir)) {
+              NodeFS.mkdirSync(parentDir, { recursive: true, mode: 0o700 });
+              createdStageDirs.add(parentDir);
+            }
 
-          await NodeFSP.mkdir(NodePath.dirname(firstChild.localPath), {
-            recursive: true,
-            mode: 0o700,
-          });
-          await NodeFSP.writeFile(firstChild.localPath, record.bytes, {
-            mode: modeForExecutableBit(record.executable),
-          });
+            NodeFS.writeFileSync(firstAbsPath, record.bytes, { mode: fileMode });
 
-          if (record.executable && supportsExecBit) {
-            await NodeFSP.chmod(firstChild.localPath, modeForExecutableBit(true));
+            if (record.executable && supportsExecBit) {
+              NodeFS.chmodSync(firstAbsPath, modeForExecutableBit(true));
+            }
+
+            syncWritesSinceYield += 1;
+
+            if (syncWritesSinceYield >= 128) {
+              syncWritesSinceYield = 0;
+              await new Promise<void>((resolve) => setImmediate(resolve));
+            }
+          } else {
+            if (!createdStageDirs.has(parentDir)) {
+              await NodeFSP.mkdir(parentDir, {
+                recursive: true,
+                mode: 0o700,
+              });
+              createdStageDirs.add(parentDir);
+            }
+
+            await NodeFSP.writeFile(firstAbsPath, record.bytes, { mode: fileMode });
+
+            if (record.executable && supportsExecBit) {
+              await NodeFSP.chmod(firstAbsPath, modeForExecutableBit(true));
+            }
           }
 
           coldWrittenPaths.add(firstRel!);
@@ -778,20 +839,22 @@ export function createLocalMirrorPackHydrator(options: LocalMirrorPackHydratorOp
             sizeBytes: record.bytes.byteLength,
             mtimeMs: 0,
           });
-          await input.onFileBlobHydrated?.(record.sha256, record.bytes);
+
+          // Defer bounded ancestor blob precaching off the Wave 0+1 launch critical path.
+          if (
+            input.onFileBlobHydrated !== undefined &&
+            totalFiles <= MAX_PRECACHE_HYDRATED_BLOBS &&
+            pendingBlobCacheTasks.length < MAX_PRECACHE_HYDRATED_BLOBS
+          ) {
+            pendingBlobCacheTasks.push({ sha256: record.sha256, bytes: record.bytes });
+          }
+
           completedFiles += 1;
 
           for (const dupRel of dupRels) {
-            const dupChild = resolveWorkspaceMirrorChildPath(stageDir, dupRel);
+            const dupAbsPath = NodePath.join(stageDir, ...dupRel.split("/"));
 
-            if (!dupChild.ok) continue;
-
-            await copyDuplicateCoW(
-              firstChild.localPath,
-              dupChild.localPath,
-              record.executable,
-              supportsExecBit,
-            );
+            await copyDuplicateCoW(firstAbsPath, dupAbsPath, record.executable, supportsExecBit);
             coldWrittenPaths.add(dupRel);
             input.ancestor.set(dupRel, {
               kind: "file",
@@ -841,7 +904,7 @@ export function createLocalMirrorPackHydrator(options: LocalMirrorPackHydratorOp
           mtimeMs: written.mtimeMs,
         });
 
-        if (!cachedBlob) {
+        if (!cachedBlob && totalFiles <= MAX_PRECACHE_HYDRATED_BLOBS) {
           cachedBlob = true;
           await input.onFileBlobHydrated?.(record.sha256, record.bytes);
         }
@@ -872,6 +935,7 @@ export function createLocalMirrorPackHydrator(options: LocalMirrorPackHydratorOp
       readonly wave: LocalMirrorPackWaveQuery;
       readonly shard?: number;
       readonly shards?: number;
+      readonly includeWave0?: boolean;
       readonly priority: "high" | "normal";
       readonly onBytes?: (byteLength: number) => void;
     }): Promise<
@@ -893,6 +957,8 @@ export function createLocalMirrorPackHydrator(options: LocalMirrorPackHydratorOp
         if (req.shard !== undefined) queryInput.shard = req.shard;
 
         if (req.shards !== undefined) queryInput.shards = req.shards;
+
+        if (req.includeWave0 === true) queryInput.includeWave0 = true;
 
         if (input.sendFilterQueryParams === true && effectiveFilter !== undefined) {
           queryInput.filterOverrides = effectiveFilter;
@@ -922,6 +988,119 @@ export function createLocalMirrorPackHydrator(options: LocalMirrorPackHydratorOp
         if (response === null || !response.ok) {
           return mapHttpError(response, session.cancelled);
         }
+
+        let inFlightCount = 0;
+        let firstWriteError: Error | null = null;
+        let slotWaiter: (() => void) | null = null;
+        let drainWaiter: (() => void) | null = null;
+
+        const waitForAllWrites = (): Promise<void> =>
+          inFlightCount === 0
+            ? Promise.resolve()
+            : new Promise<void>((resolve) => {
+                drainWaiter = resolve;
+              });
+
+        const scheduleRecordWrite = async (kind: number, record: LocalMirrorPackDedupRecord) => {
+          if (firstWriteError !== null) return;
+
+          // Zero-Promise fast path for single-path small files during staging (Wave 0+1 launch path).
+          if (
+            rootPhase === "staging" &&
+            caseSensitive &&
+            record.paths.length === 1 &&
+            record.bytes.byteLength <= SYNC_STAGE_WRITE_MAX_BYTES &&
+            !session.cancelled
+          ) {
+            const rel = record.paths[0]!;
+
+            if (!isExcludedLocalMirrorPath(rel, effectiveFilter)) {
+              const validated = resolveWorkspaceMirrorChildPath(stageDir, rel);
+
+              if (
+                validated.ok &&
+                !(
+                  (kind === LOCAL_MIRROR_PACK_FRAME_KIND.WAVE2 ||
+                    kind === LOCAL_MIRROR_PACK_FRAME_KIND.WAVE3) &&
+                  preemptedPaths.has(validated.normalizedRelativePath)
+                )
+              ) {
+                const parentDir = NodePath.dirname(validated.localPath);
+
+                if (!createdStageDirs.has(parentDir)) {
+                  NodeFS.mkdirSync(parentDir, { recursive: true, mode: 0o700 });
+                  createdStageDirs.add(parentDir);
+                }
+
+                const fileMode = modeForExecutableBit(record.executable);
+                NodeFS.writeFileSync(validated.localPath, record.bytes, { mode: fileMode });
+
+                if (record.executable && supportsExecBit) {
+                  NodeFS.chmodSync(validated.localPath, modeForExecutableBit(true));
+                }
+
+                coldWrittenPaths.add(validated.normalizedRelativePath);
+                input.ancestor.set(validated.normalizedRelativePath, {
+                  kind: "file",
+                  sha256: record.sha256,
+                  executable: record.executable,
+                  sizeBytes: record.bytes.byteLength,
+                  mtimeMs: 0,
+                });
+
+                if (
+                  input.onFileBlobHydrated !== undefined &&
+                  totalFiles <= MAX_PRECACHE_HYDRATED_BLOBS &&
+                  pendingBlobCacheTasks.length < MAX_PRECACHE_HYDRATED_BLOBS
+                ) {
+                  pendingBlobCacheTasks.push({ sha256: record.sha256, bytes: record.bytes });
+                }
+
+                completedFiles += 1;
+                syncWritesSinceYield += 1;
+
+                if (syncWritesSinceYield >= 256) {
+                  syncWritesSinceYield = 0;
+                  await new Promise<void>((resolve) => setImmediate(resolve));
+                }
+              }
+            }
+
+            return;
+          }
+
+          if (inFlightCount >= FILE_WRITE_CONCURRENCY) {
+            await new Promise<void>((resolve) => {
+              slotWaiter = resolve;
+            });
+          }
+
+          if (firstWriteError !== null) return;
+
+          inFlightCount += 1;
+
+          void writeRecord(kind, record)
+            .catch((error) => {
+              if (firstWriteError === null) {
+                firstWriteError = error instanceof Error ? error : new Error(String(error));
+              }
+            })
+            .finally(() => {
+              inFlightCount -= 1;
+
+              if (slotWaiter !== null && inFlightCount < FILE_WRITE_CONCURRENCY) {
+                const wake = slotWaiter;
+                slotWaiter = null;
+                wake();
+              }
+
+              if (inFlightCount === 0 && drainWaiter !== null) {
+                const wake = drainWaiter;
+                drainWaiter = null;
+                wake();
+              }
+            });
+        };
 
         const streamingDecoder = createStreamingPackDecoder({
           onControlFrame: async (kind, payload) => {
@@ -962,6 +1141,7 @@ export function createLocalMirrorPackHydrator(options: LocalMirrorPackHydratorOp
               const parsedDeletes = decodeDeleteList(textDecoder.decode(payload));
 
               if (Option.isSome(parsedDeletes)) {
+                await waitForAllWrites();
                 await applyOverlayDeletes(parsedDeletes.value);
               }
             }
@@ -971,7 +1151,7 @@ export function createLocalMirrorPackHydrator(options: LocalMirrorPackHydratorOp
               sawLegacyCombinedWave1 = true;
             }
 
-            await writeRecord(kind, record);
+            await scheduleRecordWrite(kind, record);
           },
         });
 
@@ -982,6 +1162,7 @@ export function createLocalMirrorPackHydrator(options: LocalMirrorPackHydratorOp
             while (true) {
               if (session.cancelled) {
                 await reader.cancel().catch(() => undefined);
+                await waitForAllWrites();
 
                 return mapHttpError(null, true);
               }
@@ -1002,6 +1183,11 @@ export function createLocalMirrorPackHydrator(options: LocalMirrorPackHydratorOp
           }
 
           await streamingDecoder.finish();
+          await waitForAllWrites();
+
+          if (firstWriteError !== null) {
+            throw firstWriteError;
+          }
 
           return { ok: true };
         } catch (error) {
@@ -1043,6 +1229,13 @@ export function createLocalMirrorPackHydrator(options: LocalMirrorPackHydratorOp
           });
         }
       });
+
+      if (input.onFileBlobHydrated !== undefined && pendingBlobCacheTasks.length > 0) {
+        const toCache = pendingBlobCacheTasks.splice(0, pendingBlobCacheTasks.length);
+        await runWithConcurrency(toCache, LSTAT_CONCURRENCY, async (item) => {
+          await input.onFileBlobHydrated?.(item.sha256, item.bytes);
+        });
+      }
     };
 
     const cleanupOnFailure = async () => {
@@ -1058,135 +1251,194 @@ export function createLocalMirrorPackHydrator(options: LocalMirrorPackHydratorOp
       }
     };
 
-    // Step 1: Stream Wave 0 (META + configs/root files + deduped leaf dirs)
-    wave0StartMs = nowMs();
-    emitProgress("wave0", null);
+    let hasWave2Files = false;
+    let hasWave3Files = false;
 
-    const wave0Result = await streamSinglePackRequest({
-      wave: "0",
-      priority: "high",
-      onBytes: (bytes) => {
-        wave0BytesReceived += bytes;
-      },
-    });
-
-    if (!wave0Result.ok) {
-      emitProgress(wave0Result.code === "cancelled" ? "cancelled" : "error", null);
-      await cleanupOnFailure();
-
-      return wave0Result;
-    }
-
-    const wave0ElapsedMs = Math.max(0, nowMs() - wave0StartMs);
-    input.onWaveTiming?.(0, wave0ElapsedMs, { bytesTransferred: wave0BytesReceived });
-
-    if (wave0BytesReceived > 0 && wave0ElapsedMs > 0) {
-      wave0ObservedBytesPerSec = (wave0BytesReceived * 1000) / wave0ElapsedMs;
-    }
-
-    wave0Complete = true;
-
-    const getPackMeta = (): LocalMirrorPackMeta | null => packMeta;
-    const metaAfterWave0 = getPackMeta();
-    const isShardedServer = !sawLegacyCombinedWave1 && metaAfterWave0?.wave1Shards !== undefined;
-
-    if (!isShardedServer) {
-      if (session.cancelled) {
-        emitProgress("cancelled", null);
-        await cleanupOnFailure();
-
-        return mapHttpError(null, true);
-      }
-
-      // Legacy combined single-stream server response (already delivered all waves).
-      wave1Complete = true;
-      input.onPackComplete?.(wave0ElapsedMs, { fileCount: totalFiles, skippedLargeFiles });
-      await promoteStageToLive();
-      await applyPendingSymlinks();
-      emitProgress("complete", 0);
-      detachExternalSignal();
-      activeSessions.delete(input.openSessionId);
-
-      if (activeSessionsByWorkspace.get(wsKey) === session) {
-        activeSessionsByWorkspace.delete(wsKey);
-      }
-
-      if (input.stopAfterWave1 === true) {
-        await runLazyPostLaunchLstat();
-        await input.onBackgroundComplete?.();
-      } else {
-        trackBackground(
-          runLazyPostLaunchLstat()
-            .then(() => input.onBackgroundComplete?.())
-            .catch(() => undefined),
-        );
-      }
-
-      return {
-        ok: true,
-        launchWave: 1,
-        backgroundSyncing: false,
-        skippedLargeFiles,
-      };
-    }
-
-    const shardCount = metaAfterWave0.wave1Shards ?? defaultWave1Shards;
-    const waveCounts = metaAfterWave0.waveCounts;
-    const hasWave1Files = waveCounts === undefined || (waveCounts[1] ?? 0) > 0;
-
-    const hasWave2Files =
-      input.stopAfterWave1 !== true && (waveCounts === undefined || (waveCounts[2] ?? 0) > 0);
-
-    const hasWave3Files =
-      input.stopAfterWave1 !== true && (waveCounts === undefined || (waveCounts[3] ?? 0) > 0);
-
-    if (!hasWave1Files) {
-      wave1Complete = true;
-    }
-
-    // Check gate immediately after Wave 0 (auto-launches lightweight editors on slow WAN!).
-    evaluateAndMaybeReleaseGate();
-
-    wave1StartMs = nowMs();
-
-    // Launch all Wave 1 shards in parallel (bounded by max 4 streams per Environment).
-    const wave1Promise: Promise<
+    let wave1Promise: Promise<
       { readonly ok: true } | Extract<HydrateWorkspaceResult, { readonly ok: false }>
-    > = hasWave1Files
-      ? Promise.all(
-          Array.from({ length: shardCount }, (_, shardIndex) =>
-            streamSinglePackRequest({
-              wave: "1",
-              shard: shardIndex,
-              shards: shardCount,
-              priority: "normal",
-              onBytes: (bytes) => {
-                wave1BytesReceived += bytes;
-                evaluateAndMaybeReleaseGate();
-              },
-            }),
-          ),
-        ).then((results) => {
-          const failed = results.find((r) => !r.ok);
+    >;
 
-          if (failed !== undefined && !failed.ok) {
-            if (!launchGateResolved) {
-              launchGateResolved = true;
-              resolveLaunchGate("cancelled");
-            }
+    if (
+      input.preflightWarmWave1Shards !== undefined &&
+      input.preflightWarmWave1Shards >= 1 &&
+      input.preflightWarmWave1Shards <= maxConcurrentStreams
+    ) {
+      // Single-RTT pipelined warm open: piggyback META+Wave 0 onto shard 0 while streaming all
+      // Wave 1 shards concurrently within the 4-stream per-environment budget.
+      const pipelinedShards = input.preflightWarmWave1Shards;
+      wave0StartMs = nowMs();
+      wave1StartMs = wave0StartMs;
+      emitProgress("wave0", null);
 
-            return failed;
+      wave1Promise = Promise.all(
+        Array.from({ length: pipelinedShards }, (_, shardIndex) =>
+          streamSinglePackRequest({
+            wave: "1",
+            shard: shardIndex,
+            shards: pipelinedShards,
+            includeWave0: shardIndex === 0,
+            priority: shardIndex === 0 ? "high" : "normal",
+            onBytes: (bytes) => {
+              wave1BytesReceived += bytes;
+              evaluateAndMaybeReleaseGate();
+            },
+          }),
+        ),
+      ).then((results) => {
+        const failed = results.find((r) => !r.ok);
+
+        if (failed !== undefined && !failed.ok) {
+          if (!launchGateResolved) {
+            launchGateResolved = true;
+            resolveLaunchGate("cancelled");
           }
 
-          wave1Complete = true;
-          input.onWaveTiming?.(1, Math.max(0, nowMs() - wave1StartMs), {
-            bytesTransferred: wave1BytesReceived,
-          });
-          evaluateAndMaybeReleaseGate();
+          return failed;
+        }
 
-          return { ok: true as const };
-        })
-      : Promise.resolve({ ok: true as const });
+        const meta = packMeta;
+        const wc = meta?.waveCounts;
+        hasWave2Files = input.stopAfterWave1 !== true && (wc === undefined || (wc[2] ?? 0) > 0);
+        hasWave3Files = input.stopAfterWave1 !== true && (wc === undefined || (wc[3] ?? 0) > 0);
+
+        wave0Complete = true;
+        wave1Complete = true;
+        input.onWaveTiming?.(1, Math.max(0, nowMs() - wave1StartMs), {
+          bytesTransferred: wave1BytesReceived,
+        });
+        evaluateAndMaybeReleaseGate();
+
+        return { ok: true as const };
+      });
+    } else {
+      // Step 1: Stream Wave 0 (META + configs/root files + deduped leaf dirs)
+      wave0StartMs = nowMs();
+      emitProgress("wave0", null);
+
+      const wave0Result = await streamSinglePackRequest({
+        wave: "0",
+        priority: "high",
+        onBytes: (bytes) => {
+          wave0BytesReceived += bytes;
+        },
+      });
+
+      if (!wave0Result.ok) {
+        emitProgress(wave0Result.code === "cancelled" ? "cancelled" : "error", null);
+        await cleanupOnFailure();
+
+        return wave0Result;
+      }
+
+      const wave0ElapsedMs = Math.max(0, nowMs() - wave0StartMs);
+      input.onWaveTiming?.(0, wave0ElapsedMs, { bytesTransferred: wave0BytesReceived });
+
+      if (wave0BytesReceived > 0 && wave0ElapsedMs > 0) {
+        wave0ObservedBytesPerSec = (wave0BytesReceived * 1000) / wave0ElapsedMs;
+      }
+
+      wave0Complete = true;
+
+      const getPackMeta = (): LocalMirrorPackMeta | null => packMeta;
+      const metaAfterWave0 = getPackMeta();
+      const isShardedServer = !sawLegacyCombinedWave1 && metaAfterWave0?.wave1Shards !== undefined;
+
+      if (!isShardedServer) {
+        if (session.cancelled) {
+          emitProgress("cancelled", null);
+          await cleanupOnFailure();
+
+          return mapHttpError(null, true);
+        }
+
+        // Legacy combined single-stream server response (already delivered all waves).
+        wave1Complete = true;
+        input.onPackComplete?.(wave0ElapsedMs, { fileCount: totalFiles, skippedLargeFiles });
+        await promoteStageToLive();
+        await applyPendingSymlinks();
+        emitProgress("complete", 0);
+        detachExternalSignal();
+        activeSessions.delete(input.openSessionId);
+
+        if (activeSessionsByWorkspace.get(wsKey) === session) {
+          activeSessionsByWorkspace.delete(wsKey);
+        }
+
+        if (input.stopAfterWave1 === true) {
+          await runLazyPostLaunchLstat();
+          await input.onBackgroundComplete?.();
+        } else {
+          trackBackground(
+            runLazyPostLaunchLstat()
+              .then(() => input.onBackgroundComplete?.())
+              .catch(() => undefined),
+          );
+        }
+
+        return {
+          ok: true,
+          launchWave: 1,
+          backgroundSyncing: false,
+          skippedLargeFiles,
+        };
+      }
+
+      const shardCount = metaAfterWave0.wave1Shards ?? defaultWave1Shards;
+      const waveCounts = metaAfterWave0.waveCounts;
+      const hasWave1Files = waveCounts === undefined || (waveCounts[1] ?? 0) > 0;
+
+      hasWave2Files =
+        input.stopAfterWave1 !== true && (waveCounts === undefined || (waveCounts[2] ?? 0) > 0);
+
+      hasWave3Files =
+        input.stopAfterWave1 !== true && (waveCounts === undefined || (waveCounts[3] ?? 0) > 0);
+
+      if (!hasWave1Files) {
+        wave1Complete = true;
+      }
+
+      // Check gate immediately after Wave 0 (auto-launches lightweight editors on slow WAN!).
+      evaluateAndMaybeReleaseGate();
+
+      wave1StartMs = nowMs();
+
+      // Launch all Wave 1 shards in parallel (bounded by max 4 streams per Environment).
+      wave1Promise = hasWave1Files
+        ? Promise.all(
+            Array.from({ length: shardCount }, (_, shardIndex) =>
+              streamSinglePackRequest({
+                wave: "1",
+                shard: shardIndex,
+                shards: shardCount,
+                priority: "normal",
+                onBytes: (bytes) => {
+                  wave1BytesReceived += bytes;
+                  evaluateAndMaybeReleaseGate();
+                },
+              }),
+            ),
+          ).then((results) => {
+            const failed = results.find((r) => !r.ok);
+
+            if (failed !== undefined && !failed.ok) {
+              if (!launchGateResolved) {
+                launchGateResolved = true;
+                resolveLaunchGate("cancelled");
+              }
+
+              return failed;
+            }
+
+            wave1Complete = true;
+            input.onWaveTiming?.(1, Math.max(0, nowMs() - wave1StartMs), {
+              bytesTransferred: wave1BytesReceived,
+            });
+            evaluateAndMaybeReleaseGate();
+
+            return { ok: true as const };
+          })
+        : Promise.resolve({ ok: true as const });
+    }
 
     const gateOutcome = await launchGatePromise;
 

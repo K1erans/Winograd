@@ -12,6 +12,7 @@ import {
   LOCAL_MIRROR_IF_MATCH_NONE,
   LOCAL_MIRROR_MANIFEST_ROUTE,
   LOCAL_MIRROR_OPS_ROUTE,
+  LOCAL_MIRROR_PACK_CACHE_HEADER,
   LOCAL_MIRROR_SAFETY_VALVE_MAX_BYTES,
   LOCAL_MIRROR_SAFETY_VALVE_MAX_FILES,
   LOCAL_MIRROR_SHA256_HEADER,
@@ -64,6 +65,7 @@ import {
   isExcludedLocalMirrorPath,
   normalizeLocalMirrorFilterOverrides,
 } from "@t3tools/shared/localMirrorFilter";
+import { isIgnoredLocalMirrorFileName } from "@t3tools/shared/localMirrorPath";
 import {
   canonicalizeLocalMirrorPath,
   detectNfcCollisions,
@@ -215,6 +217,9 @@ interface ActiveWorkspaceMirror {
   state: DesktopLocalMirrorFileSyncState;
   lastError?: string;
   queue: Promise<void>;
+  localSyncQueued: boolean;
+  pendingLocalPaths: Set<string> | "full";
+  hydratingBackground: boolean;
 }
 
 interface EnvironmentWatchSocket {
@@ -1367,22 +1372,43 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
     return { status: response.status, response };
   };
 
+  const scheduleLocalSync = (mirror: ActiveWorkspaceMirror, relativePath?: string) => {
+    if (relativePath === undefined) {
+      mirror.pendingLocalPaths = "full";
+    } else if (mirror.pendingLocalPaths !== "full") {
+      mirror.pendingLocalPaths.add(relativePath);
+    }
+
+    if (mirror.localSyncQueued) return;
+    mirror.localSyncQueued = true;
+    enqueueMirrorWork(mirror, () => syncLocalChangesToRemote(mirror));
+  };
+
   const attachLocalDirWatcher = (mirror: ActiveWorkspaceMirror, dirPath: string) => {
     if (mirror.dirWatchers.has(dirPath)) return;
 
     const handle = watcher.watchDirectory(dirPath, (event: WorkspaceWatchEvent) => {
       if (disposed || !mirrors.has(mirror.mirrorKey)) return;
 
+      // Background pack waves update mirror.ancestor directly and sync watchers on completion.
+      if (mirror.hydratingBackground) return;
+
       if (event.kind === "change") {
+        if (isIgnoredLocalMirrorFileName(event.fileName)) return;
+
         const candidateAbs = NodePath.join(dirPath, event.fileName);
         const rel = canonicalizeLocalMirrorPath(NodePath.relative(mirror.localPath, candidateAbs));
 
         if (rel.length === 0 || rel.startsWith("../") || rel === "..") return;
 
         if (isExcludedLocalMirrorPath(rel, mirror.filterOverrides)) return;
+
+        scheduleLocalSync(mirror, rel);
+
+        return;
       }
 
-      enqueueMirrorWork(mirror, () => syncLocalChangesToRemote(mirror));
+      scheduleLocalSync(mirror);
     });
 
     mirror.dirWatchers.set(dirPath, handle);
@@ -1938,6 +1964,10 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
     mirror: ActiveWorkspaceMirror,
     syncOptions?: { readonly allowConfirmedCircuitBreaker?: boolean },
   ) => {
+    mirror.localSyncQueued = false;
+    const queuedPaths = mirror.pendingLocalPaths;
+    mirror.pendingLocalPaths = new Set();
+
     if (disposed || !mirrors.has(mirror.mirrorKey) || mirror.paused) return;
 
     if (mirror.circuitBreaker !== null && syncOptions?.allowConfirmedCircuitBreaker !== true) {
@@ -1945,6 +1975,194 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
     }
 
     const caps = await getFsCapabilities();
+
+    // Fast path for targeted single/few-file watcher events: stat only the changed path(s)
+    // instead of scanning the entire 10k-file workspace tree on every save or incoming echo.
+    if (
+      queuedPaths !== "full" &&
+      queuedPaths.size > 0 &&
+      queuedPaths.size <= 32 &&
+      syncOptions?.allowConfirmedCircuitBreaker !== true &&
+      !mirror.readOnly &&
+      !connectionManager.isReadOnly(mirror.environmentId) &&
+      mirror.state !== "disconnected" &&
+      !connectionManager.isOffline(mirror.environmentId)
+    ) {
+      let fallbackToFullScan = false;
+
+      const modifiedFiles: Array<{
+        readonly relativePath: string;
+        readonly expectedSha256: string;
+        readonly snapshot: LocalMirrorFileSnapshot;
+        readonly bytes: Uint8Array;
+      }> = [];
+
+      for (const rel of queuedPaths) {
+        if (mirror.conflicts.has(rel)) continue;
+
+        // Non-ASCII paths may have NFD/NFC sibling collisions on disk; run full scan to detect them.
+        if (/[^\x00-\x7f]/.test(rel)) {
+          fallbackToFullScan = true;
+          break;
+        }
+
+        const child = resolveWorkspaceMirrorChildPath(mirror.localPath, rel);
+
+        if (!child.ok) continue;
+
+        const stat = await NodeFSP.lstat(child.localPath).catch(() => null);
+        const existingAncestor = mirror.ancestor.get(child.normalizedRelativePath);
+
+        if (stat === null) {
+          // Ephemeral temp files from atomic editor saves (tmp -> rename) never existed in ancestor; skip them.
+          if (existingAncestor === undefined) continue;
+
+          fallbackToFullScan = true;
+          break;
+        }
+
+        if (!stat.isFile()) {
+          // Directories or symlinks use the full reconciler & circuit breaker.
+          fallbackToFullScan = true;
+          break;
+        }
+
+        if (existingAncestor !== undefined && existingAncestor.kind !== "file") {
+          fallbackToFullScan = true;
+          break;
+        }
+
+        const inheritedExec =
+          existingAncestor?.kind === "file" ? existingAncestor.executable : false;
+
+        if (
+          existingAncestor?.kind === "file" &&
+          existingAncestor.sizeBytes === stat.size &&
+          Math.abs(existingAncestor.mtimeMs - stat.mtimeMs) < 1 &&
+          resolveLocalExecutableBit({
+            mode: stat.mode,
+            supportsExecBit: caps.supportsExecBit,
+            ancestorExecutable: inheritedExec,
+          }) === existingAncestor.executable
+        ) {
+          continue;
+        }
+
+        const loaded = await readLocalFileSnapshot(
+          child.localPath,
+          caps.supportsExecBit,
+          inheritedExec,
+        ).catch(() => null);
+
+        if (loaded === null) {
+          // Ephemeral temp files from atomic editor saves can disappear between lstat and read; skip them.
+          if (existingAncestor === undefined) continue;
+
+          fallbackToFullScan = true;
+          break;
+        }
+
+        if (
+          existingAncestor?.kind === "file" &&
+          existingAncestor.sha256 === loaded.snapshot.sha256 &&
+          existingAncestor.executable === loaded.snapshot.executable
+        ) {
+          mirror.ancestor.set(child.normalizedRelativePath, loaded.snapshot);
+          continue;
+        }
+
+        modifiedFiles.push({
+          relativePath: child.normalizedRelativePath,
+          expectedSha256:
+            existingAncestor?.kind === "file"
+              ? existingAncestor.sha256
+              : LOCAL_MIRROR_IF_MATCH_NONE,
+          snapshot: loaded.snapshot,
+          bytes: loaded.bytes,
+        });
+      }
+
+      if (!fallbackToFullScan) {
+        if (modifiedFiles.length === 0) {
+          options.diagnostics?.recordEchoAbsorbed();
+
+          if (mirror.pendingLocalChanges !== 0) {
+            mirror.pendingLocalChanges = 0;
+            emitMirrorState();
+          }
+
+          return;
+        }
+
+        let needsFullReconcile = false;
+        let mutatedAncestor = false;
+
+        for (const item of modifiedFiles) {
+          const putResp = await uploadFileWithOptionalDictDelta({
+            mirror,
+            relativePath: item.relativePath,
+            expectedSha256: item.expectedSha256,
+            executable: item.snapshot.executable,
+            bytes: item.bytes,
+          });
+
+          if (putResp === null) {
+            mirror.state = "disconnected";
+            mirror.pendingLocalChanges = modifiedFiles.length;
+            emitMirrorState();
+
+            return;
+          }
+
+          if (putResp.ok) {
+            mirror.ancestor.set(item.relativePath, item.snapshot);
+            await cacheAncestorBlob({
+              blobsDirPath: mirror.ancestorBlobsDirPath,
+              stagingDirPath: mirror.stagingDirPath,
+              sha256: item.snapshot.sha256,
+              bytes: item.bytes,
+              platform,
+            });
+            mutatedAncestor = true;
+          } else if (
+            putResp.status === 403 &&
+            (await connectionManager.inspectForbiddenScopeNarrowing(putResp))
+          ) {
+            connectionManager.markReadOnly(mirror.environmentId);
+            syncReadOnlyForEnvironment(mirror.environmentId);
+            mirror.pendingLocalChanges = modifiedFiles.length;
+            emitMirrorState();
+
+            return;
+          } else if (putResp.status === 409) {
+            needsFullReconcile = true;
+          }
+        }
+
+        if (mutatedAncestor) {
+          void trackPromise(
+            persistAncestorDb(mirror, caps.supportsExecBit, platform, renameOptions).catch(
+              () => undefined,
+            ),
+          );
+        }
+
+        if (needsFullReconcile) {
+          await reconcileWithRemoteManifest(mirror);
+        } else {
+          mirror.pendingLocalChanges = 0;
+
+          if (mirror.conflicts.size === 0 && mirror.circuitBreaker === null) {
+            mirror.state = "synced";
+          }
+
+          emitMirrorState();
+        }
+
+        return;
+      }
+    }
+
     await syncLocalDirWatchers(mirror);
 
     const scannedLocal = await scanLocalMirrorTree(
@@ -2340,16 +2558,23 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
         ...remoteSnap,
         mtimeMs: written.mtimeMs,
       });
-      await cacheAncestorBlob({
-        blobsDirPath: mirror.ancestorBlobsDirPath,
-        stagingDirPath: mirror.stagingDirPath,
-        sha256: remote.sha256,
-        bytes: remote.bytes,
-        platform,
-        renameOptions,
-      });
-      await persistAncestorDb(mirror, caps.supportsExecBit, platform, renameOptions);
-      await syncLocalDirWatchers(mirror);
+      void trackPromise(
+        cacheAncestorBlob({
+          blobsDirPath: mirror.ancestorBlobsDirPath,
+          stagingDirPath: mirror.stagingDirPath,
+          sha256: remote.sha256,
+          bytes: remote.bytes,
+          platform,
+          renameOptions,
+        })
+          .then(() => persistAncestorDb(mirror, caps.supportsExecBit, platform, renameOptions))
+          .catch(() => undefined),
+      );
+
+      if (!mirror.dirWatchers.has(NodePath.dirname(child.localPath))) {
+        await syncLocalDirWatchers(mirror);
+      }
+
       emitMirrorState();
     }
   };
@@ -2721,7 +2946,7 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
   const preflightSafetyValve = async (
     mirror: ActiveWorkspaceMirror,
   ): Promise<
-    | { readonly ok: true }
+    | { readonly ok: true; readonly preflightWarmWave1Shards?: number }
     | {
         readonly ok: false;
         readonly code: "safety-valve-exceeded";
@@ -2811,13 +3036,31 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
       };
     }
 
-    return { ok: true };
+    const warmHeader = response.headers.get(LOCAL_MIRROR_PACK_CACHE_HEADER);
+    const shardsHeader = response.headers.get("x-t3-local-mirror-wave1-shards");
+
+    const parsedShards =
+      warmHeader === "warm" && shardsHeader !== null && /^\d+$/.test(shardsHeader)
+        ? Number(shardsHeader)
+        : undefined;
+
+    return parsedShards !== undefined && parsedShards >= 1
+      ? { ok: true, preflightWarmWave1Shards: parsedShards }
+      : { ok: true };
+  };
+
+  let cacheDirsEnsured = false;
+
+  const ensureCacheDirsOnce = async (): Promise<void> => {
+    if (cacheDirsEnsured) return;
+    await ensureLocalMirrorCacheDirectories(options.cacheRoot, platform);
+    cacheDirsEnsured = true;
   };
 
   const openWorkspace = async (
     input: DesktopLocalMirrorOpenWorkspaceInput,
   ): Promise<DesktopLocalMirrorOpenWorkspaceResult> => {
-    await ensureLocalMirrorCacheDirectories(options.cacheRoot, platform);
+    await ensureCacheDirsOnce();
 
     const pathsInput: Types.Mutable<Parameters<typeof resolveWorkspaceMirrorCachePaths>[0]> = {
       cacheRoot: options.cacheRoot,
@@ -2838,14 +3081,28 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
         standbyPool.recordProjectActivity(input.projectId);
       }
 
-      if (input.filterOverrides !== undefined) {
+      const filtersChanged = input.filterOverrides !== undefined;
+
+      if (filtersChanged) {
         existing.filterOverrides = normalizeLocalMirrorFilterOverrides(input.filterOverrides);
         existing.hasExplicitFilterOverrides = true;
       }
 
-      await enqueueMirrorWork(existing, async () => {
-        await reconcileWithRemoteManifest(existing);
-      });
+      const envSocket = envSockets.get(existing.environmentId);
+
+      const isLiveSynced =
+        !filtersChanged &&
+        existing.state === "synced" &&
+        !existing.paused &&
+        existing.conflicts.size === 0 &&
+        existing.circuitBreaker === null &&
+        envSocket?.ws?.readyState === 1;
+
+      if (!isLiveSynced) {
+        await enqueueMirrorWork(existing, async () => {
+          await reconcileWithRemoteManifest(existing);
+        });
+      }
 
       const status = toWorkspaceStatus(existing);
 
@@ -2895,6 +3152,9 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
       circuitBreaker: null,
       state: "syncing",
       queue: Promise.resolve(),
+      localSyncQueued: false,
+      pendingLocalPaths: new Set(),
+      hydratingBackground: false,
     };
 
     if (input.projectId !== undefined) {
@@ -3060,11 +3320,22 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
           }
 
           mirror.state = "synced";
-          await persistAncestorDb(mirror, caps.supportsExecBit, platform, renameOptions);
+          // Yield past the launch return so 10k-entry JSON serialization never stalls editor open.
+          void trackPromise(
+            new Promise<void>((resolve) => {
+              setTimeout(() => {
+                void persistAncestorDb(mirror, caps.supportsExecBit, platform, renameOptions)
+                  .catch(() => undefined)
+                  .finally(resolve);
+              }, 0);
+            }),
+          );
         }
       }
 
       if (!hydratedFromStandby) {
+        let preflightWarmWave1Shards: number | undefined;
+
         if (input.proceedDespiteSafetyValve !== true) {
           const preflight = await preflightSafetyValve(mirror);
 
@@ -3073,6 +3344,8 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
 
             return preflight;
           }
+
+          preflightWarmWave1Shards = preflight.preflightWarmWave1Shards;
         }
 
         const launchTarget: Types.Mutable<LocalMirrorEditorLaunchTarget> = {};
@@ -3174,6 +3447,8 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
             }
           },
           onBackgroundComplete: async () => {
+            mirror.hydratingBackground = false;
+
             if (disposed || !mirrors.has(mirror.mirrorKey)) return;
             await persistAncestorDb(mirror, caps.supportsExecBit, platform, renameOptions);
             await syncLocalDirWatchers(mirror);
@@ -3190,6 +3465,7 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
             emitMirrorState();
           },
           onBackgroundError: (message) => {
+            mirror.hydratingBackground = false;
             mirror.lastError = message;
             emitMirrorState();
           },
@@ -3197,6 +3473,10 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
 
         if (renameOptions !== undefined) {
           hydrateInput.renameOptions = renameOptions;
+        }
+
+        if (preflightWarmWave1Shards !== undefined) {
+          hydrateInput.preflightWarmWave1Shards = preflightWarmWave1Shards;
         }
 
         const hydrated = await packHydrator.hydrateWorkspace(hydrateInput);
@@ -3211,11 +3491,20 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
         mirror.readOnly = connectionManager.isReadOnly(input.environmentId);
         launchWave = hydrated.launchWave;
         backgroundSyncing = hydrated.backgroundSyncing;
+        mirror.hydratingBackground = backgroundSyncing;
 
         mirror.state =
           mirror.conflicts.size > 0 ? "conflict" : backgroundSyncing ? "syncing" : "synced";
 
-        await persistAncestorDb(mirror, caps.supportsExecBit, platform, renameOptions);
+        void trackPromise(
+          new Promise<void>((resolve) => {
+            setTimeout(() => {
+              void persistAncestorDb(mirror, caps.supportsExecBit, platform, renameOptions)
+                .catch(() => undefined)
+                .finally(resolve);
+            }, 0);
+          }),
+        );
 
         if (!backgroundSyncing && mirror.conflicts.size === 0) {
           scheduleStandbyWarmForMirror(mirror);
@@ -3223,9 +3512,18 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
       }
     }
 
-    await syncLocalDirWatchers(mirror);
-    await subscribeMirrorWatch(mirror);
-    emitMirrorState();
+    // Attach watchers & WS watch subscription cleanly without blocking initial editor launch on 10k-file trees.
+    const finalizeOpen = (async () => {
+      await syncLocalDirWatchers(mirror);
+      await subscribeMirrorWatch(mirror);
+      emitMirrorState();
+    })().catch(() => undefined);
+
+    if (mirror.ancestor.size <= 512) {
+      await finalizeOpen;
+    } else {
+      trackPromise(finalizeOpen);
+    }
 
     const status = toWorkspaceStatus(mirror);
 

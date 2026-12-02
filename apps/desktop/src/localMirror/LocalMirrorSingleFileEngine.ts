@@ -338,6 +338,7 @@ export function createLocalMirrorSingleFileEngine(options: LocalMirrorSingleFile
   const parentWatchers = new Map<string, ParentDirWatcherEntry>();
   const envSockets = new Map<EnvironmentId, EnvironmentWatchSocket>();
   const pendingWork = new Set<Promise<void>>();
+  let cacheDirsEnsured = false;
   let disposed = false;
 
   const syncReadOnlyForEnvironment = (environmentId: EnvironmentId) => {
@@ -1026,7 +1027,10 @@ export function createLocalMirrorSingleFileEngine(options: LocalMirrorSingleFile
   const materializeFile = async (
     input: DesktopLocalMirrorMaterializeFileInput,
   ): Promise<DesktopLocalMirrorMaterializeFileResult> => {
-    await ensureLocalMirrorCacheDirectories(options.cacheRoot, platform);
+    if (!cacheDirsEnsured) {
+      await ensureLocalMirrorCacheDirectories(options.cacheRoot, platform);
+      cacheDirsEnsured = true;
+    }
 
     const resolveInput: Types.Mutable<Parameters<typeof resolveSingleFileCachePaths>[0]> = {
       cacheRoot: options.cacheRoot,
@@ -1098,13 +1102,15 @@ export function createLocalMirrorSingleFileEngine(options: LocalMirrorSingleFile
       mtimeMs: written.mtimeMs,
     };
 
-    await persistAncestor(
-      paths.ancestorFilePath,
-      paths.stagingDirPath,
-      ancestor,
-      caps.supportsExecBit,
-      platform,
-      renameOptions,
+    void trackPromise(
+      persistAncestor(
+        paths.ancestorFilePath,
+        paths.stagingDirPath,
+        ancestor,
+        caps.supportsExecBit,
+        platform,
+        renameOptions,
+      ).catch(() => undefined),
     );
 
     const entry: TrackedFileEntry = {
@@ -1129,17 +1135,37 @@ export function createLocalMirrorSingleFileEngine(options: LocalMirrorSingleFile
     trackedFiles.set(entry.key, entry);
     ensureParentDirWatcher(entry);
 
-    const envSocket = await ensureEnvironmentWatchSocket(input.environmentId);
-    envSocket.subscriptions.set(entry.watchId, entry);
+    const existingSocket = envSockets.get(input.environmentId);
 
-    if (envSocket.ws && envSocket.ws.readyState === 1) {
-      envSocket.ws.send(
+    if (existingSocket?.ws && existingSocket.ws.readyState === 1) {
+      existingSocket.subscriptions.set(entry.watchId, entry);
+      existingSocket.ws.send(
         JSON.stringify({
           type: "subscribe",
           watchId: entry.watchId,
           workspaceRoot: entry.workspaceRoot,
           paths: [entry.relativePath],
         }),
+      );
+    } else {
+      void trackPromise(
+        (async () => {
+          const envSocket = await ensureEnvironmentWatchSocket(input.environmentId);
+
+          if (disposed || !trackedFiles.has(entry.key)) return;
+          envSocket.subscriptions.set(entry.watchId, entry);
+
+          if (envSocket.ws && envSocket.ws.readyState === 1) {
+            envSocket.ws.send(
+              JSON.stringify({
+                type: "subscribe",
+                watchId: entry.watchId,
+                workspaceRoot: entry.workspaceRoot,
+                paths: [entry.relativePath],
+              }),
+            );
+          }
+        })().catch(() => undefined),
       );
     }
 

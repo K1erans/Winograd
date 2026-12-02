@@ -4,6 +4,7 @@ import * as NodeZlib from "node:zlib";
 
 const zstdCompressAsync = NodeUtil.promisify(NodeZlib.zstdCompress);
 const zstdDecompressAsync = NodeUtil.promisify(NodeZlib.zstdDecompress);
+const SYNC_ZSTD_THRESHOLD_BYTES = 64 * 1024;
 
 const FRAME_HEADER_BYTES = 6;
 const MAX_DELTA_FRAME_PAYLOAD_BYTES = 64 * 1024 * 1024;
@@ -71,9 +72,12 @@ export async function compressZstd(
   bytes: Uint8Array,
   options?: LocalMirrorZstdDictOptions,
 ): Promise<Uint8Array> {
-  const out = await zstdCompressAsync(bytes, {
-    params: buildDictDeltaZstdParams(options?.level ?? 3),
-  });
+  const params = buildDictDeltaZstdParams(options?.level ?? 3);
+
+  const out =
+    bytes.byteLength <= SYNC_ZSTD_THRESHOLD_BYTES
+      ? NodeZlib.zstdCompressSync(bytes, { params })
+      : await zstdCompressAsync(bytes, { params });
 
   return new Uint8Array(out.buffer, out.byteOffset, out.byteLength);
 }
@@ -82,12 +86,15 @@ export async function decompressZstd(
   compressedBytes: Uint8Array,
   options?: { readonly maxOutputLength?: number },
 ): Promise<Uint8Array> {
-  const out = await zstdDecompressAsync(
-    compressedBytes,
+  const opts =
     options?.maxOutputLength !== undefined
       ? { maxOutputLength: options.maxOutputLength }
-      : undefined,
-  );
+      : undefined;
+
+  const out =
+    compressedBytes.byteLength <= SYNC_ZSTD_THRESHOLD_BYTES
+      ? NodeZlib.zstdDecompressSync(compressedBytes, opts)
+      : await zstdDecompressAsync(compressedBytes, opts);
 
   return new Uint8Array(out.buffer, out.byteOffset, out.byteLength);
 }
@@ -97,10 +104,16 @@ export async function compressZstdWithDictionary(
   dictionaryBytes: Uint8Array,
   options?: LocalMirrorZstdDictOptions,
 ): Promise<Uint8Array> {
-  const out = await zstdCompressAsync(nextBytes, {
+  const opts = {
     dictionary: dictionaryBytes,
     params: buildDictDeltaZstdParams(options?.level ?? 3),
-  });
+  };
+
+  const out =
+    nextBytes.byteLength <= SYNC_ZSTD_THRESHOLD_BYTES &&
+    dictionaryBytes.byteLength <= SYNC_ZSTD_THRESHOLD_BYTES
+      ? NodeZlib.zstdCompressSync(nextBytes, opts)
+      : await zstdCompressAsync(nextBytes, opts);
 
   return new Uint8Array(out.buffer, out.byteOffset, out.byteLength);
 }
@@ -110,12 +123,16 @@ export async function decompressZstdWithDictionary(
   dictionaryBytes: Uint8Array,
   options?: { readonly maxOutputLength?: number },
 ): Promise<Uint8Array> {
-  const out = await zstdDecompressAsync(
-    deltaBytes,
+  const opts =
     options?.maxOutputLength !== undefined
       ? { dictionary: dictionaryBytes, maxOutputLength: options.maxOutputLength }
-      : { dictionary: dictionaryBytes },
-  );
+      : { dictionary: dictionaryBytes };
+
+  const out =
+    deltaBytes.byteLength <= SYNC_ZSTD_THRESHOLD_BYTES &&
+    dictionaryBytes.byteLength <= SYNC_ZSTD_THRESHOLD_BYTES
+      ? NodeZlib.zstdDecompressSync(deltaBytes, opts)
+      : await zstdDecompressAsync(deltaBytes, opts);
 
   return new Uint8Array(out.buffer, out.byteOffset, out.byteLength);
 }

@@ -63,12 +63,14 @@ const PRECOMPRESSED_EXTENSIONS: ReadonlySet<string> = new Set([
   ".flac",
 ]);
 
+const NON_ASCII = /[^\x00-\x7f]/;
+
 function splitNormalizedRelativeSegments(relativePath: string): readonly string[] | null {
   const trimmed = relativePath.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
 
   if (trimmed.length === 0) return null;
 
-  const segments = trimmed.normalize("NFC").split("/");
+  const segments = (NON_ASCII.test(trimmed) ? trimmed.normalize("NFC") : trimmed).split("/");
 
   for (const segment of segments) {
     if (segment.length === 0 || segment === "." || segment === "..") return null;

@@ -494,15 +494,25 @@ async function applyDeltaRecordsToWorkDir(input: {
     }
   }
 
-  for (const dirRel of dirsToEnsure) {
-    const child = resolveWorkspaceMirrorChildPath(input.workDir, dirRel);
+  const dirResults = await Promise.all(
+    [...dirsToEnsure].map(async (dirRel): Promise<string | null> => {
+      const child = resolveWorkspaceMirrorChildPath(input.workDir, dirRel);
 
-    if (!child.ok) {
-      return { ok: false, reason: `Unsafe directory path in worktree delta: ${dirRel}` };
-    }
+      if (!child.ok) {
+        return `Unsafe directory path in worktree delta: ${dirRel}`;
+      }
 
-    await NodeFSP.mkdir(child.localPath, { recursive: true, mode: 0o700 });
-    input.ancestor.set(child.normalizedRelativePath, { kind: "dir", mtimeMs: Date.now() });
+      await NodeFSP.mkdir(child.localPath, { recursive: true, mode: 0o700 });
+      input.ancestor.set(child.normalizedRelativePath, { kind: "dir", mtimeMs: Date.now() });
+
+      return null;
+    }),
+  );
+
+  const dirError = dirResults.find((err) => err !== null);
+
+  if (dirError !== undefined && dirError !== null) {
+    return { ok: false, reason: dirError };
   }
 
   let firstError: string | null = null;
@@ -590,26 +600,34 @@ async function applyDeltaRecordsToWorkDir(input: {
     }
 
     // Unlink before writing so CoW-cloned files always get a fresh inode without mutating shared extents.
-    await NodeFSP.mkdir(NodePath.dirname(child.localPath), { recursive: true, mode: 0o700 });
-    await NodeFSP.unlink(child.localPath).catch(() => undefined);
-    await NodeFSP.writeFile(child.localPath, nextBytes, { mode: 0o600 });
+    const fileMode = input.platform !== "win32" && record.executable ? 0o755 : 0o644;
+    let mtimeMs: number;
 
-    if (input.platform !== "win32") {
-      await NodeFSP.chmod(child.localPath, record.executable ? 0o755 : 0o644);
+    if (nextBytes.byteLength <= 64 * 1024) {
+      try {
+        NodeFS.unlinkSync(child.localPath);
+      } catch {
+        // File may not exist yet for newly added worktree files.
+      }
+
+      NodeFS.writeFileSync(child.localPath, nextBytes, { mode: fileMode });
+      mtimeMs = NodeFS.lstatSync(child.localPath).mtimeMs;
+    } else {
+      await NodeFSP.unlink(child.localPath).catch(() => undefined);
+      await NodeFSP.writeFile(child.localPath, nextBytes, { mode: fileMode });
+      mtimeMs = (await NodeFSP.lstat(child.localPath)).mtimeMs;
     }
-
-    const st = await NodeFSP.lstat(child.localPath);
 
     input.ancestor.set(child.normalizedRelativePath, {
       kind: "file",
       sha256: actualSha,
       executable: record.executable,
       sizeBytes: nextBytes.byteLength,
-      mtimeMs: st.mtimeMs,
+      mtimeMs,
     });
 
     if (input.onFileBlobPatched !== undefined) {
-      await input.onFileBlobPatched(actualSha, nextBytes);
+      void input.onFileBlobPatched(actualSha, nextBytes).catch(() => undefined);
     }
   });
 
@@ -873,9 +891,20 @@ export function createLocalMirrorStandbyPool(options: LocalMirrorStandbyPoolOpti
   const scheduleReplenish = (input: WarmStandbyInput): void => {
     if (disposed) return;
 
-    const promise = warmStandby(input)
-      .then(() => undefined)
-      .catch(() => undefined);
+    // Defer standby cloning past the current launch turn so CoW/copy I/O never competes with editor open.
+    const promise = new Promise<void>((resolve) => {
+      setTimeout(() => {
+        if (disposed) {
+          resolve();
+
+          return;
+        }
+
+        void warmStandby({ ...input, ancestor: new Map(input.ancestor) })
+          .then(() => resolve())
+          .catch(() => resolve());
+      }, 25);
+    });
 
     pendingReplenishments.add(promise);
     void promise.finally(() => {
@@ -886,12 +915,14 @@ export function createLocalMirrorStandbyPool(options: LocalMirrorStandbyPoolOpti
   const claimStandby = async (
     projectId: string,
     environmentId: EnvironmentId,
+    targetAncestor?: Map<string, LocalMirrorEntrySnapshot>,
   ): Promise<{
     readonly workDir: string;
     readonly sourceWorkspaceRoot?: string;
     readonly baseCommitSha?: string;
     readonly baseManifestRev?: number;
     readonly ancestor: Map<string, LocalMirrorEntrySnapshot>;
+    readonly populateAncestor: () => void;
   } | null> => {
     const slotPath = resolveStandbySlotPath(options.cacheRoot, projectId);
 
@@ -914,19 +945,28 @@ export function createLocalMirrorStandbyPool(options: LocalMirrorStandbyPoolOpti
     }
 
     activeStandbyMeta.delete(projectId);
-    await NodeFSP.rm(metaFilePathForProject(projectId), { force: true }).catch(() => undefined);
+    void NodeFSP.rm(metaFilePathForProject(projectId), { force: true }).catch(() => undefined);
 
     let ancestor: Map<string, LocalMirrorEntrySnapshot>;
+    let populated = false;
+    let populateAncestor: () => void;
 
     if (meta !== null) {
-      ancestor = new Map<string, LocalMirrorEntrySnapshot>();
+      ancestor = targetAncestor ?? new Map<string, LocalMirrorEntrySnapshot>();
+      populateAncestor = () => {
+        if (populated) return;
+        populated = true;
+        ancestor.clear();
 
-      for (const [key, value] of Object.entries(meta.entries)) {
-        ancestor.set(key, value);
-      }
+        for (const [key, value] of Object.entries(meta.entries)) {
+          ancestor.set(key, value);
+        }
+      };
     } else {
       // Recycled slot from LocalMirrorCacheManager without metadata -> scan once to build baseEntries.
       ancestor = await scanDirectoryAncestor(workDir, platform);
+      populated = true;
+      populateAncestor = () => undefined;
     }
 
     const claimed: Types.Mutable<{
@@ -935,9 +975,11 @@ export function createLocalMirrorStandbyPool(options: LocalMirrorStandbyPoolOpti
       baseCommitSha?: string;
       baseManifestRev?: number;
       ancestor: Map<string, LocalMirrorEntrySnapshot>;
+      populateAncestor: () => void;
     }> = {
       workDir,
       ancestor,
+      populateAncestor,
     };
 
     if (meta?.sourceWorkspaceRoot !== undefined) {
@@ -957,7 +999,7 @@ export function createLocalMirrorStandbyPool(options: LocalMirrorStandbyPoolOpti
 
   const hydrateWorktree = async (input: HydrateWorktreeInput): Promise<HydrateWorktreeResult> => {
     recordProjectActivity(input.projectId);
-    const claimed = await claimStandby(input.projectId, input.environmentId);
+    const claimed = await claimStandby(input.projectId, input.environmentId, input.ancestor);
 
     let workDir: string;
     let baseAncestor: Map<string, LocalMirrorEntrySnapshot>;
@@ -971,8 +1013,14 @@ export function createLocalMirrorStandbyPool(options: LocalMirrorStandbyPoolOpti
 
       const deltaReq: Types.Mutable<LocalMirrorWorktreeDeltaRequest> = {
         workspaceRoot: input.workspaceRoot,
-        baseEntries: buildBaseEntriesFromAncestor(baseAncestor),
       };
+
+      // When baseCommitSha is known, the server computes git diff --raw <baseCommitSha> in <5 ms;
+      // omit the 10k-entry baseEntries manifest to avoid multi-megabyte JSON round-trips.
+      if (claimed.baseCommitSha === undefined) {
+        claimed.populateAncestor();
+        deltaReq.baseEntries = buildBaseEntriesFromAncestor(baseAncestor);
+      }
 
       if (claimed.sourceWorkspaceRoot !== undefined) {
         deltaReq.baseWorkspaceRoot = claimed.sourceWorkspaceRoot;
@@ -990,7 +1038,10 @@ export function createLocalMirrorStandbyPool(options: LocalMirrorStandbyPoolOpti
         deltaReq.targetCommitSha = input.targetCommitSha;
       }
 
-      deltaResponse = await input.fetchDelta(deltaReq);
+      // Kick off the HTTP delta request BEFORE populating the 10k-entry ancestor map so both overlap.
+      const deltaFetchPromise = input.fetchDelta(deltaReq);
+      claimed.populateAncestor();
+      deltaResponse = await deltaFetchPromise;
     } else if (
       input.fallbackSibling !== undefined &&
       (await pathExists(input.fallbackSibling.localPath))
@@ -1003,8 +1054,11 @@ export function createLocalMirrorStandbyPool(options: LocalMirrorStandbyPoolOpti
       const deltaReq: Types.Mutable<LocalMirrorWorktreeDeltaRequest> = {
         workspaceRoot: input.workspaceRoot,
         baseWorkspaceRoot: input.fallbackSibling.workspaceRoot,
-        baseEntries: buildBaseEntriesFromAncestor(baseAncestor),
       };
+
+      if (input.fallbackSibling.baseCommitSha === undefined) {
+        deltaReq.baseEntries = buildBaseEntriesFromAncestor(baseAncestor);
+      }
 
       if (input.fallbackSibling.baseCommitSha !== undefined) {
         deltaReq.baseCommitSha = input.fallbackSibling.baseCommitSha;
@@ -1108,19 +1162,22 @@ export function createLocalMirrorStandbyPool(options: LocalMirrorStandbyPoolOpti
       };
     }
 
-    input.ancestor.clear();
+    if (baseAncestor !== input.ancestor) {
+      input.ancestor.clear();
 
-    for (const [key, value] of baseAncestor.entries()) {
-      input.ancestor.set(key, value);
+      for (const [key, value] of baseAncestor.entries()) {
+        input.ancestor.set(key, value);
+      }
     }
 
     // Asynchronously replenish the standby slot from the freshly materialized worktree!
+    // scheduleReplenish snapshots the ancestor map after the 25 ms launch turn.
     const replenishInput: Types.Mutable<WarmStandbyInput> = {
       projectId: input.projectId,
       environmentId: input.environmentId,
       sourceWorkspaceRoot: input.workspaceRoot,
       sourceLocalPath: input.targetLocalPath,
-      ancestor: new Map(input.ancestor),
+      ancestor: input.ancestor,
     };
 
     if (decoded.meta.targetCommitSha !== undefined) {

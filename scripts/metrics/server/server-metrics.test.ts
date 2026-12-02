@@ -695,3 +695,51 @@ describe("activityRenewalMissed", () => {
     expect(activityRenewalMissed(0, sentAt, repliedAt)).toBe(missed);
   });
 });
+
+describe("soak openFdsPerHour & localMirrorCycles", () => {
+  it("gates on rising openFdsPerHour while ignoring descriptive localMirrorCycles and decoding older soak files", () => {
+    const older = decodeMetrics({
+      meta,
+      runs: [{ soak: { minutes: 10, heapMBPerHour: 1, rssMBPerHour: 2 } }],
+    });
+
+    const baseline = decodeMetrics({
+      meta,
+      runs: [
+        {
+          soak: {
+            minutes: 10,
+            heapMBPerHour: 1,
+            rssMBPerHour: 2,
+            childProcessesPerHour: 0,
+            openFdsPerHour: 0,
+            localMirrorCycles: 4,
+          },
+        },
+      ],
+    });
+
+    const leaking = decodeMetrics({
+      meta,
+      runs: [
+        {
+          soak: {
+            minutes: 10,
+            heapMBPerHour: 1,
+            rssMBPerHour: 2,
+            childProcessesPerHour: 0,
+            openFdsPerHour: 36,
+            localMirrorCycles: 12,
+          },
+        },
+      ],
+    });
+
+    const compared = compareMetrics(baseline, leaking);
+    expect(compared.regressed).toEqual(["soak.openFdsPerHour"]);
+    expect(compared.table).not.toContain("soak.localMirrorCycles");
+    expect(compareMetrics(older, baseline).table).toContain(
+      "| soak.openFdsPerHour | – | 0 | n/a | | |",
+    );
+  });
+});

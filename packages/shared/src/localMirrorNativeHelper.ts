@@ -24,7 +24,7 @@ import {
 } from "./localMirrorWatcher.ts";
 
 const PROTOCOL_VERSION = 1;
-const DEFAULT_SETTLE_MS = 50;
+const DEFAULT_SETTLE_MS = 10;
 
 const NativeScanEntrySchema = Schema.Struct({
   relativePath: Schema.String,

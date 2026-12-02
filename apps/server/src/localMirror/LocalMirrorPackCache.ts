@@ -97,6 +97,7 @@ export interface LocalMirrorPackStreamInput {
   readonly wave?: LocalMirrorPackWaveQuery;
   readonly shard?: number;
   readonly shards?: number;
+  readonly includeWave0?: boolean;
   readonly maxBulkFileBytes?: number;
   readonly filterOverrides?: LocalMirrorFilterOverrides;
 }
@@ -139,6 +140,7 @@ export class LocalMirrorPackCache extends Context.Service<
     readonly getCacheStats: (
       workspaceRoot: string,
     ) => Effect.Effect<LocalMirrorPackCacheStats | null>;
+    readonly getWarmPackMeta: (workspaceRoot: string) => Effect.Effect<LocalMirrorPackMeta | null>;
     readonly awaitPendingRebuilds: () => Effect.Effect<void>;
   }
 >()("wino/localMirror/LocalMirrorPackCache") {}
@@ -324,17 +326,32 @@ async function compressBatchToFrames(input: {
   const flushCompressed = async () => {
     if (compressedBatch.length === 0) return;
 
-    frames.push(
-      await encodePackFrameAsync(
-        input.frameKind,
-        input.encoding,
-        encodeDedupFileRecords(compressedBatch),
-        {
+    const rawRecords = encodeDedupFileRecords(compressedBatch);
+
+    const zstdOptions: {
+      readonly zstdLevel: number;
+      readonly enableLdm: boolean;
+      readonly gzipLevel: number;
+      readonly windowLog?: number;
+    } = input.enableLdm
+      ? {
           zstdLevel: input.zstdLevel,
-          enableLdm: input.enableLdm,
+          enableLdm: true,
+          // Clamp Zstd windowLog to the actual batch size so decompressors don't reserve 64 MB per stream.
+          windowLog: Math.min(
+            26,
+            Math.max(17, Math.ceil(Math.log2(Math.max(1, rawRecords.byteLength)))),
+          ),
           gzipLevel: input.gzipLevel,
-        },
-      ),
+        }
+      : {
+          zstdLevel: input.zstdLevel,
+          enableLdm: false,
+          gzipLevel: input.gzipLevel,
+        };
+
+    frames.push(
+      await encodePackFrameAsync(input.frameKind, input.encoding, rawRecords, zstdOptions),
     );
     compressedBatch = [];
     compressedBytes = 0;
@@ -830,6 +847,7 @@ const make = Effect.fn("LocalMirrorPackCache.make")(function* (
       readonly encoding: LocalMirrorPackEncodingName;
       readonly wave: LocalMirrorPackWaveQuery;
       readonly shard: number | undefined;
+      readonly includeWave0?: boolean | undefined;
     }): Effect.fn.Return<readonly Uint8Array[], LocalMirrorPackCacheError> {
       if (input.entry.dirtyOverlay.size === 0) return [];
 
@@ -908,8 +926,8 @@ const make = Effect.fn("LocalMirrorPackCache.make")(function* (
             input.wave === "all" ||
             (input.wave === "0" && fileWave === 0) ||
             (input.wave === "1" &&
-              fileWave === 1 &&
-              (input.shard === undefined || input.shard === 0)) ||
+              (input.shard === undefined || input.shard === 0) &&
+              (fileWave === 1 || (input.includeWave0 === true && fileWave === 0))) ||
             (input.wave === "2" && fileWave === 2) ||
             (input.wave === "3" && fileWave === 3);
 
@@ -1188,6 +1206,7 @@ const make = Effect.fn("LocalMirrorPackCache.make")(function* (
         encoding: input.encoding,
         wave,
         shard,
+        includeWave0: input.includeWave0,
       });
 
       const frames: Uint8Array[] = [];
@@ -1204,6 +1223,10 @@ const make = Effect.fn("LocalMirrorPackCache.make")(function* (
         frames.push(warm.metaFrame, ...warm.wave0Frames, wave0DoneFrame);
       } else if (wave === "1") {
         if (shard !== undefined) {
+          if (shard === 0 && input.includeWave0 === true) {
+            frames.push(warm.metaFrame, ...warm.wave0Frames, wave0DoneFrame);
+          }
+
           const selected = warm.wave1ShardFrames[shard] ?? [];
           frames.push(...selected, wave1DoneFrame);
         } else {
@@ -1229,7 +1252,8 @@ const make = Effect.fn("LocalMirrorPackCache.make")(function* (
     }
 
     // Cold path: single-flight scan + fast on-the-fly compression (zstd-1/3, no LDM),
-    // and fork an async background warm pack build (zstd-6 + LDM) for subsequent opens.
+    // and fork an async background warm pack build (zstd-6 + LDM) if one is not already running.
+    // Never set `rebuildRequestedWhileBusy` from a cold read (only `markDirty` invalidates an in-flight build).
     const snapshot = yield* scanWorkspace(
       input.workspaceRoot,
       authorized.realWorkspaceRoot,
@@ -1237,7 +1261,9 @@ const make = Effect.fn("LocalMirrorPackCache.make")(function* (
       filter,
     );
 
-    yield* scheduleAsyncRebuild(entry, [input.encoding]);
+    if (!entry.rebuilding) {
+      yield* scheduleAsyncRebuild(entry, [input.encoding]);
+    }
 
     const packEncoding =
       input.encoding === "gzip" ? LOCAL_MIRROR_PACK_ENCODING.GZIP : LOCAL_MIRROR_PACK_ENCODING.ZSTD;
@@ -1448,6 +1474,33 @@ const make = Effect.fn("LocalMirrorPackCache.make")(function* (
     return null;
   });
 
+  const getWarmPackMeta: LocalMirrorPackCache["Service"]["getWarmPackMeta"] = Effect.fn(
+    "LocalMirrorPackCache.getWarmPackMeta",
+  )(function* (workspaceRoot) {
+    const authorized = yield* fence.authorizeWorkspaceRoot(workspaceRoot).pipe(Effect.option);
+
+    if (Option.isNone(authorized)) return null;
+
+    const resolvedRealRoot = authorized.value.realWorkspaceRoot;
+
+    for (const entry of entries.values()) {
+      if (entry.realWorkspaceRoot !== resolvedRealRoot) continue;
+
+      if (entry.dirtyOverlay.size > dirtyRebuildThresholdFiles) return null;
+
+      const primary = entry.warmPacks.get("zstd") ?? entry.warmPacks.values().next().value;
+
+      if (primary !== undefined) {
+        return {
+          ...primary.meta,
+          totalFiles: primary.meta.totalFiles + entry.dirtyOverlay.size,
+        };
+      }
+    }
+
+    return null;
+  });
+
   const awaitPendingRebuilds: LocalMirrorPackCache["Service"]["awaitPendingRebuilds"] = Effect.fn(
     "LocalMirrorPackCache.awaitPendingRebuilds",
   )(function* () {
@@ -1462,6 +1515,7 @@ const make = Effect.fn("LocalMirrorPackCache.make")(function* (
     warmWorkspace,
     markDirty,
     getCacheStats,
+    getWarmPackMeta,
     awaitPendingRebuilds,
   });
 });
