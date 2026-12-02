@@ -7,6 +7,7 @@ import {
   EnvironmentAuthInvalidError,
   EnvironmentInternalError,
   EnvironmentScopeRequiredError,
+  LOCAL_MIRROR_DEFAULT_WAVE1_SHARDS,
   LOCAL_MIRROR_ENVIRONMENT_ID_HEADER,
   LOCAL_MIRROR_EXECUTABLE_HEADER,
   LOCAL_MIRROR_FILE_ROUTE,
@@ -14,6 +15,8 @@ import {
   LOCAL_MIRROR_MAX_SINGLE_FILE_BYTES,
   LOCAL_MIRROR_MTIME_HEADER,
   LOCAL_MIRROR_OPS_ROUTE,
+  LOCAL_MIRROR_PACK_CACHE_HEADER,
+  LOCAL_MIRROR_PACK_REVISION_HEADER,
   LOCAL_MIRROR_PACK_ROUTE,
   LOCAL_MIRROR_SHA256_HEADER,
   LOCAL_MIRROR_SIZE_HEADER,
@@ -23,6 +26,7 @@ import {
   LocalMirrorManifestRequestSchema,
   LocalMirrorOpsRequestSchema,
   LocalMirrorPackEncodingName,
+  LocalMirrorPackWaveQuery,
   LocalMirrorWatchClientMessageSchema,
   type LocalMirrorConflictResponse,
   type LocalMirrorWatchServerMessage,
@@ -48,15 +52,18 @@ import * as AuthHttp from "../auth/http.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { requestUrl } from "../requestUrl.ts";
 import * as LocalMirrorFileService from "./LocalMirrorFileService.ts";
+import * as LocalMirrorPackCache from "./LocalMirrorPackCache.ts";
 import * as WorkspaceWatchService from "./WorkspaceWatchService.ts";
 
 const SEND_HIGH_WATER_BYTES = 1024 * 1024;
+const MAX_WAVE1_SHARDS = 16;
 const textDecoder = new TextDecoder();
 
 const decodeIfMatch = Schema.decodeUnknownOption(LocalMirrorIfMatch);
 const decodeManifestRequest = Schema.decodeUnknownOption(LocalMirrorManifestRequestSchema);
 const decodeOpsRequest = Schema.decodeUnknownOption(LocalMirrorOpsRequestSchema);
 const decodePackEncoding = Schema.decodeUnknownOption(LocalMirrorPackEncodingName);
+const decodePackWave = Schema.decodeUnknownOption(LocalMirrorPackWaveQuery);
 
 const decodeWatchClientMessage = Schema.decodeUnknownOption(
   Schema.fromJsonString(LocalMirrorWatchClientMessageSchema),
@@ -148,6 +155,34 @@ function mapFileServiceErrorResponse(
       LocalMirrorFileIoError: (err) =>
         HttpServerResponse.jsonUnsafe({ error: "io_error", message: err.message }, { status: 500 }),
       LocalMirrorFenceOperationError: (err) =>
+        HttpServerResponse.jsonUnsafe({ error: "io_error", message: err.message }, { status: 500 }),
+    }),
+  );
+}
+
+function mapPackCacheErrorResponse(
+  error: LocalMirrorPackCache.LocalMirrorPackCacheError,
+): HttpServerResponse.HttpServerResponse {
+  return Match.value(error).pipe(
+    Match.tagsExhaustive({
+      LocalMirrorWorkspaceUnauthorizedError: (err) =>
+        HttpServerResponse.jsonUnsafe(
+          { error: "forbidden", code: err._tag, message: err.message },
+          { status: 403 },
+        ),
+      LocalMirrorPathBlockedError: (err) =>
+        HttpServerResponse.jsonUnsafe(
+          { error: "forbidden", code: err._tag, message: err.message },
+          { status: 403 },
+        ),
+      LocalMirrorFileNotFoundError: (err) =>
+        HttpServerResponse.jsonUnsafe(
+          { error: "not_found", message: err.message },
+          { status: 404 },
+        ),
+      LocalMirrorFenceOperationError: (err) =>
+        HttpServerResponse.jsonUnsafe({ error: "io_error", message: err.message }, { status: 500 }),
+      LocalMirrorPackCacheIoError: (err) =>
         HttpServerResponse.jsonUnsafe({ error: "io_error", message: err.message }, { status: 500 }),
     }),
   );
@@ -301,7 +336,16 @@ const handlePutFile = Effect.gen(function* () {
     writeInput.executable = executable;
   }
 
+  const packCache = yield* LocalMirrorPackCache.LocalMirrorPackCache;
+
   return yield* fileService.writeFile(writeInput).pipe(
+    Effect.tap(() =>
+      packCache.markDirty({
+        workspaceRoot: target.workspaceRoot,
+        paths: [target.relativePath],
+        kind: "modified",
+      }),
+    ),
     Effect.map((metadata) =>
       HttpServerResponse.jsonUnsafe(metadata, {
         status: 200,
@@ -492,6 +536,7 @@ const handleDeleteFile = Effect.gen(function* () {
 
   const identityHeaders = yield* buildIdentityAndAccessHeaders(authResult.session);
   const fileService = yield* LocalMirrorFileService.LocalMirrorFileService;
+  const packCache = yield* LocalMirrorPackCache.LocalMirrorPackCache;
 
   return yield* fileService
     .deleteFile({
@@ -500,6 +545,13 @@ const handleDeleteFile = Effect.gen(function* () {
       ifMatch: parsedIfMatch.value,
     })
     .pipe(
+      Effect.tap(() =>
+        packCache.markDirty({
+          workspaceRoot: target.workspaceRoot,
+          paths: [target.relativePath],
+          kind: "deleted",
+        }),
+      ),
       Effect.map((result) =>
         HttpServerResponse.jsonUnsafe(result, {
           status: 200,
@@ -581,38 +633,93 @@ const handleGetPack = Effect.gen(function* () {
     );
   }
 
+  const rawWave = parsedUrl?.searchParams.get("wave")?.trim().toLowerCase();
+  const waveOption = rawWave ? decodePackWave(rawWave) : Option.some("all" as const);
+
+  if (Option.isNone(waveOption)) {
+    return HttpServerResponse.jsonUnsafe(
+      { error: "invalid_request", message: "Unsupported pack wave (expected 0, 1, 2, 3, or all)." },
+      { status: 400 },
+    );
+  }
+
+  const rawShards = parsedUrl?.searchParams.get("shards")?.trim();
+  let shards = LOCAL_MIRROR_DEFAULT_WAVE1_SHARDS;
+
+  if (rawShards !== undefined && rawShards.length > 0) {
+    const parsedShards = /^\d+$/.test(rawShards) ? Number(rawShards) : Number.NaN;
+
+    if (
+      !Number.isSafeInteger(parsedShards) ||
+      parsedShards < 1 ||
+      parsedShards > MAX_WAVE1_SHARDS
+    ) {
+      return HttpServerResponse.jsonUnsafe(
+        { error: "invalid_request", message: "Invalid shards query parameter (expected 1..16)." },
+        { status: 400 },
+      );
+    }
+
+    shards = parsedShards;
+  }
+
+  const rawShard = parsedUrl?.searchParams.get("shard")?.trim();
+  let shard: number | undefined;
+
+  if (rawShard !== undefined && rawShard.length > 0) {
+    const parsedShard = /^\d+$/.test(rawShard) ? Number(rawShard) : Number.NaN;
+
+    if (!Number.isSafeInteger(parsedShard) || parsedShard < 0 || parsedShard >= shards) {
+      return HttpServerResponse.jsonUnsafe(
+        {
+          error: "invalid_request",
+          message: `Invalid shard query parameter (expected 0..${shards - 1}).`,
+        },
+        { status: 400 },
+      );
+    }
+
+    shard = parsedShard;
+  }
+
   const rawMaxBytes = parsedUrl?.searchParams.get("maxBulkFileBytes")?.trim();
 
   const parsedMaxBytes =
     rawMaxBytes !== undefined && /^\d+$/.test(rawMaxBytes) ? Number(rawMaxBytes) : undefined;
 
-  const packInput: Types.Mutable<
-    Parameters<LocalMirrorFileService.LocalMirrorFileService["Service"]["streamPack"]>[0]
-  > = {
+  const packInput: Types.Mutable<LocalMirrorPackCache.LocalMirrorPackStreamInput> = {
     workspaceRoot,
     encoding: encodingOption.value,
+    wave: waveOption.value,
+    shards,
   };
+
+  if (shard !== undefined) {
+    packInput.shard = shard;
+  }
 
   if (parsedMaxBytes !== undefined && Number.isSafeInteger(parsedMaxBytes) && parsedMaxBytes > 0) {
     packInput.maxBulkFileBytes = parsedMaxBytes;
   }
 
   const identityHeaders = yield* buildIdentityAndAccessHeaders(authResult.session);
-  const fileService = yield* LocalMirrorFileService.LocalMirrorFileService;
+  const packCache = yield* LocalMirrorPackCache.LocalMirrorPackCache;
 
-  return yield* fileService.streamPack(packInput).pipe(
-    Effect.map((packStream) =>
-      HttpServerResponse.stream(packStream, {
+  return yield* packCache.streamPack(packInput).pipe(
+    Effect.map(({ cacheStatus, revision, stream }) =>
+      HttpServerResponse.stream(stream, {
         status: 200,
         headers: {
           ...identityHeaders,
           "Content-Type": "application/octet-stream",
           "Content-Encoding": "identity",
           "Cache-Control": "no-store",
+          [LOCAL_MIRROR_PACK_CACHE_HEADER]: cacheStatus,
+          [LOCAL_MIRROR_PACK_REVISION_HEADER]: String(revision),
         },
       }),
     ),
-    Effect.catch((error) => Effect.succeed(mapFileServiceErrorResponse(error))),
+    Effect.catch((error) => Effect.succeed(mapPackCacheErrorResponse(error))),
   );
 });
 
@@ -640,8 +747,31 @@ const handlePostOps = Effect.gen(function* () {
 
   const identityHeaders = yield* buildIdentityAndAccessHeaders(authResult.session);
   const fileService = yield* LocalMirrorFileService.LocalMirrorFileService;
+  const packCache = yield* LocalMirrorPackCache.LocalMirrorPackCache;
+  const opInput = parsed.value;
 
-  return yield* fileService.applyOp(parsed.value).pipe(
+  return yield* fileService.applyOp(opInput).pipe(
+    Effect.tap(() => {
+      if (opInput.op === "rename") {
+        return packCache
+          .markDirty({
+            workspaceRoot: opInput.workspaceRoot,
+            paths: [opInput.fromRelativePath],
+            kind: "deleted",
+          })
+          .pipe(
+            Effect.andThen(
+              packCache.markDirty({
+                workspaceRoot: opInput.workspaceRoot,
+                paths: [opInput.toRelativePath],
+                kind: "modified",
+              }),
+            ),
+          );
+      }
+
+      return Effect.void;
+    }),
     Effect.map((result) =>
       HttpServerResponse.jsonUnsafe(result, {
         status: 200,

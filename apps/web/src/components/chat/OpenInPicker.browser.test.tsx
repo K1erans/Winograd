@@ -560,6 +560,8 @@ describe("workspace Local Mirror default and SSH coexistence", () => {
         environmentId: selected,
         environmentLabel: "Prod Box",
         workspaceRoot: "/srv/project",
+        editor: "vscode",
+        openSessionId: expect.any(String),
       });
       expect(openPath).toHaveBeenCalledWith({
         path: "/cache/winograd/m/prod-box-1234/project-abcd",

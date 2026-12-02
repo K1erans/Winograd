@@ -13,6 +13,7 @@ import {
   DesktopLocalMirrorListConflictsInputSchema,
   DesktopLocalMirrorMaterializeFileInputSchema,
   DesktopLocalMirrorMaterializeFileResultSchema,
+  DesktopLocalMirrorOpenControlInputSchema,
   DesktopLocalMirrorOpenWorkspaceInputSchema,
   DesktopLocalMirrorOpenWorkspaceResultSchema,
   DesktopLocalMirrorPinMirrorInputSchema,
@@ -181,6 +182,26 @@ export const notifyLocalMirrorRouteChange = DesktopIpc.makeIpcMethod({
   handler: Effect.fn("desktop.ipc.localMirror.notifyRouteChange")(function* (input) {
     const localMirror = yield* DesktopLocalMirror.DesktopLocalMirror;
     yield* localMirror.notifyRouteChange(input);
+  }),
+});
+
+export const cancelLocalMirrorOpenWorkspace = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.LOCAL_MIRROR_CANCEL_OPEN_WORKSPACE_CHANNEL,
+  payload: DesktopLocalMirrorOpenControlInputSchema,
+  result: Schema.Void,
+  handler: Effect.fn("desktop.ipc.localMirror.cancelOpenWorkspace")(function* (input) {
+    const localMirror = yield* DesktopLocalMirror.DesktopLocalMirror;
+    yield* localMirror.cancelOpenWorkspace(input);
+  }),
+});
+
+export const openLocalMirrorWorkspaceNow = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.LOCAL_MIRROR_OPEN_WORKSPACE_NOW_CHANNEL,
+  payload: DesktopLocalMirrorOpenControlInputSchema,
+  result: Schema.Void,
+  handler: Effect.fn("desktop.ipc.localMirror.openWorkspaceNow")(function* (input) {
+    const localMirror = yield* DesktopLocalMirror.DesktopLocalMirror;
+    yield* localMirror.openWorkspaceNow(input);
   }),
 });
 
