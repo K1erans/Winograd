@@ -6,10 +6,16 @@ import {
   ClientSettingsSchema,
   DEFAULT_CLIENT_SETTINGS,
   DEFAULT_LOCAL_MIRROR_FILTER_OVERRIDES,
+  DEFAULT_LOCAL_MIRROR_MAX_CACHE_BYTES,
   DEFAULT_SERVER_SETTINGS,
+  DesktopLocalMirrorCacheStatsSchema,
+  DesktopLocalMirrorClearCacheResultSchema,
   DesktopLocalMirrorDownloadSkippedFileInputSchema,
   DesktopLocalMirrorOpenWorkspaceInputSchema,
   DesktopLocalMirrorOpenWorkspaceResultSchema,
+  DesktopLocalMirrorPinMirrorInputSchema,
+  DesktopLocalMirrorPurgeEnvironmentResultSchema,
+  DesktopLocalMirrorRemoveMirrorResultSchema,
   DesktopLocalMirrorWorkspaceStatusSchema,
   EnvironmentId,
   LOCAL_MIRROR_SAFETY_VALVE_MAX_BYTES,
@@ -47,6 +53,19 @@ const decodeWorkspaceStatus = Schema.decodeUnknownSync(DesktopLocalMirrorWorkspa
 
 const decodeDownloadSkippedFileInput = Schema.decodeUnknownSync(
   DesktopLocalMirrorDownloadSkippedFileInputSchema,
+);
+
+const decodePinMirrorInput = Schema.decodeUnknownSync(DesktopLocalMirrorPinMirrorInputSchema);
+
+const decodeRemoveMirrorResult = Schema.decodeUnknownSync(
+  DesktopLocalMirrorRemoveMirrorResultSchema,
+);
+
+const decodeClearCacheResult = Schema.decodeUnknownSync(DesktopLocalMirrorClearCacheResultSchema);
+const decodeCacheStats = Schema.decodeUnknownSync(DesktopLocalMirrorCacheStatsSchema);
+
+const decodePurgeEnvironmentResult = Schema.decodeUnknownSync(
+  DesktopLocalMirrorPurgeEnvironmentResultSchema,
 );
 
 describe("localMirror contracts & preferSshOpen setting", () => {
@@ -223,5 +242,122 @@ describe("localMirror contracts & preferSshOpen setting", () => {
     });
 
     expect(downloadInput.relativePath).toBe("data/big.bin");
+  });
+
+  it("defaults Local Mirror cache cap & retention toggles in ClientSettings and excludes them from ServerSettings", () => {
+    expect(DEFAULT_LOCAL_MIRROR_MAX_CACHE_BYTES).toBe(5 * 1024 * 1024 * 1024);
+    expect(DEFAULT_CLIENT_SETTINGS.localMirrorMaxCacheBytes).toBe(5 * 1024 * 1024 * 1024);
+    expect(DEFAULT_CLIENT_SETTINGS.localMirrorAutoEvict).toBe(true);
+    expect(DEFAULT_CLIENT_SETTINGS.localMirrorSweepSingleFilesOnQuit).toBe(true);
+    expect(DEFAULT_CLIENT_SETTINGS.localMirrorPrewarmEnabled).toBe(true);
+
+    const decoded = decodeClientSettings({
+      localMirrorMaxCacheBytes: 2 * 1024 * 1024 * 1024,
+      localMirrorAutoEvict: false,
+      localMirrorSweepSingleFilesOnQuit: false,
+      localMirrorPrewarmEnabled: false,
+    });
+
+    expect(decoded.localMirrorMaxCacheBytes).toBe(2 * 1024 * 1024 * 1024);
+    expect(decoded.localMirrorAutoEvict).toBe(false);
+    expect(decoded.localMirrorSweepSingleFilesOnQuit).toBe(false);
+    expect(decoded.localMirrorPrewarmEnabled).toBe(false);
+
+    const patch = decodeClientSettingsPatch({
+      localMirrorMaxCacheBytes: 1024 * 1024 * 1024,
+      localMirrorAutoEvict: false,
+    });
+
+    expect(patch.localMirrorMaxCacheBytes).toBe(1024 * 1024 * 1024);
+    expect(patch.localMirrorAutoEvict).toBe(false);
+
+    const serverDecoded = decodeServerSettings({
+      localMirrorMaxCacheBytes: 1024,
+      localMirrorAutoEvict: false,
+    });
+
+    expect("localMirrorMaxCacheBytes" in serverDecoded).toBe(false);
+    expect("localMirrorAutoEvict" in serverDecoded).toBe(false);
+  });
+
+  it("decodes Local Mirror cache management and revocation purge IPC schemas", () => {
+    const pin = decodePinMirrorInput({
+      environmentId: "env-1",
+      workspaceRoot: "/srv/repo",
+      pinned: true,
+    });
+
+    expect(pin.pinned).toBe(true);
+
+    const removed = decodeRemoveMirrorResult({
+      removed: true,
+      action: "recycled",
+      reclaimedBytes: 4096,
+      standbyPath: "/cache/.meta/.standby-proj-1",
+    });
+
+    expect(removed.action).toBe("recycled");
+
+    const cleared = decodeClearCacheResult({
+      removedCount: 2,
+      recycledCount: 1,
+      skippedCount: 1,
+      reclaimedBytes: 8192,
+    });
+
+    expect(cleared.removedCount).toBe(2);
+
+    const stats = decodeCacheStats({
+      totalBytes: 4096,
+      configuredCapBytes: DEFAULT_LOCAL_MIRROR_MAX_CACHE_BYTES,
+      effectiveCapBytes: 2 * 1024 * 1024 * 1024,
+      freeDiskBytes: 20 * 1024 * 1024 * 1024,
+      mirrorCount: 1,
+      singleFileCount: 0,
+      pinnedCount: 1,
+      dirtyCount: 0,
+      conflictedCount: 0,
+      standbyCount: 1,
+      pendingTrashCount: 0,
+      entries: [
+        {
+          key: "k1",
+          kind: "mirror",
+          environmentId: "env-1",
+          workspaceRoot: "/srv/repo",
+          localPath: "/cache/m/env/repo",
+          openCount: 3,
+          lastOpenedAt: 1000,
+          lastActivityAt: 1200,
+          sizeBytes: 4096,
+          pinned: true,
+          active: false,
+          dirty: false,
+          conflictCount: 0,
+        },
+      ],
+    });
+
+    expect(stats.entries).toHaveLength(1);
+
+    const purged = decodePurgeEnvironmentResult({
+      environmentId: "env-1",
+      purgedCount: 2,
+      reclaimedBytes: 4096,
+      preservedCount: 1,
+      recoveryDirPath: "/cache/.meta/recovery/env-1-1000",
+      preservedEntries: [
+        {
+          key: "dirty-1",
+          kind: "mirror",
+          workspaceRoot: "/srv/repo-dirty",
+          reason: "dirty",
+          recoveryPath: "/cache/.meta/recovery/env-1-1000/repo-dirty",
+        },
+      ],
+      warning: "Preserved 1 Local Mirror with unpushed edits.",
+    });
+
+    expect(purged.preservedEntries).toHaveLength(1);
   });
 });

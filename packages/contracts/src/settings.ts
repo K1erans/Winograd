@@ -16,6 +16,7 @@ import {
   EnvironmentId,
   ForwardCompatibleNullable,
   ForwardCompatibleOptional,
+  NonNegativeInt,
   OmittedWhenNull,
   ProjectId,
   ThreadId,
@@ -500,6 +501,8 @@ export const VoiceTranscriptionDestination = Schema.Union([
 
 export type VoiceTranscriptionDestination = typeof VoiceTranscriptionDestination.Type;
 
+export const DEFAULT_LOCAL_MIRROR_MAX_CACHE_BYTES = 5 * 1024 * 1024 * 1024;
+
 export const ClientSettingsSchema = Schema.Struct({
   notificationMode: NotificationMode.pipe(
     Schema.withDecodingDefault(Effect.succeed("off" as const)),
@@ -569,6 +572,14 @@ export const ClientSettingsSchema = Schema.Struct({
   // Stored strictly in local client settings so remote repos/servers cannot inject launcher commands.
   customOpenProfiles: CustomOpenProfiles.pipe(Schema.withDecodingDefault(Effect.succeed([]))),
   preferSshOpen: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  localMirrorMaxCacheBytes: NonNegativeInt.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_LOCAL_MIRROR_MAX_CACHE_BYTES)),
+  ),
+  localMirrorAutoEvict: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  localMirrorSweepSingleFilesOnQuit: Schema.Boolean.pipe(
+    Schema.withDecodingDefault(Effect.succeed(true)),
+  ),
+  localMirrorPrewarmEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
 
   confirmQuit: QuitConfirmationModeSetting.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_QUIT_CONFIRMATION_MODE)),
@@ -2312,6 +2323,10 @@ export const ClientSettingsPatch = Schema.Struct({
   browserDefaultProfileId: Schema.optionalKey(BrowserProfileId),
   customOpenProfiles: Schema.optionalKey(CustomOpenProfiles),
   preferSshOpen: Schema.optionalKey(Schema.Boolean),
+  localMirrorMaxCacheBytes: Schema.optionalKey(NonNegativeInt),
+  localMirrorAutoEvict: Schema.optionalKey(Schema.Boolean),
+  localMirrorSweepSingleFilesOnQuit: Schema.optionalKey(Schema.Boolean),
+  localMirrorPrewarmEnabled: Schema.optionalKey(Schema.Boolean),
   confirmQuit: Schema.optionalKey(QuitConfirmationMode),
   confirmThreadArchive: Schema.optionalKey(Schema.Boolean),
   confirmTerminalClose: Schema.optionalKey(Schema.Boolean),

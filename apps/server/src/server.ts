@@ -611,7 +611,8 @@ const layerLocalMirror = Layer.mergeAll(
         Layer.provide(Layer.mergeAll(layerKnownWorkspaces, ServerInternalPaths.layer)),
       ),
       LocalMirrorProjectFilterResolver.layer.pipe(
-        Layer.provide(Layer.mergeAll(layerServerSettings, ProjectStore.layer)),
+        Layer.provide(ProjectStore.layer),
+        Layer.provide(layerServerSettings),
       ),
     ),
   ),

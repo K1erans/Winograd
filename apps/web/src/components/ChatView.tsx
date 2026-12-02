@@ -330,6 +330,7 @@ import { useOpenSurfaceInMainView } from "../hooks/useOpenSurfaceInMainView";
 import { useRemoteOpenState } from "~/remoteOpen";
 import { shouldShowOpenInPicker } from "./chat/OpenInPicker.logic";
 import { useOpenFavoriteEditorShortcut } from "./chat/OpenInPickerShortcut";
+import { LocalMirrorConflictPanel } from "./localMirror/LocalMirrorConflictPanel";
 import {
   PanelLayoutControls,
   type PanelLayoutControlsProps,
@@ -4364,6 +4365,10 @@ export default function ChatView(props: ChatViewProps) {
                     }
                   >
                     <ChildThreadApprovals threadRef={activeThreadRef} />
+                    <LocalMirrorConflictPanel
+                      environmentId={openInEnvironmentId}
+                      workspaceRoot={gitCwd}
+                    />
                     <div className="relative">
                       <ComposerSurface.Shell contextRow={showComposerContextStrip}>
                         <ComposerSurface.Host

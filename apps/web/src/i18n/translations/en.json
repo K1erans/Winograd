@@ -3827,6 +3827,13 @@
     "…"
   ],
   "c3e8cd9bf44e2f43": "Showing what was read before.",
+  "4d45a877213f5419": "{count, plural, one {{count} local edit will not sync with read-only access} other {{count} local edits will not sync with read-only access}}",
+  "6adfe09c4f9b0dc9": "Remote changes sync locally; local edits are not pushed.",
+  "ed447281261f2d0e": "Read-only access",
+  "62938a0c4780d9fb": "{count, plural, one {{count} local change waiting to sync on reconnect} other {{count} local changes waiting to sync on reconnect}}",
+  "12de55d3bd223398": "Disconnected · Pending sync",
+  "0c27cd5a824982df": "Local files remain editable offline and reconcile automatically on reconnect.",
+  "752fa31f9a4b7702": "Disconnected",
   "eb6e0584cf4a2a1d": "Language: {language}",
   "d76c606a3c519b78": "Disable line wrap",
   "2b683498cee8c8a7": "Wrap lines",
@@ -6133,6 +6140,93 @@
   "c9cae7bac5f42342": "Load more",
   "54f59582f641cbaf": "Issues",
   "01e7836447bcad93": "Issues Assigned to Me",
+  "7f7e2a140749e0b6": "Unable to read conflict diff.",
+  "78231996c366810b": "Deleted remotely",
+  "f1d76c327d6e9d59": "Deleted locally",
+  "faa8cc50b52563d8": "Type mismatch",
+  "d07e8fcf93460f22": "Divergent edit",
+  "7c607e556bb854db": "Keep Modified",
+  "564918b423f6b1a9": "Keep Local",
+  "e1bacc0441acc4d0": "Confirm Delete",
+  "ff29e507d86b9a88": "Keep Remote",
+  "772bb19bd80f9a49": "Local Mirror halted: local workspace became empty",
+  "5fa85d4b94f348a4": "Local Mirror halted: remote workspace became empty",
+  "5315a3b19ea91716": [
+    "Local Mirror paused: ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " of",
+    " ",
+    {
+      "i": 2,
+      "k": "_gt_value_2",
+      "v": "v"
+    },
+    " files (",
+    {
+      "i": 3,
+      "k": "_gt_value_3",
+      "v": "v"
+    },
+    "%) deleted locally"
+  ],
+  "693e9e96acedeb29": "Restore from Remote",
+  "c0d0ee6db3127741": "Keep Local Files",
+  "347d957067516294": [
+    "Local Mirror:",
+    " ",
+    {
+      "t": "Plural",
+      "i": 1,
+      "d": {
+        "b": {
+          "one": {
+            "t": "C2",
+            "i": 2,
+            "c": [
+              {
+                "i": 3,
+                "k": "_gt_value_3",
+                "v": "v"
+              },
+              " file held in conflict"
+            ]
+          },
+          "other": {
+            "t": "C2",
+            "i": 2,
+            "c": [
+              {
+                "i": 3,
+                "k": "_gt_value_3",
+                "v": "v"
+              },
+              " files held in conflict"
+            ]
+          }
+        },
+        "t": "p"
+      }
+    }
+  ],
+  "6cd4a736cee86ad5": "Other files keep syncing normally",
+  "39121a3c16b564c7": "View Diff",
+  "4cca83d61036e828": [
+    "Conflict diff: ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
+  "ec235748c544b77d": "Stored out-of-tree in Local Mirror metadata. Resolving converges both sides and clears the hold without interrupting running agent turns.",
+  "465f78d09313ef0e": "Loading out-of-tree conflict diff…",
+  "cf00a4a22f957940": "Binary file conflict. Choose which side to keep.",
+  "6cb3a115edd5f9dd": "Hide common ancestor",
+  "201cefb68b79a31c": "Show common ancestor",
   "50b4b64b58649574": "Excluded {directory} for this open",
   "0a02e91e583e0311": "This connection cannot save project settings, so the exclusion applies to this sync session only.",
   "f04ed4f3ea225b80": "{count} files · {size}",
@@ -12649,7 +12743,6 @@
   "8062808b87ce6032": "Model prices",
   "cf5409d12fc3f53b": "All providers",
   "55e99aaf3d0e6af4": "Prices not loaded",
-  "ed447281261f2d0e": "Read-only access",
   "67633defded66bf7": "Enter a model ID.",
   "dd84860234f84691": "This model already has a row. Edit its prices there.",
   "a795359d1ff3b94b": "Environment removed",

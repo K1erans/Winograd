@@ -3,9 +3,11 @@ import type * as NodeNet from "node:net";
 
 import * as NodeHttpServerRequest from "@effect/platform-node/NodeHttpServerRequest";
 import {
+  AuthFilesystemWriteScope,
   EnvironmentAuthInvalidError,
   EnvironmentInternalError,
   EnvironmentScopeRequiredError,
+  LOCAL_MIRROR_ENVIRONMENT_ID_HEADER,
   LOCAL_MIRROR_EXECUTABLE_HEADER,
   LOCAL_MIRROR_FILE_ROUTE,
   LOCAL_MIRROR_MANIFEST_ROUTE,
@@ -15,6 +17,7 @@ import {
   LOCAL_MIRROR_PACK_ROUTE,
   LOCAL_MIRROR_SHA256_HEADER,
   LOCAL_MIRROR_SIZE_HEADER,
+  LOCAL_MIRROR_WRITABLE_HEADER,
   LOCAL_MIRROR_WS_ROUTE,
   LocalMirrorIfMatch,
   LocalMirrorManifestRequestSchema,
@@ -42,6 +45,7 @@ import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Socket from "effect/socket/Socket";
 
 import * as AuthHttp from "../auth/http.ts";
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { requestUrl } from "../requestUrl.ts";
 import * as LocalMirrorFileService from "./LocalMirrorFileService.ts";
 import * as WorkspaceWatchService from "./WorkspaceWatchService.ts";
@@ -165,15 +169,36 @@ function readQueryPaths(request: HttpServerRequest.HttpServerRequest): {
   return { workspaceRoot, relativePath };
 }
 
+const buildIdentityAndAccessHeaders =
+  /* Per-request response metadata helper inside HTTP route handlers. */
+  Effect.fnUntraced(function* (session: { readonly scopes: ReadonlyArray<string> }) {
+    const identity = yield* Effect.serviceOption(ServerEnvironment.ServerEnvironmentIdentity);
+    const environmentId = Option.isSome(identity) ? yield* identity.value.getEnvironmentId : null;
+    const writable = session.scopes.includes(AuthFilesystemWriteScope) ? "1" : "0";
+
+    if (environmentId !== null) {
+      return {
+        [LOCAL_MIRROR_WRITABLE_HEADER]: writable,
+        [LOCAL_MIRROR_ENVIRONMENT_ID_HEADER]: environmentId,
+      };
+    }
+
+    return {
+      [LOCAL_MIRROR_WRITABLE_HEADER]: writable,
+    };
+  });
+
 const handleGetFile = Effect.gen(function* () {
   const request = yield* HttpServerRequest.HttpServerRequest;
 
-  const authExit = yield* AuthHttp.authenticateLocalMirrorRequest("readFile").pipe(
-    Effect.as(null),
-    Effect.catch((error) => Effect.succeed(mapAuthFailureResponse(error))),
+  const authResult = yield* AuthHttp.authenticateLocalMirrorRequest("readFile").pipe(
+    Effect.map((session) => ({ ok: true as const, session })),
+    Effect.catch((error) =>
+      Effect.succeed({ ok: false as const, response: mapAuthFailureResponse(error) }),
+    ),
   );
 
-  if (authExit !== null) return authExit;
+  if (!authResult.ok) return authResult.response;
 
   const target = readQueryPaths(request);
 
@@ -187,11 +212,13 @@ const handleGetFile = Effect.gen(function* () {
     );
   }
 
+  const identityHeaders = yield* buildIdentityAndAccessHeaders(authResult.session);
   const fileService = yield* LocalMirrorFileService.LocalMirrorFileService;
 
   return yield* fileService.readFile(target).pipe(
     Effect.map(({ metadata, body }) => {
       const headers = {
+        ...identityHeaders,
         "Content-Type": "application/octet-stream",
         "Cache-Control": "no-store",
         "Content-Length": String(metadata.sizeBytes),
@@ -223,12 +250,14 @@ function parseExecutableHeader(value: string | undefined): boolean | undefined {
 const handlePutFile = Effect.gen(function* () {
   const request = yield* HttpServerRequest.HttpServerRequest;
 
-  const authExit = yield* AuthHttp.authenticateLocalMirrorRequest("writeFile").pipe(
-    Effect.as(null),
-    Effect.catch((error) => Effect.succeed(mapAuthFailureResponse(error))),
+  const authResult = yield* AuthHttp.authenticateLocalMirrorRequest("writeFile").pipe(
+    Effect.map((session) => ({ ok: true as const, session })),
+    Effect.catch((error) =>
+      Effect.succeed({ ok: false as const, response: mapAuthFailureResponse(error) }),
+    ),
   );
 
-  if (authExit !== null) return authExit;
+  if (!authResult.ok) return authResult.response;
 
   const target = readQueryPaths(request);
 
@@ -256,6 +285,7 @@ const handlePutFile = Effect.gen(function* () {
   }
 
   const executable = parseExecutableHeader(request.headers[LOCAL_MIRROR_EXECUTABLE_HEADER]);
+  const identityHeaders = yield* buildIdentityAndAccessHeaders(authResult.session);
   const fileService = yield* LocalMirrorFileService.LocalMirrorFileService;
 
   const writeInput: Types.Mutable<
@@ -276,6 +306,7 @@ const handlePutFile = Effect.gen(function* () {
       HttpServerResponse.jsonUnsafe(metadata, {
         status: 200,
         headers: {
+          ...identityHeaders,
           "Cache-Control": "no-store",
           [LOCAL_MIRROR_SHA256_HEADER]: metadata.sha256,
           [LOCAL_MIRROR_EXECUTABLE_HEADER]: metadata.executable ? "1" : "0",
@@ -425,12 +456,14 @@ const handleWatchWs = Effect.gen(function* () {
 const handleDeleteFile = Effect.gen(function* () {
   const request = yield* HttpServerRequest.HttpServerRequest;
 
-  const authExit = yield* AuthHttp.authenticateLocalMirrorRequest("deleteFile").pipe(
-    Effect.as(null),
-    Effect.catch((error) => Effect.succeed(mapAuthFailureResponse(error))),
+  const authResult = yield* AuthHttp.authenticateLocalMirrorRequest("deleteFile").pipe(
+    Effect.map((session) => ({ ok: true as const, session })),
+    Effect.catch((error) =>
+      Effect.succeed({ ok: false as const, response: mapAuthFailureResponse(error) }),
+    ),
   );
 
-  if (authExit !== null) return authExit;
+  if (!authResult.ok) return authResult.response;
 
   const target = readQueryPaths(request);
 
@@ -457,6 +490,7 @@ const handleDeleteFile = Effect.gen(function* () {
     );
   }
 
+  const identityHeaders = yield* buildIdentityAndAccessHeaders(authResult.session);
   const fileService = yield* LocalMirrorFileService.LocalMirrorFileService;
 
   return yield* fileService
@@ -469,7 +503,7 @@ const handleDeleteFile = Effect.gen(function* () {
       Effect.map((result) =>
         HttpServerResponse.jsonUnsafe(result, {
           status: 200,
-          headers: { "Cache-Control": "no-store" },
+          headers: { ...identityHeaders, "Cache-Control": "no-store" },
         }),
       ),
       Effect.catch((error) => Effect.succeed(mapFileServiceErrorResponse(error))),
@@ -479,12 +513,14 @@ const handleDeleteFile = Effect.gen(function* () {
 const handlePostManifest = Effect.gen(function* () {
   const request = yield* HttpServerRequest.HttpServerRequest;
 
-  const authExit = yield* AuthHttp.authenticateLocalMirrorRequest("manifest").pipe(
-    Effect.as(null),
-    Effect.catch((error) => Effect.succeed(mapAuthFailureResponse(error))),
+  const authResult = yield* AuthHttp.authenticateLocalMirrorRequest("manifest").pipe(
+    Effect.map((session) => ({ ok: true as const, session })),
+    Effect.catch((error) =>
+      Effect.succeed({ ok: false as const, response: mapAuthFailureResponse(error) }),
+    ),
   );
 
-  if (authExit !== null) return authExit;
+  if (!authResult.ok) return authResult.response;
 
   const rawBody = yield* request.json.pipe(Effect.orElseSucceed(() => null));
   const parsed = decodeManifestRequest(rawBody);
@@ -496,13 +532,14 @@ const handlePostManifest = Effect.gen(function* () {
     );
   }
 
+  const identityHeaders = yield* buildIdentityAndAccessHeaders(authResult.session);
   const fileService = yield* LocalMirrorFileService.LocalMirrorFileService;
 
   return yield* fileService.scanManifest(parsed.value).pipe(
     Effect.map((manifest) =>
       HttpServerResponse.jsonUnsafe(manifest, {
         status: 200,
-        headers: { "Cache-Control": "no-store" },
+        headers: { ...identityHeaders, "Cache-Control": "no-store" },
       }),
     ),
     Effect.catch((error) => Effect.succeed(mapFileServiceErrorResponse(error))),
@@ -512,12 +549,14 @@ const handlePostManifest = Effect.gen(function* () {
 const handleGetPack = Effect.gen(function* () {
   const request = yield* HttpServerRequest.HttpServerRequest;
 
-  const authExit = yield* AuthHttp.authenticateLocalMirrorRequest("pack").pipe(
-    Effect.as(null),
-    Effect.catch((error) => Effect.succeed(mapAuthFailureResponse(error))),
+  const authResult = yield* AuthHttp.authenticateLocalMirrorRequest("pack").pipe(
+    Effect.map((session) => ({ ok: true as const, session })),
+    Effect.catch((error) =>
+      Effect.succeed({ ok: false as const, response: mapAuthFailureResponse(error) }),
+    ),
   );
 
-  if (authExit !== null) return authExit;
+  if (!authResult.ok) return authResult.response;
 
   const parsedUrl = Option.getOrUndefined(requestUrl(request));
   const workspaceRoot = parsedUrl?.searchParams.get("workspaceRoot")?.trim() ?? "";
@@ -565,6 +604,7 @@ const handleGetPack = Effect.gen(function* () {
     packInput.filterOverrides = { includeGlobs, excludeGlobs };
   }
 
+  const identityHeaders = yield* buildIdentityAndAccessHeaders(authResult.session);
   const fileService = yield* LocalMirrorFileService.LocalMirrorFileService;
 
   return yield* fileService.streamPack(packInput).pipe(
@@ -572,6 +612,7 @@ const handleGetPack = Effect.gen(function* () {
       HttpServerResponse.stream(packStream, {
         status: 200,
         headers: {
+          ...identityHeaders,
           "Content-Type": "application/octet-stream",
           "Content-Encoding": "identity",
           "Cache-Control": "no-store",
@@ -585,12 +626,14 @@ const handleGetPack = Effect.gen(function* () {
 const handlePostOps = Effect.gen(function* () {
   const request = yield* HttpServerRequest.HttpServerRequest;
 
-  const authExit = yield* AuthHttp.authenticateLocalMirrorRequest("applyOps").pipe(
-    Effect.as(null),
-    Effect.catch((error) => Effect.succeed(mapAuthFailureResponse(error))),
+  const authResult = yield* AuthHttp.authenticateLocalMirrorRequest("applyOps").pipe(
+    Effect.map((session) => ({ ok: true as const, session })),
+    Effect.catch((error) =>
+      Effect.succeed({ ok: false as const, response: mapAuthFailureResponse(error) }),
+    ),
   );
 
-  if (authExit !== null) return authExit;
+  if (!authResult.ok) return authResult.response;
 
   const rawBody = yield* request.json.pipe(Effect.orElseSucceed(() => null));
   const parsed = decodeOpsRequest(rawBody);
@@ -602,13 +645,14 @@ const handlePostOps = Effect.gen(function* () {
     );
   }
 
+  const identityHeaders = yield* buildIdentityAndAccessHeaders(authResult.session);
   const fileService = yield* LocalMirrorFileService.LocalMirrorFileService;
 
   return yield* fileService.applyOp(parsed.value).pipe(
     Effect.map((result) =>
       HttpServerResponse.jsonUnsafe(result, {
         status: 200,
-        headers: { "Cache-Control": "no-store" },
+        headers: { ...identityHeaders, "Cache-Control": "no-store" },
       }),
     ),
     Effect.catch((error) => Effect.succeed(mapFileServiceErrorResponse(error))),

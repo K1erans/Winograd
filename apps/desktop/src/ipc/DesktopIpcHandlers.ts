@@ -24,14 +24,25 @@ import {
   probeLocalEditors,
 } from "./methods/localLauncher.ts";
 import {
+  abortLocalMirrorMassDelete,
+  clearLocalMirrorCache,
   closeLocalMirrorFile,
+  confirmLocalMirrorMassDelete,
   downloadSkippedLocalMirrorFile,
+  getLocalMirrorCacheStats,
+  getLocalMirrorConflictDiff,
   getLocalMirrorState,
+  listLocalMirrorConflicts,
   listLocalMirrors,
   listLocalMirrorStatus,
   materializeLocalMirrorFile,
+  notifyLocalMirrorRouteChange,
   openLocalMirrorWorkspace,
+  pinLocalMirror,
+  purgeLocalMirrorEnvironment,
+  removeLocalMirror,
   resolveLocalMirrorAccess,
+  resolveLocalMirrorConflict,
   stopLocalMirror,
 } from "./methods/localMirror.ts";
 import {
@@ -206,7 +217,18 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
   yield* ipc.handle(stopLocalMirror);
   yield* ipc.handle(getLocalMirrorState);
   yield* ipc.handle(listLocalMirrors);
+  yield* ipc.handle(listLocalMirrorConflicts);
+  yield* ipc.handle(getLocalMirrorConflictDiff);
+  yield* ipc.handle(resolveLocalMirrorConflict);
+  yield* ipc.handle(confirmLocalMirrorMassDelete);
+  yield* ipc.handle(abortLocalMirrorMassDelete);
+  yield* ipc.handle(pinLocalMirror);
+  yield* ipc.handle(removeLocalMirror);
+  yield* ipc.handle(clearLocalMirrorCache);
+  yield* ipc.handle(getLocalMirrorCacheStats);
+  yield* ipc.handle(purgeLocalMirrorEnvironment);
   yield* ipc.handle(resolveLocalMirrorAccess);
+  yield* ipc.handle(notifyLocalMirrorRouteChange);
   yield* ipc.handle(getUpdateState);
   yield* ipc.handle(setUpdateChannel);
   yield* ipc.handle(downloadUpdate);

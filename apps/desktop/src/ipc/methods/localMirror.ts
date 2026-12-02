@@ -1,14 +1,31 @@
 import {
   DesktopLocalMirrorAccessResolutionInputSchema,
+  DesktopLocalMirrorCacheStatsSchema,
+  DesktopLocalMirrorCircuitBreakerActionInputSchema,
+  DesktopLocalMirrorCircuitBreakerActionResultSchema,
+  DesktopLocalMirrorClearCacheInputSchema,
+  DesktopLocalMirrorClearCacheResultSchema,
   DesktopLocalMirrorCloseFileInputSchema,
+  DesktopLocalMirrorConflictDiffInputSchema,
+  DesktopLocalMirrorConflictDiffResultSchema,
   DesktopLocalMirrorDownloadSkippedFileInputSchema,
   DesktopLocalMirrorFileStatusSchema,
   DesktopLocalMirrorGetMirrorStateInputSchema,
+  DesktopLocalMirrorListConflictsInputSchema,
   DesktopLocalMirrorMaterializeFileInputSchema,
   DesktopLocalMirrorMaterializeFileResultSchema,
   DesktopLocalMirrorOpenWorkspaceInputSchema,
   DesktopLocalMirrorOpenWorkspaceResultSchema,
+  DesktopLocalMirrorPinMirrorInputSchema,
+  DesktopLocalMirrorPurgeEnvironmentInputSchema,
+  DesktopLocalMirrorPurgeEnvironmentResultSchema,
+  DesktopLocalMirrorRemoveMirrorInputSchema,
+  DesktopLocalMirrorRemoveMirrorResultSchema,
+  DesktopLocalMirrorResolveConflictInputSchema,
+  DesktopLocalMirrorResolveConflictResultSchema,
+  DesktopLocalMirrorRouteUpdateInputSchema,
   DesktopLocalMirrorStopMirrorInputSchema,
+  DesktopLocalMirrorWorkspaceConflictSchema,
   DesktopLocalMirrorWorkspaceStatusSchema,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -104,6 +121,61 @@ export const listLocalMirrors = DesktopIpc.makeIpcMethod({
   }),
 });
 
+export const listLocalMirrorConflicts = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.LOCAL_MIRROR_LIST_CONFLICTS_CHANNEL,
+  payload: DesktopLocalMirrorListConflictsInputSchema,
+  result: Schema.Array(DesktopLocalMirrorWorkspaceConflictSchema),
+  handler: Effect.fn("desktop.ipc.localMirror.listConflicts")(function* (input) {
+    const localMirror = yield* DesktopLocalMirror.DesktopLocalMirror;
+
+    return yield* localMirror.listConflicts(input);
+  }),
+});
+
+export const getLocalMirrorConflictDiff = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.LOCAL_MIRROR_GET_CONFLICT_DIFF_CHANNEL,
+  payload: DesktopLocalMirrorConflictDiffInputSchema,
+  result: DesktopLocalMirrorConflictDiffResultSchema,
+  handler: Effect.fn("desktop.ipc.localMirror.getConflictDiff")(function* (input) {
+    const localMirror = yield* DesktopLocalMirror.DesktopLocalMirror;
+
+    return yield* localMirror.getConflictDiff(input);
+  }),
+});
+
+export const resolveLocalMirrorConflict = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.LOCAL_MIRROR_RESOLVE_CONFLICT_CHANNEL,
+  payload: DesktopLocalMirrorResolveConflictInputSchema,
+  result: DesktopLocalMirrorResolveConflictResultSchema,
+  handler: Effect.fn("desktop.ipc.localMirror.resolveConflict")(function* (input) {
+    const localMirror = yield* DesktopLocalMirror.DesktopLocalMirror;
+
+    return yield* localMirror.resolveConflict(input);
+  }),
+});
+
+export const confirmLocalMirrorMassDelete = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.LOCAL_MIRROR_CONFIRM_MASS_DELETE_CHANNEL,
+  payload: DesktopLocalMirrorCircuitBreakerActionInputSchema,
+  result: DesktopLocalMirrorCircuitBreakerActionResultSchema,
+  handler: Effect.fn("desktop.ipc.localMirror.confirmMassDelete")(function* (input) {
+    const localMirror = yield* DesktopLocalMirror.DesktopLocalMirror;
+
+    return yield* localMirror.confirmMassDelete(input);
+  }),
+});
+
+export const abortLocalMirrorMassDelete = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.LOCAL_MIRROR_ABORT_MASS_DELETE_CHANNEL,
+  payload: DesktopLocalMirrorCircuitBreakerActionInputSchema,
+  result: DesktopLocalMirrorCircuitBreakerActionResultSchema,
+  handler: Effect.fn("desktop.ipc.localMirror.abortMassDelete")(function* (input) {
+    const localMirror = yield* DesktopLocalMirror.DesktopLocalMirror;
+
+    return yield* localMirror.abortMassDelete(input);
+  }),
+});
+
 export const resolveLocalMirrorAccess = DesktopIpc.makeIpcMethod({
   channel: IpcChannels.LOCAL_MIRROR_ACCESS_RESOLVE_CHANNEL,
   payload: DesktopLocalMirrorAccessResolutionInputSchema,
@@ -111,5 +183,70 @@ export const resolveLocalMirrorAccess = DesktopIpc.makeIpcMethod({
   handler: Effect.fn("desktop.ipc.localMirror.resolveAccess")(function* ({ requestId, access }) {
     const localMirror = yield* DesktopLocalMirror.DesktopLocalMirror;
     yield* localMirror.resolveAccess(requestId, access);
+  }),
+});
+
+export const notifyLocalMirrorRouteChange = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.LOCAL_MIRROR_NOTIFY_ROUTE_CHANGE_CHANNEL,
+  payload: DesktopLocalMirrorRouteUpdateInputSchema,
+  result: Schema.Void,
+  handler: Effect.fn("desktop.ipc.localMirror.notifyRouteChange")(function* (input) {
+    const localMirror = yield* DesktopLocalMirror.DesktopLocalMirror;
+    yield* localMirror.notifyRouteChange(input);
+  }),
+});
+
+export const pinLocalMirror = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.LOCAL_MIRROR_PIN_MIRROR_CHANNEL,
+  payload: DesktopLocalMirrorPinMirrorInputSchema,
+  result: Schema.Boolean,
+  handler: Effect.fn("desktop.ipc.localMirror.pinMirror")(function* (input) {
+    const localMirror = yield* DesktopLocalMirror.DesktopLocalMirror;
+
+    return yield* localMirror.pinMirror(input);
+  }),
+});
+
+export const removeLocalMirror = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.LOCAL_MIRROR_REMOVE_MIRROR_CHANNEL,
+  payload: DesktopLocalMirrorRemoveMirrorInputSchema,
+  result: DesktopLocalMirrorRemoveMirrorResultSchema,
+  handler: Effect.fn("desktop.ipc.localMirror.removeMirror")(function* (input) {
+    const localMirror = yield* DesktopLocalMirror.DesktopLocalMirror;
+
+    return yield* localMirror.removeMirror(input);
+  }),
+});
+
+export const clearLocalMirrorCache = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.LOCAL_MIRROR_CLEAR_CACHE_CHANNEL,
+  payload: Schema.UndefinedOr(DesktopLocalMirrorClearCacheInputSchema),
+  result: DesktopLocalMirrorClearCacheResultSchema,
+  handler: Effect.fn("desktop.ipc.localMirror.clearCache")(function* (input) {
+    const localMirror = yield* DesktopLocalMirror.DesktopLocalMirror;
+
+    return yield* localMirror.clearCache(input);
+  }),
+});
+
+export const getLocalMirrorCacheStats = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.LOCAL_MIRROR_GET_CACHE_STATS_CHANNEL,
+  payload: Schema.Undefined,
+  result: DesktopLocalMirrorCacheStatsSchema,
+  handler: Effect.fn("desktop.ipc.localMirror.getCacheStats")(function* () {
+    const localMirror = yield* DesktopLocalMirror.DesktopLocalMirror;
+
+    return yield* localMirror.getCacheStats();
+  }),
+});
+
+export const purgeLocalMirrorEnvironment = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.LOCAL_MIRROR_PURGE_ENVIRONMENT_CHANNEL,
+  payload: DesktopLocalMirrorPurgeEnvironmentInputSchema,
+  result: DesktopLocalMirrorPurgeEnvironmentResultSchema,
+  handler: Effect.fn("desktop.ipc.localMirror.purgeEnvironment")(function* (input) {
+    const localMirror = yield* DesktopLocalMirror.DesktopLocalMirror;
+
+    return yield* localMirror.purgeEnvironment(input);
   }),
 });

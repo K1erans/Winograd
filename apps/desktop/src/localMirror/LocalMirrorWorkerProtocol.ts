@@ -1,14 +1,31 @@
 import type {
   DesktopLocalMirrorAccessCredentials,
+  DesktopLocalMirrorCacheStats,
+  DesktopLocalMirrorCircuitBreakerActionInput,
+  DesktopLocalMirrorCircuitBreakerActionResult,
+  DesktopLocalMirrorClearCacheInput,
+  DesktopLocalMirrorClearCacheResult,
   DesktopLocalMirrorCloseFileInput,
+  DesktopLocalMirrorConflictDiffInput,
+  DesktopLocalMirrorConflictDiffResult,
   DesktopLocalMirrorDownloadSkippedFileInput,
   DesktopLocalMirrorFileStatus,
   DesktopLocalMirrorGetMirrorStateInput,
+  DesktopLocalMirrorListConflictsInput,
   DesktopLocalMirrorMaterializeFileInput,
   DesktopLocalMirrorMaterializeFileResult,
   DesktopLocalMirrorOpenWorkspaceInput,
   DesktopLocalMirrorOpenWorkspaceResult,
+  DesktopLocalMirrorPinMirrorInput,
+  DesktopLocalMirrorPurgeEnvironmentInput,
+  DesktopLocalMirrorPurgeEnvironmentResult,
+  DesktopLocalMirrorRemoveMirrorInput,
+  DesktopLocalMirrorRemoveMirrorResult,
+  DesktopLocalMirrorResolveConflictInput,
+  DesktopLocalMirrorResolveConflictResult,
+  DesktopLocalMirrorRouteUpdateInput,
   DesktopLocalMirrorStopMirrorInput,
+  DesktopLocalMirrorWorkspaceConflict,
   DesktopLocalMirrorWorkspaceStatus,
   EnvironmentId,
 } from "@t3tools/contracts";
@@ -53,9 +70,75 @@ export type LocalMirrorMainToWorkerMessage =
       readonly rpcId: string;
     }
   | {
+      readonly type: "list-conflicts";
+      readonly rpcId: string;
+      readonly input: DesktopLocalMirrorListConflictsInput;
+    }
+  | {
+      readonly type: "get-conflict-diff";
+      readonly rpcId: string;
+      readonly input: DesktopLocalMirrorConflictDiffInput;
+    }
+  | {
+      readonly type: "resolve-conflict";
+      readonly rpcId: string;
+      readonly input: DesktopLocalMirrorResolveConflictInput;
+    }
+  | {
+      readonly type: "confirm-mass-delete";
+      readonly rpcId: string;
+      readonly input: DesktopLocalMirrorCircuitBreakerActionInput;
+    }
+  | {
+      readonly type: "abort-mass-delete";
+      readonly rpcId: string;
+      readonly input: DesktopLocalMirrorCircuitBreakerActionInput;
+    }
+  | {
+      readonly type: "pin-mirror";
+      readonly rpcId: string;
+      readonly input: DesktopLocalMirrorPinMirrorInput;
+    }
+  | {
+      readonly type: "remove-mirror";
+      readonly rpcId: string;
+      readonly input: DesktopLocalMirrorRemoveMirrorInput;
+    }
+  | {
+      readonly type: "clear-cache";
+      readonly rpcId: string;
+      readonly input?: DesktopLocalMirrorClearCacheInput;
+    }
+  | {
+      readonly type: "get-cache-stats";
+      readonly rpcId: string;
+      readonly configuredCapBytes?: number;
+    }
+  | {
+      readonly type: "purge-environment";
+      readonly rpcId: string;
+      readonly input: DesktopLocalMirrorPurgeEnvironmentInput;
+    }
+  | {
+      readonly type: "configure-cache";
+      readonly configuredCapBytes?: number;
+      readonly autoEvict?: boolean;
+      readonly sweepSingleFilesOnQuit?: boolean;
+    }
+  | {
       readonly type: "access-response";
       readonly requestId: string;
       readonly access: DesktopLocalMirrorAccessCredentials | null;
+    }
+  | {
+      readonly type: "route-change";
+      readonly input: DesktopLocalMirrorRouteUpdateInput;
+    }
+  | {
+      readonly type: "system-suspend";
+    }
+  | {
+      readonly type: "system-resume";
     }
   | {
       readonly type: "shutdown";
@@ -96,11 +179,62 @@ export type LocalMirrorWorkerToMainMessage =
       readonly mirrors: readonly DesktopLocalMirrorWorkspaceStatus[];
     }
   | {
+      readonly type: "list-conflicts-result";
+      readonly rpcId: string;
+      readonly conflicts: readonly DesktopLocalMirrorWorkspaceConflict[];
+    }
+  | {
+      readonly type: "get-conflict-diff-result";
+      readonly rpcId: string;
+      readonly result: DesktopLocalMirrorConflictDiffResult;
+    }
+  | {
+      readonly type: "resolve-conflict-result";
+      readonly rpcId: string;
+      readonly result: DesktopLocalMirrorResolveConflictResult;
+    }
+  | {
+      readonly type: "confirm-mass-delete-result";
+      readonly rpcId: string;
+      readonly result: DesktopLocalMirrorCircuitBreakerActionResult;
+    }
+  | {
+      readonly type: "abort-mass-delete-result";
+      readonly rpcId: string;
+      readonly result: DesktopLocalMirrorCircuitBreakerActionResult;
+    }
+  | {
+      readonly type: "pin-mirror-result";
+      readonly rpcId: string;
+      readonly pinned: boolean;
+    }
+  | {
+      readonly type: "remove-mirror-result";
+      readonly rpcId: string;
+      readonly result: DesktopLocalMirrorRemoveMirrorResult;
+    }
+  | {
+      readonly type: "clear-cache-result";
+      readonly rpcId: string;
+      readonly result: DesktopLocalMirrorClearCacheResult;
+    }
+  | {
+      readonly type: "get-cache-stats-result";
+      readonly rpcId: string;
+      readonly stats: DesktopLocalMirrorCacheStats;
+    }
+  | {
+      readonly type: "purge-environment-result";
+      readonly rpcId: string;
+      readonly result: DesktopLocalMirrorPurgeEnvironmentResult;
+    }
+  | {
       readonly type: "access-request";
       readonly requestId: string;
       readonly environmentId: EnvironmentId;
       readonly method: "GET" | "PUT" | "POST" | "DELETE" | "WS";
       readonly path: string;
+      readonly forceRefresh?: boolean;
     }
   | {
       readonly type: "status-change";
