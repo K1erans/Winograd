@@ -29,6 +29,14 @@ pub enum ScanEntryKind {
     Symlink,
 }
 
+#[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum SymlinkTargetKind {
+    File,
+    Dir,
+    Dangling,
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct ScanEntry {
@@ -42,6 +50,8 @@ pub struct ScanEntry {
     pub sha256: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub symlink_target: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub symlink_target_kind: Option<SymlinkTargetKind>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
@@ -282,6 +292,11 @@ pub fn scan_tree(root: &Path, options: &ScanOptions) -> io::Result<ScanResult> {
                         return ProcessedItem::Ignored;
                     };
                     let target_str = target.to_string_lossy().replace('\\', "/");
+                    let target_kind = match fs::metadata(&abs_path) {
+                        Ok(target_meta) if target_meta.is_dir() => SymlinkTargetKind::Dir,
+                        Ok(_) => SymlinkTargetKind::File,
+                        Err(_) => SymlinkTargetKind::Dangling,
+                    };
                     ProcessedItem::Entry(ScanEntry {
                         relative_path: rel_path,
                         kind: ScanEntryKind::Symlink,
@@ -291,6 +306,7 @@ pub fn scan_tree(root: &Path, options: &ScanOptions) -> io::Result<ScanResult> {
                         executable: false,
                         sha256: None,
                         symlink_target: Some(target_str),
+                        symlink_target_kind: Some(target_kind),
                     })
                 }
                 DiscoveredItem::File { abs_path, rel_path } => {
@@ -338,6 +354,7 @@ pub fn scan_tree(root: &Path, options: &ScanOptions) -> io::Result<ScanResult> {
                         executable,
                         sha256,
                         symlink_target: None,
+                        symlink_target_kind: None,
                     })
                 }
             })
@@ -394,6 +411,8 @@ mod tests {
             fs::write(&script, b"#!/bin/sh\necho hi\n").unwrap();
             fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
             std::os::unix::fs::symlink("hello.txt", root.join("src/link.txt")).unwrap();
+            std::os::unix::fs::symlink("..", root.join("src/parent-dir-link")).unwrap();
+            std::os::unix::fs::symlink("missing.txt", root.join("src/dangling-link")).unwrap();
         }
 
         let result = scan_tree(
@@ -457,6 +476,28 @@ mod tests {
                 .expect("missing src/link.txt");
             assert_eq!(link.kind, ScanEntryKind::Symlink);
             assert_eq!(link.symlink_target.as_deref(), Some("hello.txt"));
+            assert_eq!(link.symlink_target_kind, Some(SymlinkTargetKind::File));
+
+            let dir_link = result
+                .entries
+                .iter()
+                .find(|e| e.relative_path == "src/parent-dir-link")
+                .expect("missing src/parent-dir-link");
+            assert_eq!(dir_link.kind, ScanEntryKind::Symlink);
+            assert_eq!(dir_link.symlink_target.as_deref(), Some(".."));
+            assert_eq!(dir_link.symlink_target_kind, Some(SymlinkTargetKind::Dir));
+
+            let dangling_link = result
+                .entries
+                .iter()
+                .find(|e| e.relative_path == "src/dangling-link")
+                .expect("missing src/dangling-link");
+            assert_eq!(dangling_link.kind, ScanEntryKind::Symlink);
+            assert_eq!(dangling_link.symlink_target.as_deref(), Some("missing.txt"));
+            assert_eq!(
+                dangling_link.symlink_target_kind,
+                Some(SymlinkTargetKind::Dangling)
+            );
         }
     }
 

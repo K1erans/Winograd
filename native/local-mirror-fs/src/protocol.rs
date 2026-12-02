@@ -61,6 +61,12 @@ pub enum Command {
         #[serde(default)]
         executable: Option<bool>,
     },
+    RenameCaseSafe {
+        version: u32,
+        request_id: String,
+        from: String,
+        to: String,
+    },
     Shutdown {
         version: u32,
     },
@@ -78,6 +84,7 @@ impl Command {
             | Self::Scan { version, .. }
             | Self::CloneCow { version, .. }
             | Self::WriteAtomic { version, .. }
+            | Self::RenameCaseSafe { version, .. }
             | Self::Shutdown { version } => *version,
         }
     }
@@ -89,7 +96,8 @@ impl Command {
             }
             Self::Scan { request_id, .. }
             | Self::CloneCow { request_id, .. }
-            | Self::WriteAtomic { request_id, .. } => Some(request_id.as_str()),
+            | Self::WriteAtomic { request_id, .. }
+            | Self::RenameCaseSafe { request_id, .. } => Some(request_id.as_str()),
             Self::Shutdown { .. } => None,
         }
     }

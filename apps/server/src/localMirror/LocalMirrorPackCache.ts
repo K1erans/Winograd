@@ -9,14 +9,17 @@ import {
   LocalMirrorPackMetaSchema,
   type LocalMirrorPackEncodingName,
   type LocalMirrorPackMeta,
+  type LocalMirrorPackSymlinkEntry,
   type LocalMirrorPackWaveQuery,
   type LocalMirrorSkippedLargeFile,
+  type LocalMirrorSkippedSymlink,
 } from "@t3tools/contracts";
 import {
   isExcludedLocalMirrorDirectory,
   isExcludedLocalMirrorPath,
   isPrecompressedLocalMirrorPath,
 } from "@t3tools/shared/localMirrorFilter";
+import { validatePortableSymlinkTarget } from "@t3tools/shared/localMirrorFsTranslation";
 import {
   classifyLocalMirrorWave,
   dedupeLeafDirectories,
@@ -40,6 +43,7 @@ import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
+import type * as Types from "effect/Types";
 
 import * as LocalMirrorWorkspaceFence from "./LocalMirrorWorkspaceFence.ts";
 
@@ -144,6 +148,7 @@ interface ScannedPackFile {
 interface ScannedWorkspaceSnapshot {
   readonly realWorkspaceRoot: string;
   readonly dirs: readonly string[];
+  readonly symlinks: readonly LocalMirrorPackSymlinkEntry[];
   readonly leafDirs: readonly string[];
   readonly prodLeafDirs: readonly string[];
   readonly waves: readonly [
@@ -153,6 +158,7 @@ interface ScannedWorkspaceSnapshot {
     readonly ScannedPackFile[],
   ];
   readonly skippedLargeFiles: readonly LocalMirrorSkippedLargeFile[];
+  readonly skippedSymlinks: readonly LocalMirrorSkippedSymlink[];
   readonly totalFiles: number;
   readonly totalBytes: number;
   readonly waveBytes: readonly [number, number, number, number];
@@ -463,6 +469,7 @@ const make = Effect.fn("LocalMirrorPackCache.make")(function* (
       const result = yield* Effect.tryPromise({
         try: async (): Promise<ScannedWorkspaceSnapshot> => {
           const dirs: string[] = [];
+          const symlinks: LocalMirrorPackSymlinkEntry[] = [];
 
           const waves: [
             ScannedPackFile[],
@@ -472,6 +479,7 @@ const make = Effect.fn("LocalMirrorPackCache.make")(function* (
           ] = [[], [], [], []];
 
           const skippedLargeFiles: LocalMirrorSkippedLargeFile[] = [];
+          const skippedSymlinks: LocalMirrorSkippedSymlink[] = [];
 
           const stack: Array<{ readonly absDir: string; readonly relDir: string }> = [
             { absDir: realWorkspaceRoot, relDir: "" },
@@ -491,11 +499,34 @@ const make = Effect.fn("LocalMirrorPackCache.make")(function* (
             dirents.sort((a, b) => a.name.localeCompare(b.name));
 
             for (const dirent of dirents) {
-              if (dirent.isSymbolicLink()) continue;
-
               const name = dirent.name.normalize("NFC");
               const rel = current.relDir.length === 0 ? name : `${current.relDir}/${name}`;
               const abs = path.join(current.absDir, dirent.name);
+
+              if (dirent.isSymbolicLink()) {
+                if (isExcludedLocalMirrorPath(rel)) continue;
+
+                let linkTarget: string;
+
+                try {
+                  linkTarget = await NodeFSP.readlink(abs);
+                } catch {
+                  continue;
+                }
+
+                const validated = validatePortableSymlinkTarget({
+                  linkRelativePath: rel,
+                  rawTarget: linkTarget,
+                });
+
+                if (validated.ok) {
+                  symlinks.push({ relativePath: rel, target: validated.portableTarget });
+                } else {
+                  skippedSymlinks.push({ relativePath: rel, reason: validated.reason });
+                }
+
+                continue;
+              }
 
               if (dirent.isDirectory()) {
                 if (isExcludedLocalMirrorDirectory(rel)) continue;
@@ -550,7 +581,9 @@ const make = Effect.fn("LocalMirrorPackCache.make")(function* (
           }
 
           dirs.sort((a, b) => a.localeCompare(b));
+          symlinks.sort((a, b) => a.relativePath.localeCompare(b.relativePath));
           skippedLargeFiles.sort((a, b) => a.relativePath.localeCompare(b.relativePath));
+          skippedSymlinks.sort((a, b) => a.relativePath.localeCompare(b.relativePath));
 
           for (const waveFiles of waves) {
             sortFilesForCompression(waveFiles);
@@ -584,10 +617,12 @@ const make = Effect.fn("LocalMirrorPackCache.make")(function* (
           return {
             realWorkspaceRoot,
             dirs,
+            symlinks,
             leafDirs,
             prodLeafDirs,
             waves,
             skippedLargeFiles,
+            skippedSymlinks,
             totalFiles,
             totalBytes,
             waveBytes,
@@ -694,7 +729,7 @@ const make = Effect.fn("LocalMirrorPackCache.make")(function* (
             w3Files.length,
           ];
 
-          const meta: LocalMirrorPackMeta = {
+          const meta: Types.Mutable<LocalMirrorPackMeta> = {
             workspaceRoot: input.workspaceRoot,
             dirs: [...input.snapshot.dirs],
             skippedLargeFiles: [...input.snapshot.skippedLargeFiles],
@@ -708,6 +743,14 @@ const make = Effect.fn("LocalMirrorPackCache.make")(function* (
             leafDirs: [...input.snapshot.leafDirs],
             prodLeafDirs: [...input.snapshot.prodLeafDirs],
           };
+
+          if (input.snapshot.symlinks.length > 0) {
+            meta.symlinks = [...input.snapshot.symlinks];
+          }
+
+          if (input.snapshot.skippedSymlinks.length > 0) {
+            meta.skippedSymlinks = [...input.snapshot.skippedSymlinks];
+          }
 
           const metaFrame = await encodePackFrameAsync(
             LOCAL_MIRROR_PACK_FRAME_KIND.META,
@@ -1144,7 +1187,7 @@ const make = Effect.fn("LocalMirrorPackCache.make")(function* (
 
     const wave1Shards = shardPackFiles(snapshot.waves[1], shards);
 
-    const coldMeta: LocalMirrorPackMeta = {
+    const coldMeta: Types.Mutable<LocalMirrorPackMeta> = {
       workspaceRoot: input.workspaceRoot,
       dirs: [...snapshot.dirs],
       skippedLargeFiles: [...snapshot.skippedLargeFiles],
@@ -1162,6 +1205,14 @@ const make = Effect.fn("LocalMirrorPackCache.make")(function* (
       leafDirs: [...snapshot.leafDirs],
       prodLeafDirs: [...snapshot.prodLeafDirs],
     };
+
+    if (snapshot.symlinks.length > 0) {
+      coldMeta.symlinks = [...snapshot.symlinks];
+    }
+
+    if (snapshot.skippedSymlinks.length > 0) {
+      coldMeta.skippedSymlinks = [...snapshot.skippedSymlinks];
+    }
 
     const metaFrame = encodePackFrame(
       LOCAL_MIRROR_PACK_FRAME_KIND.META,

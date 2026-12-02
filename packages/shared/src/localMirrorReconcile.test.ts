@@ -6,6 +6,7 @@ import {
   type LocalMirrorDirSnapshot,
   type LocalMirrorEntrySnapshot,
   type LocalMirrorFileSnapshot,
+  type LocalMirrorSymlinkSnapshot,
 } from "./localMirrorReconcile.ts";
 
 const file = (
@@ -23,6 +24,12 @@ const file = (
 
 const dir = (mtimeMs = 1000): LocalMirrorDirSnapshot => ({
   kind: "dir",
+  mtimeMs,
+});
+
+const symlink = (target: string, mtimeMs = 1000): LocalMirrorSymlinkSnapshot => ({
+  kind: "symlink",
+  target,
   mtimeMs,
 });
 
@@ -126,6 +133,54 @@ describe("reconcileThreeWayEntry", () => {
     expect(reconcileThreeWayEntry({ ancestor: null, local: dir(), remote: dir() })).toEqual({
       kind: "advance-ancestor",
       entry: dir(),
+    });
+  });
+
+  it("handles portable symlink creates, target updates, deletes, convergence, and type mismatches", () => {
+    const linkA = symlink("./a.ts");
+    const linkB = symlink("./b.ts");
+
+    expect(reconcileThreeWayEntry({ ancestor: null, local: linkA, remote: null })).toEqual({
+      kind: "push-symlink",
+      local: linkA,
+    });
+    expect(reconcileThreeWayEntry({ ancestor: null, local: null, remote: linkA })).toEqual({
+      kind: "pull-symlink",
+      remote: linkA,
+    });
+    expect(reconcileThreeWayEntry({ ancestor: linkA, local: linkB, remote: linkA })).toEqual({
+      kind: "push-symlink",
+      local: linkB,
+    });
+    expect(reconcileThreeWayEntry({ ancestor: linkA, local: linkA, remote: linkB })).toEqual({
+      kind: "pull-symlink",
+      remote: linkB,
+    });
+    expect(reconcileThreeWayEntry({ ancestor: linkA, local: null, remote: linkA })).toEqual({
+      kind: "delete-remote-symlink",
+    });
+    expect(reconcileThreeWayEntry({ ancestor: linkA, local: linkA, remote: null })).toEqual({
+      kind: "delete-local-symlink",
+    });
+    expect(reconcileThreeWayEntry({ ancestor: linkA, local: linkB, remote: linkB })).toEqual({
+      kind: "advance-ancestor",
+      entry: linkB,
+    });
+    expect(
+      reconcileThreeWayEntry({ ancestor: linkA, local: linkB, remote: symlink("./c.ts") }),
+    ).toEqual({
+      kind: "conflict",
+      reason: "divergent-edit",
+      ancestor: linkA,
+      local: linkB,
+      remote: symlink("./c.ts"),
+    });
+    expect(reconcileThreeWayEntry({ ancestor: null, local: file(SHA_A), remote: linkA })).toEqual({
+      kind: "conflict",
+      reason: "type-mismatch",
+      ancestor: null,
+      local: file(SHA_A),
+      remote: linkA,
     });
   });
 

@@ -161,6 +161,30 @@ fn stdio_ndjson_protocol_end_to_end() {
         "export const v = 2;\n"
     );
 
+    // 5b. Two-step case-only rename over stdio
+    let renamed_case_path = root.join("src/Cloned.ts");
+    send_json_line(
+        &mut stdin,
+        &json!({
+            "version": 1,
+            "type": "renameCaseSafe",
+            "requestId": "req-rename-1",
+            "from": cloned_path.to_string_lossy(),
+            "to": renamed_case_path.to_string_lossy()
+        }),
+    );
+    let rename_res = loop {
+        let msg = read_json_line(&mut stdout);
+        if msg["type"] == "opResult" && msg["requestId"] == "req-rename-1" {
+            break msg;
+        }
+    };
+    assert_eq!(rename_res["ok"], true);
+    assert_eq!(
+        fs::read_to_string(&renamed_case_path).unwrap(),
+        "export const v = 2;\n"
+    );
+
     // 6. Unwatch & Shutdown
     send_json_line(
         &mut stdin,

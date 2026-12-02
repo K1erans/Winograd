@@ -49,6 +49,8 @@ pub fn is_ignored_file_name(name: &str) -> bool {
         || name.starts_with("._")
         || name.starts_with(".#")
         || name.starts_with(".wino-stage-")
+        || name.starts_with(".wino-case-")
+        || name.starts_with(".wino-probe-")
         || (name.starts_with('#') && name.ends_with('#') && name.len() > 1)
         || name.ends_with('~')
         || name.ends_with(".swp")
@@ -146,6 +148,8 @@ mod tests {
             "app.ts___jb_tmp___",
             "app.ts___jb_old___",
             ".wino-stage-1234",
+            ".wino-case-5678",
+            ".wino-probe-abcd",
             "",
         ] {
             assert!(is_ignored_file_name(name), "expected ignored file: {name}");

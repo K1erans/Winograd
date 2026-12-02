@@ -11,13 +11,21 @@ import {
   type DesktopLocalMirrorOpenProgress,
   type EnvironmentId,
   type LocalMirrorPackMeta,
+  type LocalMirrorPackSymlinkEntry,
   type LocalMirrorPackWaveQuery,
+  type LocalMirrorSkippedSymlink,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
   isExcludedLocalMirrorDirectory,
   isExcludedLocalMirrorPath,
 } from "@t3tools/shared/localMirrorFilter";
+import {
+  findCaseCollidingSibling,
+  modeForExecutableBit,
+  renameWithRetry,
+  type RenameWithRetryOptions,
+} from "@t3tools/shared/localMirrorFsTranslation";
 import {
   classifyLocalMirrorEditorProfile,
   estimateWave1EtaMs,
@@ -40,7 +48,6 @@ import type * as Types from "effect/Types";
 import { resolveWorkspaceMirrorChildPath } from "./LocalMirrorCacheLayout.ts";
 
 const DEFAULT_MAX_CONCURRENT_STREAMS_PER_ENV = 4;
-const WINDOWS_RENAME_RETRY_MS = [20, 50, 100, 250] as const;
 const DIR_CREATE_CONCURRENCY = 32;
 const LSTAT_CONCURRENCY = 32;
 
@@ -69,6 +76,15 @@ export interface LocalMirrorPackHydratorOptions {
   readonly wave1Shards?: number;
 }
 
+export interface HydrateCaseCollision {
+  readonly relativePath: string;
+  readonly collidingPath: string;
+  readonly isDir: boolean;
+  readonly bytes?: Uint8Array;
+  readonly sha256?: string;
+  readonly executable?: boolean;
+}
+
 export interface HydrateWorkspaceInput {
   readonly openSessionId: string;
   readonly environmentId: EnvironmentId;
@@ -77,8 +93,16 @@ export interface HydrateWorkspaceInput {
   readonly stagingDirPath: string;
   readonly ancestor: Map<string, LocalMirrorEntrySnapshot>;
   readonly target?: LocalMirrorEditorLaunchTarget;
+  readonly caseSensitive?: boolean;
+  readonly supportsExecBit?: boolean;
+  readonly renameOptions?: RenameWithRetryOptions;
   readonly onFileBlobHydrated?: (sha256: string, bytes: Uint8Array) => void | Promise<void>;
   readonly onSkippedLargeFiles?: (count: number) => void;
+  readonly onSkippedSymlinks?: (skipped: readonly LocalMirrorSkippedSymlink[]) => void;
+  readonly onSymlinksReady?: (
+    symlinks: readonly LocalMirrorPackSymlinkEntry[],
+  ) => void | Promise<void>;
+  readonly onCaseCollision?: (collision: HydrateCaseCollision) => void | Promise<void>;
   readonly onBackgroundComplete?: () => void | Promise<void>;
   readonly onBackgroundError?: (message: string) => void;
 }
@@ -135,43 +159,11 @@ async function runWithConcurrency<T>(
   );
 }
 
-async function renameWithWindowsRetry(
-  from: string,
-  to: string,
-  platform: NodeJS.Platform,
-): Promise<void> {
-  try {
-    await NodeFSP.rename(from, to);
-
-    return;
-  } catch (error) {
-    const code = error instanceof Error ? errnoCode(error) : undefined;
-
-    if (platform !== "win32" || (code !== "EACCES" && code !== "EBUSY")) throw error;
-  }
-
-  for (let i = 0; i < WINDOWS_RENAME_RETRY_MS.length; i++) {
-    await new Promise<void>((resolve) => setTimeout(resolve, WINDOWS_RENAME_RETRY_MS[i]!));
-
-    try {
-      await NodeFSP.rename(from, to);
-
-      return;
-    } catch (error) {
-      const code = error instanceof Error ? errnoCode(error) : undefined;
-
-      if ((code !== "EACCES" && code !== "EBUSY") || i === WINDOWS_RENAME_RETRY_MS.length - 1) {
-        throw error;
-      }
-    }
-  }
-}
-
 async function copyDuplicateCoW(
   sourceAbs: string,
   destAbs: string,
   executable: boolean,
-  platform: NodeJS.Platform,
+  supportsExecBit: boolean,
 ): Promise<void> {
   await NodeFSP.mkdir(NodePath.dirname(destAbs), { recursive: true, mode: 0o700 });
 
@@ -187,8 +179,8 @@ async function copyDuplicateCoW(
     }
   }
 
-  if (executable && platform !== "win32") {
-    await NodeFSP.chmod(destAbs, 0o755);
+  if (executable && supportsExecBit) {
+    await NodeFSP.chmod(destAbs, modeForExecutableBit(true));
   }
 }
 
@@ -197,7 +189,8 @@ async function atomicWriteFile(input: {
   readonly stagingDirPath: string;
   readonly bytes: Uint8Array;
   readonly executable: boolean;
-  readonly platform: NodeJS.Platform;
+  readonly supportsExecBit: boolean;
+  readonly retryOptions: RenameWithRetryOptions;
 }): Promise<{ readonly mtimeMs: number }> {
   await NodeFSP.mkdir(NodePath.dirname(input.targetPath), { recursive: true, mode: 0o700 });
   await NodeFSP.mkdir(input.stagingDirPath, { recursive: true, mode: 0o700 });
@@ -207,12 +200,12 @@ async function atomicWriteFile(input: {
   try {
     await NodeFSP.writeFile(stagePath, input.bytes, { mode: 0o600 });
 
-    if (input.platform !== "win32") {
-      await NodeFSP.chmod(stagePath, input.executable ? 0o755 : 0o644);
+    if (input.supportsExecBit) {
+      await NodeFSP.chmod(stagePath, modeForExecutableBit(input.executable));
     }
 
     try {
-      await renameWithWindowsRetry(stagePath, input.targetPath, input.platform);
+      await renameWithRetry(stagePath, input.targetPath, input.retryOptions);
     } catch (error) {
       if (!(error instanceof Error) || errnoCode(error) !== "EXDEV") throw error;
 
@@ -224,11 +217,11 @@ async function atomicWriteFile(input: {
       try {
         await NodeFSP.writeFile(sameDirStage, input.bytes, { mode: 0o600 });
 
-        if (input.platform !== "win32") {
-          await NodeFSP.chmod(sameDirStage, input.executable ? 0o755 : 0o644);
+        if (input.supportsExecBit) {
+          await NodeFSP.chmod(sameDirStage, modeForExecutableBit(input.executable));
         }
 
-        await renameWithWindowsRetry(sameDirStage, input.targetPath, input.platform);
+        await renameWithRetry(sameDirStage, input.targetPath, input.retryOptions);
       } catch (innerError) {
         await NodeFSP.unlink(sameDirStage).catch(() => undefined);
         throw innerError;
@@ -423,10 +416,14 @@ export function createLocalMirrorPackHydrator(options: LocalMirrorPackHydratorOp
     input: HydrateWorkspaceInput,
   ): Promise<HydrateWorkspaceResult> => {
     const target: LocalMirrorEditorLaunchTarget = input.target ?? {};
+    const caseSensitive = input.caseSensitive ?? true;
+    const supportsExecBit = input.supportsExecBit ?? platform !== "win32";
+    const retryOptions: RenameWithRetryOptions = { ...input.renameOptions, platform };
     const editorClass = classifyLocalMirrorEditorProfile(target);
     const abortController = new AbortController();
     const preemptedPaths = new Set<string>();
     const coldWrittenPaths = new Set<string>();
+    let pendingSymlinks: readonly LocalMirrorPackSymlinkEntry[] = [];
 
     const wsKey = workspaceKey(input.environmentId, input.workspaceRoot);
 
@@ -584,13 +581,13 @@ export function createLocalMirrorPackHydrator(options: LocalMirrorPackHydratorOp
       if (existingStat !== null) {
         const trashPath = NodePath.join(input.stagingDirPath, `.trash-${NodeCrypto.randomUUID()}`);
 
-        await renameWithWindowsRetry(input.localPath, trashPath, platform).catch(async () => {
+        await renameWithRetry(input.localPath, trashPath, retryOptions).catch(async () => {
           await NodeFSP.rm(input.localPath, { recursive: true, force: true });
         });
         void NodeFSP.rm(trashPath, { recursive: true, force: true }).catch(() => undefined);
       }
 
-      await renameWithWindowsRetry(stageDir, input.localPath, platform);
+      await renameWithRetry(stageDir, input.localPath, retryOptions);
 
       if (platform !== "win32") {
         await NodeFSP.chmod(input.localPath, 0o700).catch(() => undefined);
@@ -600,29 +597,57 @@ export function createLocalMirrorPackHydrator(options: LocalMirrorPackHydratorOp
       resolveRenameComplete();
     };
 
+    const applyPendingSymlinks = async () => {
+      if (pendingSymlinks.length === 0) return;
+
+      const links = pendingSymlinks;
+      pendingSymlinks = [];
+      await input.onSymlinksReady?.(links);
+    };
+
     const ensureDirs = async (dirs: readonly string[]) => {
       const targetRoot = rootPhase === "staging" ? stageDir : input.localPath;
-      const leaves = dedupeLeafDirectories(dirs);
+      const acceptedDirs: string[] = [];
+
+      for (const dirRel of dirs) {
+        if (isExcludedLocalMirrorDirectory(dirRel)) continue;
+
+        const child = resolveWorkspaceMirrorChildPath(input.localPath, dirRel);
+
+        if (!child.ok) continue;
+
+        if (!caseSensitive) {
+          const colliding = findCaseCollidingSibling(
+            child.normalizedRelativePath,
+            input.ancestor.keys(),
+          );
+
+          if (colliding !== null) {
+            await input.onCaseCollision?.({
+              relativePath: child.normalizedRelativePath,
+              collidingPath: colliding,
+              isDir: true,
+            });
+            continue;
+          }
+        }
+
+        acceptedDirs.push(child.normalizedRelativePath);
+
+        if (!input.ancestor.has(child.normalizedRelativePath)) {
+          input.ancestor.set(child.normalizedRelativePath, { kind: "dir", mtimeMs: 0 });
+        }
+      }
+
+      const leaves = dedupeLeafDirectories(acceptedDirs);
 
       await runWithConcurrency(leaves, DIR_CREATE_CONCURRENCY, async (dirRel) => {
-        if (isExcludedLocalMirrorDirectory(dirRel)) return;
         const child = resolveWorkspaceMirrorChildPath(targetRoot, dirRel);
 
         if (!child.ok) return;
 
         await NodeFSP.mkdir(child.localPath, { recursive: true, mode: 0o700 });
       });
-
-      for (const dirRel of dirs) {
-        if (isExcludedLocalMirrorDirectory(dirRel)) continue;
-        const child = resolveWorkspaceMirrorChildPath(input.localPath, dirRel);
-
-        if (!child.ok) continue;
-
-        if (!input.ancestor.has(child.normalizedRelativePath)) {
-          input.ancestor.set(child.normalizedRelativePath, { kind: "dir", mtimeMs: 0 });
-        }
-      }
     };
 
     const writeRecord = async (kind: number, record: LocalMirrorPackDedupRecord) => {
@@ -645,6 +670,24 @@ export function createLocalMirrorPackHydrator(options: LocalMirrorPackHydratorOp
           preemptedPaths.has(validated.normalizedRelativePath)
         ) {
           continue;
+        }
+
+        if (!caseSensitive) {
+          const colliding =
+            findCaseCollidingSibling(validated.normalizedRelativePath, input.ancestor.keys()) ??
+            findCaseCollidingSibling(validated.normalizedRelativePath, validPaths);
+
+          if (colliding !== null) {
+            await input.onCaseCollision?.({
+              relativePath: validated.normalizedRelativePath,
+              collidingPath: colliding,
+              isDir: false,
+              bytes: record.bytes,
+              sha256: record.sha256,
+              executable: record.executable,
+            });
+            continue;
+          }
         }
 
         validPaths.push(validated.normalizedRelativePath);
@@ -670,11 +713,11 @@ export function createLocalMirrorPackHydrator(options: LocalMirrorPackHydratorOp
             mode: 0o700,
           });
           await NodeFSP.writeFile(firstChild.localPath, record.bytes, {
-            mode: record.executable ? 0o755 : 0o644,
+            mode: modeForExecutableBit(record.executable),
           });
 
-          if (record.executable && platform !== "win32") {
-            await NodeFSP.chmod(firstChild.localPath, 0o755);
+          if (record.executable && supportsExecBit) {
+            await NodeFSP.chmod(firstChild.localPath, modeForExecutableBit(true));
           }
 
           coldWrittenPaths.add(firstRel!);
@@ -697,7 +740,7 @@ export function createLocalMirrorPackHydrator(options: LocalMirrorPackHydratorOp
               firstChild.localPath,
               dupChild.localPath,
               record.executable,
-              platform,
+              supportsExecBit,
             );
             coldWrittenPaths.add(dupRel);
             input.ancestor.set(dupRel, {
@@ -736,7 +779,8 @@ export function createLocalMirrorPackHydrator(options: LocalMirrorPackHydratorOp
           stagingDirPath: input.stagingDirPath,
           bytes: record.bytes,
           executable: record.executable,
-          platform,
+          supportsExecBit,
+          retryOptions,
         });
 
         input.ancestor.set(rel, {
@@ -836,6 +880,14 @@ export function createLocalMirrorPackHydrator(options: LocalMirrorPackHydratorOp
                 totalFiles = parsed.value.totalFiles;
                 wave1TotalBytes = parsed.value.wave1WireBytes ?? 0;
                 input.onSkippedLargeFiles?.(skippedLargeFiles);
+
+                if (parsed.value.skippedSymlinks !== undefined) {
+                  input.onSkippedSymlinks?.(parsed.value.skippedSymlinks);
+                }
+
+                if (parsed.value.symlinks !== undefined) {
+                  pendingSymlinks = parsed.value.symlinks;
+                }
 
                 const initialDirs =
                   parsed.value.prodLeafDirs && parsed.value.prodLeafDirs.length > 0
@@ -978,6 +1030,7 @@ export function createLocalMirrorPackHydrator(options: LocalMirrorPackHydratorOp
       // Legacy combined single-stream server response (already delivered all waves).
       wave1Complete = true;
       await promoteStageToLive();
+      await applyPendingSymlinks();
       emitProgress("complete", 0);
       activeSessions.delete(input.openSessionId);
 
@@ -1071,6 +1124,7 @@ export function createLocalMirrorPackHydrator(options: LocalMirrorPackHydratorOp
 
     // Single atomic root rename (.stage-<uuid>/ -> localPath) right before launching editor!
     await promoteStageToLive();
+    await applyPendingSymlinks();
 
     const backgroundSyncing = !wave1Complete || hasWave2Files || hasWave3Files;
 

@@ -1,7 +1,7 @@
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use local_mirror_fs::coalesce::{CoalescedBatch, EventCoalescer};
-use local_mirror_fs::fs_ops::{clone_cow, write_atomic};
+use local_mirror_fs::fs_ops::{clone_cow, rename_case_safe, write_atomic};
 use local_mirror_fs::protocol::{
     Capabilities, Command, DEFAULT_SETTLE_MS, Event, PROTOCOL_VERSION,
 };
@@ -390,6 +390,39 @@ fn run_loop() -> io::Result<()> {
                                     cow_used: None,
                                     bytes_written: None,
                                     error: Some(format!("invalid base64: {err}")),
+                                },
+                            );
+                        }
+                    },
+                    Command::RenameCaseSafe {
+                        request_id,
+                        from,
+                        to,
+                        ..
+                    } => match rename_case_safe(&PathBuf::from(&from), &PathBuf::from(&to)) {
+                        Ok(_) => {
+                            let _ = write_event(
+                                &mut writer,
+                                &Event::OpResult {
+                                    version: PROTOCOL_VERSION,
+                                    request_id,
+                                    ok: true,
+                                    cow_used: None,
+                                    bytes_written: None,
+                                    error: None,
+                                },
+                            );
+                        }
+                        Err(err) => {
+                            let _ = write_event(
+                                &mut writer,
+                                &Event::OpResult {
+                                    version: PROTOCOL_VERSION,
+                                    request_id,
+                                    ok: false,
+                                    cow_used: None,
+                                    bytes_written: None,
+                                    error: Some(err.to_string()),
                                 },
                             );
                         }

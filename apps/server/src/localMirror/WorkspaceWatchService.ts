@@ -12,6 +12,11 @@ import {
   isExcludedLocalMirrorDirectory,
   isExcludedLocalMirrorPath,
 } from "@t3tools/shared/localMirrorFilter";
+import {
+  canonicalizeLocalMirrorPath,
+  hasExecutableBit,
+  validatePortableSymlinkTarget,
+} from "@t3tools/shared/localMirrorFsTranslation";
 import { isIgnoredLocalMirrorFileName } from "@t3tools/shared/localMirrorPath";
 import { createNativeOrFallbackWorkspaceWatcher } from "@t3tools/shared/localMirrorNativeHelper";
 import type {
@@ -157,7 +162,27 @@ const make = Effect.fn("WorkspaceWatchService.make")(function* (
         .resolvePath({ workspaceRoot, relativePath, mode: "stat" })
         .pipe(Effect.orElseSucceed(() => null));
 
-      if (resolved === null || resolved.isSymlink) return null;
+      if (resolved === null) return null;
+
+      if (resolved.isSymlink) {
+        if (resolved.symlinkTarget === undefined) return null;
+
+        const validated = validatePortableSymlinkTarget({
+          linkRelativePath: relativePath,
+          rawTarget: resolved.symlinkTarget,
+        });
+
+        if (!validated.ok) return null;
+
+        return {
+          type: "invalidate",
+          watchId,
+          relativePath: canonicalizeLocalMirrorPath(relativePath),
+          kind: "modified",
+          entryKind: "symlink",
+          symlinkTarget: validated.portableTarget,
+        } satisfies LocalMirrorWatchServerMessage;
+      }
 
       const statResult = yield* Effect.promise(() =>
         NodeFSP.lstat(resolved.realPath).catch(() => null),
@@ -189,7 +214,7 @@ const make = Effect.fn("WorkspaceWatchService.make")(function* (
       return yield* fence.openFile({ workspaceRoot, relativePath, mode: "read" }).pipe(
         Effect.flatMap((opened) =>
           Effect.gen(function* () {
-            const executable = (opened.stat.mode & 0o111) !== 0;
+            const executable = hasExecutableBit(opened.stat.mode);
 
             if (opened.stat.size <= inlineDeltaMaxBytes) {
               const bytes = yield* Effect.tryPromise({

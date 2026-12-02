@@ -87,6 +87,7 @@ export interface TreeScanEntry {
   readonly executable: boolean;
   readonly sha256?: string;
   readonly symlinkTarget?: string;
+  readonly symlinkTargetKind?: "file" | "dir" | "dangling";
 }
 
 export interface TreeScanSkippedEntry {
@@ -450,6 +451,15 @@ export function createFsTreeScanner(): TreeScanner {
               continue;
             }
 
+            let symlinkTargetKind: "file" | "dir" | "dangling" = "dangling";
+
+            try {
+              const targetStat = await NodeFSP.stat(absPath);
+              symlinkTargetKind = targetStat.isDirectory() ? "dir" : "file";
+            } catch {
+              symlinkTargetKind = "dangling";
+            }
+
             entries.push({
               relativePath: relPath,
               kind: "symlink",
@@ -458,6 +468,7 @@ export function createFsTreeScanner(): TreeScanner {
               ino,
               executable: false,
               symlinkTarget,
+              symlinkTargetKind,
             });
             continue;
           }
