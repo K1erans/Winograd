@@ -35,8 +35,10 @@ import {
   type DesktopLocalMirrorOpenProgress,
   type DesktopLocalMirrorOpenWorkspaceInput,
   type DesktopLocalMirrorOpenWorkspaceResult,
+  type DesktopLocalMirrorPauseMirrorInput,
   type DesktopLocalMirrorResolveConflictInput,
   type DesktopLocalMirrorResolveConflictResult,
+  type DesktopLocalMirrorResumeMirrorInput,
   type DesktopLocalMirrorRouteUpdateInput,
   type DesktopLocalMirrorStopMirrorInput,
   type DesktopLocalMirrorWorkspaceConflict,
@@ -115,6 +117,7 @@ import {
   type LocalMirrorAuthedFetchResult,
   type LocalMirrorRouteDecision,
 } from "./LocalMirrorConnectionManager.ts";
+import type { LocalMirrorDiagnostics } from "./LocalMirrorDiagnostics.ts";
 import { createLocalMirrorPackHydrator } from "./LocalMirrorPackHydrator.ts";
 import type { LocalMirrorWebSocketLike } from "./LocalMirrorSingleFileEngine.ts";
 import {
@@ -155,6 +158,7 @@ export interface LocalMirrorWorkspaceEngineOptions {
   readonly createWebSocket?: (url: string) => LocalMirrorWebSocketLike;
   readonly onMirrorStateChange?: (mirrors: readonly DesktopLocalMirrorWorkspaceStatus[]) => void;
   readonly onOpenProgress?: (progress: DesktopLocalMirrorOpenProgress) => void;
+  readonly diagnostics?: LocalMirrorDiagnostics;
   readonly platform?: NodeJS.Platform;
   readonly fsCapabilities?: LocalMirrorFsCapabilities;
   readonly renameOptions?: RenameWithRetryOptions;
@@ -199,6 +203,8 @@ interface ActiveWorkspaceMirror {
   readonly skippedSymlinks: Map<string, LocalMirrorSkippedSymlink>;
   readonly notices: Set<string>;
   readonly dirWatchers: Map<string, WorkspaceWatchHandle>;
+  totalFiles?: number;
+  paused: boolean;
   readonly skippedLargeFileEntries: Map<string, LocalMirrorSkippedLargeFile>;
   filterOverrides: LocalMirrorFilterOverrides;
   hasExplicitFilterOverrides: boolean;
@@ -660,6 +666,7 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
   const fetchFn = options.fetchFn ?? ((input, init) => globalThis.fetch(input, init));
   const createWebSocket = options.createWebSocket ?? wrapNativeWebSocket;
   const renameOptions = options.renameOptions;
+  const now = options.now ?? (() => Date.now());
 
   let cachedCapabilities: LocalMirrorFsCapabilities | null = options.fsCapabilities ?? null;
 
@@ -722,11 +729,13 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
     const state: DesktopLocalMirrorFileSyncState =
       mirror.circuitBreaker !== null
         ? "halted"
-        : mirror.state === "disconnected"
-          ? "disconnected"
-          : mirror.conflicts.size > 0
-            ? "conflict"
-            : mirror.state;
+        : mirror.paused
+          ? "paused"
+          : mirror.state === "disconnected"
+            ? "disconnected"
+            : mirror.conflicts.size > 0
+              ? "conflict"
+              : mirror.state;
 
     const status: Types.Mutable<DesktopLocalMirrorWorkspaceStatus> = {
       environmentId: mirror.environmentId,
@@ -741,6 +750,10 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
       pendingLocalChanges: mirror.pendingLocalChanges,
       circuitBreaker: mirror.circuitBreaker,
     };
+
+    if (mirror.totalFiles !== undefined) {
+      status.totalFiles = mirror.totalFiles;
+    }
 
     if (mirror.skippedSymlinks.size > 0) {
       status.skippedSymlinks = [...mirror.skippedSymlinks.values()].sort((a, b) =>
@@ -811,7 +824,13 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
     readonly body?: BodyInit | Uint8Array;
     readonly signal?: AbortSignal;
   }): Promise<LocalMirrorAuthedFetchResult> => {
+    const startedAt = now();
     const result = await connectionManager.authedFetch(input);
+
+    if (result.ok) {
+      options.diagnostics?.recordRtt(Math.max(0, now() - startedAt));
+    }
+
     syncReadOnlyForEnvironment(input.environmentId);
 
     return result;
@@ -833,6 +852,7 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
   const hydratorOptions: Types.Mutable<Parameters<typeof createLocalMirrorPackHydrator>[0]> = {
     authedFetch: (req) => authedFetch(req),
     platform,
+    nowMs: now,
   };
 
   if (options.onOpenProgress !== undefined) {
@@ -1154,6 +1174,11 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
 
     mirror.conflicts.set(child.normalizedRelativePath, conflict);
     mirror.state = "conflict";
+    options.diagnostics?.record({
+      kind: "conflict-held",
+      reason: conflict.reason,
+      conflictCount: mirror.conflicts.size,
+    });
     emitMirrorState();
   };
 
@@ -1416,6 +1441,7 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
 
     const manifest = decoded.value;
     const caps = await getFsCapabilities();
+    mirror.totalFiles = manifest.totalFiles;
 
     if (manifest.appliedFilter !== undefined) {
       mirror.filterOverrides = normalizeLocalMirrorFilterOverrides(manifest.appliedFilter);
@@ -1866,7 +1892,7 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
     mirror: ActiveWorkspaceMirror,
     syncOptions?: { readonly allowConfirmedCircuitBreaker?: boolean },
   ) => {
-    if (disposed || !mirrors.has(mirror.mirrorKey)) return;
+    if (disposed || !mirrors.has(mirror.mirrorKey) || mirror.paused) return;
 
     if (mirror.circuitBreaker !== null && syncOptions?.allowConfirmedCircuitBreaker !== true) {
       return;
@@ -1894,6 +1920,8 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
     const pendingCount = ops.filter((op) => isRemoteMutationOpKind(op.kind)).length;
 
     if (ops.length === 0) {
+      options.diagnostics?.recordEchoAbsorbed();
+
       if (mirror.pendingLocalChanges !== 0) {
         mirror.pendingLocalChanges = 0;
         emitMirrorState();
@@ -2296,9 +2324,10 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
 
     const mirror = envSocket.subscriptions.get(message.watchId);
 
-    if (!mirror || mirror.circuitBreaker !== null) return;
+    if (!mirror || mirror.circuitBreaker !== null || mirror.paused) return;
 
     if (message.type === "rescan_required") {
+      options.diagnostics?.recordWatcherOverflow(message.reason);
       enqueueMirrorWork(mirror, async () => {
         await reconcileWithRemoteManifest(mirror);
       });
@@ -2311,6 +2340,11 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
         const decodedBytes = await decodeIncomingWsDeltaBytes(mirror, message);
 
         if (decodedBytes !== null) {
+          options.diagnostics?.record({
+            kind: "inline-delta",
+            fileCount: 1,
+            bytesTransferred: decodedBytes.byteLength,
+          });
           await applyIncomingRemoteFile(mirror, message.relativePath, {
             bytes: decodedBytes,
             sha256: message.sha256,
@@ -2803,6 +2837,7 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
       skippedSymlinks: new Map(),
       notices: new Set(),
       dirWatchers: new Map(),
+      paused: false,
       skippedLargeFileEntries: new Map(),
       filterOverrides:
         input.filterOverrides !== undefined
@@ -3081,6 +3116,15 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
                 });
               }
             }
+          },
+          onTotalFiles: (totalFiles) => {
+            mirror.totalFiles = totalFiles;
+          },
+          onWaveTiming: (wave, durationMs, meta) => {
+            options.diagnostics?.recordWaveTiming(wave, durationMs, meta);
+          },
+          onPackComplete: (totalMs, meta) => {
+            options.diagnostics?.recordPackComplete(totalMs, meta);
           },
           onSkippedSymlinks: (skipped) => {
             for (const item of skipped) {
@@ -3406,6 +3450,62 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
     }
 
     emitMirrorState();
+  };
+
+  const pauseMirror = async (input: DesktopLocalMirrorPauseMirrorInput): Promise<boolean> => {
+    const mirrorKey = resolveWorkspaceMirrorKey(input.environmentId, input.workspaceRoot);
+    const mirror = mirrors.get(mirrorKey);
+
+    if (mirror === undefined) return false;
+
+    if (mirror.paused) return true;
+
+    mirror.paused = true;
+    mirror.state = "paused";
+
+    for (const handle of mirror.dirWatchers.values()) {
+      await Promise.resolve(handle.close()).catch(() => undefined);
+    }
+
+    mirror.dirWatchers.clear();
+
+    const envSocket = envSockets.get(mirror.environmentId);
+
+    if (envSocket) {
+      envSocket.subscriptions.delete(mirror.watchId);
+
+      if (envSocket.ws && envSocket.ws.readyState === 1) {
+        envSocket.ws.send(JSON.stringify({ type: "unsubscribe", watchId: mirror.watchId }));
+      }
+    }
+
+    options.diagnostics?.record({ kind: "pause", reason: "user" });
+    emitMirrorState();
+
+    return true;
+  };
+
+  const resumeMirror = async (input: DesktopLocalMirrorResumeMirrorInput): Promise<boolean> => {
+    const mirrorKey = resolveWorkspaceMirrorKey(input.environmentId, input.workspaceRoot);
+    const mirror = mirrors.get(mirrorKey);
+
+    if (mirror === undefined) return false;
+
+    if (!mirror.paused) return true;
+
+    mirror.paused = false;
+    mirror.state = "syncing";
+    options.diagnostics?.record({ kind: "resume", reason: "user" });
+    emitMirrorState();
+
+    await enqueueMirrorWork(mirror, async () => {
+      await reconcileWithRemoteManifest(mirror);
+      await syncLocalDirWatchers(mirror);
+      await subscribeMirrorWatch(mirror);
+      emitMirrorState();
+    });
+
+    return true;
   };
 
   const getMirrorState = (
@@ -4205,6 +4305,8 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
     resolveFileInActiveMirror,
     downloadSkippedFile,
     stopMirror,
+    pauseMirror,
+    resumeMirror,
     getMirrorState,
     listMirrors,
     handleRouteChange,
