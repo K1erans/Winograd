@@ -2,26 +2,35 @@
 import * as NodePath from "node:path";
 
 import Electron from "electron";
-import type {
-  DesktopLocalMirrorAccessCredentials,
-  DesktopLocalMirrorAccessRequest,
-  DesktopLocalMirrorCircuitBreakerActionInput,
-  DesktopLocalMirrorCircuitBreakerActionResult,
-  DesktopLocalMirrorCloseFileInput,
-  DesktopLocalMirrorConflictDiffInput,
-  DesktopLocalMirrorConflictDiffResult,
-  DesktopLocalMirrorFileStatus,
-  DesktopLocalMirrorGetMirrorStateInput,
-  DesktopLocalMirrorListConflictsInput,
-  DesktopLocalMirrorMaterializeFileInput,
-  DesktopLocalMirrorMaterializeFileResult,
-  DesktopLocalMirrorOpenWorkspaceInput,
-  DesktopLocalMirrorOpenWorkspaceResult,
-  DesktopLocalMirrorResolveConflictInput,
-  DesktopLocalMirrorResolveConflictResult,
-  DesktopLocalMirrorStopMirrorInput,
-  DesktopLocalMirrorWorkspaceConflict,
-  DesktopLocalMirrorWorkspaceStatus,
+import {
+  DEFAULT_LOCAL_MIRROR_MAX_CACHE_BYTES,
+  type DesktopLocalMirrorAccessCredentials,
+  type DesktopLocalMirrorAccessRequest,
+  type DesktopLocalMirrorCacheStats,
+  type DesktopLocalMirrorCircuitBreakerActionInput,
+  type DesktopLocalMirrorCircuitBreakerActionResult,
+  type DesktopLocalMirrorClearCacheInput,
+  type DesktopLocalMirrorClearCacheResult,
+  type DesktopLocalMirrorCloseFileInput,
+  type DesktopLocalMirrorConflictDiffInput,
+  type DesktopLocalMirrorConflictDiffResult,
+  type DesktopLocalMirrorFileStatus,
+  type DesktopLocalMirrorGetMirrorStateInput,
+  type DesktopLocalMirrorListConflictsInput,
+  type DesktopLocalMirrorMaterializeFileInput,
+  type DesktopLocalMirrorMaterializeFileResult,
+  type DesktopLocalMirrorOpenWorkspaceInput,
+  type DesktopLocalMirrorOpenWorkspaceResult,
+  type DesktopLocalMirrorPinMirrorInput,
+  type DesktopLocalMirrorPurgeEnvironmentInput,
+  type DesktopLocalMirrorPurgeEnvironmentResult,
+  type DesktopLocalMirrorRemoveMirrorInput,
+  type DesktopLocalMirrorRemoveMirrorResult,
+  type DesktopLocalMirrorResolveConflictInput,
+  type DesktopLocalMirrorResolveConflictResult,
+  type DesktopLocalMirrorStopMirrorInput,
+  type DesktopLocalMirrorWorkspaceConflict,
+  type DesktopLocalMirrorWorkspaceStatus,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -34,6 +43,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import * as IpcChannels from "../ipc/channels.ts";
+import * as DesktopClientSettings from "../settings/DesktopClientSettings.ts";
 import { resolveLocalMirrorCacheRoot } from "./LocalMirrorCacheLayout.ts";
 import type {
   LocalMirrorMainToWorkerMessage,
@@ -80,6 +90,17 @@ export class DesktopLocalMirror extends Context.Service<
     readonly abortMassDelete: (
       input: DesktopLocalMirrorCircuitBreakerActionInput,
     ) => Effect.Effect<DesktopLocalMirrorCircuitBreakerActionResult>;
+    readonly pinMirror: (input: DesktopLocalMirrorPinMirrorInput) => Effect.Effect<boolean>;
+    readonly removeMirror: (
+      input: DesktopLocalMirrorRemoveMirrorInput,
+    ) => Effect.Effect<DesktopLocalMirrorRemoveMirrorResult>;
+    readonly clearCache: (
+      input?: DesktopLocalMirrorClearCacheInput,
+    ) => Effect.Effect<DesktopLocalMirrorClearCacheResult>;
+    readonly getCacheStats: () => Effect.Effect<DesktopLocalMirrorCacheStats>;
+    readonly purgeEnvironment: (
+      input: DesktopLocalMirrorPurgeEnvironmentInput,
+    ) => Effect.Effect<DesktopLocalMirrorPurgeEnvironmentResult>;
     readonly resolveAccess: (
       requestId: string,
       access: DesktopLocalMirrorAccessCredentials | null,
@@ -91,6 +112,11 @@ const make = Effect.gen(function* () {
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
   const electronWindow = yield* ElectronWindow.ElectronWindow;
   const random = yield* SecureRandom.SecureRandom;
+
+  const clientSettingsService = yield* Effect.serviceOption(
+    DesktopClientSettings.DesktopClientSettings,
+  );
+
   const services = yield* Effect.context<never>();
   const runFork = Effect.runForkWith(services);
 
@@ -152,6 +178,28 @@ const make = Effect.gen(function* () {
   const pendingAbortMassDelete = new Map<
     string,
     Deferred.Deferred<DesktopLocalMirrorCircuitBreakerActionResult>
+  >();
+
+  const pendingPinMirror = new Map<string, Deferred.Deferred<boolean>>();
+
+  const pendingRemoveMirror = new Map<
+    string,
+    Deferred.Deferred<DesktopLocalMirrorRemoveMirrorResult>
+  >();
+
+  const pendingClearCache = new Map<
+    string,
+    Deferred.Deferred<DesktopLocalMirrorClearCacheResult>
+  >();
+
+  const pendingGetCacheStats = new Map<string, Deferred.Deferred<DesktopLocalMirrorCacheStats>>();
+
+  const pendingPurgeEnvironment = new Map<
+    string,
+    {
+      readonly environmentId: DesktopLocalMirrorPurgeEnvironmentInput["environmentId"];
+      readonly deferred: Deferred.Deferred<DesktopLocalMirrorPurgeEnvironmentResult>;
+    }
   >();
 
   const pendingAccess = new Map<
@@ -273,6 +321,78 @@ const make = Effect.gen(function* () {
     }
 
     pendingAbortMassDelete.clear();
+
+    for (const deferred of pendingPinMirror.values()) {
+      Deferred.doneUnsafe(deferred, Exit.succeed(false));
+    }
+
+    pendingPinMirror.clear();
+
+    for (const deferred of pendingRemoveMirror.values()) {
+      Deferred.doneUnsafe(
+        deferred,
+        Exit.succeed<DesktopLocalMirrorRemoveMirrorResult>({
+          removed: false,
+          action: "not-found",
+          reclaimedBytes: 0,
+        }),
+      );
+    }
+
+    pendingRemoveMirror.clear();
+
+    for (const deferred of pendingClearCache.values()) {
+      Deferred.doneUnsafe(
+        deferred,
+        Exit.succeed<DesktopLocalMirrorClearCacheResult>({
+          removedCount: 0,
+          recycledCount: 0,
+          skippedCount: 0,
+          reclaimedBytes: 0,
+        }),
+      );
+    }
+
+    pendingClearCache.clear();
+
+    for (const deferred of pendingGetCacheStats.values()) {
+      Deferred.doneUnsafe(
+        deferred,
+        Exit.succeed<DesktopLocalMirrorCacheStats>({
+          totalBytes: 0,
+          configuredCapBytes: DEFAULT_LOCAL_MIRROR_MAX_CACHE_BYTES,
+          effectiveCapBytes: DEFAULT_LOCAL_MIRROR_MAX_CACHE_BYTES,
+          freeDiskBytes: null,
+          mirrorCount: 0,
+          singleFileCount: 0,
+          pinnedCount: 0,
+          dirtyCount: 0,
+          conflictedCount: 0,
+          standbyCount: 0,
+          pendingTrashCount: 0,
+          entries: [],
+        }),
+      );
+    }
+
+    pendingGetCacheStats.clear();
+
+    for (const entry of pendingPurgeEnvironment.values()) {
+      Deferred.doneUnsafe(
+        entry.deferred,
+        Exit.succeed<DesktopLocalMirrorPurgeEnvironmentResult>({
+          environmentId: entry.environmentId,
+          purgedCount: 0,
+          reclaimedBytes: 0,
+          preservedCount: 0,
+          recoveryDirPath: null,
+          preservedEntries: [],
+          warning: null,
+        }),
+      );
+    }
+
+    pendingPurgeEnvironment.clear();
   };
 
   const handleWorkerMessage = (message: LocalMirrorWorkerToMainMessage) => {
@@ -408,6 +528,61 @@ const make = Effect.gen(function* () {
       return;
     }
 
+    if (message.type === "pin-mirror-result") {
+      const deferred = pendingPinMirror.get(message.rpcId);
+
+      if (deferred) {
+        pendingPinMirror.delete(message.rpcId);
+        Deferred.doneUnsafe(deferred, Exit.succeed(message.pinned));
+      }
+
+      return;
+    }
+
+    if (message.type === "remove-mirror-result") {
+      const deferred = pendingRemoveMirror.get(message.rpcId);
+
+      if (deferred) {
+        pendingRemoveMirror.delete(message.rpcId);
+        Deferred.doneUnsafe(deferred, Exit.succeed(message.result));
+      }
+
+      return;
+    }
+
+    if (message.type === "clear-cache-result") {
+      const deferred = pendingClearCache.get(message.rpcId);
+
+      if (deferred) {
+        pendingClearCache.delete(message.rpcId);
+        Deferred.doneUnsafe(deferred, Exit.succeed(message.result));
+      }
+
+      return;
+    }
+
+    if (message.type === "get-cache-stats-result") {
+      const deferred = pendingGetCacheStats.get(message.rpcId);
+
+      if (deferred) {
+        pendingGetCacheStats.delete(message.rpcId);
+        Deferred.doneUnsafe(deferred, Exit.succeed(message.stats));
+      }
+
+      return;
+    }
+
+    if (message.type === "purge-environment-result") {
+      const entry = pendingPurgeEnvironment.get(message.rpcId);
+
+      if (entry) {
+        pendingPurgeEnvironment.delete(message.rpcId);
+        Deferred.doneUnsafe(entry.deferred, Exit.succeed(message.result));
+      }
+
+      return;
+    }
+
     if (message.type === "status-change") {
       lastStatuses = message.statuses;
       runFork(
@@ -467,6 +642,34 @@ const make = Effect.gen(function* () {
     }
   };
 
+  const readCachePolicySettings = Effect.gen(function* () {
+    if (Option.isNone(clientSettingsService)) {
+      return {
+        configuredCapBytes: DEFAULT_LOCAL_MIRROR_MAX_CACHE_BYTES,
+        autoEvict: true,
+        sweepSingleFilesOnQuit: true,
+      };
+    }
+
+    const stored = yield* clientSettingsService.value.get.pipe(
+      Effect.orElseSucceed(() => Option.none()),
+    );
+
+    if (Option.isNone(stored)) {
+      return {
+        configuredCapBytes: DEFAULT_LOCAL_MIRROR_MAX_CACHE_BYTES,
+        autoEvict: true,
+        sweepSingleFilesOnQuit: true,
+      };
+    }
+
+    return {
+      configuredCapBytes: stored.value.localMirrorMaxCacheBytes,
+      autoEvict: stored.value.localMirrorAutoEvict,
+      sweepSingleFilesOnQuit: stored.value.localMirrorSweepSingleFilesOnQuit,
+    };
+  });
+
   const ensureWorker = Effect.sync(() => {
     if (worker !== null) return worker;
 
@@ -489,6 +692,24 @@ const make = Effect.gen(function* () {
     });
 
     worker = spawned;
+
+    runFork(
+      readCachePolicySettings.pipe(
+        Effect.tap((policy) =>
+          Effect.sync(() => {
+            if (worker === spawned) {
+              postToWorker(spawned, {
+                type: "configure-cache",
+                configuredCapBytes: policy.configuredCapBytes,
+                autoEvict: policy.autoEvict,
+                sweepSingleFilesOnQuit: policy.sweepSingleFilesOnQuit,
+              });
+            }
+          }),
+        ),
+        Effect.ignoreCause,
+      ),
+    );
 
     return spawned;
   });
@@ -849,6 +1070,154 @@ const make = Effect.gen(function* () {
     }));
   });
 
+  const pinMirror: DesktopLocalMirror["Service"]["pinMirror"] = Effect.fn(
+    "DesktopLocalMirror.pinMirror",
+  )(function* (input) {
+    const proc = yield* ensureWorker;
+    const rpcId = yield* random.uuidV4();
+    const deferred = yield* Deferred.make<boolean>();
+    pendingPinMirror.set(rpcId, deferred);
+
+    postToWorker(proc, {
+      type: "pin-mirror",
+      rpcId,
+      input,
+    });
+
+    const result = yield* Deferred.await(deferred).pipe(
+      Effect.timeoutOption(RPC_TIMEOUT),
+      Effect.ensuring(Effect.sync(() => pendingPinMirror.delete(rpcId))),
+    );
+
+    return Option.getOrElse(result, () => false);
+  });
+
+  const removeMirror: DesktopLocalMirror["Service"]["removeMirror"] = Effect.fn(
+    "DesktopLocalMirror.removeMirror",
+  )(function* (input) {
+    const proc = yield* ensureWorker;
+    const rpcId = yield* random.uuidV4();
+    const deferred = yield* Deferred.make<DesktopLocalMirrorRemoveMirrorResult>();
+    pendingRemoveMirror.set(rpcId, deferred);
+
+    postToWorker(proc, {
+      type: "remove-mirror",
+      rpcId,
+      input,
+    });
+
+    const result = yield* Deferred.await(deferred).pipe(
+      Effect.timeoutOption(RPC_TIMEOUT),
+      Effect.ensuring(Effect.sync(() => pendingRemoveMirror.delete(rpcId))),
+    );
+
+    return Option.getOrElse(result, (): DesktopLocalMirrorRemoveMirrorResult => ({
+      removed: false,
+      action: "not-found",
+      reclaimedBytes: 0,
+    }));
+  });
+
+  const clearCache: DesktopLocalMirror["Service"]["clearCache"] = Effect.fn(
+    "DesktopLocalMirror.clearCache",
+  )(function* (input) {
+    const proc = yield* ensureWorker;
+    const rpcId = yield* random.uuidV4();
+    const deferred = yield* Deferred.make<DesktopLocalMirrorClearCacheResult>();
+    pendingClearCache.set(rpcId, deferred);
+
+    const clearMessage: LocalMirrorMainToWorkerMessage =
+      input !== undefined ? { type: "clear-cache", rpcId, input } : { type: "clear-cache", rpcId };
+
+    postToWorker(proc, clearMessage);
+
+    const result = yield* Deferred.await(deferred).pipe(
+      Effect.timeoutOption(RPC_TIMEOUT),
+      Effect.ensuring(Effect.sync(() => pendingClearCache.delete(rpcId))),
+    );
+
+    return Option.getOrElse(result, (): DesktopLocalMirrorClearCacheResult => ({
+      removedCount: 0,
+      recycledCount: 0,
+      skippedCount: 0,
+      reclaimedBytes: 0,
+    }));
+  });
+
+  const getCacheStats: DesktopLocalMirror["Service"]["getCacheStats"] = Effect.fn(
+    "DesktopLocalMirror.getCacheStats",
+  )(function* () {
+    const policy = yield* readCachePolicySettings;
+    const proc = yield* ensureWorker;
+
+    postToWorker(proc, {
+      type: "configure-cache",
+      configuredCapBytes: policy.configuredCapBytes,
+      autoEvict: policy.autoEvict,
+      sweepSingleFilesOnQuit: policy.sweepSingleFilesOnQuit,
+    });
+
+    const rpcId = yield* random.uuidV4();
+    const deferred = yield* Deferred.make<DesktopLocalMirrorCacheStats>();
+    pendingGetCacheStats.set(rpcId, deferred);
+
+    postToWorker(proc, {
+      type: "get-cache-stats",
+      rpcId,
+      configuredCapBytes: policy.configuredCapBytes,
+    });
+
+    const result = yield* Deferred.await(deferred).pipe(
+      Effect.timeoutOption(RPC_TIMEOUT),
+      Effect.ensuring(Effect.sync(() => pendingGetCacheStats.delete(rpcId))),
+    );
+
+    return Option.getOrElse(result, (): DesktopLocalMirrorCacheStats => ({
+      totalBytes: 0,
+      configuredCapBytes: policy.configuredCapBytes,
+      effectiveCapBytes: policy.configuredCapBytes,
+      freeDiskBytes: null,
+      mirrorCount: 0,
+      singleFileCount: 0,
+      pinnedCount: 0,
+      dirtyCount: 0,
+      conflictedCount: 0,
+      standbyCount: 0,
+      pendingTrashCount: 0,
+      entries: [],
+    }));
+  });
+
+  const purgeEnvironment: DesktopLocalMirror["Service"]["purgeEnvironment"] = Effect.fn(
+    "DesktopLocalMirror.purgeEnvironment",
+  )(function* (input) {
+    const proc = yield* ensureWorker;
+    const rpcId = yield* random.uuidV4();
+    const deferred = yield* Deferred.make<DesktopLocalMirrorPurgeEnvironmentResult>();
+    pendingPurgeEnvironment.set(rpcId, { environmentId: input.environmentId, deferred });
+
+    postToWorker(proc, {
+      type: "purge-environment",
+      rpcId,
+      input,
+    });
+
+    const result = yield* Deferred.await(deferred).pipe(
+      Effect.timeoutOption(RPC_TIMEOUT),
+      Effect.ensuring(Effect.sync(() => pendingPurgeEnvironment.delete(rpcId))),
+    );
+
+    return Option.getOrElse(result, (): DesktopLocalMirrorPurgeEnvironmentResult => ({
+      environmentId: input.environmentId,
+      purgedCount: 0,
+      reclaimedBytes: 0,
+      preservedCount: 0,
+      recoveryDirPath: null,
+      preservedEntries: [],
+      warning: null,
+    }));
+  });
+
   const resolveAccess: DesktopLocalMirror["Service"]["resolveAccess"] = Effect.fn(
     "DesktopLocalMirror.resolveAccess",
   )(function* (requestId, access) {
@@ -873,6 +1242,11 @@ const make = Effect.gen(function* () {
     resolveConflict,
     confirmMassDelete,
     abortMassDelete,
+    pinMirror,
+    removeMirror,
+    clearCache,
+    getCacheStats,
+    purgeEnvironment,
     resolveAccess,
   });
 });

@@ -1,16 +1,29 @@
-// @effect-diagnostics nodeBuiltinImport:off globalFetch:off -- Electron UtilityProcess worker entry point (zero loopback listener).
+// @effect-diagnostics nodeBuiltinImport:off globalFetch:off globalTimers:off -- Electron UtilityProcess worker entry point (zero loopback listener).
 import * as NodeCrypto from "node:crypto";
+import * as NodePath from "node:path";
 import Electron from "electron";
 
 import type { DesktopLocalMirrorAccessCredentials, EnvironmentId } from "@t3tools/contracts";
+import type * as Types from "effect/Types";
 
-import { resolveLocalMirrorCacheRoot } from "./LocalMirrorCacheLayout.ts";
+import {
+  resolveLocalMirrorCacheRoot,
+  resolveSingleFileCachePaths,
+  resolveWorkspaceMirrorCachePaths,
+} from "./LocalMirrorCacheLayout.ts";
+import {
+  createLocalMirrorCacheManager,
+  estimatePathSizeBytes,
+  type RecordLocalMirrorOpenInput,
+} from "./LocalMirrorCacheManager.ts";
 import { createLocalMirrorSingleFileEngine } from "./LocalMirrorSingleFileEngine.ts";
 import { createLocalMirrorWorkspaceEngine } from "./LocalMirrorWorkspaceEngine.ts";
 import type {
   LocalMirrorMainToWorkerMessage,
   LocalMirrorWorkerToMainMessage,
 } from "./LocalMirrorWorkerProtocol.ts";
+
+const PERIODIC_EVICTION_INTERVAL_MS = 15 * 60 * 1000;
 
 const parentPort = process.parentPort;
 
@@ -20,7 +33,10 @@ if (!parentPort) {
 
 const pendingAccess = new Map<
   string,
-  (access: DesktopLocalMirrorAccessCredentials | null) => void
+  {
+    readonly environmentId: EnvironmentId;
+    readonly resolve: (access: DesktopLocalMirrorAccessCredentials | null) => void;
+  }
 >();
 
 const postToMain = (message: LocalMirrorWorkerToMainMessage) => {
@@ -50,7 +66,7 @@ const requestAccess = (request: {
 }) =>
   new Promise<DesktopLocalMirrorAccessCredentials | null>((resolve) => {
     const requestId = NodeCrypto.randomUUID();
-    pendingAccess.set(requestId, resolve);
+    pendingAccess.set(requestId, { environmentId: request.environmentId, resolve });
     postToMain({
       type: "access-request",
       requestId,
@@ -65,6 +81,18 @@ const singleFileEngine = createLocalMirrorSingleFileEngine({
   fetchFn: electronFetch,
   requestAccess,
   onStatusChange: (statuses) => {
+    for (const status of statuses) {
+      void cacheManager
+        .updateSingleFileState({
+          environmentId: status.environmentId,
+          workspaceRoot: status.workspaceRoot,
+          relativePath: status.relativePath,
+          dirty: status.state === "syncing" || status.state === "disconnected",
+          conflictCount: status.state === "conflict" ? 1 : 0,
+        })
+        .catch(() => undefined);
+    }
+
     postToMain({ type: "status-change", statuses });
   },
 });
@@ -74,21 +102,110 @@ const workspaceEngine = createLocalMirrorWorkspaceEngine({
   fetchFn: electronFetch,
   requestAccess,
   onMirrorStateChange: (mirrors) => {
+    for (const mirror of mirrors) {
+      void cacheManager
+        .updateMirrorState({
+          environmentId: mirror.environmentId,
+          workspaceRoot: mirror.workspaceRoot,
+          dirty: mirror.state === "syncing" || mirror.state === "disconnected",
+          conflictCount: mirror.conflicts.length,
+        })
+        .catch(() => undefined);
+    }
+
     postToMain({ type: "mirror-state-change", mirrors });
   },
 });
+
+const cacheManager = createLocalMirrorCacheManager({
+  cacheRoot,
+  onStopMirror: async (input) => {
+    await workspaceEngine.stopMirror({
+      environmentId: input.environmentId,
+      workspaceRoot: input.workspaceRoot,
+      removeFiles: false,
+    });
+  },
+  onStopSingleFile: async (input) => {
+    await singleFileEngine.closeFile(input);
+  },
+  onStopEnvironmentSync: async (environmentId) => {
+    for (const [requestId, pending] of pendingAccess) {
+      if (pending.environmentId === environmentId) {
+        pendingAccess.delete(requestId);
+        pending.resolve(null);
+      }
+    }
+
+    const activeMirrors = workspaceEngine
+      .listMirrors()
+      .filter((mirror) => mirror.environmentId === environmentId);
+
+    for (const mirror of activeMirrors) {
+      await workspaceEngine
+        .stopMirror({
+          environmentId: mirror.environmentId,
+          workspaceRoot: mirror.workspaceRoot,
+          removeFiles: false,
+        })
+        .catch(() => undefined);
+    }
+
+    const activeFiles = singleFileEngine
+      .listStatus()
+      .filter((status) => status.environmentId === environmentId);
+
+    for (const file of activeFiles) {
+      await singleFileEngine
+        .closeFile({
+          environmentId: file.environmentId,
+          workspaceRoot: file.workspaceRoot,
+          relativePath: file.relativePath,
+        })
+        .catch(() => undefined);
+    }
+  },
+});
+
+void cacheManager.initialize().catch(() => undefined);
+
+const evictionTimer = setInterval(() => {
+  void cacheManager.runEvictionSweep({ trigger: "periodic" }).catch(() => undefined);
+}, PERIODIC_EVICTION_INTERVAL_MS);
+
+evictionTimer.unref();
 
 parentPort.on("message", (event) => {
   // SAFETY: Desktop main only posts LocalMirrorMainToWorkerMessage frames to this UtilityProcess.
   const message = event.data as LocalMirrorMainToWorkerMessage;
 
   if (message.type === "access-response") {
-    const resolve = pendingAccess.get(message.requestId);
+    const pending = pendingAccess.get(message.requestId);
 
-    if (resolve) {
+    if (pending) {
       pendingAccess.delete(message.requestId);
-      resolve(message.access);
+      pending.resolve(message.access);
     }
+
+    return;
+  }
+
+  if (message.type === "configure-cache") {
+    const patch: Types.Mutable<Parameters<typeof cacheManager.updatePolicyConfig>[0]> = {};
+
+    if (message.configuredCapBytes !== undefined) {
+      patch.configuredCapBytes = message.configuredCapBytes;
+    }
+
+    if (message.autoEvict !== undefined) {
+      patch.autoEvict = message.autoEvict;
+    }
+
+    if (message.sweepSingleFilesOnQuit !== undefined) {
+      patch.sweepSingleFilesOnQuit = message.sweepSingleFilesOnQuit;
+    }
+
+    cacheManager.updatePolicyConfig(patch);
 
     return;
   }
@@ -97,7 +214,41 @@ parentPort.on("message", (event) => {
     void workspaceEngine
       .resolveFileInActiveMirror(message.input)
       .then((reused) => reused ?? singleFileEngine.materializeFile(message.input))
-      .then((result) => {
+      .then(async (result) => {
+        if (result.ok && result.reusedWorkspaceMirror !== true) {
+          const pathInput: Types.Mutable<Parameters<typeof resolveSingleFileCachePaths>[0]> = {
+            cacheRoot,
+            environmentId: message.input.environmentId,
+            workspaceRoot: message.input.workspaceRoot,
+            relativePath: message.input.relativePath,
+          };
+
+          if (message.input.environmentLabel !== undefined) {
+            pathInput.environmentLabel = message.input.environmentLabel;
+          }
+
+          const paths = resolveSingleFileCachePaths(pathInput);
+
+          if (paths.ok) {
+            const openInput: Types.Mutable<RecordLocalMirrorOpenInput> = {
+              kind: "single-file",
+              environmentId: message.input.environmentId,
+              workspaceRoot: message.input.workspaceRoot,
+              relativePath: paths.normalizedRelativePath,
+              localPath: result.localPath,
+              ancestorMetaPath: paths.ancestorFilePath,
+              conflictDirPath: paths.conflictDirPath,
+              sizeBytes: result.sizeBytes,
+            };
+
+            if (message.input.environmentLabel !== undefined) {
+              openInput.environmentLabel = message.input.environmentLabel;
+            }
+
+            await cacheManager.recordOpen(openInput).catch(() => undefined);
+          }
+        }
+
         postToMain({ type: "materialize-file-result", rpcId: message.rpcId, result });
       })
       .catch((error: Error) => {
@@ -118,6 +269,14 @@ parentPort.on("message", (event) => {
   if (message.type === "close-file") {
     void singleFileEngine
       .closeFile(message.input)
+      .then(() =>
+        cacheManager.updateSingleFileState({
+          environmentId: message.input.environmentId,
+          workspaceRoot: message.input.workspaceRoot,
+          relativePath: message.input.relativePath,
+          active: false,
+        }),
+      )
       .catch(() => undefined)
       .finally(() => {
         postToMain({ type: "close-file-result", rpcId: message.rpcId });
@@ -139,7 +298,42 @@ parentPort.on("message", (event) => {
   if (message.type === "open-workspace") {
     void workspaceEngine
       .openWorkspace(message.input)
-      .then((result) => {
+      .then(async (result) => {
+        if (result.ok) {
+          const pathInput: Types.Mutable<Parameters<typeof resolveWorkspaceMirrorCachePaths>[0]> = {
+            cacheRoot,
+            environmentId: message.input.environmentId,
+            workspaceRoot: message.input.workspaceRoot,
+          };
+
+          if (message.input.environmentLabel !== undefined) {
+            pathInput.environmentLabel = message.input.environmentLabel;
+          }
+
+          if (message.input.workspaceLabel !== undefined) {
+            pathInput.workspaceLabel = message.input.workspaceLabel;
+          }
+
+          const paths = resolveWorkspaceMirrorCachePaths(pathInput);
+          const sizeBytes = await estimatePathSizeBytes(result.localPath);
+
+          const openInput: Types.Mutable<RecordLocalMirrorOpenInput> = {
+            kind: "mirror",
+            environmentId: message.input.environmentId,
+            workspaceRoot: message.input.workspaceRoot,
+            localPath: result.localPath,
+            ancestorMetaPath: NodePath.dirname(paths.ancestorDbPath),
+            conflictDirPath: paths.conflictDirPath,
+            sizeBytes,
+          };
+
+          if (message.input.environmentLabel !== undefined) {
+            openInput.environmentLabel = message.input.environmentLabel;
+          }
+
+          await cacheManager.recordOpen(openInput).catch(() => undefined);
+        }
+
         postToMain({ type: "open-workspace-result", rpcId: message.rpcId, result });
       })
       .catch((error: Error) => {
@@ -159,12 +353,28 @@ parentPort.on("message", (event) => {
   }
 
   if (message.type === "stop-mirror") {
-    void workspaceEngine
-      .stopMirror(message.input)
-      .catch(() => undefined)
-      .finally(() => {
-        postToMain({ type: "stop-mirror-result", rpcId: message.rpcId });
-      });
+    void (async () => {
+      if (message.input.removeFiles === true) {
+        await cacheManager
+          .removeMirror({
+            environmentId: message.input.environmentId,
+            workspaceRoot: message.input.workspaceRoot,
+            force: true,
+          })
+          .catch(() => undefined);
+      } else {
+        await workspaceEngine.stopMirror(message.input).catch(() => undefined);
+        await cacheManager
+          .updateMirrorState({
+            environmentId: message.input.environmentId,
+            workspaceRoot: message.input.workspaceRoot,
+            active: false,
+          })
+          .catch(() => undefined);
+      }
+    })().finally(() => {
+      postToMain({ type: "stop-mirror-result", rpcId: message.rpcId });
+    });
 
     return;
   }
@@ -283,11 +493,84 @@ parentPort.on("message", (event) => {
     return;
   }
 
-  if (message.type === "shutdown") {
-    for (const resolve of pendingAccess.values()) resolve(null);
-    pendingAccess.clear();
-    void Promise.all([singleFileEngine.dispose(), workspaceEngine.dispose()]).finally(() => {
-      process.exit(0);
+  if (message.type === "pin-mirror") {
+    void cacheManager
+      .setPinned(message.input)
+      .catch(() => false)
+      .then((pinned) => {
+        postToMain({ type: "pin-mirror-result", rpcId: message.rpcId, pinned });
+      });
+
+    return;
+  }
+
+  if (message.type === "remove-mirror") {
+    void cacheManager
+      .removeMirror(message.input)
+      .catch(
+        () =>
+          ({
+            removed: false,
+            action: "not-found",
+            reclaimedBytes: 0,
+          }) as const,
+      )
+      .then((result) => {
+        postToMain({ type: "remove-mirror-result", rpcId: message.rpcId, result });
+      });
+
+    return;
+  }
+
+  if (message.type === "clear-cache") {
+    void cacheManager
+      .clearCache(message.input)
+      .catch(() => ({
+        removedCount: 0,
+        recycledCount: 0,
+        skippedCount: 0,
+        reclaimedBytes: 0,
+      }))
+      .then((result) => {
+        postToMain({ type: "clear-cache-result", rpcId: message.rpcId, result });
+      });
+
+    return;
+  }
+
+  if (message.type === "get-cache-stats") {
+    void cacheManager
+      .getCacheStats(
+        message.configuredCapBytes !== undefined
+          ? { configuredCapBytes: message.configuredCapBytes }
+          : undefined,
+      )
+      .then((stats) => {
+        postToMain({ type: "get-cache-stats-result", rpcId: message.rpcId, stats });
+      });
+
+    return;
+  }
+
+  if (message.type === "purge-environment") {
+    void cacheManager.purgeEnvironmentOnRevocation(message.input).then((result) => {
+      postToMain({ type: "purge-environment-result", rpcId: message.rpcId, result });
     });
+
+    return;
+  }
+
+  if (message.type === "shutdown") {
+    clearInterval(evictionTimer);
+
+    for (const pending of pendingAccess.values()) pending.resolve(null);
+    pendingAccess.clear();
+
+    void Promise.all([singleFileEngine.dispose(), workspaceEngine.dispose()])
+      .then(() => cacheManager.runEvictionSweep({ trigger: "quit" }))
+      .catch(() => undefined)
+      .finally(() => {
+        process.exit(0);
+      });
   }
 });

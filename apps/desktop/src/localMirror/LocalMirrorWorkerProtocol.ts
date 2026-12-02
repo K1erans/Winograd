@@ -1,7 +1,10 @@
 import type {
   DesktopLocalMirrorAccessCredentials,
+  DesktopLocalMirrorCacheStats,
   DesktopLocalMirrorCircuitBreakerActionInput,
   DesktopLocalMirrorCircuitBreakerActionResult,
+  DesktopLocalMirrorClearCacheInput,
+  DesktopLocalMirrorClearCacheResult,
   DesktopLocalMirrorCloseFileInput,
   DesktopLocalMirrorConflictDiffInput,
   DesktopLocalMirrorConflictDiffResult,
@@ -12,6 +15,11 @@ import type {
   DesktopLocalMirrorMaterializeFileResult,
   DesktopLocalMirrorOpenWorkspaceInput,
   DesktopLocalMirrorOpenWorkspaceResult,
+  DesktopLocalMirrorPinMirrorInput,
+  DesktopLocalMirrorPurgeEnvironmentInput,
+  DesktopLocalMirrorPurgeEnvironmentResult,
+  DesktopLocalMirrorRemoveMirrorInput,
+  DesktopLocalMirrorRemoveMirrorResult,
   DesktopLocalMirrorResolveConflictInput,
   DesktopLocalMirrorResolveConflictResult,
   DesktopLocalMirrorStopMirrorInput,
@@ -80,6 +88,37 @@ export type LocalMirrorMainToWorkerMessage =
       readonly input: DesktopLocalMirrorCircuitBreakerActionInput;
     }
   | {
+      readonly type: "pin-mirror";
+      readonly rpcId: string;
+      readonly input: DesktopLocalMirrorPinMirrorInput;
+    }
+  | {
+      readonly type: "remove-mirror";
+      readonly rpcId: string;
+      readonly input: DesktopLocalMirrorRemoveMirrorInput;
+    }
+  | {
+      readonly type: "clear-cache";
+      readonly rpcId: string;
+      readonly input?: DesktopLocalMirrorClearCacheInput;
+    }
+  | {
+      readonly type: "get-cache-stats";
+      readonly rpcId: string;
+      readonly configuredCapBytes?: number;
+    }
+  | {
+      readonly type: "purge-environment";
+      readonly rpcId: string;
+      readonly input: DesktopLocalMirrorPurgeEnvironmentInput;
+    }
+  | {
+      readonly type: "configure-cache";
+      readonly configuredCapBytes?: number;
+      readonly autoEvict?: boolean;
+      readonly sweepSingleFilesOnQuit?: boolean;
+    }
+  | {
       readonly type: "access-response";
       readonly requestId: string;
       readonly access: DesktopLocalMirrorAccessCredentials | null;
@@ -146,6 +185,31 @@ export type LocalMirrorWorkerToMainMessage =
       readonly type: "abort-mass-delete-result";
       readonly rpcId: string;
       readonly result: DesktopLocalMirrorCircuitBreakerActionResult;
+    }
+  | {
+      readonly type: "pin-mirror-result";
+      readonly rpcId: string;
+      readonly pinned: boolean;
+    }
+  | {
+      readonly type: "remove-mirror-result";
+      readonly rpcId: string;
+      readonly result: DesktopLocalMirrorRemoveMirrorResult;
+    }
+  | {
+      readonly type: "clear-cache-result";
+      readonly rpcId: string;
+      readonly result: DesktopLocalMirrorClearCacheResult;
+    }
+  | {
+      readonly type: "get-cache-stats-result";
+      readonly rpcId: string;
+      readonly stats: DesktopLocalMirrorCacheStats;
+    }
+  | {
+      readonly type: "purge-environment-result";
+      readonly rpcId: string;
+      readonly result: DesktopLocalMirrorPurgeEnvironmentResult;
     }
   | {
       readonly type: "access-request";

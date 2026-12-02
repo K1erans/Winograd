@@ -722,6 +722,10 @@
     "./localMirrorSafety": {
       "types": "./src/localMirrorSafety.ts",
       "import": "./src/localMirrorSafety.ts"
+    },
+    "./localMirrorEviction": {
+      "types": "./src/localMirrorEviction.ts",
+      "import": "./src/localMirrorEviction.ts"
     }
   },
   "scripts": {

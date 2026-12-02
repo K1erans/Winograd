@@ -688,6 +688,13 @@ contextBridge.exposeInMainWorld("desktopBridge", {
       ipcRenderer.invoke(IpcChannels.LOCAL_MIRROR_CONFIRM_MASS_DELETE_CHANNEL, input),
     abortMassDelete: (input) =>
       ipcRenderer.invoke(IpcChannels.LOCAL_MIRROR_ABORT_MASS_DELETE_CHANNEL, input),
+    pinMirror: (input) => ipcRenderer.invoke(IpcChannels.LOCAL_MIRROR_PIN_MIRROR_CHANNEL, input),
+    removeMirror: (input) =>
+      ipcRenderer.invoke(IpcChannels.LOCAL_MIRROR_REMOVE_MIRROR_CHANNEL, input),
+    clearCache: (input) => ipcRenderer.invoke(IpcChannels.LOCAL_MIRROR_CLEAR_CACHE_CHANNEL, input),
+    getCacheStats: () => ipcRenderer.invoke(IpcChannels.LOCAL_MIRROR_GET_CACHE_STATS_CHANNEL),
+    purgeEnvironment: (input) =>
+      ipcRenderer.invoke(IpcChannels.LOCAL_MIRROR_PURGE_ENVIRONMENT_CHANNEL, input),
     onAccessRequest: (listener) => {
       const wrappedListener = (_event: Electron.IpcRendererEvent, request: unknown) => {
         if (typeof request !== "object" || request === null) return;
