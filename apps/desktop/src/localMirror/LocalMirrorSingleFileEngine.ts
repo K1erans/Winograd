@@ -19,6 +19,7 @@ import {
   type LocalMirrorWatchServerMessage,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { decompressZstd, decompressZstdWithDictionary } from "@t3tools/shared/localMirrorDictDelta";
 import {
   canonicalizeLocalMirrorPath,
   modeForExecutableBit,
@@ -749,17 +750,50 @@ export function createLocalMirrorSingleFileEngine(options: LocalMirrorSingleFile
 
     if (message.type === "delta") {
       if (message.relativePath !== entry.relativePath) return;
-      const bytes = new Uint8Array(Buffer.from(message.contentBase64, "base64"));
-      const sha256 = sha256Hex(bytes);
+      const rawPayload = new Uint8Array(Buffer.from(message.contentBase64, "base64"));
 
-      enqueueFileWork(entry, () =>
-        applyRemoteBytes(entry, {
-          bytes,
-          sha256,
-          executable: message.executable,
-          mtimeMs: message.mtimeMs,
-        }),
-      );
+      enqueueFileWork(entry, async () => {
+        let bytes: Uint8Array | null = null;
+
+        if (message.encoding === "raw") {
+          bytes = rawPayload;
+        } else if (message.encoding === "zstd") {
+          bytes = await decompressZstd(rawPayload).catch(() => null);
+        } else if (message.encoding === "zstd-dict" && message.baseSha256 !== undefined) {
+          const localBytes = await NodeFSP.readFile(entry.localPath).catch(() => null);
+
+          if (localBytes !== null && sha256Hex(localBytes) === message.baseSha256) {
+            const restored = await decompressZstdWithDictionary(rawPayload, localBytes).catch(
+              () => null,
+            );
+
+            if (restored !== null && sha256Hex(restored) === message.sha256) {
+              bytes = restored;
+            }
+          }
+        }
+
+        if (bytes !== null) {
+          await applyRemoteBytes(entry, {
+            bytes,
+            sha256: sha256Hex(bytes),
+            executable: message.executable,
+            mtimeMs: message.mtimeMs,
+          });
+
+          return;
+        }
+
+        const fetched = await fetchRemoteFile(
+          entry.environmentId,
+          entry.workspaceRoot,
+          entry.relativePath,
+        );
+
+        if (fetched.ok) {
+          await applyRemoteBytes(entry, fetched);
+        }
+      });
 
       return;
     }

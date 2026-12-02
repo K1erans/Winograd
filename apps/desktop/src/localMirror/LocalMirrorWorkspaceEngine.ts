@@ -6,6 +6,7 @@ import * as NodePath from "node:path";
 import {
   DEFAULT_LOCAL_MIRROR_FILTER_OVERRIDES,
   LOCAL_MIRROR_DEFAULT_BULK_FILE_BYTES,
+  LOCAL_MIRROR_DELTA_ENCODING_HEADER,
   LOCAL_MIRROR_EXECUTABLE_HEADER,
   LOCAL_MIRROR_FILE_ROUTE,
   LOCAL_MIRROR_IF_MATCH_NONE,
@@ -14,6 +15,8 @@ import {
   LOCAL_MIRROR_SAFETY_VALVE_MAX_BYTES,
   LOCAL_MIRROR_SAFETY_VALVE_MAX_FILES,
   LOCAL_MIRROR_SHA256_HEADER,
+  LOCAL_MIRROR_WORKTREE_DELTA_ROUTE,
+  LOCAL_MIRROR_ZSTD_DICT_ENCODING,
   LocalMirrorConflictResponseSchema,
   LocalMirrorManifestResponseSchema,
   LocalMirrorWatchServerMessageSchema,
@@ -49,6 +52,11 @@ import {
   type LocalMirrorWatchServerMessage,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import {
+  decompressZstd,
+  decompressZstdWithDictionary,
+  encodeSingleFileDictDelta,
+} from "@t3tools/shared/localMirrorDictDelta";
 import {
   isExcludedLocalMirrorDirectory,
   isExcludedLocalMirrorPath,
@@ -109,11 +117,18 @@ import {
 } from "./LocalMirrorConnectionManager.ts";
 import { createLocalMirrorPackHydrator } from "./LocalMirrorPackHydrator.ts";
 import type { LocalMirrorWebSocketLike } from "./LocalMirrorSingleFileEngine.ts";
+import {
+  createLocalMirrorStandbyPool,
+  type LocalMirrorStandbyPoolOptions,
+  type StandbySiblingSource,
+  type WarmStandbyInput,
+} from "./LocalMirrorStandbyPool.ts";
 
 const SYMLINKS_UNSUPPORTED_NOTICE =
   "Symlinks were skipped because this filesystem does not permit unprivileged symlink creation (enable Windows Developer Mode to sync symlinks).";
 
 const MAX_ANCESTOR_BLOB_CACHE_BYTES = 1024 * 1024;
+const MIN_DICT_DELTA_PUT_BYTES = 128;
 const CIRCUIT_BREAKER_SAMPLE_PATHS_LIMIT = 10;
 
 const decodeServerMessage = Schema.decodeUnknownOption(
@@ -144,6 +159,10 @@ export interface LocalMirrorWorkspaceEngineOptions {
   readonly fsCapabilities?: LocalMirrorFsCapabilities;
   readonly renameOptions?: RenameWithRetryOptions;
   readonly now?: () => number;
+  readonly probeCowSupport?: (stageDir: string) => Promise<boolean>;
+  readonly cloneFileFn?: (srcPath: string, dstPath: string) => Promise<void>;
+  readonly maxStandbyProjects?: number;
+  readonly maxNonCowStandbyBytes?: number;
 }
 
 interface PersistedWorkspaceAncestorDb {
@@ -167,6 +186,9 @@ interface ActiveWorkspaceMirror {
   readonly watchId: string;
   readonly environmentId: EnvironmentId;
   readonly workspaceRoot: string;
+  projectId?: string;
+  commitSha?: string;
+  manifestRev?: number;
   readonly localPath: string;
   readonly ancestorDbPath: string;
   readonly ancestorBlobsDirPath: string;
@@ -818,6 +840,132 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
   }
 
   const packHydrator = createLocalMirrorPackHydrator(hydratorOptions);
+
+  const standbyPoolOptions: Types.Mutable<LocalMirrorStandbyPoolOptions> = {
+    cacheRoot: options.cacheRoot,
+    platform,
+  };
+
+  if (options.now !== undefined) standbyPoolOptions.nowFn = options.now;
+
+  if (options.probeCowSupport !== undefined) {
+    standbyPoolOptions.probeCowSupport = options.probeCowSupport;
+  }
+
+  if (options.cloneFileFn !== undefined) standbyPoolOptions.cloneFileFn = options.cloneFileFn;
+
+  if (options.maxStandbyProjects !== undefined) {
+    standbyPoolOptions.maxStandbyProjects = options.maxStandbyProjects;
+  }
+
+  if (options.maxNonCowStandbyBytes !== undefined) {
+    standbyPoolOptions.maxNonCowStandbyBytes = options.maxNonCowStandbyBytes;
+  }
+
+  const standbyPool = createLocalMirrorStandbyPool(standbyPoolOptions);
+
+  const uploadFileWithOptionalDictDelta = async (input: {
+    readonly mirror: ActiveWorkspaceMirror;
+    readonly relativePath: string;
+    readonly expectedSha256: string;
+    readonly executable: boolean;
+    readonly bytes: Uint8Array;
+  }): Promise<Response | null> => {
+    const apiPath = buildFileApiPath(input.mirror.workspaceRoot, input.relativePath);
+
+    const baseHeaders = {
+      "If-Match": input.expectedSha256,
+      [LOCAL_MIRROR_EXECUTABLE_HEADER]: input.executable ? "1" : "0",
+      "Content-Type": "application/octet-stream",
+    };
+
+    if (
+      input.expectedSha256 !== LOCAL_MIRROR_IF_MATCH_NONE &&
+      input.bytes.byteLength >= MIN_DICT_DELTA_PUT_BYTES &&
+      /^[0-9a-f]{64}$/.test(input.expectedSha256)
+    ) {
+      const ancestorBytes = await readOptionalBytes(
+        NodePath.join(input.mirror.ancestorBlobsDirPath, input.expectedSha256),
+      );
+
+      if (ancestorBytes !== null) {
+        const encoded = await encodeSingleFileDictDelta({
+          baseBytes: ancestorBytes,
+          nextBytes: input.bytes,
+        }).catch(() => null);
+
+        if (encoded !== null && encoded.encoding === LOCAL_MIRROR_ZSTD_DICT_ENCODING) {
+          const deltaResp = await authedFetch({
+            environmentId: input.mirror.environmentId,
+            method: "PUT",
+            path: apiPath,
+            headers: {
+              ...baseHeaders,
+              [LOCAL_MIRROR_DELTA_ENCODING_HEADER]: LOCAL_MIRROR_ZSTD_DICT_ENCODING,
+            },
+            body: encoded.payload,
+          });
+
+          if (deltaResp === null || (deltaResp.status !== 400 && deltaResp.status !== 415)) {
+            return deltaResp;
+          }
+        }
+      }
+    }
+
+    return authedFetch({
+      environmentId: input.mirror.environmentId,
+      method: "PUT",
+      path: apiPath,
+      headers: baseHeaders,
+      body: input.bytes,
+    });
+  };
+
+  const decodeIncomingWsDeltaBytes = async (
+    mirror: ActiveWorkspaceMirror,
+    message: Extract<LocalMirrorWatchServerMessage, { readonly type: "delta" }>,
+  ): Promise<Uint8Array | null> => {
+    const rawPayload = new Uint8Array(Buffer.from(message.contentBase64, "base64"));
+
+    if (message.encoding === "raw") {
+      return rawPayload;
+    }
+
+    if (message.encoding === "zstd") {
+      return decompressZstd(rawPayload).catch(() => null);
+    }
+
+    if (message.encoding === "zstd-dict" && message.baseSha256 !== undefined) {
+      let dictBytes = await readOptionalBytes(
+        NodePath.join(mirror.ancestorBlobsDirPath, message.baseSha256),
+      );
+
+      if (dictBytes === null) {
+        const child = resolveWorkspaceMirrorChildPath(mirror.localPath, message.relativePath);
+
+        if (child.ok) {
+          const localBytes = await readOptionalBytes(child.localPath);
+
+          if (localBytes !== null && sha256Hex(localBytes) === message.baseSha256) {
+            dictBytes = localBytes;
+          }
+        }
+      }
+
+      if (dictBytes === null) return null;
+
+      const restored = await decompressZstdWithDictionary(rawPayload, dictBytes).catch(() => null);
+
+      if (restored === null || sha256Hex(restored) !== message.sha256) {
+        return null;
+      }
+
+      return restored;
+    }
+
+    return null;
+  };
 
   const fetchRemoteFile = async (
     environmentId: EnvironmentId,
@@ -1528,16 +1676,12 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
 
         if (loaded === null) continue;
 
-        const putResp = await authedFetch({
-          environmentId: mirror.environmentId,
-          method: "PUT",
-          path: buildFileApiPath(mirror.workspaceRoot, child.normalizedRelativePath),
-          headers: {
-            "If-Match": op.expectedSha256,
-            [LOCAL_MIRROR_EXECUTABLE_HEADER]: loaded.snapshot.executable ? "1" : "0",
-            "Content-Type": "application/octet-stream",
-          },
-          body: loaded.bytes,
+        const putResp = await uploadFileWithOptionalDictDelta({
+          mirror,
+          relativePath: child.normalizedRelativePath,
+          expectedSha256: op.expectedSha256,
+          executable: loaded.snapshot.executable,
+          bytes: loaded.bytes,
         });
 
         if (putResp && putResp.ok) {
@@ -1881,16 +2025,12 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
 
         if (loaded === null) continue;
 
-        const putResp = await authedFetch({
-          environmentId: mirror.environmentId,
-          method: "PUT",
-          path: buildFileApiPath(mirror.workspaceRoot, child.normalizedRelativePath),
-          headers: {
-            "If-Match": op.expectedSha256,
-            [LOCAL_MIRROR_EXECUTABLE_HEADER]: loaded.snapshot.executable ? "1" : "0",
-            "Content-Type": "application/octet-stream",
-          },
-          body: loaded.bytes,
+        const putResp = await uploadFileWithOptionalDictDelta({
+          mirror,
+          relativePath: child.normalizedRelativePath,
+          expectedSha256: op.expectedSha256,
+          executable: loaded.snapshot.executable,
+          bytes: loaded.bytes,
         });
 
         if (putResp === null) {
@@ -2167,16 +2307,31 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
     }
 
     if (message.type === "delta") {
-      const bytes = new Uint8Array(Buffer.from(message.contentBase64, "base64"));
+      enqueueMirrorWork(mirror, async () => {
+        const decodedBytes = await decodeIncomingWsDeltaBytes(mirror, message);
 
-      enqueueMirrorWork(mirror, () =>
-        applyIncomingRemoteFile(mirror, message.relativePath, {
-          bytes,
-          sha256: message.sha256,
-          executable: message.executable,
-          mtimeMs: message.mtimeMs,
-        }),
-      );
+        if (decodedBytes !== null) {
+          await applyIncomingRemoteFile(mirror, message.relativePath, {
+            bytes: decodedBytes,
+            sha256: message.sha256,
+            executable: message.executable,
+            mtimeMs: message.mtimeMs,
+          });
+
+          return;
+        }
+
+        // Dictionary blob missing or corrupt -> fall back to full HTTP file fetch.
+        const fetched = await fetchRemoteFile(
+          mirror.environmentId,
+          mirror.workspaceRoot,
+          message.relativePath,
+        );
+
+        if (fetched.ok) {
+          await applyIncomingRemoteFile(mirror, message.relativePath, fetched);
+        }
+      });
 
       return;
     }
@@ -2450,6 +2605,7 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
             type: "subscribe",
             watchId: mirror.watchId,
             workspaceRoot: mirror.workspaceRoot,
+            supportsZstdDictDelta: true,
           }),
         );
       }
@@ -2476,6 +2632,7 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
           type: "subscribe",
           watchId: mirror.watchId,
           workspaceRoot: mirror.workspaceRoot,
+          supportsZstdDictDelta: true,
         }),
       );
     }
@@ -2596,6 +2753,11 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
     const existing = mirrors.get(paths.mirrorKey);
 
     if (existing !== undefined) {
+      if (input.projectId !== undefined) {
+        existing.projectId = input.projectId;
+        standbyPool.recordProjectActivity(input.projectId);
+      }
+
       if (input.filterOverrides !== undefined) {
         existing.filterOverrides = normalizeLocalMirrorFilterOverrides(input.filterOverrides);
         existing.hasExplicitFilterOverrides = true;
@@ -2616,6 +2778,7 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
         readOnly: existing.readOnly,
         launchWave: 1,
         backgroundSyncing: false,
+        hydrationSource: "warm",
       };
     }
 
@@ -2651,6 +2814,74 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
       circuitBreaker: null,
       state: "syncing",
       queue: Promise.resolve(),
+    };
+
+    if (input.projectId !== undefined) {
+      mirror.projectId = input.projectId;
+    }
+
+    if (input.baseCommitSha !== undefined) {
+      mirror.commitSha = input.baseCommitSha;
+    }
+
+    const scheduleStandbyWarmForMirror = (targetMirror: ActiveWorkspaceMirror) => {
+      if (targetMirror.projectId === undefined) return;
+
+      const warmInput: Types.Mutable<WarmStandbyInput> = {
+        projectId: targetMirror.projectId,
+        environmentId: targetMirror.environmentId,
+        sourceWorkspaceRoot: targetMirror.workspaceRoot,
+        sourceLocalPath: targetMirror.localPath,
+        ancestor: new Map(targetMirror.ancestor),
+      };
+
+      if (targetMirror.commitSha !== undefined) {
+        warmInput.baseCommitSha = targetMirror.commitSha;
+      }
+
+      if (targetMirror.manifestRev !== undefined) {
+        warmInput.baseManifestRev = targetMirror.manifestRev;
+      }
+
+      standbyPool.scheduleReplenish(warmInput);
+    };
+
+    const findCleanSiblingForProject = (
+      environmentId: EnvironmentId,
+      projectId: string,
+      excludeMirrorKey: string,
+    ): StandbySiblingSource | undefined => {
+      for (const candidate of mirrors.values()) {
+        if (
+          candidate.mirrorKey === excludeMirrorKey ||
+          candidate.environmentId !== environmentId ||
+          candidate.projectId !== projectId ||
+          candidate.state !== "synced" ||
+          candidate.conflicts.size > 0 ||
+          candidate.pendingLocalChanges > 0 ||
+          candidate.circuitBreaker !== null
+        ) {
+          continue;
+        }
+
+        const sibling: Types.Mutable<StandbySiblingSource> = {
+          workspaceRoot: candidate.workspaceRoot,
+          localPath: candidate.localPath,
+          ancestor: candidate.ancestor,
+        };
+
+        if (candidate.commitSha !== undefined) {
+          sibling.baseCommitSha = candidate.commitSha;
+        }
+
+        if (candidate.manifestRev !== undefined) {
+          sibling.baseManifestRev = candidate.manifestRev;
+        }
+
+        return sibling;
+      }
+
+      return undefined;
     };
 
     // Reload any out-of-tree held conflicts from `.meta/conflicts/<mirrorKey>/`.
@@ -2699,8 +2930,10 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
     mirrors.set(mirror.mirrorKey, mirror);
     let launchWave: 0 | 1 = 1;
     let backgroundSyncing = false;
+    let hydrationSource: "warm" | "pack" | "standby-hit" | "standby-miss-cow" = "pack";
 
     if (persistedAncestor !== null && localDirExists) {
+      hydrationSource = "warm";
       const ok = await reconcileWithRemoteManifest(mirror);
 
       if (!ok) {
@@ -2711,58 +2944,60 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
         };
       }
     } else {
-      if (input.proceedDespiteSafetyValve !== true) {
-        const preflight = await preflightSafetyValve(mirror);
-
-        if (!preflight.ok) {
-          mirrors.delete(mirror.mirrorKey);
-
-          return preflight;
-        }
-      }
-
-      const launchTarget: Types.Mutable<LocalMirrorEditorLaunchTarget> = {};
-
-      if (input.editor !== undefined) launchTarget.editor = input.editor;
-
-      if (input.isCustomTerminalProfile !== undefined) {
-        launchTarget.isCustomTerminalProfile = input.isCustomTerminalProfile;
-      }
-
-      if (input.isSingleFile !== undefined) launchTarget.isSingleFile = input.isSingleFile;
-
-      if (input.isTerminal !== undefined) launchTarget.isTerminal = input.isTerminal;
-
       const caps = await getFsCapabilities();
+      let hydratedFromStandby = false;
 
-      const hydrateInput: Types.Mutable<Parameters<typeof packHydrator.hydrateWorkspace>[0]> = {
-        openSessionId: input.openSessionId ?? NodeCrypto.randomUUID(),
-        environmentId: mirror.environmentId,
-        workspaceRoot: mirror.workspaceRoot,
-        localPath: mirror.localPath,
-        stagingDirPath: mirror.stagingDirPath,
-        ancestor: mirror.ancestor,
-        target: launchTarget,
-        caseSensitive: caps.caseSensitive,
-        supportsExecBit: caps.supportsExecBit,
-        filterOverrides: mirror.filterOverrides,
-        sendFilterQueryParams: mirror.hasExplicitFilterOverrides,
-        onFileBlobHydrated: (sha256, bytes) =>
-          cacheAncestorBlob({
-            blobsDirPath: mirror.ancestorBlobsDirPath,
-            stagingDirPath: mirror.stagingDirPath,
-            sha256,
-            bytes,
-            platform,
-            renameOptions,
-          }),
-        onAppliedFilter: (filter) => {
-          mirror.filterOverrides = normalizeLocalMirrorFilterOverrides(filter);
-        },
-        onSkippedLargeFileEntries: (entries) => {
+      if (input.projectId !== undefined) {
+        const sibling = findCleanSiblingForProject(
+          input.environmentId,
+          input.projectId,
+          mirror.mirrorKey,
+        );
+
+        const standbyInput: Types.Mutable<Parameters<typeof standbyPool.hydrateWorktree>[0]> = {
+          projectId: input.projectId,
+          environmentId: mirror.environmentId,
+          workspaceRoot: mirror.workspaceRoot,
+          targetLocalPath: mirror.localPath,
+          ancestor: mirror.ancestor,
+          fetchDelta: (deltaReq) =>
+            authedFetch({
+              environmentId: mirror.environmentId,
+              method: "POST",
+              path: LOCAL_MIRROR_WORKTREE_DELTA_ROUTE,
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify(deltaReq),
+            }),
+          onFileBlobPatched: (sha256, bytes) =>
+            cacheAncestorBlob({
+              blobsDirPath: mirror.ancestorBlobsDirPath,
+              stagingDirPath: mirror.stagingDirPath,
+              sha256,
+              bytes,
+              platform,
+              renameOptions,
+            }),
+        };
+
+        if (input.targetCommitSha !== undefined) {
+          standbyInput.targetCommitSha = input.targetCommitSha;
+        }
+
+        if (sibling !== undefined) {
+          standbyInput.fallbackSibling = sibling;
+        }
+
+        const standbyResult = await standbyPool.hydrateWorktree(standbyInput);
+
+        if (standbyResult.ok) {
+          hydratedFromStandby = true;
+          hydrationSource = standbyResult.hydrationSource;
+          mirror.readOnly = connectionManager.isReadOnly(input.environmentId);
+          launchWave = 1;
+          backgroundSyncing = false;
           mirror.skippedLargeFileEntries.clear();
 
-          for (const skipped of entries) {
+          for (const skipped of standbyResult.skippedLargeFileEntries) {
             const canonicalRel = canonicalizeLocalMirrorPath(skipped.relativePath);
 
             if (!mirror.ancestor.has(canonicalRel)) {
@@ -2772,87 +3007,168 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
               });
             }
           }
-        },
-        onSkippedSymlinks: (skipped) => {
-          for (const item of skipped) {
-            recordSkippedSymlink(mirror, item.relativePath, item.reason);
-          }
-        },
-        onSymlinksReady: async (symlinks) => {
-          for (const link of symlinks) {
-            await applyIncomingSymlink(mirror, link.relativePath, link.target, caps);
-          }
-        },
-        onCaseCollision: async (collision) => {
-          if (collision.isDir) {
-            await holdPathConflict(mirror, {
-              relativePath: collision.relativePath,
-              reason: "case-conflict",
-              collidingPaths: [collision.collidingPath, collision.relativePath].sort(),
-              remoteEntry: { kind: "dir", mtimeMs: Date.now() },
-            });
-          } else {
-            const conflictInput: Types.Mutable<Parameters<typeof holdPathConflict>[1]> = {
-              relativePath: collision.relativePath,
-              reason: "case-conflict",
-              collidingPaths: [collision.collidingPath, collision.relativePath].sort(),
-              remoteEntry: {
-                kind: "file",
-                sha256: collision.sha256 ?? "",
-                executable: collision.executable ?? false,
-                sizeBytes: collision.bytes?.byteLength ?? 0,
-                mtimeMs: Date.now(),
-              },
-            };
 
-            if (collision.bytes !== undefined) {
-              conflictInput.remoteBytes = collision.bytes;
+          if (standbyResult.targetCommitSha !== undefined) {
+            mirror.commitSha = standbyResult.targetCommitSha;
+          }
+
+          if (standbyResult.targetManifestRev !== undefined) {
+            mirror.manifestRev = standbyResult.targetManifestRev;
+          }
+
+          mirror.state = "synced";
+          await persistAncestorDb(mirror, caps.supportsExecBit, platform, renameOptions);
+        }
+      }
+
+      if (!hydratedFromStandby) {
+        if (input.proceedDespiteSafetyValve !== true) {
+          const preflight = await preflightSafetyValve(mirror);
+
+          if (!preflight.ok) {
+            mirrors.delete(mirror.mirrorKey);
+
+            return preflight;
+          }
+        }
+
+        const launchTarget: Types.Mutable<LocalMirrorEditorLaunchTarget> = {};
+
+        if (input.editor !== undefined) launchTarget.editor = input.editor;
+
+        if (input.isCustomTerminalProfile !== undefined) {
+          launchTarget.isCustomTerminalProfile = input.isCustomTerminalProfile;
+        }
+
+        if (input.isSingleFile !== undefined) launchTarget.isSingleFile = input.isSingleFile;
+
+        if (input.isTerminal !== undefined) launchTarget.isTerminal = input.isTerminal;
+
+        const hydrateInput: Types.Mutable<Parameters<typeof packHydrator.hydrateWorkspace>[0]> = {
+          openSessionId: input.openSessionId ?? NodeCrypto.randomUUID(),
+          environmentId: mirror.environmentId,
+          workspaceRoot: mirror.workspaceRoot,
+          localPath: mirror.localPath,
+          stagingDirPath: mirror.stagingDirPath,
+          ancestor: mirror.ancestor,
+          target: launchTarget,
+          caseSensitive: caps.caseSensitive,
+          supportsExecBit: caps.supportsExecBit,
+          filterOverrides: mirror.filterOverrides,
+          sendFilterQueryParams: mirror.hasExplicitFilterOverrides,
+          onFileBlobHydrated: (sha256, bytes) =>
+            cacheAncestorBlob({
+              blobsDirPath: mirror.ancestorBlobsDirPath,
+              stagingDirPath: mirror.stagingDirPath,
+              sha256,
+              bytes,
+              platform,
+              renameOptions,
+            }),
+          onAppliedFilter: (filter) => {
+            mirror.filterOverrides = normalizeLocalMirrorFilterOverrides(filter);
+          },
+          onSkippedLargeFileEntries: (entries) => {
+            mirror.skippedLargeFileEntries.clear();
+
+            for (const skipped of entries) {
+              const canonicalRel = canonicalizeLocalMirrorPath(skipped.relativePath);
+
+              if (!mirror.ancestor.has(canonicalRel)) {
+                mirror.skippedLargeFileEntries.set(canonicalRel, {
+                  ...skipped,
+                  relativePath: canonicalRel,
+                });
+              }
+            }
+          },
+          onSkippedSymlinks: (skipped) => {
+            for (const item of skipped) {
+              recordSkippedSymlink(mirror, item.relativePath, item.reason);
+            }
+          },
+          onSymlinksReady: async (symlinks) => {
+            for (const link of symlinks) {
+              await applyIncomingSymlink(mirror, link.relativePath, link.target, caps);
+            }
+          },
+          onCaseCollision: async (collision) => {
+            if (collision.isDir) {
+              await holdPathConflict(mirror, {
+                relativePath: collision.relativePath,
+                reason: "case-conflict",
+                collidingPaths: [collision.collidingPath, collision.relativePath].sort(),
+                remoteEntry: { kind: "dir", mtimeMs: Date.now() },
+              });
+            } else {
+              const conflictInput: Types.Mutable<Parameters<typeof holdPathConflict>[1]> = {
+                relativePath: collision.relativePath,
+                reason: "case-conflict",
+                collidingPaths: [collision.collidingPath, collision.relativePath].sort(),
+                remoteEntry: {
+                  kind: "file",
+                  sha256: collision.sha256 ?? "",
+                  executable: collision.executable ?? false,
+                  sizeBytes: collision.bytes?.byteLength ?? 0,
+                  mtimeMs: Date.now(),
+                },
+              };
+
+              if (collision.bytes !== undefined) {
+                conflictInput.remoteBytes = collision.bytes;
+              }
+
+              await holdPathConflict(mirror, conflictInput);
+            }
+          },
+          onBackgroundComplete: async () => {
+            if (disposed || !mirrors.has(mirror.mirrorKey)) return;
+            await persistAncestorDb(mirror, caps.supportsExecBit, platform, renameOptions);
+            await syncLocalDirWatchers(mirror);
+
+            if (
+              mirror.conflicts.size === 0 &&
+              mirror.circuitBreaker === null &&
+              mirror.state !== "disconnected"
+            ) {
+              mirror.state = "synced";
+              scheduleStandbyWarmForMirror(mirror);
             }
 
-            await holdPathConflict(mirror, conflictInput);
-          }
-        },
-        onBackgroundComplete: async () => {
-          if (disposed || !mirrors.has(mirror.mirrorKey)) return;
-          await persistAncestorDb(mirror, caps.supportsExecBit, platform, renameOptions);
-          await syncLocalDirWatchers(mirror);
+            emitMirrorState();
+          },
+          onBackgroundError: (message) => {
+            mirror.lastError = message;
+            emitMirrorState();
+          },
+        };
 
-          if (
-            mirror.conflicts.size === 0 &&
-            mirror.circuitBreaker === null &&
-            mirror.state !== "disconnected"
-          ) {
-            mirror.state = "synced";
-          }
+        if (renameOptions !== undefined) {
+          hydrateInput.renameOptions = renameOptions;
+        }
 
-          emitMirrorState();
-        },
-        onBackgroundError: (message) => {
-          mirror.lastError = message;
-          emitMirrorState();
-        },
-      };
+        const hydrated = await packHydrator.hydrateWorkspace(hydrateInput);
 
-      if (renameOptions !== undefined) {
-        hydrateInput.renameOptions = renameOptions;
+        if (!hydrated.ok) {
+          mirrors.delete(mirror.mirrorKey);
+
+          return hydrated;
+        }
+
+        hydrationSource = "pack";
+        mirror.readOnly = connectionManager.isReadOnly(input.environmentId);
+        launchWave = hydrated.launchWave;
+        backgroundSyncing = hydrated.backgroundSyncing;
+
+        mirror.state =
+          mirror.conflicts.size > 0 ? "conflict" : backgroundSyncing ? "syncing" : "synced";
+
+        await persistAncestorDb(mirror, caps.supportsExecBit, platform, renameOptions);
+
+        if (!backgroundSyncing && mirror.conflicts.size === 0) {
+          scheduleStandbyWarmForMirror(mirror);
+        }
       }
-
-      const hydrated = await packHydrator.hydrateWorkspace(hydrateInput);
-
-      if (!hydrated.ok) {
-        mirrors.delete(mirror.mirrorKey);
-
-        return hydrated;
-      }
-
-      mirror.readOnly = connectionManager.isReadOnly(input.environmentId);
-      launchWave = hydrated.launchWave;
-      backgroundSyncing = hydrated.backgroundSyncing;
-
-      mirror.state =
-        mirror.conflicts.size > 0 ? "conflict" : backgroundSyncing ? "syncing" : "synced";
-
-      await persistAncestorDb(mirror, caps.supportsExecBit, platform, renameOptions);
     }
 
     await syncLocalDirWatchers(mirror);
@@ -2870,6 +3186,7 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
       readOnly: mirror.readOnly,
       launchWave,
       backgroundSyncing,
+      hydrationSource,
     };
   };
 
@@ -3148,6 +3465,7 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
               type: "subscribe",
               watchId: mirror.watchId,
               workspaceRoot: mirror.workspaceRoot,
+              supportsZstdDictDelta: true,
             }),
           );
         }
@@ -3850,16 +4168,19 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
 
   const flushPending = async (): Promise<void> => {
     await packHydrator.awaitBackgroundWork();
+    await standbyPool.awaitPendingReplenishments();
 
     while (pendingWork.size > 0) {
       await Promise.all(pendingWork);
       await packHydrator.awaitBackgroundWork();
+      await standbyPool.awaitPendingReplenishments();
     }
   };
 
   const dispose = async (): Promise<void> => {
     disposed = true;
     packHydrator.cancelAll();
+    await standbyPool.dispose();
 
     for (const mirror of mirrors.values()) {
       for (const handle of mirror.dirWatchers.values()) {

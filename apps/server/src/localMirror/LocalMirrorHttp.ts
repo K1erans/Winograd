@@ -8,6 +8,8 @@ import {
   EnvironmentInternalError,
   EnvironmentScopeRequiredError,
   LOCAL_MIRROR_DEFAULT_WAVE1_SHARDS,
+  LOCAL_MIRROR_DELTA_COUNT_HEADER,
+  LOCAL_MIRROR_DELTA_ENCODING_HEADER,
   LOCAL_MIRROR_ENVIRONMENT_ID_HEADER,
   LOCAL_MIRROR_EXECUTABLE_HEADER,
   LOCAL_MIRROR_FILE_ROUTE,
@@ -20,14 +22,17 @@ import {
   LOCAL_MIRROR_PACK_ROUTE,
   LOCAL_MIRROR_SHA256_HEADER,
   LOCAL_MIRROR_SIZE_HEADER,
+  LOCAL_MIRROR_WORKTREE_DELTA_ROUTE,
   LOCAL_MIRROR_WRITABLE_HEADER,
   LOCAL_MIRROR_WS_ROUTE,
+  LOCAL_MIRROR_ZSTD_DICT_ENCODING,
   LocalMirrorIfMatch,
   LocalMirrorManifestRequestSchema,
   LocalMirrorOpsRequestSchema,
   LocalMirrorPackEncodingName,
   LocalMirrorPackWaveQuery,
   LocalMirrorWatchClientMessageSchema,
+  LocalMirrorWorktreeDeltaRequestSchema,
   type LocalMirrorConflictResponse,
   type LocalMirrorWatchServerMessage,
 } from "@t3tools/contracts";
@@ -53,6 +58,7 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { requestUrl } from "../requestUrl.ts";
 import * as LocalMirrorFileService from "./LocalMirrorFileService.ts";
 import * as LocalMirrorPackCache from "./LocalMirrorPackCache.ts";
+import * as LocalMirrorWorktreeDelta from "./LocalMirrorWorktreeDelta.ts";
 import * as WorkspaceWatchService from "./WorkspaceWatchService.ts";
 
 const SEND_HIGH_WATER_BYTES = 1024 * 1024;
@@ -64,6 +70,10 @@ const decodeManifestRequest = Schema.decodeUnknownOption(LocalMirrorManifestRequ
 const decodeOpsRequest = Schema.decodeUnknownOption(LocalMirrorOpsRequestSchema);
 const decodePackEncoding = Schema.decodeUnknownOption(LocalMirrorPackEncodingName);
 const decodePackWave = Schema.decodeUnknownOption(LocalMirrorPackWaveQuery);
+
+const decodeWorktreeDeltaRequest = Schema.decodeUnknownOption(
+  LocalMirrorWorktreeDeltaRequestSchema,
+);
 
 const decodeWatchClientMessage = Schema.decodeUnknownOption(
   Schema.fromJsonString(LocalMirrorWatchClientMessageSchema),
@@ -151,6 +161,11 @@ function mapFileServiceErrorResponse(
             message: err.message,
           },
           { status: 413 },
+        ),
+      LocalMirrorInvalidDeltaError: (err) =>
+        HttpServerResponse.jsonUnsafe(
+          { error: "invalid_request", message: err.message },
+          { status: 400 },
         ),
       LocalMirrorFileIoError: (err) =>
         HttpServerResponse.jsonUnsafe({ error: "io_error", message: err.message }, { status: 500 }),
@@ -319,6 +334,24 @@ const handlePutFile = Effect.gen(function* () {
     );
   }
 
+  const rawDeltaHeader = request.headers[LOCAL_MIRROR_DELTA_ENCODING_HEADER]?.trim().toLowerCase();
+  const rawContentEncoding = request.headers["content-encoding"]?.trim().toLowerCase();
+
+  let deltaEncoding: typeof LOCAL_MIRROR_ZSTD_DICT_ENCODING | undefined;
+
+  if (rawDeltaHeader !== undefined && rawDeltaHeader.length > 0) {
+    if (rawDeltaHeader !== LOCAL_MIRROR_ZSTD_DICT_ENCODING) {
+      return HttpServerResponse.jsonUnsafe(
+        { error: "invalid_request", message: "Unsupported X-Local-Mirror-Delta encoding." },
+        { status: 400 },
+      );
+    }
+
+    deltaEncoding = LOCAL_MIRROR_ZSTD_DICT_ENCODING;
+  } else if (rawContentEncoding === LOCAL_MIRROR_ZSTD_DICT_ENCODING) {
+    deltaEncoding = LOCAL_MIRROR_ZSTD_DICT_ENCODING;
+  }
+
   const executable = parseExecutableHeader(request.headers[LOCAL_MIRROR_EXECUTABLE_HEADER]);
   const identityHeaders = yield* buildIdentityAndAccessHeaders(authResult.session);
   const fileService = yield* LocalMirrorFileService.LocalMirrorFileService;
@@ -334,6 +367,10 @@ const handlePutFile = Effect.gen(function* () {
 
   if (executable !== undefined) {
     writeInput.executable = executable;
+  }
+
+  if (deltaEncoding !== undefined) {
+    writeInput.deltaEncoding = deltaEncoding;
   }
 
   const packCache = yield* LocalMirrorPackCache.LocalMirrorPackCache;
@@ -458,6 +495,10 @@ const handleWatchWs = Effect.gen(function* () {
 
           if (msg.paths !== undefined) {
             watchInput.paths = msg.paths;
+          }
+
+          if (msg.supportsZstdDictDelta === true) {
+            watchInput.supportsZstdDictDelta = true;
           }
 
           const watchFiber = yield* Effect.scoped(
@@ -789,12 +830,88 @@ const handlePostOps = Effect.gen(function* () {
   );
 });
 
+function mapWorktreeDeltaErrorResponse(
+  error: LocalMirrorWorktreeDelta.LocalMirrorWorktreeDeltaError,
+): HttpServerResponse.HttpServerResponse {
+  return Match.value(error).pipe(
+    Match.tagsExhaustive({
+      LocalMirrorWorkspaceUnauthorizedError: (err) =>
+        HttpServerResponse.jsonUnsafe(
+          { error: "forbidden", code: err._tag, message: err.message },
+          { status: 403 },
+        ),
+      LocalMirrorPathBlockedError: (err) =>
+        HttpServerResponse.jsonUnsafe(
+          { error: "forbidden", code: err._tag, message: err.message },
+          { status: 403 },
+        ),
+      LocalMirrorFileNotFoundError: (err) =>
+        HttpServerResponse.jsonUnsafe(
+          { error: "not_found", message: err.message },
+          { status: 404 },
+        ),
+      LocalMirrorFenceOperationError: (err) =>
+        HttpServerResponse.jsonUnsafe({ error: "io_error", message: err.message }, { status: 500 }),
+      LocalMirrorWorktreeDeltaInvalidInputError: (err) =>
+        HttpServerResponse.jsonUnsafe(
+          { error: "invalid_request", message: err.message },
+          { status: 400 },
+        ),
+      LocalMirrorWorktreeDeltaIoError: (err) =>
+        HttpServerResponse.jsonUnsafe({ error: "io_error", message: err.message }, { status: 500 }),
+    }),
+  );
+}
+
+const handlePostWorktreeDelta = Effect.gen(function* () {
+  const request = yield* HttpServerRequest.HttpServerRequest;
+
+  const authResult = yield* AuthHttp.authenticateLocalMirrorRequest("worktreeDelta").pipe(
+    Effect.map((session) => ({ ok: true as const, session })),
+    Effect.catch((error) =>
+      Effect.succeed({ ok: false as const, response: mapAuthFailureResponse(error) }),
+    ),
+  );
+
+  if (!authResult.ok) return authResult.response;
+
+  const rawBody = yield* request.json.pipe(Effect.orElseSucceed(() => null));
+  const parsed = decodeWorktreeDeltaRequest(rawBody);
+
+  if (Option.isNone(parsed)) {
+    return HttpServerResponse.jsonUnsafe(
+      { error: "invalid_request", message: "Invalid Local Mirror worktree-delta request body." },
+      { status: 400 },
+    );
+  }
+
+  const identityHeaders = yield* buildIdentityAndAccessHeaders(authResult.session);
+  const worktreeDelta = yield* LocalMirrorWorktreeDelta.LocalMirrorWorktreeDelta;
+
+  return yield* worktreeDelta.computeDeltaStream(parsed.value).pipe(
+    Effect.map(({ deltaCount, stream }) =>
+      HttpServerResponse.stream(stream, {
+        status: 200,
+        headers: {
+          ...identityHeaders,
+          "Content-Type": "application/octet-stream",
+          "Content-Encoding": "identity",
+          "Cache-Control": "no-store",
+          [LOCAL_MIRROR_DELTA_COUNT_HEADER]: String(deltaCount),
+        },
+      }),
+    ),
+    Effect.catch((error) => Effect.succeed(mapWorktreeDeltaErrorResponse(error))),
+  );
+});
+
 export const routeLayer = Layer.mergeAll(
   HttpRouter.add("GET", LOCAL_MIRROR_FILE_ROUTE, handleGetFile),
   HttpRouter.add("PUT", LOCAL_MIRROR_FILE_ROUTE, handlePutFile),
   HttpRouter.add("DELETE", LOCAL_MIRROR_FILE_ROUTE, handleDeleteFile),
   HttpRouter.add("POST", LOCAL_MIRROR_MANIFEST_ROUTE, handlePostManifest),
   HttpRouter.add("GET", LOCAL_MIRROR_PACK_ROUTE, handleGetPack),
+  HttpRouter.add("POST", LOCAL_MIRROR_WORKTREE_DELTA_ROUTE, handlePostWorktreeDelta),
   HttpRouter.add("POST", LOCAL_MIRROR_OPS_ROUTE, handlePostOps),
   HttpRouter.add("GET", LOCAL_MIRROR_WS_ROUTE, handleWatchWs),
 );

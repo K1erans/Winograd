@@ -378,6 +378,10 @@ parentPort.on("message", (event) => {
             openInput.environmentLabel = message.input.environmentLabel;
           }
 
+          if (message.input.projectId !== undefined) {
+            openInput.projectId = message.input.projectId;
+          }
+
           await cacheManager.recordOpen(openInput).catch(() => undefined);
         }
 

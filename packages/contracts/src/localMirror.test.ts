@@ -25,6 +25,10 @@ import {
   LocalMirrorManifestResponseSchema,
   LocalMirrorOpsRequestSchema,
   LocalMirrorPackMetaSchema,
+  LocalMirrorWatchClientMessageSchema,
+  LocalMirrorWatchServerMessageSchema,
+  LocalMirrorWorktreeDeltaMetaSchema,
+  LocalMirrorWorktreeDeltaRequestSchema,
   PROJECT_SCOPED_SERVER_SETTING_KEYS,
   ProjectId,
   ServerSettings,
@@ -359,5 +363,60 @@ describe("localMirror contracts & preferSshOpen setting", () => {
     });
 
     expect(purged.preservedEntries).toHaveLength(1);
+  });
+
+  it("decodes worktree-delta request/meta schemas and zstd-dict watch delta frames", () => {
+    const decodeDeltaRequest = Schema.decodeUnknownSync(LocalMirrorWorktreeDeltaRequestSchema);
+    const decodeDeltaMeta = Schema.decodeUnknownSync(LocalMirrorWorktreeDeltaMetaSchema);
+    const decodeWatchClient = Schema.decodeUnknownSync(LocalMirrorWatchClientMessageSchema);
+    const decodeWatchServer = Schema.decodeUnknownSync(LocalMirrorWatchServerMessageSchema);
+
+    const req = decodeDeltaRequest({
+      workspaceRoot: "/srv/wt-feature",
+      baseWorkspaceRoot: "/srv/main",
+      baseCommitSha: "a".repeat(40),
+      baseManifestRev: 4,
+      baseEntries: [{ relativePath: "src/app.ts", sha256: "b".repeat(64), executable: false }],
+    });
+
+    expect(req.baseManifestRev).toBe(4);
+    expect(req.baseEntries).toHaveLength(1);
+
+    const meta = decodeDeltaMeta({
+      workspaceRoot: "/srv/wt-feature",
+      baseCommitSha: "a".repeat(40),
+      targetCommitSha: "c".repeat(40),
+      baseManifestRev: 4,
+      targetManifestRev: 5,
+      deltaCount: 3,
+      skippedLargeFiles: [],
+      dirs: ["src"],
+    });
+
+    expect(meta.deltaCount).toBe(3);
+
+    const sub = decodeWatchClient({
+      type: "subscribe",
+      watchId: "w1",
+      workspaceRoot: "/srv/wt-feature",
+      supportsZstdDictDelta: true,
+    });
+
+    expect(sub.type).toBe("subscribe");
+
+    const deltaFrame = decodeWatchServer({
+      type: "delta",
+      watchId: "w1",
+      relativePath: "src/app.ts",
+      sha256: "c".repeat(64),
+      baseSha256: "b".repeat(64),
+      sizeBytes: 1200,
+      mtimeMs: 500,
+      executable: false,
+      encoding: "zstd-dict",
+      contentBase64: "AAAA",
+    });
+
+    expect(deltaFrame.type).toBe("delta");
   });
 });

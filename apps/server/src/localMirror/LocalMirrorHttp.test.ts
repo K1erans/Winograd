@@ -47,6 +47,7 @@ import * as LocalMirrorFileService from "./LocalMirrorFileService.ts";
 import * as LocalMirrorHttp from "./LocalMirrorHttp.ts";
 import * as LocalMirrorPackCache from "./LocalMirrorPackCache.ts";
 import * as LocalMirrorWorkspaceFence from "./LocalMirrorWorkspaceFence.ts";
+import * as LocalMirrorWorktreeDelta from "./LocalMirrorWorktreeDelta.ts";
 import * as WorkspaceWatchService from "./WorkspaceWatchService.ts";
 
 const decodeWatchServerMessage = Schema.decodeUnknownSync(
@@ -208,6 +209,7 @@ function makeHttpTestServerLayer(allowedWorkspaceRoot: string, watcher: Workspac
   const mirrorServicesLayer = Layer.mergeAll(
     LocalMirrorFileService.layer(),
     LocalMirrorPackCache.layer(),
+    LocalMirrorWorktreeDelta.layer(),
     WorkspaceWatchService.layer({ watcher }),
   ).pipe(Layer.provide(Layer.mergeAll(coreLayer, fenceLayer)));
 
