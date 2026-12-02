@@ -98,13 +98,22 @@ function GlobPatternListEditor({
 
 /** Per-project include/exclude glob overrides for Local Mirror workspace syncing. */
 export function ProjectLocalMirrorFilterSettings() {
-  const gt = useGT();
-  const setting = useSearchableSetting();
   const scope = useOptionalSettingsScope();
-  const filter = useScopedSettings((settings) => settings.localMirrorFilter);
-  const updateScopedSettings = useUpdateScopedSettings();
 
   if (scope === null) return null;
+
+  return <ProjectLocalMirrorFilterSettingsContent scope={scope} />;
+}
+
+function ProjectLocalMirrorFilterSettingsContent({
+  scope,
+}: {
+  readonly scope: NonNullable<ReturnType<typeof useOptionalSettingsScope>>;
+}) {
+  const gt = useGT();
+  const setting = useSearchableSetting();
+  const filter = useScopedSettings((settings) => settings.localMirrorFilter);
+  const updateScopedSettings = useUpdateScopedSettings();
 
   const disabled = scope.connectedEnvironments.length === 0;
   const normalized = normalizeLocalMirrorFilterOverrides(filter);
