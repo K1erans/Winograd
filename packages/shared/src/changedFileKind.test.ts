@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { classifyChangedFile } from "./changedFileKind.ts";
+import { classifyChangedFile, summarizeChangedFiles } from "./changedFileKind.ts";
 
 describe("classifyChangedFile", () => {
   it.each([
@@ -34,5 +34,18 @@ describe("classifyChangedFile", () => {
     ["tests/README.md", "tests"],
   ] as const)("%s is %s", (path, kind) => {
     expect(classifyChangedFile(path)).toBe(kind);
+  });
+});
+
+describe("summarizeChangedFiles", () => {
+  it("counts a file flagged generated as generated, whatever its path", () => {
+    const breakdown = summarizeChangedFiles([
+      { path: "src/schema.ts", additions: 900, deletions: 10, generated: true },
+      { path: "src/app.ts", additions: 5, deletions: 1 },
+      { path: "src/app.test.ts", additions: 3, deletions: 0, generated: false },
+    ]);
+    expect(breakdown.generated).toEqual({ additions: 900, deletions: 10 });
+    expect(breakdown.code).toEqual({ additions: 5, deletions: 1 });
+    expect(breakdown.tests).toEqual({ additions: 3, deletions: 0 });
   });
 });

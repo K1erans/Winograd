@@ -2,8 +2,13 @@ import type { PullRequestChangeBreakdown } from "@t3tools/contracts";
 
 export type ChangedFileKind = keyof NonNullable<PullRequestChangeBreakdown>;
 
+/** The kind a changed file counts under: `generated` (from `.gitattributes`) overrides its path. */
+function changedFileKind(file: { path: string; generated?: boolean }): ChangedFileKind {
+  return file.generated ? "generated" : classifyChangedFile(file.path);
+}
+
 export function summarizeChangedFiles(
-  files: ReadonlyArray<{ path: string; additions: number; deletions: number }>,
+  files: ReadonlyArray<{ path: string; additions: number; deletions: number; generated?: boolean }>,
 ): NonNullable<PullRequestChangeBreakdown> {
   const empty = () => ({ additions: 0, deletions: 0 });
 
@@ -16,7 +21,7 @@ export function summarizeChangedFiles(
   };
 
   for (const file of files) {
-    const bucket = breakdown[classifyChangedFile(file.path)];
+    const bucket = breakdown[changedFileKind(file)];
     bucket.additions += file.additions;
     bucket.deletions += file.deletions;
   }
