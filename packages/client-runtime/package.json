@@ -427,6 +427,10 @@
       "types": "./src/state/threadSort.ts",
       "default": "./src/state/threadSort.ts"
     },
+    "./state/sidebar-view": {
+      "types": "./src/state/sidebarView.ts",
+      "default": "./src/state/sidebarView.ts"
+    },
     "./state/thread-inbox": {
       "types": "./src/state/threadInbox.ts",
       "default": "./src/state/threadInbox.ts"

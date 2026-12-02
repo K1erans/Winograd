@@ -147,7 +147,7 @@ const WORKING_EXIT_GRACE_MS = 2_000;
  */
 const STALE_EXIT_MS = 60_000;
 
-type InboxObservation = {
+export type InboxObservation = {
   readonly isWorking: (thread: WorkingThreadInput & ThreadKeyInput) => boolean;
   readonly returnedAt: (thread: ThreadKeyInput) => number | undefined;
 };
