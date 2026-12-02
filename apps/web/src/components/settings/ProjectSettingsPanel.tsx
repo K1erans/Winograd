@@ -53,6 +53,7 @@ import {
 } from "./ProjectFaviconPickerDialog";
 import { ProjectActionsSettings } from "./ProjectActionsSettings";
 import { ProjectDefaultsSettings } from "./ProjectDefaultsSettings";
+import { ProjectLocalMirrorFilterSettings } from "./ProjectLocalMirrorFilterSettings";
 import { ProjectRepositoriesSettings } from "./ProjectRepositoriesSettings";
 import { ProjectWorktreeLayoutSettings } from "./ProjectWorktreeLayoutSettings";
 import {
@@ -742,6 +743,7 @@ function ProjectDetail({
         <ProjectActionsSettings />
         <ProjectRepositoriesSettings members={group.memberProjects} />
         <ProjectWorktreeLayoutSettings members={group.memberProjects} />
+        <ProjectLocalMirrorFilterSettings />
         {checkoutChoices}
         <SettingsSection title={gt("Danger")}>
           <SettingsRow

@@ -3,14 +3,18 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 
 import {
+  DEFAULT_LOCAL_MIRROR_FILTER_OVERRIDES,
   LOCAL_MIRROR_INLINE_DELTA_MAX_BYTES,
   LOCAL_MIRROR_WATCH_MAX_QUEUED_BYTES,
   LOCAL_MIRROR_WATCH_MAX_QUEUED_EVENTS,
+  type LocalMirrorFilterOverrides,
   type LocalMirrorWatchServerMessage,
 } from "@t3tools/contracts";
+import { compressZstdWithDictionary } from "@t3tools/shared/localMirrorDictDelta";
 import {
   isExcludedLocalMirrorDirectory,
   isExcludedLocalMirrorPath,
+  normalizeLocalMirrorFilterOverrides,
 } from "@t3tools/shared/localMirrorFilter";
 import {
   canonicalizeLocalMirrorPath,
@@ -27,19 +31,79 @@ import type {
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
+import * as LocalMirrorProjectFilterResolver from "./LocalMirrorProjectFilterResolver.ts";
 import * as LocalMirrorWorkspaceFence from "./LocalMirrorWorkspaceFence.ts";
 
 const HASH_CHUNK_BYTES = 64 * 1024;
+const MAX_KNOWN_BLOB_ENTRIES = 256;
+const MAX_KNOWN_BLOB_FILE_BYTES = 1024 * 1024;
+const MAX_KNOWN_BLOB_TOTAL_BYTES = 8 * 1024 * 1024;
+
+interface CachedWatchBlob {
+  readonly sha256: string;
+  readonly bytes: Uint8Array;
+}
+
+class BoundedWatchBlobCache {
+  private readonly entries = new Map<string, CachedWatchBlob>();
+  private totalBytes = 0;
+
+  get(relativePath: string): CachedWatchBlob | undefined {
+    const existing = this.entries.get(relativePath);
+
+    if (existing !== undefined) {
+      // Refresh LRU position.
+      this.entries.delete(relativePath);
+      this.entries.set(relativePath, existing);
+    }
+
+    return existing;
+  }
+
+  set(relativePath: string, blob: CachedWatchBlob): void {
+    if (blob.bytes.byteLength > MAX_KNOWN_BLOB_FILE_BYTES) {
+      this.delete(relativePath);
+
+      return;
+    }
+
+    this.delete(relativePath);
+    this.entries.set(relativePath, blob);
+    this.totalBytes += blob.bytes.byteLength;
+
+    while (
+      this.entries.size > MAX_KNOWN_BLOB_ENTRIES ||
+      this.totalBytes > MAX_KNOWN_BLOB_TOTAL_BYTES
+    ) {
+      const oldestKey = this.entries.keys().next().value;
+
+      if (oldestKey === undefined) break;
+      this.delete(oldestKey);
+    }
+  }
+
+  delete(relativePath: string): void {
+    const existing = this.entries.get(relativePath);
+
+    if (existing !== undefined) {
+      this.totalBytes -= existing.bytes.byteLength;
+      this.entries.delete(relativePath);
+    }
+  }
+}
 
 export interface WorkspaceWatchInput {
   readonly watchId: string;
   readonly workspaceRoot: string;
   readonly paths?: readonly string[];
+  readonly supportsZstdDictDelta?: boolean;
+  readonly filterOverrides?: LocalMirrorFilterOverrides;
 }
 
 export interface WorkspaceWatchServiceOptions {
@@ -106,6 +170,11 @@ const make = Effect.fn("WorkspaceWatchService.make")(function* (
 ) {
   const path = yield* Path.Path;
   const fence = yield* LocalMirrorWorkspaceFence.LocalMirrorWorkspaceFence;
+
+  const projectFilterResolver = yield* Effect.serviceOption(
+    LocalMirrorProjectFilterResolver.LocalMirrorProjectFilterResolver,
+  );
+
   const watcher = options?.watcher ?? createNativeOrFallbackWorkspaceWatcher();
   const inlineDeltaMaxBytes = options?.inlineDeltaMaxBytes ?? LOCAL_MIRROR_INLINE_DELTA_MAX_BYTES;
   const maxQueuedEvents = options?.maxQueuedEvents ?? LOCAL_MIRROR_WATCH_MAX_QUEUED_EVENTS;
@@ -115,6 +184,7 @@ const make = Effect.fn("WorkspaceWatchService.make")(function* (
     realWorkspaceRoot: string,
     startDir: string,
     startRel: string,
+    filter: LocalMirrorFilterOverrides,
   ): Promise<readonly string[]> => {
     const collected: string[] = [startDir];
 
@@ -137,7 +207,7 @@ const make = Effect.fn("WorkspaceWatchService.make")(function* (
         const name = dirent.name.normalize("NFC");
         const rel = current.rel.length === 0 ? name : `${current.rel}/${name}`;
 
-        if (isExcludedLocalMirrorDirectory(rel)) continue;
+        if (isExcludedLocalMirrorDirectory(rel, filter)) continue;
 
         const abs = path.join(current.abs, dirent.name);
         collected.push(abs);
@@ -156,6 +226,8 @@ const make = Effect.fn("WorkspaceWatchService.make")(function* (
       watchId: string,
       workspaceRoot: string,
       relativePath: string,
+      knownBlobs: BoundedWatchBlobCache | null,
+      filter: LocalMirrorFilterOverrides,
       onDirectoryDiscovered?: (absDir: string, relDir: string) => Effect.Effect<void>,
     ): Effect.fn.Return<LocalMirrorWatchServerMessage | null> {
       const resolved = yield* fence
@@ -189,6 +261,8 @@ const make = Effect.fn("WorkspaceWatchService.make")(function* (
       );
 
       if (statResult === null) {
+        knownBlobs?.delete(relativePath);
+
         return {
           type: "invalidate",
           watchId,
@@ -198,7 +272,10 @@ const make = Effect.fn("WorkspaceWatchService.make")(function* (
       }
 
       if (statResult.isDirectory()) {
-        if (onDirectoryDiscovered !== undefined && !isExcludedLocalMirrorDirectory(relativePath)) {
+        if (
+          onDirectoryDiscovered !== undefined &&
+          !isExcludedLocalMirrorDirectory(relativePath, filter)
+        ) {
           yield* onDirectoryDiscovered(resolved.realPath, relativePath);
         }
 
@@ -215,8 +292,15 @@ const make = Effect.fn("WorkspaceWatchService.make")(function* (
         Effect.flatMap((opened) =>
           Effect.gen(function* () {
             const executable = hasExecutableBit(opened.stat.mode);
+            const priorBlob = knownBlobs?.get(relativePath);
 
-            if (opened.stat.size <= inlineDeltaMaxBytes) {
+            const canReadForInlineOrDict =
+              opened.stat.size <= inlineDeltaMaxBytes ||
+              (knownBlobs !== null &&
+                priorBlob !== undefined &&
+                opened.stat.size <= MAX_KNOWN_BLOB_FILE_BYTES);
+
+            if (canReadForInlineOrDict) {
               const bytes = yield* Effect.tryPromise({
                 try: () => readUpTo(opened.handle, opened.stat.size),
                 catch: () => null,
@@ -226,18 +310,69 @@ const make = Effect.fn("WorkspaceWatchService.make")(function* (
 
               const sha256 = NodeCrypto.createHash("sha256").update(bytes).digest("hex");
 
+              if (
+                knownBlobs !== null &&
+                priorBlob !== undefined &&
+                priorBlob.sha256 !== sha256 &&
+                bytes.byteLength > 0
+              ) {
+                const deltaBytes = yield* Effect.tryPromise({
+                  try: () => compressZstdWithDictionary(bytes, priorBlob.bytes, { level: 3 }),
+                  catch: () => null,
+                });
+
+                knownBlobs.set(relativePath, { sha256, bytes });
+
+                if (
+                  deltaBytes !== null &&
+                  deltaBytes.byteLength <= inlineDeltaMaxBytes &&
+                  deltaBytes.byteLength < bytes.byteLength
+                ) {
+                  return {
+                    type: "delta",
+                    watchId,
+                    relativePath,
+                    sha256,
+                    baseSha256: priorBlob.sha256,
+                    sizeBytes: bytes.byteLength,
+                    mtimeMs: opened.stat.mtimeMs,
+                    executable,
+                    encoding: "zstd-dict",
+                    contentBase64: Buffer.from(deltaBytes).toString("base64"),
+                  } satisfies LocalMirrorWatchServerMessage;
+                }
+              } else {
+                knownBlobs?.set(relativePath, { sha256, bytes });
+              }
+
+              if (bytes.byteLength <= inlineDeltaMaxBytes) {
+                return {
+                  type: "delta",
+                  watchId,
+                  relativePath,
+                  sha256,
+                  sizeBytes: bytes.byteLength,
+                  mtimeMs: opened.stat.mtimeMs,
+                  executable,
+                  encoding: "raw",
+                  contentBase64: Buffer.from(bytes).toString("base64"),
+                } satisfies LocalMirrorWatchServerMessage;
+              }
+
               return {
-                type: "delta",
+                type: "invalidate",
                 watchId,
                 relativePath,
+                kind: "modified",
+                entryKind: "file",
                 sha256,
                 sizeBytes: bytes.byteLength,
                 mtimeMs: opened.stat.mtimeMs,
                 executable,
-                encoding: "raw",
-                contentBase64: Buffer.from(bytes).toString("base64"),
               } satisfies LocalMirrorWatchServerMessage;
             }
+
+            knownBlobs?.delete(relativePath);
 
             const sha256 = yield* Effect.tryPromise({
               try: () => hashHandle(opened.handle),
@@ -261,13 +396,16 @@ const make = Effect.fn("WorkspaceWatchService.make")(function* (
         ),
         Effect.scoped,
         Effect.catchTags({
-          LocalMirrorFileNotFoundError: () =>
-            Effect.succeed<LocalMirrorWatchServerMessage>({
+          LocalMirrorFileNotFoundError: () => {
+            knownBlobs?.delete(relativePath);
+
+            return Effect.succeed<LocalMirrorWatchServerMessage>({
               type: "invalidate",
               watchId,
               relativePath,
               kind: "deleted",
-            }),
+            });
+          },
           LocalMirrorPathBlockedError: () => Effect.succeed(null),
           LocalMirrorWorkspaceUnauthorizedError: () => Effect.succeed(null),
           LocalMirrorFenceOperationError: () => Effect.succeed(null),
@@ -277,9 +415,17 @@ const make = Effect.fn("WorkspaceWatchService.make")(function* (
     });
 
   const watch: WorkspaceWatchService["Service"]["watch"] = Effect.fn("WorkspaceWatchService.watch")(
-    function* ({ watchId, workspaceRoot, paths }) {
+    function* ({ watchId, workspaceRoot, paths, supportsZstdDictDelta, filterOverrides }) {
       const authorized = yield* fence.authorizeWorkspaceRoot(workspaceRoot);
       const isFullWorkspaceWatch = paths === undefined || paths.length === 0;
+      const knownBlobs = supportsZstdDictDelta === true ? new BoundedWatchBlobCache() : null;
+
+      const effectiveFilter: LocalMirrorFilterOverrides =
+        filterOverrides !== undefined
+          ? normalizeLocalMirrorFilterOverrides(filterOverrides)
+          : Option.isSome(projectFilterResolver)
+            ? yield* projectFilterResolver.value.resolveForWorkspace(workspaceRoot)
+            : DEFAULT_LOCAL_MIRROR_FILTER_OVERRIDES;
 
       // Map watched directory -> tracked filenames -> workspace-relative path (null value = watch all files in dir).
       const watchedDirectories = new Map<string, Map<string, string> | null>();
@@ -305,10 +451,43 @@ const make = Effect.fn("WorkspaceWatchService.make")(function* (
           if (tracked !== null) {
             tracked.set(fileName, relativePath);
           }
+
+          // Seed initial known blob so the very first remote edit can emit a zstd-dict delta.
+          if (knownBlobs !== null) {
+            yield* fence.openFile({ workspaceRoot, relativePath, mode: "read" }).pipe(
+              Effect.flatMap((opened) =>
+                opened.stat.size <= MAX_KNOWN_BLOB_FILE_BYTES
+                  ? Effect.tryPromise({
+                      try: () => readUpTo(opened.handle, opened.stat.size),
+                      catch: () => null,
+                    }).pipe(
+                      Effect.tap((bytes) =>
+                        Effect.sync(() => {
+                          if (bytes !== null) {
+                            const sha256 = NodeCrypto.createHash("sha256")
+                              .update(bytes)
+                              .digest("hex");
+
+                            knownBlobs.set(relativePath, { sha256, bytes });
+                          }
+                        }),
+                      ),
+                    )
+                  : Effect.void,
+              ),
+              Effect.scoped,
+              Effect.ignore,
+            );
+          }
         }
       } else {
         const dirs = yield* Effect.promise(() =>
-          collectNonExcludedDirs(authorized.realWorkspaceRoot, authorized.realWorkspaceRoot, ""),
+          collectNonExcludedDirs(
+            authorized.realWorkspaceRoot,
+            authorized.realWorkspaceRoot,
+            "",
+            effectiveFilter,
+          ),
         );
 
         for (const dir of dirs) {
@@ -389,7 +568,7 @@ const make = Effect.fn("WorkspaceWatchService.make")(function* (
 
             if (rel.length === 0 || rel.startsWith("../") || rel === "..") return;
 
-            if (isExcludedLocalMirrorPath(rel)) return;
+            if (isExcludedLocalMirrorPath(rel, effectiveFilter)) return;
 
             Queue.offerUnsafe(rawQueue, { kind: "file", relativePath: rel });
           },
@@ -406,7 +585,7 @@ const make = Effect.fn("WorkspaceWatchService.make")(function* (
       const onDirectoryDiscovered = isFullWorkspaceWatch
         ? (absDir: string, relDir: string) =>
             Effect.promise(() =>
-              collectNonExcludedDirs(authorized.realWorkspaceRoot, absDir, relDir),
+              collectNonExcludedDirs(authorized.realWorkspaceRoot, absDir, relDir, effectiveFilter),
             ).pipe(
               Effect.tap((subDirs) =>
                 Effect.sync(() => {
@@ -447,6 +626,8 @@ const make = Effect.fn("WorkspaceWatchService.make")(function* (
             watchId,
             workspaceRoot,
             item.relativePath,
+            knownBlobs,
+            effectiveFilter,
             onDirectoryDiscovered,
           );
 

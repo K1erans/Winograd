@@ -9,6 +9,7 @@ import {
   DesktopLocalMirrorConflictDiffInputSchema,
   DesktopLocalMirrorConflictDiffResultSchema,
   DesktopLocalMirrorDiagnosticsSnapshotSchema,
+  DesktopLocalMirrorDownloadSkippedFileInputSchema,
   DesktopLocalMirrorFileStatusSchema,
   DesktopLocalMirrorGetMirrorStateInputSchema,
   DesktopLocalMirrorListConflictsInputSchema,
@@ -46,6 +47,17 @@ export const materializeLocalMirrorFile = DesktopIpc.makeIpcMethod({
     const localMirror = yield* DesktopLocalMirror.DesktopLocalMirror;
 
     return yield* localMirror.materializeFile(input);
+  }),
+});
+
+export const downloadSkippedLocalMirrorFile = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.LOCAL_MIRROR_DOWNLOAD_SKIPPED_FILE_CHANNEL,
+  payload: DesktopLocalMirrorDownloadSkippedFileInputSchema,
+  result: DesktopLocalMirrorMaterializeFileResultSchema,
+  handler: Effect.fn("desktop.ipc.localMirror.downloadSkippedFile")(function* (input) {
+    const localMirror = yield* DesktopLocalMirror.DesktopLocalMirror;
+
+    return yield* localMirror.downloadSkippedFile(input);
   }),
 });
 

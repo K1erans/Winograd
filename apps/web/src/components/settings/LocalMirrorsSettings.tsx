@@ -340,11 +340,17 @@ export function LocalMirrorsSettings() {
     const key = `large:${environmentId}:${workspaceRoot}:${relativePath}`;
     setBusyKey(key);
 
-    const result = await mirrorBridge.materializeFile({
-      environmentId,
-      workspaceRoot,
-      relativePath,
-    });
+    const result = mirrorBridge.downloadSkippedFile
+      ? await mirrorBridge.downloadSkippedFile({
+          environmentId,
+          workspaceRoot,
+          relativePath,
+        })
+      : await mirrorBridge.materializeFile({
+          environmentId,
+          workspaceRoot,
+          relativePath,
+        });
 
     setBusyKey(null);
 

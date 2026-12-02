@@ -106,7 +106,9 @@ import * as PeerLinkRequests from "./peer/PeerLinkRequests.ts";
 import * as LocalMirrorFileService from "./localMirror/LocalMirrorFileService.ts";
 import * as LocalMirrorHttp from "./localMirror/LocalMirrorHttp.ts";
 import * as LocalMirrorPackCache from "./localMirror/LocalMirrorPackCache.ts";
+import * as LocalMirrorProjectFilterResolver from "./localMirror/LocalMirrorProjectFilterResolver.ts";
 import * as LocalMirrorWorkspaceFence from "./localMirror/LocalMirrorWorkspaceFence.ts";
+import * as LocalMirrorWorktreeDelta from "./localMirror/LocalMirrorWorktreeDelta.ts";
 import * as WorkspaceWatchService from "./localMirror/WorkspaceWatchService.ts";
 import * as PeerLinks from "./peer/PeerLinks.ts";
 import * as PeerMcpClient from "./peer/PeerMcpClient.ts";
@@ -601,17 +603,30 @@ const layerWorkspaceFileSystem = WorkspaceFileSystem.layer.pipe(
   Layer.provide(layerKnownWorkspaces),
 );
 
+const layerLocalMirrorFence = LocalMirrorWorkspaceFence.layer.pipe(
+  Layer.provide(Layer.mergeAll(layerKnownWorkspaces, ServerInternalPaths.layer)),
+);
+
+const layerLocalMirrorProjectFilterResolver = LocalMirrorProjectFilterResolver.layer.pipe(
+  Layer.provide(ProjectStore.layer),
+  Layer.provide(layerServerSettings),
+);
+
+const layerLocalMirrorDeps = Layer.mergeAll(
+  layerLocalMirrorFence,
+  layerLocalMirrorProjectFilterResolver,
+);
+
+const layerLocalMirrorPackCache = LocalMirrorPackCache.layer().pipe(
+  Layer.provide(layerLocalMirrorDeps),
+);
+
 const layerLocalMirror = Layer.mergeAll(
   LocalMirrorFileService.layer(),
-  LocalMirrorPackCache.layer(),
+  layerLocalMirrorPackCache,
+  LocalMirrorWorktreeDelta.layer().pipe(Layer.provide(layerLocalMirrorPackCache)),
   WorkspaceWatchService.layer(),
-).pipe(
-  Layer.provide(
-    LocalMirrorWorkspaceFence.layer.pipe(
-      Layer.provide(Layer.mergeAll(layerKnownWorkspaces, ServerInternalPaths.layer)),
-    ),
-  ),
-);
+).pipe(Layer.provide(layerLocalMirrorDeps));
 
 const layerWorkspace = Layer.mergeAll(
   WorkspacePaths.layer,
