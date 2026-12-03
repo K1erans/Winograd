@@ -2,27 +2,21 @@ import {
   EDITORS,
   findCustomOpenProfile,
   type ContextMenuItem,
-  type ContextMenuSource,
   type CustomOpenProfile,
   type CustomOpenProfileId,
   type EditorId,
   type EnvironmentId,
+  type ContextMenuSource,
 } from "@t3tools/contracts";
-import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
-import { useAtomValue } from "@effect/atom-react";
-import { Predicate } from "effect";
-import { msg, useMessages } from "gt-react";
 
+import { contextMenuSourceOf } from "./contextMenuSource";
+import { resolveDiffPathForWorkspace } from "./diffFileActions";
 import {
   revealInFileExplorerLabel,
   revealInFileExplorerLabelForKind,
   revealInFileExplorerLabelForOs,
 } from "~/components/preview/fileExplorerLabel";
-import { toastManager } from "./components/ui/toast";
-import { contextMenuSourceOf } from "./contextMenuSource";
-import { resolveDiffPathForWorkspace } from "./diffFileActions";
 import { useEditorMenuIcons } from "./editorMenuIcons";
-import type { MessageResolver } from "./i18n/messages";
 import { readLocalApi } from "./localApi";
 import {
   resolveOpenInAvailableEditors,
@@ -30,6 +24,13 @@ import {
   type OpenInDispatchTransport,
 } from "./openInDispatch";
 import { serverEnvironment } from "./state/server";
+import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
+import { toastManager } from "./components/ui/toast";
+import { useAtomValue } from "@effect/atom-react";
+import { msg, useMessages } from "gt-react";
+
+import type { MessageResolver } from "./i18n/messages";
+import { Predicate } from "effect";
 
 export type FileContextMenuAction =
   | "reveal-in-folder"
@@ -100,45 +101,46 @@ function buildFileContextMenuItems(input: {
     });
   }
 
-  const editorChildren: ContextMenuItem<FileContextMenuAction>[] = input.capabilities.editorIds
-    .filter((id) => id !== "file-manager")
-    .map((editorId) => {
-      const iconImage = input.editorIcons.get(editorId);
+  const editorIds = input.capabilities.editorIds.filter((id) => id !== "file-manager");
 
-      return {
-        id: `editor:${editorId}` as const,
-        label: EDITOR_LABEL_BY_ID.get(editorId) ?? editorId,
-        ...(iconImage !== undefined && { iconImage }),
-      };
-    });
-
-  const profileChildren: ContextMenuItem<FileContextMenuAction>[] =
-    input.capabilities.customProfiles.map((profile, index) => ({
-      id: `profile:${profile.id}` as const,
-      label: profile.name,
-      icon: "terminal",
-      ...(index === 0 && editorChildren.length > 0 && { separatorBefore: true }),
-    }));
-
-  if (editorChildren.length > 0 || profileChildren.length > 0) {
+  if (editorIds.length > 0 || input.capabilities.customProfiles.length > 0) {
     items.push({
       id: "open-with",
       label: input.resolve(msg("Open with")),
-      children: [...editorChildren, ...profileChildren],
+      children: [
+        ...editorIds.map((editorId) => {
+          const iconImage = input.editorIcons.get(editorId);
+
+          return iconImage === undefined
+            ? {
+                id: `editor:${editorId}` as const,
+                label: EDITOR_LABEL_BY_ID.get(editorId) ?? editorId,
+              }
+            : {
+                id: `editor:${editorId}` as const,
+                label: EDITOR_LABEL_BY_ID.get(editorId) ?? editorId,
+                iconImage,
+              };
+        }),
+        ...input.capabilities.customProfiles.map((p, i) => ({
+          id: `profile:${p.id}` as const,
+          label: p.name,
+          icon: "terminal" as const,
+          ...(i === 0 && editorIds.length > 0 && { separatorBefore: true }),
+        })),
+      ],
     });
   }
 
   return items;
 }
 
-export interface UseFileContextMenuOptions {
-  readonly transport?: OpenInDispatchTransport;
-  readonly desktopLocalEditors?: ReadonlyArray<EditorId>;
-}
-
 export function useFileContextMenu(
   environmentId: EnvironmentId | null,
-  options?: UseFileContextMenuOptions,
+  options?: {
+    readonly transport?: OpenInDispatchTransport;
+    readonly desktopLocalEditors?: ReadonlyArray<EditorId>;
+  },
 ) {
   const openIn = useOpenInDispatch(
     environmentId,
@@ -149,9 +151,10 @@ export function useFileContextMenu(
   const serverConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));
   const resolve = useMessages();
 
-  const isLocalExec = openIn.mode.kind === "local-exec";
-  const isLocalMirror = openIn.mode.kind === "local-mirror";
-  const isDesktopLocal = openIn.mode.kind === "desktop-local";
+  const kind = openIn.mode.kind;
+  const isLocalExec = kind === "local-exec";
+  const isLocalMirror = kind === "local-mirror";
+  const isDesktopLocal = kind === "desktop-local";
 
   const availableEditors = resolveOpenInAvailableEditors({
     mode: openIn.mode,
@@ -160,35 +163,25 @@ export function useFileContextMenu(
     desktopLocalEditors: options?.desktopLocalEditors ?? openIn.desktopLocalEditors,
   });
 
-  const { customProfiles } = openIn;
-
-  const desktopRevealLabel =
-    isDesktopLocal && availableEditors.includes("file-manager")
-      ? revealInFileExplorerLabelForOs(
-          typeof navigator !== "undefined" && /mac/iu.test(navigator.platform)
-            ? "darwin"
-            : typeof navigator !== "undefined" && /win/iu.test(navigator.platform)
-              ? "windows"
-              : "linux",
-          resolve,
-        )
-      : undefined;
-
   const capabilities: FileContextMenuCapabilities = {
+    // WSL can reveal in Windows Explorer despite reporting Linux; use server wording.
     revealLabel:
       isLocalExec &&
-      serverConfig?.shellRevealInFileManager &&
+      serverConfig?.shellRevealInFileManager === true &&
       serverConfig.availableEditors.includes("file-manager")
         ? serverConfig.shellRevealInFileManagerKind === undefined
           ? revealInFileExplorerLabelForOs(serverConfig.environment.platform.os, resolve)
           : revealInFileExplorerLabelForKind(serverConfig.shellRevealInFileManagerKind, resolve)
-        : isLocalMirror
-          ? revealInFileExplorerLabel(navigator.platform, resolve)
-          : desktopRevealLabel,
+        : isLocalMirror || (isDesktopLocal && availableEditors.includes("file-manager"))
+          ? revealInFileExplorerLabel(
+              typeof navigator !== "undefined" ? navigator.platform : "",
+              resolve,
+            )
+          : undefined,
     canOpenDefault:
       (isLocalExec || isLocalMirror || isDesktopLocal) && availableEditors.includes("file-manager"),
     editorIds: availableEditors,
-    customProfiles,
+    customProfiles: openIn.customProfiles,
   };
 
   const editorIcons = useEditorMenuIcons(availableEditors);
@@ -196,83 +189,79 @@ export function useFileContextMenu(
   const editorFailureTitle = (label: string) =>
     resolve(msg("Could not open in {editor}", { editor: label }));
 
-  const activate = async (action: FileContextMenuAction, target: FileContextMenuTarget) => {
+  const activate = async (
+    action: FileContextMenuAction,
+    target: FileContextMenuTarget,
+  ): Promise<void> => {
     const absolutePath = resolveFileContextMenuAbsolutePath(target);
 
     if (absolutePath === null) return;
 
-    const rootField =
-      target.workspaceRoot !== undefined ? { workspaceRoot: target.workspaceRoot } : {};
+    const base = {
+      targetPath: absolutePath,
+      isFile: target.isDirectory !== true,
+      ...(target.workspaceRoot !== undefined && { workspaceRoot: target.workspaceRoot }),
+    };
 
     if (action.startsWith("profile:")) {
-      const profile = findCustomOpenProfile(
-        capabilities.customProfiles,
-        action.slice("profile:".length),
-      );
+      const profile = findCustomOpenProfile(capabilities.customProfiles, action.slice(8));
 
       if (!profile) return;
 
       const result = await openIn.dispatch({
         action: "open-profile",
-        targetPath: absolutePath,
         profileId: profile.id,
-        isFile: target.isDirectory !== true,
-        ...rootField,
+        ...base,
       });
 
-      if (Predicate.isTagged(result, "Failure")) {
+      if (Predicate.isTagged(result, "Failure"))
         toastManager.add({
           type: "error",
           title: editorFailureTitle(profile.name),
           description: absolutePath,
         });
-      }
 
       return;
     }
 
     if (environmentId === null && !isDesktopLocal) return;
+
     const reveal = action === "reveal-in-folder";
 
-    // SAFETY: every remaining action besides open and reveal is `editor:${EditorId}`.
+    // SAFETY: every action besides open and reveal is `editor:${EditorId}`, so the suffix is an EditorId.
     const editor =
       action === "open" || reveal
         ? ("file-manager" as const)
         : (action.slice("editor:".length) as EditorId);
 
-    if (
-      (action === "open" && !capabilities.canOpenDefault) ||
-      (reveal && capabilities.revealLabel === undefined) ||
-      (action !== "open" && !reveal && !capabilities.editorIds.includes(editor))
-    ) {
-      return;
-    }
+    if (action === "open" && !capabilities.canOpenDefault) return;
+
+    if (reveal && capabilities.revealLabel === undefined) return;
+
+    if (action !== "open" && !reveal && !capabilities.editorIds.includes(editor)) return;
 
     const result = await openIn.dispatch({
       action: "open-editor",
-      targetPath: absolutePath,
+      ...base,
       editor,
-      isFile: target.isDirectory !== true,
-      ...rootField,
       reveal: reveal || undefined,
       transport: options?.transport,
     });
 
-    if (Predicate.isTagged(result, "Failure")) {
-      toastManager.add({
-        type: "error",
-        title:
-          action === "open"
-            ? resolve(msg("Could not open file"))
-            : reveal
-              ? resolve(msg("Unable to reveal file"))
-              : editorFailureTitle(EDITOR_LABEL_BY_ID.get(editor) ?? editor),
-        description: absolutePath,
-      });
-    }
+    if (!Predicate.isTagged(result, "Failure")) return;
+    toastManager.add({
+      type: "error",
+      title:
+        action === "open"
+          ? resolve(msg("Could not open file"))
+          : reveal
+            ? resolve(msg("Unable to reveal file"))
+            : editorFailureTitle(EDITOR_LABEL_BY_ID.get(editor) ?? editor),
+      description: absolutePath,
+    });
   };
 
-  const itemsForTarget = (target: FileContextMenuTarget) =>
+  const buildItems = (target: FileContextMenuTarget) =>
     isLocalMirror && target.isDirectory
       ? []
       : buildFileContextMenuItems({
@@ -286,17 +275,18 @@ export function useFileContextMenu(
     target: FileContextMenuTarget,
     position?: { x: number; y: number },
     source?: ContextMenuSource,
-  ) => {
+  ): Promise<void> => {
     const api = readLocalApi();
-    const items = itemsForTarget(target);
+    const items = buildItems(target);
 
-    if (items.length === 0 || !api) return;
+    if (items.length === 0 || api === undefined) return;
     const clicked = await api.contextMenu.show(items, position, source);
 
-    if (clicked !== null) await activate(clicked, target);
+    if (clicked === null) return;
+    await activate(clicked, target);
   };
 
-  return { buildItems: itemsForTarget, capabilities, activate, show };
+  return { buildItems, capabilities, activate, show };
 }
 
 export function useFileContextMenuHandler(environmentId: EnvironmentId | null) {

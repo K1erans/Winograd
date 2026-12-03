@@ -1,58 +1,33 @@
 import "~/index.css";
 
-import {
-  DEFAULT_CLIENT_SETTINGS,
-  DEFAULT_SERVER_SETTINGS,
-  EnvironmentId,
-  type DesktopLocalMirrorBridge,
-  type DesktopLocalMirrorWorkspaceStatus,
-} from "@t3tools/contracts";
+import * as C from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { act, render } from "../../../test/render";
-import {
-  ensureClientSettingsHydrated,
-  getClientSettings,
-  persistClientSettingsPatch,
-} from "../../hooks/useSettings";
+import * as Settings from "../../hooks/useSettings";
 import {
   requestLocalMirrorSafetyValveDecision,
   type LocalMirrorSafetyValveDecision,
 } from "../../state/localMirrorStatus";
-import {
-  installMockDesktopBridge,
-  makeMirrorStatus,
-  makeMockLocalLauncher,
-  makeMockLocalMirror,
-  MOCK_SAFETY_VALVE,
-} from "../../test-localMirror";
-import {
-  CustomOpenProfilesSettings,
-  LocalMirrorsSettings,
-  ProjectLocalMirrorFilterSettings,
-} from "../settings/LocalMirrorsSettings";
-import {
-  LocalMirrorConflictPanel,
-  LocalMirrorSafetyValveDialogHost,
-  LocalMirrorSkippedFilesControl,
-  useCommandPaletteLocalMirrorItems,
-} from "./LocalMirrorConflictPanel";
+import * as T from "../../test-localMirror";
+import * as S from "../settings/LocalMirrorsSettings";
+import * as P from "./LocalMirrorConflictPanel";
 
 const st = vi.hoisted(() => ({
   updateScoped: vi.fn(),
   dispatch: vi.fn(async () => ({ _tag: "Success", value: "local-mirror" })),
 }));
 
+// SAFETY: minimal test stubs for session, dispatch, and scoped settings.
 vi.mock(import("../../state/session"), async (o) => ({
   ...(await o()),
-  // SAFETY: test stub returns fixed env set matching mocked settings scope.
   useEnvironmentsWithScope: (() => new Set(["env-1"])) as never,
 }));
 
+// SAFETY: test stub exposes active local-mirror dispatch for CommandPaletteLocalMirrorItems.
 vi.mock(import("../../openInDispatch"), async (o) => ({
   ...(await o()),
-  // SAFETY: test stub exposes active local-mirror dispatch for CommandPaletteLocalMirrorItems.
   useOpenInDispatch: (() => ({
     canOpenLocally: true,
     desktopLocalEditors: ["vscode", "file-manager"] as const,
@@ -60,9 +35,9 @@ vi.mock(import("../../openInDispatch"), async (o) => ({
   })) as never,
 }));
 
+// SAFETY: minimal settings scope shape for ProjectLocalMirrorFilterSettings.
 vi.mock(import("../settings/SettingsScopeContext"), async (o) => ({
   ...(await o()),
-  // SAFETY: minimal settings scope shape for ProjectLocalMirrorFilterSettings.
   useOptionalSettingsScope: (() => ({
     scope: { kind: "global", environmentIds: [] },
     targets: [],
@@ -75,14 +50,14 @@ vi.mock(import("../settings/SettingsScopeContext"), async (o) => ({
   })) as never,
 }));
 
+// SAFETY: implements selector overload with fixed server defaults.
 vi.mock(import("../settings/useScopedSettings"), async (o) => ({
   ...(await o()),
-  // SAFETY: implements selector overload with fixed server defaults.
-  useScopedSettings: (<T = typeof DEFAULT_SERVER_SETTINGS,>(
-    sel?: (s: typeof DEFAULT_SERVER_SETTINGS) => T,
+  useScopedSettings: (<TV = typeof C.DEFAULT_SERVER_SETTINGS,>(
+    sel?: (s: typeof C.DEFAULT_SERVER_SETTINGS) => TV,
   ) => {
     const v = {
-      ...DEFAULT_SERVER_SETTINGS,
+      ...C.DEFAULT_SERVER_SETTINGS,
       localMirrorFilter: { includeGlobs: ["dist/public/**"], excludeGlobs: ["datasets/**"] },
     };
 
@@ -94,70 +69,121 @@ vi.mock(import("../settings/useScopedSettings"), async (o) => ({
 const GIB = 1024 ** 3;
 
 it("covers conflict panel (L5), breaker, safety valve, skipped files, filters, settings (H1), custom profiles, and command palette items", async () => {
-  const [envId, root, sha] = [EnvironmentId.make("env-ui-1"), "/srv/secret-repo", "a".repeat(64)];
+  const [envId, root, sha] = [C.EnvironmentId.make("env-ui-1"), "/srv/secret-repo", "a".repeat(64)];
   const id = { environmentId: envId, workspaceRoot: root };
-  await ensureClientSettingsHydrated();
-  await persistClientSettingsPatch({ ...DEFAULT_CLIENT_SETTINGS });
+  await Settings.ensureClientSettingsHydrated();
+  await Settings.persistClientSettingsPatch({ ...C.DEFAULT_CLIENT_SETTINGS });
   st.dispatch.mockClear();
 
-  const listeners = new Set<(m: readonly DesktopLocalMirrorWorkspaceStatus[]) => void>();
-  let cur: DesktopLocalMirrorWorkspaceStatus | null = null;
-  let resolveHydration!: (s: DesktopLocalMirrorWorkspaceStatus | null) => void;
+  const listeners = new Set<(m: readonly C.DesktopLocalMirrorWorkspaceStatus[]) => void>();
+  let cur: C.DesktopLocalMirrorWorkspaceStatus | null = null;
+  let resolveHydration!: (s: C.DesktopLocalMirrorWorkspaceStatus | null) => void;
 
-  const ms = (ov: Partial<DesktopLocalMirrorWorkspaceStatus>) =>
-    makeMirrorStatus({ ...id, circuitBreaker: null, ...ov });
+  const ms = (ov: Partial<C.DesktopLocalMirrorWorkspaceStatus>) =>
+    T.makeMirrorStatus({ ...id, circuitBreaker: null, ...ov });
 
-  const emit = (next: DesktopLocalMirrorWorkspaceStatus) => {
-    cur = next;
-    listeners.forEach((l) => l([next]));
-  };
+  const emit = (next: C.DesktopLocalMirrorWorkspaceStatus) => (
+    (cur = next),
+    listeners.forEach((l) => l([next]))
+  );
 
   let copied = "";
 
-  const clipSpy = vi.spyOn(navigator.clipboard, "writeText").mockImplementation(async (t) => {
-    copied = t;
-  });
+  const clipSpy = vi
+    .spyOn(navigator.clipboard, "writeText")
+    .mockImplementation(async (t) => void (copied = t));
 
-  const ll = makeMockLocalLauncher();
+  const ll = T.makeMockLocalLauncher();
 
-  const lm = makeMockLocalMirror({
+  const diffRes = {
+    ok: true as const,
+    relativePath: "src/shared.ts",
+    reason: "divergent-edit" as const,
+    localExists: true,
+    remoteExists: true,
+    ancestorExists: false,
+    isBinary: false,
+    localContent: "v=1\n",
+    remoteContent: "v=2\n",
+    ancestorContent: null,
+    unifiedDiff: "-export const v = 2;\n+export const v = 1;\n",
+    localSha256: sha,
+    remoteSha256: sha,
+    ancestorSha256: null,
+  };
+
+  const entry = {
+    ...id,
+    key: "m1",
+    kind: "mirror" as const,
+    environmentLabel: "Prod Box",
+    localPath: "/cache/m/p/repo",
+    openCount: 3,
+    lastOpenedAt: 1000,
+    lastActivityAt: 1000,
+    sizeBytes: 500 * 1024 * 1024,
+    pinned: false,
+    active: true,
+    dirty: false,
+    conflictCount: 1,
+  };
+
+  const cacheStats = {
+    totalBytes: 512 * 1024 * 1024,
+    configuredCapBytes: 5 * GIB,
+    effectiveCapBytes: 2 * GIB,
+    freeDiskBytes: 20 * GIB,
+    mirrorCount: 1,
+    singleFileCount: 1,
+    pinnedCount: 0,
+    dirtyCount: 0,
+    conflictedCount: 1,
+    standbyCount: 0,
+    pendingTrashCount: 0,
+    entries: [entry],
+  };
+
+  const diag = {
+    capacity: 200,
+    recordedCount: 14,
+    droppedCount: 0,
+    activeMirrorCount: 1,
+    activeSingleFileCount: 1,
+    activeConflictCount: 1,
+    totalSkippedLargeFiles: 1,
+    echoesAbsorbed: 7,
+    watcherOverflows: 1,
+    lastRttMs: 24,
+    avgRttMs: 31,
+    lastWaveTimings: { wave0Ms: 38, wave1Ms: 210, wave2Ms: 95, wave3Ms: 140, totalMs: 483 },
+    entries: [],
+  };
+
+  const dlRes = {
+    ok: true as const,
+    localPath: "/c/v.mp4",
+    sha256: sha,
+    executable: false,
+    sizeBytes: 25e6,
+    reusedWorkspaceMirror: true,
+  };
+
+  const lm = T.makeMockLocalMirror({
     getMirrorState: vi.fn(
-      () => new Promise<DesktopLocalMirrorWorkspaceStatus | null>((r) => (resolveHydration = r)),
+      () => new Promise<C.DesktopLocalMirrorWorkspaceStatus | null>((r) => (resolveHydration = r)),
     ),
     listMirrors: vi.fn(async () => (cur ? [cur] : [])),
-    getConflictDiff: vi.fn(async () => ({
-      ok: true as const,
-      relativePath: "src/shared.ts",
-      reason: "divergent-edit" as const,
-      localExists: true,
-      remoteExists: true,
-      ancestorExists: false,
-      isBinary: false,
-      localContent: "v=1\n",
-      remoteContent: "v=2\n",
-      ancestorContent: null,
-      unifiedDiff: "-export const v = 2;\n+export const v = 1;\n",
-      localSha256: sha,
-      remoteSha256: sha,
-      ancestorSha256: null,
-    })),
+    getConflictDiff: vi.fn(async () => diffRes),
     resolveConflict: vi.fn(async () => ({
       ok: true as const,
       relativePath: "src/shared.ts",
       resolvedAction: "keep-local" as const,
     })),
     abortMassDelete: vi.fn(async () => ({ ok: true as const })),
-    downloadSkippedFile: vi.fn(async () => ({
-      ok: true as const,
-      localPath: "/c/v.mp4",
-      sha256: sha,
-      executable: false,
-      sizeBytes: 25e6,
-      reusedWorkspaceMirror: true,
-    })),
+    downloadSkippedFile: vi.fn(async () => dlRes),
     pinMirror: vi.fn(async ({ pinned }: { pinned: boolean }) => pinned),
     removeMirror: vi
-      .fn<NonNullable<DesktopLocalMirrorBridge["removeMirror"]>>()
+      .fn<NonNullable<C.DesktopLocalMirrorBridge["removeMirror"]>>()
       .mockRejectedValueOnce(new Error("transient"))
       .mockResolvedValue({ removed: true, action: "trashed" as const, reclaimedBytes: 500e6 }),
     clearCache: vi.fn(async () => ({
@@ -166,108 +192,63 @@ it("covers conflict panel (L5), breaker, safety valve, skipped files, filters, s
       skippedCount: 0,
       reclaimedBytes: 512e6,
     })),
-    getCacheStats: vi.fn(async () => ({
-      totalBytes: 512 * 1024 * 1024,
-      configuredCapBytes: 5 * GIB,
-      effectiveCapBytes: 2 * GIB,
-      freeDiskBytes: 20 * GIB,
-      mirrorCount: 1,
-      singleFileCount: 1,
-      pinnedCount: 0,
-      dirtyCount: 0,
-      conflictedCount: 1,
-      standbyCount: 0,
-      pendingTrashCount: 0,
-      entries: [
-        {
-          ...id,
-          key: "m1",
-          kind: "mirror" as const,
-          environmentLabel: "Prod Box",
-          localPath: "/cache/m/p/repo",
-          openCount: 3,
-          lastOpenedAt: 1000,
-          lastActivityAt: 1000,
-          sizeBytes: 500 * 1024 * 1024,
-          pinned: false,
-          active: true,
-          dirty: false,
-          conflictCount: 1,
-        },
-      ],
-    })),
-    getDiagnostics: vi.fn(async () => ({
-      capacity: 200,
-      recordedCount: 14,
-      droppedCount: 0,
-      activeMirrorCount: 1,
-      activeSingleFileCount: 1,
-      activeConflictCount: 1,
-      totalSkippedLargeFiles: 1,
-      echoesAbsorbed: 7,
-      watcherOverflows: 1,
-      lastRttMs: 24,
-      avgRttMs: 31,
-      lastWaveTimings: { wave0Ms: 38, wave1Ms: 210, wave2Ms: 95, wave3Ms: 140, totalMs: 483 },
-      entries: [],
-    })),
+    getCacheStats: vi.fn(async () => cacheStats),
+    getDiagnostics: vi.fn(async () => diag),
     onMirrorStateChange: vi.fn((l) => (listeners.add(l), () => listeners.delete(l))),
   });
 
-  using _b = installMockDesktopBridge({ localLauncher: ll, localMirror: lm });
-  let palette!: ReturnType<typeof useCommandPaletteLocalMirrorItems>;
+  using _b = T.installMockDesktopBridge({ localLauncher: ll, localMirror: lm });
+  let palette!: ReturnType<typeof P.useCommandPaletteLocalMirrorItems>;
 
   function PaletteProbe() {
-    palette = useCommandPaletteLocalMirrorItems({ activeWorkspace: id });
+    palette = P.useCommandPaletteLocalMirrorItems({ activeWorkspace: id });
 
     return null;
   }
 
   try {
+    const skippedFiles = [
+      { relativePath: "assets/video.mp4", sizeBytes: 25 * 1024 * 1024, mtimeMs: 1000 },
+      { relativePath: "assets/iso.img", sizeBytes: 150 * 1024 * 1024, mtimeMs: 1000 },
+    ];
+
     await using screen = await render(
       <div>
         <input aria-label="Active composer" />
         <PaletteProbe />
-        <LocalMirrorConflictPanel {...id} />
-        <LocalMirrorSafetyValveDialogHost />
-        <LocalMirrorSkippedFilesControl
+        <P.LocalMirrorConflictPanel {...id} />
+        <P.LocalMirrorSafetyValveDialogHost />
+        <P.LocalMirrorSkippedFilesControl
           {...id}
           environmentLabel="Prod Box"
-          skippedFiles={[
-            { relativePath: "assets/video.mp4", sizeBytes: 25 * 1024 * 1024, mtimeMs: 1000 },
-            { relativePath: "assets/iso.img", sizeBytes: 150 * 1024 * 1024, mtimeMs: 1000 },
-          ]}
+          skippedFiles={skippedFiles}
         />
-        <ProjectLocalMirrorFilterSettings />
-        <LocalMirrorsSettings />
-        <CustomOpenProfilesSettings />
+        <S.ProjectLocalMirrorFilterSettings />
+        <S.LocalMirrorsSettings />
+        <S.CustomOpenProfilesSettings />
       </div>,
       { router: "/settings/local-mirrors" },
     );
 
     const click = (name: string | RegExp) => userEvent.click(screen.getByRole("button", { name }));
+    const vis = (t: string | RegExp) => expect.element(screen.getByText(t)).toBeVisible();
 
     // 1. L5 hydration guard + conflict banner + diff + resolve
     const input = screen.getByRole("textbox", { name: "Active composer" });
     await userEvent.click(input);
-    emit(
-      ms({
-        workspaceRoot: `${root}/`,
-        state: "conflict",
-        conflicts: [
-          {
-            relativePath: "src/shared.ts",
-            reason: "divergent-edit",
-            localPath: "/c/s.ts",
-            conflictDirPath: "/c/.m/1",
-          },
-        ],
-      }),
-    );
-    await expect.element(screen.getByText("src/shared.ts")).toBeVisible();
+
+    const c1 = {
+      relativePath: "src/shared.ts",
+      reason: "divergent-edit" as const,
+      localPath: "/c/s.ts",
+      conflictDirPath: "/c/.m/1",
+    };
+
+    emit(ms({ workspaceRoot: `${root}/`, state: "conflict", conflicts: [c1] }));
+    await vis("src/shared.ts");
     resolveHydration(ms({ state: "synced" }));
     await Promise.resolve();
-    await expect.element(screen.getByText("src/shared.ts")).toBeVisible();
+    await vis("src/shared.ts");
     expect(document.activeElement).toBe(input.element());
     await click("View Diff");
     await expect.element(page.getByText("-export const v = 2;")).toBeVisible();
@@ -281,44 +262,41 @@ it("covers conflict panel (L5), breaker, safety valve, skipped files, filters, s
     );
 
     // 2. Circuit breaker + Modify-vs-Delete
-    emit(
-      ms({
-        state: "halted",
-        conflicts: [
-          {
-            relativePath: "docs/spec.md",
-            reason: "modify-delete-local",
-            localPath: "/c/d.md",
-            conflictDirPath: "/c/.m/2",
-          },
-        ],
-        circuitBreaker: {
-          kind: "local-mass-delete",
-          direction: "local-to-remote",
-          ancestorFileCount: 100,
-          deletedFileCount: 55,
-          remainingFileCount: 45,
-          ratio: 0.55,
-          sampleDeletedPaths: ["a.ts"],
-          triggeredAtMs: 1e12,
-        },
-      }),
-    );
-    await expect.element(screen.getByText(/55%/)).toBeVisible();
+    const c2 = {
+      relativePath: "docs/spec.md",
+      reason: "modify-delete-local" as const,
+      localPath: "/c/d.md",
+      conflictDirPath: "/c/.m/2",
+    };
+
+    const br = {
+      kind: "local-mass-delete" as const,
+      direction: "local-to-remote" as const,
+      ancestorFileCount: 100,
+      deletedFileCount: 55,
+      remainingFileCount: 45,
+      ratio: 0.55,
+      sampleDeletedPaths: ["a.ts"],
+      triggeredAtMs: 1e12,
+    };
+
+    emit(ms({ state: "halted", conflicts: [c2], circuitBreaker: br }));
+    await vis(/55%/);
     await expect.element(screen.getByRole("button", { name: "Keep Modified" })).toBeVisible();
     await click("Restore from Remote");
     await vi.waitFor(() => expect(lm.abortMassDelete).toHaveBeenCalledWith(id));
 
     // 3. Safety valve dialog host
     let svP: Promise<LocalMirrorSafetyValveDecision> | undefined;
-    await act(() => {
-      svP = requestLocalMirrorSafetyValveDecision({
-        ...id,
-        environmentLabel: "Prod Box",
-        excludedDirectories: [],
-        safetyValve: MOCK_SAFETY_VALVE,
-      });
-    });
+    await act(
+      () =>
+        void (svP = requestLocalMirrorSafetyValveDecision({
+          ...id,
+          environmentLabel: "Prod Box",
+          excludedDirectories: [],
+          safetyValve: T.MOCK_SAFETY_VALVE,
+        })),
+    );
     await page.getByRole("button", { name: "Exclude directory" }).first().click();
     expect(await svP!).toMatchObject({ action: "exclude-directory", directoryPath: "datasets" });
 
@@ -349,8 +327,8 @@ it("covers conflict panel (L5), breaker, safety valve, skipped files, filters, s
 
     // 5. LocalMirrorsSettings (cap, toggles, pin, PII-safe diagnostics, H1 guarded remove retry, clear cache)
     await userEvent.keyboard("{Escape}");
-    await expect.element(screen.getByText(/512 MB/i)).toBeVisible();
-    await expect.element(screen.getByText(/10% of 20\.0 GB/i)).toBeVisible();
+    await vis(/512 MB/i);
+    await vis(/10% of 20\.0 GB/i);
 
     for (const n of [
       /Automatic eviction/i,
@@ -359,7 +337,7 @@ it("covers conflict panel (L5), breaker, safety valve, skipped files, filters, s
       /Prefer Open over SSH/i,
     ])
       await userEvent.click(screen.getByRole("switch", { name: n }));
-    expect(getClientSettings()).toMatchObject({
+    expect(Settings.getClientSettings()).toMatchObject({
       localMirrorAutoEvict: false,
       localMirrorSweepSingleFilesOnQuit: false,
       localMirrorPrewarmEnabled: false,
@@ -412,17 +390,20 @@ it("covers conflict panel (L5), breaker, safety valve, skipped files, filters, s
     await click("Add profile");
     await click("Emacs");
     await click("Save profile");
-    await expect.element(screen.getByText("ghostty -e emacs -nw {path}")).toBeVisible();
+    await vis("ghostty -e emacs -nw {path}");
     await click("Add profile");
     await userEvent.fill(screen.getByLabelText("Profile name"), "Neovim");
     await userEvent.fill(screen.getByLabelText("Command"), "kitty");
     await click("Save profile");
     await click("Move Neovim up");
-    expect(getClientSettings().customOpenProfiles.map((p) => p.name)).toEqual(["Neovim", "Emacs"]);
+    expect(Settings.getClientSettings().customOpenProfiles.map((p) => p.name)).toEqual([
+      "Neovim",
+      "Emacs",
+    ]);
     await click("Delete Emacs");
-    expect(getClientSettings().customOpenProfiles.map((p) => p.name)).toEqual(["Neovim"]);
+    expect(Settings.getClientSettings().customOpenProfiles.map((p) => p.name)).toEqual(["Neovim"]);
   } finally {
     clipSpy.mockRestore();
-    await persistClientSettingsPatch({ ...DEFAULT_CLIENT_SETTINGS });
+    await Settings.persistClientSettingsPatch({ ...C.DEFAULT_CLIENT_SETTINGS });
   }
 });

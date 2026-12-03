@@ -8,26 +8,22 @@ import {
   type DesktopLocalMirrorBridge,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
-import { Predicate } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { assert, beforeEach, expect, it, vi } from "vite-plus/test";
 import type { RemoteOpenResolution } from "./remoteOpen";
 
-const state = vi.hoisted(() => {
-  const remoteOpen: RemoteOpenResolution = { state: { mode: "local-exec" }, isResolved: true };
-  const customOpenProfiles: CustomOpenProfile[] = [];
-
-  return {
-    allowed: new Set<string>(),
-    remoteOpen,
-    customOpenProfiles,
-    run: vi.fn(),
-    openRemoteUrl: vi.fn(),
-    getPreference: vi.fn(),
-    setPreference: vi.fn(),
-    safetyValve: vi.fn(),
-  };
-});
+const state = vi.hoisted(() => ({
+  allowed: new Set<string>(),
+  // SAFETY: widens literal to RemoteOpenResolution union so tests can switch modes.
+  remoteOpen: { state: { mode: "local-exec" }, isResolved: true } as RemoteOpenResolution,
+  // SAFETY: initializes typed empty array for test profile overrides.
+  customOpenProfiles: [] as CustomOpenProfile[],
+  run: vi.fn(),
+  openRemoteUrl: vi.fn(),
+  getPreference: vi.fn(),
+  setPreference: vi.fn(),
+  safetyValve: vi.fn(),
+}));
 
 vi.mock("./hooks/useSettings", () => ({
   getClientSettings: () => ({
@@ -38,7 +34,7 @@ vi.mock("./hooks/useSettings", () => ({
 
 vi.mock("react", async (o) => ({
   ...(await o<typeof import("react")>()),
-  useCallback: <T>(c: T) => c,
+  useCallback: <T>(callback: T) => callback,
 }));
 
 vi.mock("./state/shell", () => ({ shellEnvironment: { openInEditor: "openInEditor" } }));
@@ -50,9 +46,9 @@ vi.mock("./state/localMirrorStatus", () => ({
 }));
 
 vi.mock("./state/session", () => ({
-  readEnvironmentScope: (id: string, scope: string) =>
+  readEnvironmentScope: (environmentId: string, scope: string) =>
     (scope === AuthOrchestrationOperateScope || scope === AuthFilesystemReadScope) &&
-    state.allowed.has(id),
+    state.allowed.has(environmentId),
   useEnvironmentScope: () => true,
 }));
 
@@ -70,9 +66,11 @@ vi.mock("./hooks/useLocalStorage", () => ({
 }));
 
 import { useOpenInPreferredEditor } from "./editorPreferences";
+import { Predicate } from "effect";
 import { makeMockLocalLauncher, makeMockLocalMirror, MOCK_SAFETY_VALVE } from "./test-localMirror";
 
-const [primary, secondary] = [EnvironmentId.make("primary"), EnvironmentId.make("secondary")];
+const primary = EnvironmentId.make("primary");
+const secondary = EnvironmentId.make("secondary");
 
 beforeEach(() => {
   state.allowed.clear();
@@ -85,49 +83,79 @@ beforeEach(() => {
   state.safetyValve.mockReset();
 });
 
-it("enforces scope, handles preference errors, decodes file:// URIs, and routes SSH/profiles/H2/L2", async () => {
+it("does not use another environment's grant or change preferences when denied", async () => {
   state.allowed.add(primary);
-  const denied = await useOpenInPreferredEditor(secondary, ["vscode"])("/work/readme.md");
-  assert(Predicate.isTagged(denied, "Failure"));
-  expect(Cause.squash(denied.cause)).toBeInstanceOf(EnvironmentAuthorizationError);
+  const open = useOpenInPreferredEditor(secondary, ["vscode"]);
+  const result = await open("/work/readme.md");
+  assert(Predicate.isTagged(result, "Failure"));
+  const error = Cause.squash(result.cause);
+  expect(error).toBeInstanceOf(EnvironmentAuthorizationError);
+  expect(error).toMatchObject({ requiredScope: AuthOrchestrationOperateScope });
   expect(state.run).not.toHaveBeenCalled();
+});
 
+it("checks revocation and regrant when a retained editor callback is invoked", async () => {
   state.allowed.add(secondary);
   const open = useOpenInPreferredEditor(secondary, ["vscode"]);
   state.allowed.delete(secondary);
   expect((await open("/work/readme.md:5"))._tag).toBe("Failure");
+  expect(state.run).not.toHaveBeenCalled();
 
   state.allowed.add(secondary);
-  assert(AsyncResult.isSuccess(await open("/work/readme.md:5")));
+  const reopened = await open("/work/readme.md:5");
+  assert(AsyncResult.isSuccess(reopened));
+  expect(reopened.value).toBe("vscode");
   expect(state.run).toHaveBeenCalledExactlyOnceWith({
     environmentId: secondary,
     input: { cwd: "/work/readme.md:5", editor: "vscode" },
   });
+  expect(state.setPreference).toHaveBeenCalledTimes(1);
+});
 
-  using _warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
-  state.getPreference.mockImplementationOnce(() => {
-    throw new Error("unavailable");
-  });
-  assert(AsyncResult.isSuccess(await open("/work/readme.md:5")));
+it.each(["read", "write"] as const)(
+  "opens an available editor when its preference %s fails",
+  async (operation) => {
+    state.allowed.add(secondary);
+    const preference = operation === "read" ? state.getPreference : state.setPreference;
+    preference.mockImplementationOnce(() => {
+      throw new Error("Preference storage unavailable");
+    });
+    using _warnings = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const open = useOpenInPreferredEditor(secondary, ["vscode"]);
+    const opened = await open("/work/readme.md:5");
+    assert(AsyncResult.isSuccess(opened));
+    expect(opened.value).toBe("vscode");
+    expect(state.run).toHaveBeenCalledExactlyOnceWith({
+      environmentId: secondary,
+      input: { cwd: "/work/readme.md:5", editor: "vscode" },
+    });
+  },
+);
 
-  for (const [uri, cwd, position] of [
-    ["file:///work/read%20me.md", "/work/read me.md", {}],
-    [
-      "file://foreign/share/read%20me.md:12#L5",
-      String.raw`\\foreign\share\read me.md:12`,
-      { line: 5 },
-    ],
-    ["file:///work/report.txt:12", "/work/report.txt:12", {}],
-    ["file:///work/report.txt:12#L5C3", "/work/report.txt:12", { line: 5, column: 3 }],
-  ] as const) {
-    state.run.mockClear();
+it.each([
+  ["file:///work/read%20me.md", "/work/read me.md", {}],
+  [
+    "file://foreign/share/read%20me.md:12#L5",
+    String.raw`\\foreign\share\read me.md:12`,
+    { line: 5 },
+  ],
+  ["file:///work/report.txt:12", "/work/report.txt:12", {}],
+  ["file:///work/report.txt:12#L5C3", "/work/report.txt:12", { line: 5, column: 3 }],
+])(
+  "sends a plain exact path for %s to compatible and older servers",
+  async (uri, cwd, position) => {
+    state.allowed.add(secondary);
+    const open = useOpenInPreferredEditor(secondary, ["vscode"]);
     await open(uri);
     expect(state.run).toHaveBeenCalledExactlyOnceWith({
       environmentId: secondary,
       input: { cwd, position, editor: "vscode" },
     });
-  }
+  },
+);
 
+it("routes SSH, custom profiles, H2 workspaceRoot, and L2 safety-valve", async () => {
+  state.allowed.add(secondary);
   state.remoteOpen = {
     state: { mode: "remote-links", host: { kind: "ssh-alias", host: "box", username: "dev" } },
     isResolved: true,
@@ -161,7 +189,6 @@ it("enforces scope, handles preference errors, decodes file:// URIs, and routes 
 
   state.safetyValve.mockResolvedValueOnce({ action: "proceed" });
   const localMirror = makeMockLocalMirror({ openWorkspace });
-
   const prevWindow = globalThis.window;
   Object.defineProperty(globalThis, "window", {
     configurable: true,

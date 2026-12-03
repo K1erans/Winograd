@@ -1,11 +1,4 @@
-import {
-  AuthOrchestrationOperateScope,
-  EnvironmentAuthorizationError,
-  EnvironmentId,
-  type DesktopLocalMirrorBridge,
-  type DesktopLocalMirrorOpenProgress,
-  type DesktopLocalMirrorOpenWorkspaceInput,
-} from "@t3tools/contracts";
+import * as C from "@t3tools/contracts";
 import {
   LOCAL_MIRROR_PREWARM_DWELL_MS,
   type MeteredConnectionSnapshot,
@@ -25,24 +18,9 @@ vi.mock("~/confirmDialog", () => ({ requestConfirmDialog: rmMocks.confirm }));
 vi.mock("./components/ui/toast", () => ({ toastManager: { add: rmMocks.toastAdd } }));
 
 import type { toastManager } from "./components/ui/toast";
-import {
-  attachLocalMirrorLaunchProgress,
-  executeOpenInDispatch,
-  formatLaunchGateProgressDescription,
-  OpenInDispatchFailedError,
-  OpenInDispatchUnavailableError,
-  OpenInEnvironmentRequiredError,
-  resolveOpenInDispatchMode,
-  type OpenInDispatchExecutor,
-  type OpenInDispatchRequest,
-  type ResolveOpenInDispatchModeInput,
-} from "./openInDispatch";
+import * as D from "./openInDispatch";
 import type { RemoteOpenResolution } from "./remoteOpen";
-import {
-  createWebLocalMirrorPrewarmController,
-  removeLocalMirror,
-  type LocalMirrorSafetyValveDecision,
-} from "./state/localMirrorStatus";
+import * as LM from "./state/localMirrorStatus";
 import {
   makeMockLocalLauncher as mkL,
   makeMockLocalMirror as mkM,
@@ -51,37 +29,37 @@ import {
 
 afterEach(() => vi.useRealTimers());
 
-const E = EnvironmentId.make("environment-1");
+const E = C.EnvironmentId.make("environment-1");
 const SSH = { kind: "ssh-alias", host: "box", username: "dev" } as const;
 const LOC: RemoteOpenResolution = { state: { mode: "local-exec" }, isResolved: true };
+const UNR: RemoteOpenResolution = { state: { mode: "local-exec" }, isResolved: false };
 const RSSH: RemoteOpenResolution = { state: { mode: "remote-links", host: SSH }, isResolved: true };
 const RNO: RemoteOpenResolution = { state: { mode: "remote-unavailable" }, isResolved: true };
 const DT = { canOperateHost: false, hasDesktopLocalLauncher: true, hasDesktopLocalMirror: true };
-const LM = { ...DT, remoteOpen: RSSH, serverSupportsLocalMirror: true, canReadRemoteFiles: true };
+const M = { ...DT, remoteOpen: RSSH, serverSupportsLocalMirror: true, canReadRemoteFiles: true };
 
-const mkEx = (ov: Partial<OpenInDispatchExecutor<never>> = {}) => {
+const mkEx = (ov: Partial<D.OpenInDispatchExecutor<never>> = {}) => {
   const openInServerEditor = vi.fn(async () => AsyncResult.success(undefined));
   const openRemoteUrl = vi.fn(async () => true);
+  const envId = "environmentId" in ov ? (ov.environmentId ?? null) : E;
 
-  return {
+  const executor: D.OpenInDispatchExecutor<never> = {
+    environmentId: envId,
+    remoteOpen: ov.remoteOpen ?? LOC,
+    checkHostScope: ov.checkHostScope ?? (() => true),
     openInServerEditor,
     openRemoteUrl,
-    executor: {
-      environmentId: "environmentId" in ov ? (ov.environmentId ?? null) : E,
-      remoteOpen: ov.remoteOpen ?? LOC,
-      checkHostScope: ov.checkHostScope ?? (() => true),
-      openInServerEditor,
-      openRemoteUrl,
-      ...ov,
-    } satisfies OpenInDispatchExecutor<never>,
+    ...ov,
   };
+
+  return { openInServerEditor, openRemoteUrl, executor };
 };
 
-const ok = async (req: OpenInDispatchRequest, ex: OpenInDispatchExecutor<never>) =>
-  assert(AsyncResult.isSuccess(await executeOpenInDispatch(req, ex)));
+const ok = async (req: D.OpenInDispatchRequest, ex: D.OpenInDispatchExecutor<never>) =>
+  assert(AsyncResult.isSuccess(await D.executeOpenInDispatch(req, ex)));
 
-const fail = async (req: OpenInDispatchRequest, ex: OpenInDispatchExecutor<never>) => {
-  const r = await executeOpenInDispatch(req, ex);
+const fail = async (req: D.OpenInDispatchRequest, ex: D.OpenInDispatchExecutor<never>) => {
+  const r = await D.executeOpenInDispatch(req, ex);
   assert(Predicate.isTagged(r, "Failure"));
 
   return Cause.squash(r.cause);
@@ -89,8 +67,8 @@ const fail = async (req: OpenInDispatchRequest, ex: OpenInDispatchExecutor<never
 
 const ed = (
   targetPath: string,
-  extra?: Partial<Extract<OpenInDispatchRequest, { action: "open-editor" }>>,
-): Extract<OpenInDispatchRequest, { action: "open-editor" }> => ({
+  extra?: Partial<Extract<D.OpenInDispatchRequest, { action: "open-editor" }>>,
+): Extract<D.OpenInDispatchRequest, { action: "open-editor" }> => ({
   action: "open-editor",
   targetPath,
   editor: "vscode",
@@ -99,8 +77,8 @@ const ed = (
 
 describe("openInDispatch", () => {
   it("resolves modes and dispatches local-exec, SSH, desktop-local, H2/H3/M5/L3/L4, safety valve, and progress", async () => {
-    const mode = (ov: Partial<ResolveOpenInDispatchModeInput>) => {
-      const m = resolveOpenInDispatchMode({
+    const mode = (ov: Partial<D.ResolveOpenInDispatchModeInput>) => {
+      const m = D.resolveOpenInDispatchMode({
         environmentId: E,
         remoteOpen: LOC,
         canOperateHost: true,
@@ -110,15 +88,19 @@ describe("openInDispatch", () => {
       return m.kind === "unavailable" ? `${m.kind}:${m.reason}` : m.kind;
     };
 
-    const cases: ReadonlyArray<readonly [Partial<ResolveOpenInDispatchModeInput>, string]> = [
+    const noDesk = {
+      remoteOpen: RNO,
+      canOperateHost: false,
+      hasDesktopLocalMirror: false,
+      serverSupportsLocalMirror: true,
+    };
+
+    const cases: ReadonlyArray<readonly [Partial<D.ResolveOpenInDispatchModeInput>, string]> = [
       [{}, "local-exec"],
       [{ canOperateHost: false }, "unavailable:unauthorized"],
       [{ remoteOpen: RSSH, canOperateHost: false }, "remote-ssh"],
       [{ remoteOpen: RNO }, "unavailable:no-route"],
-      [
-        { remoteOpen: { state: { mode: "local-exec" }, isResolved: false } },
-        "unavailable:unresolved",
-      ],
+      [{ remoteOpen: UNR }, "unavailable:unresolved"],
       [{ environmentId: null }, "unavailable:no-environment"],
       [
         { ...DT, environmentId: null, remoteOpen: RNO, transport: "desktop-local" },
@@ -131,18 +113,10 @@ describe("openInDispatch", () => {
         "unavailable:server-upgrade-required",
       ],
       [{ ...DT, remoteOpen: RNO }, "unavailable:unresolved"],
-      [
-        {
-          remoteOpen: RNO,
-          canOperateHost: false,
-          hasDesktopLocalMirror: false,
-          serverSupportsLocalMirror: true,
-        },
-        "unavailable:desktop-required",
-      ],
-      [LM, "local-mirror"],
-      [{ ...LM, preferSshOpen: true }, "remote-ssh"],
-      [{ ...LM, transport: "remote-ssh" }, "remote-ssh"],
+      [noDesk, "unavailable:desktop-required"],
+      [M, "local-mirror"],
+      [{ ...M, preferSshOpen: true }, "remote-ssh"],
+      [{ ...M, transport: "remote-ssh" }, "remote-ssh"],
     ];
 
     for (const [ov, exp] of cases) expect(mode(ov)).toBe(exp);
@@ -150,19 +124,19 @@ describe("openInDispatch", () => {
     let allow = true;
     const loc = mkEx({ checkHostScope: () => allow });
     await ok(ed("file:///w/a%20b.md#L12C4", { projectRoot: "/w" }), loc.executor);
-    expect(loc.openInServerEditor).toHaveBeenCalledWith({
-      environmentId: E,
-      input: {
-        cwd: "/w/a b.md",
-        editor: "vscode",
-        position: { line: 12, column: 4 },
-        projectRoot: "/w",
-      },
-    });
+
+    const expIn = {
+      cwd: "/w/a b.md",
+      editor: "vscode",
+      position: { line: 12, column: 4 },
+      projectRoot: "/w",
+    };
+
+    expect(loc.openInServerEditor).toHaveBeenCalledWith({ environmentId: E, input: expIn });
     allow = false;
     const authErr = await fail(ed("/w/a.ts"), loc.executor);
-    expect(authErr).toBeInstanceOf(EnvironmentAuthorizationError);
-    expect(authErr).toMatchObject({ requiredScope: AuthOrchestrationOperateScope });
+    expect(authErr).toBeInstanceOf(C.EnvironmentAuthorizationError);
+    expect(authErr).toMatchObject({ requiredScope: C.AuthOrchestrationOperateScope });
 
     const ssh = mkEx({ remoteOpen: RSSH, checkHostScope: () => false });
     await ok(ed("/w/p/a.ts", { isFile: true }), ssh.executor);
@@ -171,6 +145,7 @@ describe("openInDispatch", () => {
     );
 
     const dlL = mkL();
+    const dlEx = mkEx({ environmentId: null, remoteOpen: RNO, desktopLocalLauncher: dlL }).executor;
     await ok(
       {
         action: "open-profile",
@@ -178,7 +153,7 @@ describe("openInDispatch", () => {
         profileId: "e",
         isFile: true,
       },
-      mkEx({ environmentId: null, remoteOpen: RNO, desktopLocalLauncher: dlL }).executor,
+      dlEx,
     );
     expect(dlL.openProfile).toHaveBeenCalledWith({
       path: "/c/foo$(x).ts",
@@ -186,24 +161,25 @@ describe("openInDispatch", () => {
       isFile: true,
     });
     expect(await fail(ed("/w/a"), mkEx({ environmentId: null }).executor)).toBeInstanceOf(
-      OpenInEnvironmentRequiredError,
+      D.OpenInEnvironmentRequiredError,
     );
     expect(await fail(ed("/w/a"), mkEx({ remoteOpen: RNO }).executor)).toBeInstanceOf(
-      OpenInDispatchUnavailableError,
+      D.OpenInDispatchUnavailableError,
     );
 
     // Remote local-mirror: H3 plain path:line:col, H2 fail closed, M5 subfolder reuse, L4 unique session ID
     const [launcher, mirror] = [mkL(), mkM()];
 
-    const rem = mkEx({
+    const remOpts = {
       remoteOpen: RSSH,
       environmentLabel: "Prod",
       desktopLocalLauncher: launcher,
       desktopLocalMirror: mirror,
       serverSupportsLocalMirror: true,
       checkReadRemoteFilesScope: () => true,
-    }).executor;
+    };
 
+    const rem = mkEx(remOpts).executor;
     await ok(ed("/srv/repo/src/app.ts:12:3", { isFile: true, projectRoot: "/srv/repo" }), rem);
     expect(mirror.materializeFile).toHaveBeenCalledWith({
       environmentId: E,
@@ -211,95 +187,93 @@ describe("openInDispatch", () => {
       workspaceRoot: "/srv/repo",
       relativePath: "src/app.ts",
     });
+    const fPath = "/cache/winograd/f/box-1234/repo-abcd/src/app.ts";
     expect(launcher.openPath).toHaveBeenCalledWith({
-      path: "/cache/winograd/f/box-1234/repo-abcd/src/app.ts",
+      path: fPath,
       editor: "vscode",
       position: { line: 12, column: 3 },
     });
-    expect(
-      await fail(
-        {
-          action: "open-profile",
-          targetPath: "/srv/repo/src/app.ts",
-          profileId: "e",
-          isFile: true,
-        },
-        rem,
-      ),
-    ).toBeInstanceOf(OpenInDispatchFailedError);
+
+    const badProf = {
+      action: "open-profile" as const,
+      targetPath: "/srv/repo/src/app.ts",
+      profileId: "e",
+      isFile: true,
+    };
+
+    expect(await fail(badProf, rem)).toBeInstanceOf(D.OpenInDispatchFailedError);
     expect(launcher.openProfile).not.toHaveBeenCalled();
 
+    const subPath = "/cache/winograd/m/box-1234/repo-abcd/packages/web";
     await ok(
       ed("/srv/repo/packages/web", { workspaceRoot: "/srv/repo", editor: "cursor", isFile: false }),
       rem,
     );
-    expect(launcher.openPath).toHaveBeenLastCalledWith({
-      path: "/cache/winograd/m/box-1234/repo-abcd/packages/web",
-      editor: "cursor",
-    });
+    expect(launcher.openPath).toHaveBeenLastCalledWith({ path: subPath, editor: "cursor" });
     await ok(
       { action: "open-terminal", targetPath: "/srv/repo/packages/web", workspaceRoot: "/srv/repo" },
       rem,
     );
-    expect(launcher.openInTerminal).toHaveBeenCalledWith({
-      path: "/cache/winograd/m/box-1234/repo-abcd/packages/web",
-    });
+    expect(launcher.openInTerminal).toHaveBeenCalledWith({ path: subPath });
     const openCalls = vi.mocked(mirror.openWorkspace).mock.calls;
     expect(openCalls[0]?.[0].openSessionId).not.toBe(openCalls[1]?.[0].openSessionId);
 
     // Safety valve
-    const runValve = async (d: LocalMirrorSafetyValveDecision) => {
-      const calls: DesktopLocalMirrorOpenWorkspaceInput[] = [];
+    const runValve = async (d: LM.LocalMirrorSafetyValveDecision) => {
+      const calls: C.DesktopLocalMirrorOpenWorkspaceInput[] = [];
+
+      const okRes = {
+        ok: true as const,
+        localPath: "/cache/m/p/r",
+        syncedFiles: 120,
+        skippedLargeFiles: 0,
+        conflictCount: 0,
+      };
+
+      const svRes = {
+        ok: false as const,
+        code: "safety-valve-exceeded" as const,
+        message: "exceeded",
+        safetyValve: MOCK_SAFETY_VALVE,
+      };
 
       const vm = mkM({
-        openWorkspace: async (i) => (
-          calls.push(i),
-          i.proceedDespiteSafetyValve || i.filterOverrides?.excludeGlobs.includes("datasets/**")
-            ? {
-                ok: true,
-                localPath: "/cache/m/p/r",
-                syncedFiles: 120,
-                skippedLargeFiles: 0,
-                conflictCount: 0,
-              }
-            : {
-                ok: false,
-                code: "safety-valve-exceeded",
-                message: "exceeded",
-                safetyValve: MOCK_SAFETY_VALVE,
-              }
-        ),
+        openWorkspace: async (i) => {
+          calls.push(i);
+
+          return i.proceedDespiteSafetyValve ||
+            i.filterOverrides?.excludeGlobs.includes("datasets/**")
+            ? okRes
+            : svRes;
+        },
       });
 
-      const res = await executeOpenInDispatch(
-        ed("/srv/repo"),
-        mkEx({
-          remoteOpen: RNO,
-          desktopLocalLauncher: mkL(),
-          desktopLocalMirror: vm,
-          serverSupportsLocalMirror: true,
-          checkReadRemoteFilesScope: () => true,
-          onSafetyValveExceeded: async () => d,
-        }).executor,
-      );
+      const vEx = mkEx({
+        remoteOpen: RNO,
+        desktopLocalLauncher: mkL(),
+        desktopLocalMirror: vm,
+        serverSupportsLocalMirror: true,
+        checkReadRemoteFilesScope: () => true,
+        onSafetyValveExceeded: async () => d,
+      }).executor;
 
-      return { res, calls };
+      return { res: await D.executeOpenInDispatch(ed("/srv/repo"), vEx), calls };
     };
 
-    expect(
-      (
-        await runValve({
-          action: "exclude-directory",
-          directoryPath: "datasets",
-          nextFilter: { includeGlobs: [], excludeGlobs: ["datasets/**"] },
-        })
-      ).calls[1]?.filterOverrides?.excludeGlobs,
-    ).toEqual(["datasets/**"]);
+    const exclDec = {
+      action: "exclude-directory" as const,
+      directoryPath: "datasets",
+      nextFilter: { includeGlobs: [], excludeGlobs: ["datasets/**"] },
+    };
+
+    expect((await runValve(exclDec)).calls[1]?.filterOverrides?.excludeGlobs).toEqual([
+      "datasets/**",
+    ]);
     expect((await runValve({ action: "proceed" })).calls[1]?.proceedDespiteSafetyValve).toBe(true);
     expect(Predicate.isTagged((await runValve({ action: "cancel" })).res, "Failure")).toBe(true);
 
     // Launch progress toast
-    const prog: DesktopLocalMirrorOpenProgress = {
+    const prog: C.DesktopLocalMirrorOpenProgress = {
       openSessionId: "s1",
       environmentId: E,
       workspaceRoot: "/srv/repo",
@@ -317,32 +291,35 @@ describe("openInDispatch", () => {
       canOpenNow: true,
     };
 
-    let cb: ((p: DesktopLocalMirrorOpenProgress) => void) | undefined;
+    let cb: ((p: C.DesktopLocalMirrorOpenProgress) => void) | undefined;
     const cancelOpenWorkspace = vi.fn(async (_i: { readonly openSessionId: string }) => undefined);
     const openWorkspaceNow = vi.fn(async (_i: { readonly openSessionId: string }) => undefined);
     const add = vi.fn((_o: Parameters<typeof toastManager.add>[0]) => "t1");
     const close = vi.fn();
 
-    const h = attachLocalMirrorLaunchProgress({
-      mirror: mkM({
-        cancelOpenWorkspace,
-        openWorkspaceNow,
-        onOpenProgress: (f) => ((cb = f), () => undefined),
-      }),
+    const pm = mkM({
+      cancelOpenWorkspace,
+      openWorkspaceNow,
+      onOpenProgress: (f) => ((cb = f), () => undefined),
+    });
+
+    const h = D.attachLocalMirrorLaunchProgress({
+      mirror: pm,
       openSessionId: "s1",
       toastApi: { add, update: vi.fn(), close },
     });
 
-    expect(formatLaunchGateProgressDescription(prog)).toMatch(/40 \/ 120.*2s/);
+    expect(D.formatLaunchGateProgressDescription(prog)).toMatch(/40 \/ 120.*2s/);
     cb?.(prog);
     const toastArg = add.mock.calls[0]?.[0];
     // SAFETY: toast button handlers take no event args in attachLocalMirrorLaunchProgress.
     (toastArg?.actionProps?.onClick as (() => void) | undefined)?.();
     // SAFETY: toast button handlers take no event args in attachLocalMirrorLaunchProgress.
     (toastArg?.data?.secondaryActionProps?.onClick as (() => void) | undefined)?.();
+    const sid = { openSessionId: "s1" };
     expect([openWorkspaceNow.mock.calls[0]?.[0], cancelOpenWorkspace.mock.calls[0]?.[0]]).toEqual([
-      { openSessionId: "s1" },
-      { openSessionId: "s1" },
+      sid,
+      sid,
     ]);
     cb?.({ ...prog, phase: "launching", showProgressUi: false });
     expect(close).toHaveBeenCalledWith("t1");
@@ -360,7 +337,7 @@ describe("openInDispatch", () => {
     };
 
     const removeMirror = vi
-      .fn<NonNullable<DesktopLocalMirrorBridge["removeMirror"]>>()
+      .fn<NonNullable<C.DesktopLocalMirrorBridge["removeMirror"]>>()
       .mockResolvedValueOnce({ removed: true, action: "trashed", reclaimedBytes: 2048 })
       .mockResolvedValueOnce(prot)
       .mockResolvedValueOnce(prot)
@@ -369,23 +346,19 @@ describe("openInDispatch", () => {
       .mockRejectedValueOnce(new Error("IPC disconnected"));
 
     const prev = globalThis.window;
-    Object.defineProperty(globalThis, "window", {
-      configurable: true,
-      value: { desktopBridge: { localMirror: { removeMirror } }, confirm: vi.fn(() => false) },
-    });
+    const win = { desktopBridge: { localMirror: { removeMirror } }, confirm: vi.fn(() => false) };
+    Object.defineProperty(globalThis, "window", { configurable: true, value: win });
 
     try {
       rmMocks.confirm.mockReset();
       rmMocks.toastAdd.mockReset();
-      expect(await removeLocalMirror(id)).toEqual({ removed: true, reclaimedBytes: 2048 });
+      expect(await LM.removeLocalMirror(id)).toEqual({ removed: true, reclaimedBytes: 2048 });
       expect(removeMirror).toHaveBeenCalledWith({ ...id, force: false });
 
+      const dirty = { ...id, pendingLocalChanges: 3, conflictCount: 2 };
       rmMocks.toastAdd.mockReset();
       rmMocks.confirm.mockReturnValueOnce(Promise.resolve(false));
-      expect(await removeLocalMirror({ ...id, pendingLocalChanges: 3, conflictCount: 2 })).toEqual({
-        removed: false,
-        cancelled: true,
-      });
+      expect(await LM.removeLocalMirror(dirty)).toEqual({ removed: false, cancelled: true });
       expect(rmMocks.confirm).toHaveBeenCalledWith(
         expect.stringContaining("3 unpushed edits and 2 unresolved conflicts"),
         expect.objectContaining({ variant: "destructive" }),
@@ -393,19 +366,18 @@ describe("openInDispatch", () => {
       expect(rmMocks.toastAdd).not.toHaveBeenCalled();
 
       rmMocks.confirm.mockReturnValueOnce(Promise.resolve(true));
-      expect(await removeLocalMirror({ ...id, pendingLocalChanges: 3, conflictCount: 2 })).toEqual({
-        removed: true,
-        reclaimedBytes: 4096,
-      });
+      expect(await LM.removeLocalMirror(dirty)).toEqual({ removed: true, reclaimedBytes: 4096 });
       expect(removeMirror).toHaveBeenLastCalledWith({ ...id, force: true });
       expect(rmMocks.toastAdd).toHaveBeenLastCalledWith(
         expect.objectContaining({ type: "success" }),
       );
 
       rmMocks.toastAdd.mockReset();
-      expect(await removeLocalMirror(id)).toEqual({ removed: false });
-      expect(rmMocks.toastAdd).not.toHaveBeenCalled();
-      expect(await removeLocalMirror(id)).toEqual({ removed: false });
+      expect([await LM.removeLocalMirror(id), rmMocks.toastAdd.mock.calls.length]).toEqual([
+        { removed: false },
+        0,
+      ]);
+      expect(await LM.removeLocalMirror(id)).toEqual({ removed: false });
       expect(rmMocks.toastAdd).toHaveBeenCalledWith(
         expect.objectContaining({ type: "error", description: "IPC disconnected" }),
       );
@@ -414,16 +386,17 @@ describe("openInDispatch", () => {
     }
 
     vi.useFakeTimers();
+    const warm = async () => ({ status: "warmed" as const });
 
     const bridge = {
-      prewarmProject: vi.fn(async () => ({ status: "warmed" as const })),
-      prewarmWorktree: vi.fn(async () => ({ status: "warmed" as const })),
+      prewarmProject: vi.fn(warm),
+      prewarmWorktree: vi.fn(warm),
       cancelPrewarm: vi.fn(async () => undefined),
       setPrewarmEnabled: vi.fn(async () => undefined),
     };
 
     let conn: MeteredConnectionSnapshot = { saveData: false };
-    const ctrl = createWebLocalMirrorPrewarmController({ bridge, getConnection: () => conn });
+    const ctrl = LM.createWebLocalMirrorPrewarmController({ bridge, getConnection: () => conn });
     const base = { ...id, projectId: "p1" };
     const leaveEarly = ctrl.enterProject(base);
     vi.advanceTimersByTime(LOCAL_MIRROR_PREWARM_DWELL_MS - 1);

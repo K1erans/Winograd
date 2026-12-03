@@ -1,19 +1,5 @@
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import {
-  AuthFilesystemWriteScope,
-  AuthSettingsWriteScope,
-  DEFAULT_LOCAL_MIRROR_FILTER_OVERRIDES,
-  LOCAL_MIRROR_MAX_SINGLE_FILE_BYTES,
-  type DesktopLocalMirrorConflictDiffResult,
-  type DesktopLocalMirrorConflictResolutionAction,
-  type DesktopLocalMirrorFileStatus,
-  type DesktopLocalMirrorWorkspaceConflict,
-  type DesktopLocalMirrorWorkspaceStatus,
-  type EditorId,
-  type EnvironmentId,
-  type LocalMirrorSkippedLargeFile,
-  type ServerSettingsPatch,
-} from "@t3tools/contracts";
+import * as C from "@t3tools/contracts";
 import { addDirectoryExclusionGlob } from "@t3tools/shared/localMirrorFilter";
 import { relativePathWithinWorkspace } from "@t3tools/shared/localMirrorPath";
 import { fileDisplayName } from "@t3tools/shared/path";
@@ -53,29 +39,12 @@ import { announce } from "../../lib/announce";
 import { useOpenInDispatch } from "../../openInDispatch";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { readEnvironment, useEnvironments } from "../../state/environments";
-import {
-  copyLocalMirrorPath,
-  downloadSkippedLocalMirrorFile,
-  findLocalMirror,
-  normalizeWorkspaceRoot,
-  readLocalMirrorSafetyValveState,
-  removeLocalMirror,
-  respondToLocalMirrorSafetyValve,
-  subscribeLocalMirrorSafetyValveHost,
-  useLocalMirrorSnapshot,
-  useLocalMirrorWorkspaceStatus,
-} from "../../state/localMirrorStatus";
+import * as LM from "../../state/localMirrorStatus";
 import { environmentProjects } from "../../state/projects";
 import { serverEnvironment } from "../../state/server";
 import { readEnvironmentScope, useEnvironmentScopeDenied } from "../../state/session";
 import { ComposerBanner } from "../chat/ComposerBanner";
-import {
-  ADDON_ICON_CLASS,
-  ITEM_ICON_CLASS,
-  type CommandPaletteActionItem,
-  type CommandPaletteGroup,
-  type CommandPaletteSubmenuItem,
-} from "../CommandPalette.logic";
+import * as CP from "../CommandPalette.logic";
 import {
   AlertDialog,
   AlertDialogClose,
@@ -105,34 +74,37 @@ import { toastManager } from "../ui/toast";
 
 export const LOCAL_MIRROR_FOCUS_CONFLICTS_EVENT = "t3-local-mirror-focus-conflicts" as const;
 
-type FocusDetail = { readonly environmentId: EnvironmentId; readonly workspaceRoot: string };
+type FocusDetail = { readonly environmentId: C.EnvironmentId; readonly workspaceRoot: string };
 
 type BadgeVariant = "outline" | "error" | "warning" | "secondary" | "info" | "success";
 
-type Presentation = readonly [BadgeVariant, typeof CheckIcon, string, string, boolean?];
+type IconComp = typeof CheckIcon;
+
+type Presentation = readonly [BadgeVariant, IconComp, string, string, boolean?];
+
+type Gt = ReturnType<typeof useGT>;
 
 function focusConflicts(detail: FocusDetail) {
   if (typeof window === "undefined") return;
   window.dispatchEvent(new CustomEvent(LOCAL_MIRROR_FOCUS_CONFLICTS_EVENT, { detail }));
-  document
-    .querySelector<HTMLElement>('[data-slot="local-mirror-conflict-panel"]')
-    ?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  const el = document.querySelector<HTMLElement>('[data-slot="local-mirror-conflict-panel"]');
+  el?.scrollIntoView({ behavior: "smooth", block: "nearest" });
 }
 
 function presentStatus(
-  mirror: DesktopLocalMirrorWorkspaceStatus | null,
-  fileStatus: DesktopLocalMirrorFileStatus | null,
+  mirror: C.DesktopLocalMirrorWorkspaceStatus | null,
+  file: C.DesktopLocalMirrorFileStatus | null,
   writeDenied: boolean,
-  gt: ReturnType<typeof useGT>,
+  gt: Gt,
   compact = false,
 ): Presentation | null {
-  const active = mirror ?? fileStatus;
+  const a = mirror ?? file;
 
-  if (!active) return null;
-  const pending = active.pendingLocalChanges ?? 0;
-  const conflicts = mirror ? mirror.conflicts.length : fileStatus?.state === "conflict" ? 1 : 0;
+  if (!a) return null;
+  const n = mirror ? mirror.conflicts.length : file?.state === "conflict" ? 1 : 0;
+  const s = a.state;
 
-  if (active.state === "halted" || mirror?.circuitBreaker != null)
+  if (s === "halted" || mirror?.circuitBreaker != null)
     return [
       "error",
       ShieldAlertIcon,
@@ -141,37 +113,39 @@ function presentStatus(
       true,
     ];
 
-  if (conflicts > 0 || active.state === "conflict")
+  if (n > 0 || s === "conflict")
     return [
       "warning",
       AlertTriangleIcon,
       gt("{count, plural, one {{count} conflict} other {{count} conflicts}}", {
-        count: Math.max(1, conflicts),
+        count: Math.max(1, n),
       }),
       gt("Click to review and resolve Local Mirror conflicts."),
       true,
     ];
 
-  if (active.state === "paused")
+  if (s === "paused")
     return ["secondary", PauseIcon, gt("Paused"), gt("Local Mirror sync is paused.")];
 
-  if (active.state === "disconnected")
+  if (s === "disconnected")
     return [
       "warning",
       CloudOffIcon,
-      pending > 0 && !compact ? gt("Disconnected · Pending sync") : gt("Disconnected"),
+      (a.pendingLocalChanges ?? 0) > 0 && !compact
+        ? gt("Disconnected · Pending sync")
+        : gt("Disconnected"),
       gt("Local files remain editable offline and sync on reconnect."),
     ];
 
-  if (active.state === "error")
+  if (s === "error")
     return [
       "error",
       AlertTriangleIcon,
       gt("Sync error"),
-      active.lastError ?? gt("Local Mirror sync error."),
+      a.lastError ?? gt("Local Mirror sync error."),
     ];
 
-  if (active.state === "syncing")
+  if (s === "syncing")
     return [
       "info",
       RefreshCwIcon,
@@ -184,7 +158,7 @@ function presentStatus(
       gt("Syncing Local Mirror files."),
     ];
 
-  if (active.readOnly || writeDenied)
+  if (a.readOnly || writeDenied)
     return [
       "secondary",
       LockIcon,
@@ -196,69 +170,56 @@ function presentStatus(
 }
 
 export function describeMirrorBadge(
-  mirror: DesktopLocalMirrorWorkspaceStatus | null,
-  gt: ReturnType<typeof useGT>,
+  mirror: C.DesktopLocalMirrorWorkspaceStatus | null,
+  gt: Gt,
   dirty = false,
 ): readonly [BadgeVariant, string] {
   const p = presentStatus(mirror, null, false, gt, true);
 
-  if (!p) return ["outline", gt("Cached")];
-
-  return p[0] === "success" && dirty ? ["warning", gt("Pending sync")] : [p[0], p[2]];
+  return !p
+    ? ["outline", gt("Cached")]
+    : p[0] === "success" && dirty
+      ? ["warning", gt("Pending sync")]
+      : [p[0], p[2]];
 }
 
 export function LocalMirrorStatusBadge(props: {
-  readonly environmentId: EnvironmentId;
+  readonly environmentId: C.EnvironmentId;
   readonly targetPath: string | null;
   readonly workspaceRoot: string | null;
   readonly isFile: boolean;
 }) {
+  const { environmentId: envId, targetPath, workspaceRoot, isFile } = props;
   const gt = useGT();
-  const writeDenied = useEnvironmentScopeDenied(props.environmentId, AuthFilesystemWriteScope);
-  const { mirrors, files } = useLocalMirrorSnapshot();
+  const writeDenied = useEnvironmentScopeDenied(envId, C.AuthFilesystemWriteScope);
+  const { mirrors, files } = LM.useLocalMirrorSnapshot();
+  const root = targetPath ? workspaceRoot || (!isFile ? targetPath : null) : null;
+  const mirror = LM.findLocalMirror(mirrors, envId, root);
+  const rel = targetPath && isFile && root ? relativePathWithinWorkspace(root, targetPath) : null;
 
-  const root = props.targetPath
-    ? props.workspaceRoot || (!props.isFile ? props.targetPath : null)
-    : null;
-
-  const mirror = findLocalMirror(mirrors, props.environmentId, root);
-
-  const rel =
-    props.targetPath && props.isFile && root
-      ? relativePathWithinWorkspace(root, props.targetPath)
-      : null;
-
-  const fileStatus =
+  const f =
     rel === null
       ? null
       : (files.find(
-          (f) =>
-            f.environmentId === props.environmentId &&
-            f.workspaceRoot === root &&
-            f.relativePath === rel,
+          (x) => x.environmentId === envId && x.workspaceRoot === root && x.relativePath === rel,
         ) ?? null);
 
-  const p = presentStatus(mirror, fileStatus, writeDenied, gt);
+  const p = presentStatus(mirror, f, writeDenied, gt);
 
   if (!p) return null;
   const [variant, Icon, label, tooltip, clickable] = p;
-  const targetRoot = mirror?.workspaceRoot ?? fileStatus?.workspaceRoot ?? props.workspaceRoot;
+  const targetRoot = mirror?.workspaceRoot ?? f?.workspaceRoot ?? workspaceRoot;
 
-  const btn =
-    clickable && targetRoot ? (
-      <button
-        type="button"
-        onClick={() =>
-          focusConflicts({ environmentId: props.environmentId, workspaceRoot: targetRoot })
-        }
-      />
-    ) : undefined;
+  const onClick = () =>
+    targetRoot && focusConflicts({ environmentId: envId, workspaceRoot: targetRoot });
+
+  const render = clickable && targetRoot ? <button type="button" onClick={onClick} /> : undefined;
 
   return (
     <SharedTooltipTrigger
       label={tooltip}
       render={
-        <Badge {...(btn && { render: btn })} size="sm" variant={variant}>
+        <Badge {...(render && { render })} size="sm" variant={variant}>
           <Icon aria-hidden="true" />
           <span>{label}</span>
         </Badge>
@@ -267,88 +228,71 @@ export function LocalMirrorStatusBadge(props: {
   );
 }
 
-export function LocalMirrorDropdownItems({
-  mirror,
-  density = "default",
-}: {
-  readonly mirror: DesktopLocalMirrorWorkspaceStatus;
+export function LocalMirrorDropdownItems(p: {
+  readonly mirror: C.DesktopLocalMirrorWorkspaceStatus;
   readonly density?: "default" | "touch";
 }) {
+  const { mirror, density = "default" } = p;
   const gt = useGT();
   const fmLabel = editorLabelForPlatform("file-manager", navigator.platform, useMessages());
-  const isPaused = mirror.state === "paused";
+  const paused = mirror.state === "paused";
   const id = { environmentId: mirror.environmentId, workspaceRoot: mirror.workspaceRoot };
+  const n = mirror.conflicts.length;
 
   const onPause = () => {
     const b = window.desktopBridge?.localMirror;
-    void (isPaused ? b?.resumeMirror?.(id) : b?.pauseMirror?.(id))?.then(() =>
-      announce(isPaused ? gt("Resumed Local Mirror sync") : gt("Paused Local Mirror sync")),
-    );
+    const msg = paused ? gt("Resumed Local Mirror sync") : gt("Paused Local Mirror sync");
+    void (paused ? b?.resumeMirror?.(id) : b?.pauseMirror?.(id))?.then(() => announce(msg));
   };
+
+  const onCopy = () =>
+    void LM.copyLocalMirrorPath(mirror.localPath).then(() => announce(gt("Copied local path")));
+
+  const onFocus = () => focusConflicts(id);
+  const onReveal = () => LM.revealLocalMirrorPath(mirror.localPath);
+  const onRemove = () => void LM.removeMirrorStatus(mirror);
+
+  const issueText =
+    n > 0
+      ? gt("{count, plural, one {Resolve {count} conflict} other {Resolve {count} conflicts}}", {
+          count: n,
+        })
+      : gt("Review halted mirror");
+
+  const muted = "text-muted-foreground";
 
   return (
     <>
       <MenuSeparator />
-      {(mirror.conflicts.length > 0 || mirror.circuitBreaker != null) && (
-        <MenuItem density={density} onClick={() => focusConflicts(id)}>
+      {(n > 0 || mirror.circuitBreaker != null) && (
+        <MenuItem density={density} onClick={onFocus}>
           <AlertTriangleIcon aria-hidden="true" className="text-warning-foreground" />
-          <MenuItemLabel>
-            {mirror.conflicts.length > 0
-              ? gt(
-                  "{count, plural, one {Resolve {count} conflict} other {Resolve {count} conflicts}}",
-                  { count: mirror.conflicts.length },
-                )
-              : gt("Review halted mirror")}
-          </MenuItemLabel>
+          <MenuItemLabel>{issueText}</MenuItemLabel>
         </MenuItem>
       )}
-      <MenuItem
-        density={density}
-        onClick={() =>
-          void window.desktopBridge?.localLauncher?.openPath({
-            path: mirror.localPath,
-            editor: "file-manager",
-            reveal: true,
-          })
-        }
-      >
-        <FolderOpenIcon aria-hidden="true" className="text-muted-foreground" />
+      <MenuItem density={density} onClick={onReveal}>
+        <FolderOpenIcon aria-hidden="true" className={muted} />
         <MenuItemLabel>
           <T>
             Reveal in <Var>{fmLabel}</Var>
           </T>
         </MenuItemLabel>
       </MenuItem>
-      <MenuItem
-        density={density}
-        onClick={() =>
-          void copyLocalMirrorPath(mirror.localPath).then(() => announce(gt("Copied local path")))
-        }
-      >
-        <CopyIcon aria-hidden="true" className="text-muted-foreground" />
+      <MenuItem density={density} onClick={onCopy}>
+        <CopyIcon aria-hidden="true" className={muted} />
         <MenuItemLabel>
           <T>Copy Local Path</T>
         </MenuItemLabel>
       </MenuItem>
       <MenuItem density={density} onClick={onPause}>
-        {isPaused ? (
-          <PlayIcon aria-hidden="true" className="text-muted-foreground" />
+        {paused ? (
+          <PlayIcon aria-hidden="true" className={muted} />
         ) : (
-          <PauseIcon aria-hidden="true" className="text-muted-foreground" />
+          <PauseIcon aria-hidden="true" className={muted} />
         )}
-        <MenuItemLabel>{isPaused ? <T>Resume Sync</T> : <T>Pause Sync</T>}</MenuItemLabel>
+        <MenuItemLabel>{paused ? <T>Resume Sync</T> : <T>Pause Sync</T>}</MenuItemLabel>
       </MenuItem>
-      <MenuItem
-        density={density}
-        variant="destructive"
-        onClick={() =>
-          void removeLocalMirror({
-            ...id,
-            pendingLocalChanges: mirror.pendingLocalChanges ?? 0,
-            conflictCount: mirror.conflicts.length,
-          })
-        }
-      >
+      <MenuItem density={density} variant="destructive" onClick={onRemove}>
         <Trash2Icon aria-hidden="true" />
         <MenuItemLabel>
           <T>Stop &amp; Remove Mirror</T>
@@ -358,46 +302,41 @@ export function LocalMirrorDropdownItems({
   );
 }
 
-export function LocalMirrorSkippedFilesControl({
-  environmentId,
-  environmentLabel,
-  workspaceRoot,
-  skippedFiles,
-}: {
-  readonly environmentId: EnvironmentId;
+export function LocalMirrorSkippedFilesControl(p: {
+  readonly environmentId: C.EnvironmentId;
   readonly environmentLabel?: string | null;
   readonly workspaceRoot: string;
-  readonly skippedFiles: readonly LocalMirrorSkippedLargeFile[];
+  readonly skippedFiles: readonly C.LocalMirrorSkippedLargeFile[];
 }) {
   const gt = useGT();
   const [downloading, setDownloading] = useState<string | null>(null);
 
-  if (skippedFiles.length === 0) return null;
+  if (p.skippedFiles.length === 0) return null;
 
-  const triggerAria = gt(
-    "{count, plural, one {# large file skipped} other {# large files skipped}}",
-    { count: skippedFiles.length },
-  );
+  const aria = gt("{count, plural, one {# large file skipped} other {# large files skipped}}", {
+    count: p.skippedFiles.length,
+  });
 
   const dl = (relativePath: string) => {
     if (downloading !== null) return;
     setDownloading(relativePath);
-    void downloadSkippedLocalMirrorFile({
-      environmentId,
-      workspaceRoot,
+
+    const inp = {
+      environmentId: p.environmentId,
+      workspaceRoot: p.workspaceRoot,
       relativePath,
-      ...(environmentLabel && { environmentLabel }),
-    }).finally(() => setDownloading(null));
+      ...(p.environmentLabel && { environmentLabel: p.environmentLabel }),
+    };
+
+    void LM.downloadSkippedLocalMirrorFile(inp).finally(() => setDownloading(null));
   };
 
   return (
     <Popover>
-      <PopoverTrigger
-        render={<Button type="button" size="xs" variant="ghost" aria-label={triggerAria} />}
-      >
+      <PopoverTrigger render={<Button type="button" size="xs" variant="ghost" aria-label={aria} />}>
         <FileWarningIcon aria-hidden="true" className="size-3.5 text-muted-foreground" />
         <span className="text-xs text-muted-foreground">
-          {gt("{count} >10 MB", { count: skippedFiles.length })}
+          {gt("{count} >10 MB", { count: p.skippedFiles.length })}
         </span>
       </PopoverTrigger>
       <PopoverPopup align="end" padding="compact" width="md">
@@ -412,34 +351,30 @@ export function LocalMirrorSkippedFilesControl({
             </T>
           </p>
           <ul className="max-h-64 divide-y divide-border/60 overflow-y-auto rounded-md border border-border/70">
-            {skippedFiles.map((file) => {
-              const tooLarge = file.sizeBytes > LOCAL_MIRROR_MAX_SINGLE_FILE_BYTES;
+            {p.skippedFiles.map((f) => {
+              const big = f.sizeBytes > C.LOCAL_MIRROR_MAX_SINGLE_FILE_BYTES;
+              const size = formatBytes(f.sizeBytes);
+              const busy = downloading === f.relativePath;
 
               return (
                 <li
-                  key={file.relativePath}
+                  key={f.relativePath}
                   className="flex items-center justify-between gap-2 px-2.5 py-2 text-xs"
                 >
                   <div className="min-w-0 flex-1">
-                    <div className="truncate font-mono text-foreground">{file.relativePath}</div>
+                    <div className="truncate font-mono text-foreground">{f.relativePath}</div>
                     <div className="text-muted-foreground">
-                      {tooLarge
-                        ? gt("{size} · Over 100 MB limit", { size: formatBytes(file.sizeBytes) })
-                        : formatBytes(file.sizeBytes)}
+                      {big ? gt("{size} · Over 100 MB limit", { size }) : size}
                     </div>
                   </div>
                   <Button
                     type="button"
                     size="xs"
                     variant="outline"
-                    disabled={tooLarge || downloading !== null}
-                    onClick={() => dl(file.relativePath)}
+                    disabled={big || downloading !== null}
+                    onClick={() => dl(f.relativePath)}
                   >
-                    {downloading === file.relativePath ? (
-                      <Spinner />
-                    ) : (
-                      <DownloadIcon aria-hidden="true" className="size-3.5" />
-                    )}
+                    {busy ? <Spinner /> : <DownloadIcon aria-hidden="true" className="size-3.5" />}
                     <T>Download</T>
                   </Button>
                 </li>
@@ -461,31 +396,32 @@ const diffLineClass = (l: string) =>
         ? "text-info-foreground"
         : "text-foreground";
 
-export function LocalMirrorConflictPanel({
-  environmentId,
-  workspaceRoot,
-}: {
-  readonly environmentId: EnvironmentId;
+export function LocalMirrorConflictPanel(p: {
+  readonly environmentId: C.EnvironmentId;
   readonly workspaceRoot: string | null;
 }) {
+  const { environmentId, workspaceRoot } = p;
   const gt = useGT();
-  const [mirrorStatus, setMirrorStatus] = useState<DesktopLocalMirrorWorkspaceStatus | null>(null);
+
+  const [mirrorStatus, setMirrorStatus] = useState<C.DesktopLocalMirrorWorkspaceStatus | null>(
+    null,
+  );
+
   const [expanded, setExpanded] = useState(true);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  const [diffModal, setDiffModal] = useState<{
-    readonly conflict: DesktopLocalMirrorWorkspaceConflict;
-    readonly loading: boolean;
-    readonly result: DesktopLocalMirrorConflictDiffResult | null;
+  const [dm, setDm] = useState<{
+    conflict: C.DesktopLocalMirrorWorkspaceConflict;
+    loading: boolean;
+    result: C.DesktopLocalMirrorConflictDiffResult | null;
   } | null>(null);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to Desktop IPC mirror status and focus-conflicts event for active workspace
   useEffect(() => {
-    const onFocus = (event: Event) => {
-      if (!(event instanceof CustomEvent)) return;
+    const onFocus = (e: Event) => {
       // SAFETY: LOCAL_MIRROR_FOCUS_CONFLICTS_EVENT carries FocusDetail.
-      const d = event.detail as FocusDetail | undefined;
+      const d = e instanceof CustomEvent ? (e.detail as FocusDetail | undefined) : undefined;
 
       if (d?.environmentId === environmentId && d.workspaceRoot === workspaceRoot)
         setExpanded(true);
@@ -493,15 +429,15 @@ export function LocalMirrorConflictPanel({
 
     window.addEventListener(LOCAL_MIRROR_FOCUS_CONFLICTS_EVENT, onFocus);
     const lm = window.desktopBridge?.localMirror;
+    const stopFocus = () => window.removeEventListener(LOCAL_MIRROR_FOCUS_CONFLICTS_EVENT, onFocus);
 
-    if (!lm || !workspaceRoot?.trim())
-      return () => window.removeEventListener(LOCAL_MIRROR_FOCUS_CONFLICTS_EVENT, onFocus);
+    if (!lm || !workspaceRoot?.trim()) return stopFocus;
     let [cancelled, pushed] = [false, false];
 
-    const unsub = lm.onMirrorStateChange((mirrors) => {
+    const unsub = lm.onMirrorStateChange((ms) => {
       if (cancelled) return;
       pushed = true;
-      setMirrorStatus(findLocalMirror(mirrors, environmentId, workspaceRoot));
+      setMirrorStatus(LM.findLocalMirror(ms, environmentId, workspaceRoot));
     });
 
     void lm
@@ -512,12 +448,12 @@ export function LocalMirrorConflictPanel({
     return () => {
       cancelled = true;
       unsub();
-      window.removeEventListener(LOCAL_MIRROR_FOCUS_CONFLICTS_EVENT, onFocus);
+      stopFocus();
     };
   }, [environmentId, workspaceRoot]);
 
   const active = mirrorStatus
-    ? findLocalMirror([mirrorStatus], environmentId, workspaceRoot)
+    ? LM.findLocalMirror([mirrorStatus], environmentId, workspaceRoot)
     : null;
 
   const conflicts = active?.conflicts ?? [];
@@ -525,7 +461,7 @@ export function LocalMirrorConflictPanel({
 
   if (!workspaceRoot || (conflicts.length === 0 && breaker === null)) return null;
 
-  const reasonLabel: Record<DesktopLocalMirrorWorkspaceConflict["reason"], string> = {
+  const reasonLabel: Record<C.DesktopLocalMirrorWorkspaceConflict["reason"], string> = {
     "modify-delete-local": gt("Deleted remotely"),
     "modify-delete-remote": gt("Deleted locally"),
     "type-mismatch": gt("Type mismatch"),
@@ -553,32 +489,38 @@ export function LocalMirrorConflictPanel({
     else if (res?.ok) onOk?.();
   };
 
-  const renderActions = (c: DesktopLocalMirrorWorkspaceConflict) => {
+  const openDiff = (c: C.DesktopLocalMirrorWorkspaceConflict) => {
+    if (!lm?.getConflictDiff) return;
+    setDm({ conflict: c, loading: true, result: null });
+    void lm
+      .getConflictDiff({ ...id, relativePath: c.relativePath })
+      .then((result) => setDm({ conflict: c, loading: false, result }));
+  };
+
+  const renderActions = (c: C.DesktopLocalMirrorWorkspaceConflict) => {
     const md = c.reason.startsWith("modify-delete");
     const busy = busyKey === c.relativePath;
 
-    const act = (action: DesktopLocalMirrorConflictResolutionAction) =>
+    const act = (action: C.DesktopLocalMirrorConflictResolutionAction) =>
       void runAction(
         c.relativePath,
         () => lm?.resolveConflict?.({ ...id, relativePath: c.relativePath, action }),
-        () => diffModal?.conflict.relativePath === c.relativePath && setDiffModal(null),
+        () => dm?.conflict.relativePath === c.relativePath && setDm(null),
       );
+
+    const onP = () => act(md ? "keep-modified" : "keep-local");
+    const onS = () => act(md ? "confirm-delete" : "keep-remote");
 
     return (
       <>
-        <Button
-          size="xs"
-          variant="outline"
-          disabled={busy}
-          onClick={() => act(md ? "keep-modified" : "keep-local")}
-        >
+        <Button size="xs" variant="outline" disabled={busy} onClick={onP}>
           {md ? <T>Keep Modified</T> : <T>Keep Local</T>}
         </Button>
         <Button
           size="xs"
           variant={md ? "destructive-outline" : "outline"}
           disabled={busy}
-          onClick={() => act(md ? "confirm-delete" : "keep-remote")}
+          onClick={onS}
         >
           {md ? <T>Confirm Delete</T> : <T>Keep Remote</T>}
         </Button>
@@ -590,6 +532,17 @@ export function LocalMirrorConflictPanel({
     breaker && Number.isFinite(breaker.ratio)
       ? Math.max(0, Math.min(100, Math.round(breaker.ratio * 100)))
       : 0;
+
+  const brBusy = busyKey === "breaker";
+  const onAbort = () => void runAction("breaker", () => lm?.abortMassDelete?.(id));
+  const onConfirm = () => void runAction("breaker", () => lm?.confirmMassDelete?.(id));
+  const dmRes = dm?.result;
+  const dmMuted = dm?.loading || (dmRes?.ok && dmRes.isBinary);
+
+  const conflictTitle = gt(
+    "{count, plural, one {Local Mirror: {count} file held in conflict} other {Local Mirror: {count} files held in conflict}}",
+    { count: conflicts.length },
+  );
 
   return (
     <div className="mb-1.5 flex flex-col gap-1.5" data-slot="local-mirror-conflict-panel">
@@ -617,48 +570,32 @@ export function LocalMirrorConflictPanel({
               </span>
             </ComposerBanner.Content>
             <ComposerBanner.Actions>
-              <Button
-                size="xs"
-                variant="outline"
-                disabled={busyKey === "breaker"}
-                onClick={() => void runAction("breaker", () => lm?.abortMassDelete?.(id))}
-              >
+              <Button size="xs" variant="outline" disabled={brBusy} onClick={onAbort}>
                 {breaker.direction === "local-to-remote" ? (
                   <T>Restore from Remote</T>
                 ) : (
                   <T>Keep Local Files</T>
                 )}
               </Button>
-              <Button
-                size="xs"
-                variant="destructive"
-                disabled={busyKey === "breaker"}
-                onClick={() => void runAction("breaker", () => lm?.confirmMassDelete?.(id))}
-              >
+              <Button size="xs" variant="destructive" disabled={brBusy} onClick={onConfirm}>
                 <T>Confirm Delete</T>
               </Button>
             </ComposerBanner.Actions>
           </ComposerBanner.Row>
         </ComposerBanner.Root>
       )}
-
       {conflicts.length > 0 && (
         <ComposerBanner.Root variant="warning" detached density="comfortable" role="status">
           <ComposerBanner.Row
             render={<button type="button" />}
             aria-expanded={expanded}
-            onClick={() => setExpanded((p) => !p)}
+            onClick={() => setExpanded((v) => !v)}
           >
             <ComposerBanner.Icon>
               <AlertTriangleIcon />
             </ComposerBanner.Icon>
             <ComposerBanner.Content>
-              <span className="font-medium">
-                {gt(
-                  "{count, plural, one {Local Mirror: {count} file held in conflict} other {Local Mirror: {count} files held in conflict}}",
-                  { count: conflicts.length },
-                )}
-              </span>
+              <span className="font-medium">{conflictTitle}</span>
               <span className="truncate text-muted-foreground">
                 <T>Other files keep syncing normally</T>
               </span>
@@ -685,13 +622,7 @@ export function LocalMirrorConflictPanel({
                       size="xs"
                       variant="ghost"
                       disabled={busyKey === c.relativePath}
-                      onClick={() => {
-                        if (!lm?.getConflictDiff) return;
-                        setDiffModal({ conflict: c, loading: true, result: null });
-                        void lm
-                          .getConflictDiff({ ...id, relativePath: c.relativePath })
-                          .then((result) => setDiffModal({ conflict: c, loading: false, result }));
-                      }}
+                      onClick={() => openDiff(c)}
                     >
                       <T>View Diff</T>
                     </Button>
@@ -708,15 +639,14 @@ export function LocalMirrorConflictPanel({
           )}
         </ComposerBanner.Root>
       )}
-
-      <Dialog open={diffModal !== null} onOpenChange={(o) => !o && setDiffModal(null)}>
+      <Dialog open={dm !== null} onOpenChange={(o) => !o && setDm(null)}>
         <DialogPopup className="max-w-3xl">
-          {diffModal !== null && (
+          {dm !== null && (
             <>
               <DialogHeader>
                 <DialogTitle>
                   <T>
-                    Conflict diff: <Var>{diffModal.conflict.relativePath}</Var>
+                    Conflict diff: <Var>{dm.conflict.relativePath}</Var>
                   </T>
                 </DialogTitle>
                 <DialogDescription>
@@ -727,27 +657,27 @@ export function LocalMirrorConflictPanel({
                 </DialogDescription>
               </DialogHeader>
               <DialogPanel>
-                {diffModal.loading || !diffModal.result?.ok || diffModal.result.isBinary ? (
+                {dm.loading || !dmRes?.ok || dmRes.isBinary ? (
                   <p
                     className={
-                      diffModal.loading || (diffModal.result?.ok && diffModal.result.isBinary)
+                      dmMuted
                         ? "text-muted-foreground text-sm"
                         : "text-destructive-foreground text-sm"
                     }
                   >
-                    {diffModal.loading ? (
+                    {dm.loading ? (
                       <T>Loading out-of-tree conflict diff…</T>
-                    ) : !diffModal.result?.ok ? (
-                      (diffModal.result?.message ?? gt("Unable to read conflict diff."))
+                    ) : !dmRes?.ok ? (
+                      (dmRes?.message ?? gt("Unable to read conflict diff."))
                     ) : (
                       <T>Binary file conflict. Choose which side to keep.</T>
                     )}
                   </p>
                 ) : (
                   <div className="space-y-3">
-                    {diffModal.result.unifiedDiff !== null && (
+                    {dmRes.unifiedDiff !== null && (
                       <pre className="overflow-x-auto rounded-lg border bg-muted/40 p-3 font-mono text-xs leading-5">
-                        {diffModal.result.unifiedDiff.split("\n").map((line, i) => (
+                        {dmRes.unifiedDiff.split("\n").map((line, i) => (
                           <div
                             key={`L${i + 1}:${line}`}
                             className={cn("whitespace-pre px-1", diffLineClass(line))}
@@ -757,17 +687,16 @@ export function LocalMirrorConflictPanel({
                         ))}
                       </pre>
                     )}
-                    {diffModal.result.ancestorExists &&
-                      diffModal.result.ancestorContent !== null && (
-                        <details className="space-y-1.5">
-                          <summary className="cursor-pointer text-xs text-muted-foreground">
-                            <T>Common ancestor</T>
-                          </summary>
-                          <pre className="max-h-48 overflow-auto rounded-lg border bg-muted/40 p-3 font-mono text-xs leading-5">
-                            {diffModal.result.ancestorContent}
-                          </pre>
-                        </details>
-                      )}
+                    {dmRes.ancestorExists && dmRes.ancestorContent !== null && (
+                      <details className="space-y-1.5">
+                        <summary className="cursor-pointer text-xs text-muted-foreground">
+                          <T>Common ancestor</T>
+                        </summary>
+                        <pre className="max-h-48 overflow-auto rounded-lg border bg-muted/40 p-3 font-mono text-xs leading-5">
+                          {dmRes.ancestorContent}
+                        </pre>
+                      </details>
+                    )}
                   </div>
                 )}
               </DialogPanel>
@@ -775,7 +704,7 @@ export function LocalMirrorConflictPanel({
                 <DialogClose render={<Button size="sm" variant="ghost" />}>
                   <T>Close</T>
                 </DialogClose>
-                {renderActions(diffModal.conflict)}
+                {renderActions(dm.conflict)}
               </DialogFooter>
             </>
           )}
@@ -790,9 +719,9 @@ export function LocalMirrorSafetyValveDialogHost() {
   const [excludingDir, setExcludingDir] = useState<string | null>(null);
 
   const { request, open } = useSyncExternalStore(
-    subscribeLocalMirrorSafetyValveHost,
-    readLocalMirrorSafetyValveState,
-    readLocalMirrorSafetyValveState,
+    LM.subscribeLocalMirrorSafetyValveHost,
+    LM.readLocalMirrorSafetyValveState,
+    LM.readLocalMirrorSafetyValveState,
   );
 
   const onExclude = async (directoryPath: string) => {
@@ -800,52 +729,49 @@ export function LocalMirrorSafetyValveDialogHost() {
     setExcludingDir(directoryPath);
     const { environmentId, workspaceRoot } = request;
     const settings = readEnvironment(environmentId)?.serverConfig?.settings ?? null;
-    const target = normalizeWorkspaceRoot(workspaceRoot.trim());
-    const eq = (p: string) => normalizeWorkspaceRoot(p) === target;
+    const target = LM.normalizeWorkspaceRoot(workspaceRoot.trim());
+    const eq = (p: string) => LM.normalizeWorkspaceRoot(p) === target;
+    const projs = appAtomRegistry.get(environmentProjects.projectsAtom);
 
-    const projectId =
-      appAtomRegistry
-        .get(environmentProjects.projectsAtom)
-        .find(
-          (p) =>
-            p.environmentId === environmentId &&
-            (eq(p.workspaceRoot) || p.trackedFolders?.some((f) => eq(f.path))),
-        )?.id ?? null;
+    const projId =
+      projs.find(
+        (p) =>
+          p.environmentId === environmentId &&
+          (eq(p.workspaceRoot) || p.trackedFolders?.some((f) => eq(f.path))),
+      )?.id ?? null;
 
-    const nextFilter = addDirectoryExclusionGlob(
-      settings
-        ? resolveProjectSettings(settings, projectId).settings.localMirrorFilter
-        : DEFAULT_LOCAL_MIRROR_FILTER_OVERRIDES,
-      directoryPath,
-    );
+    const curF = settings
+      ? resolveProjectSettings(settings, projId).settings.localMirrorFilter
+      : C.DEFAULT_LOCAL_MIRROR_FILTER_OVERRIDES;
 
-    const patch: ServerSettingsPatch =
-      projectId !== null
+    const nextFilter = addDirectoryExclusionGlob(curF, directoryPath);
+
+    const patch: C.ServerSettingsPatch =
+      projId !== null
         ? {
             projectSettingsOverrides: {
-              [projectId]: {
-                ...settings?.projectSettingsOverrides[projectId],
+              [projId]: {
+                ...settings?.projectSettingsOverrides[projId],
                 localMirrorFilter: nextFilter,
               },
             },
           }
         : { localMirrorFilter: nextFilter };
 
-    const persisted =
-      readEnvironmentScope(environmentId, AuthSettingsWriteScope) &&
-      Predicate.isTagged(
-        await runAtomCommand(
+    const canWrite = readEnvironmentScope(environmentId, C.AuthSettingsWriteScope);
+
+    const res = canWrite
+      ? await runAtomCommand(
           appAtomRegistry,
           serverEnvironment.updateSettings,
           { environmentId, input: { patch } },
           { reportFailure: false, reportDefect: false },
-        ),
-        "Success",
-      );
+        )
+      : null;
 
     setExcludingDir(null);
 
-    if (!persisted)
+    if (!res || !Predicate.isTagged(res, "Success"))
       toastManager.add({
         type: "info",
         title: gt("Excluded {directory} for this open", { directory: directoryPath }),
@@ -853,7 +779,7 @@ export function LocalMirrorSafetyValveDialogHost() {
           "This connection cannot save project settings, so the exclusion applies to this sync session only.",
         ),
       });
-    respondToLocalMirrorSafetyValve(request.id, {
+    LM.respondToLocalMirrorSafetyValve(request.id, {
       action: "exclude-directory",
       directoryPath,
       nextFilter,
@@ -862,15 +788,17 @@ export function LocalMirrorSafetyValveDialogHost() {
 
   const sv = request?.safetyValve;
 
+  const onProceed = () =>
+    request && LM.respondToLocalMirrorSafetyValve(request.id, { action: "proceed" });
+
+  const onOpenChange = (next: boolean) => {
+    if (next || request === null) return;
+    setExcludingDir(null);
+    LM.respondToLocalMirrorSafetyValve(request.id, { action: "cancel" });
+  };
+
   return (
-    <AlertDialog
-      open={open}
-      onOpenChange={(next) => {
-        if (next || request === null) return;
-        setExcludingDir(null);
-        respondToLocalMirrorSafetyValve(request.id, { action: "cancel" });
-      }}
-    >
+    <AlertDialog open={open} onOpenChange={onOpenChange}>
       <AlertDialogPopup className="max-w-2xl">
         <AlertDialogHeader>
           <AlertDialogTitle>
@@ -887,19 +815,17 @@ export function LocalMirrorSafetyValveDialogHost() {
           </AlertDialogDescription>
           {sv && sv.topDirectories.length > 0 && (
             <ul className="mt-2 max-h-60 divide-y divide-border/60 overflow-y-auto rounded-md border border-border/70 bg-muted/20 text-left">
-              {sv.topDirectories.map((dir) => (
+              {sv.topDirectories.map((d) => (
                 <li
-                  key={dir.path}
+                  key={d.path}
                   className="flex items-center justify-between gap-3 px-3 py-2 text-xs"
                 >
                   <div className="min-w-0 flex-1">
-                    <div className="truncate font-mono font-medium text-foreground">
-                      {dir.path}/
-                    </div>
+                    <div className="truncate font-mono font-medium text-foreground">{d.path}/</div>
                     <div className="text-muted-foreground">
                       {gt("{count} files · {size}", {
-                        count: dir.fileCount.toLocaleString(),
-                        size: formatBytes(dir.totalBytes),
+                        count: d.fileCount.toLocaleString(),
+                        size: formatBytes(d.totalBytes),
                       })}
                     </div>
                   </div>
@@ -908,9 +834,9 @@ export function LocalMirrorSafetyValveDialogHost() {
                     size="xs"
                     variant="outline"
                     disabled={excludingDir !== null}
-                    onClick={() => void onExclude(dir.path)}
+                    onClick={() => void onExclude(d.path)}
                   >
-                    {excludingDir === dir.path ? (
+                    {excludingDir === d.path ? (
                       <Spinner />
                     ) : (
                       <FolderMinusIcon aria-hidden="true" className="size-3.5" />
@@ -926,12 +852,7 @@ export function LocalMirrorSafetyValveDialogHost() {
           <AlertDialogClose render={<Button variant="outline" disabled={excludingDir !== null} />}>
             <T>Cancel</T>
           </AlertDialogClose>
-          <Button
-            disabled={excludingDir !== null}
-            onClick={() =>
-              request && respondToLocalMirrorSafetyValve(request.id, { action: "proceed" })
-            }
-          >
+          <Button disabled={excludingDir !== null} onClick={onProceed}>
             <T>Proceed anyway</T>
           </Button>
         </AlertDialogFooter>
@@ -942,20 +863,19 @@ export function LocalMirrorSafetyValveDialogHost() {
 
 /** Prefix of this submenu's group values; the palette rebuilds them live while it is open. */
 export const LOCAL_MIRROR_GROUP_PREFIX = "local-mirrors:";
-const pinKey = (id: EnvironmentId, root: string) => `${id}\0${root}`;
 
-const paletteAct = (
+const act = (
   value: string,
   title: string,
-  Icon: typeof PinIcon,
+  Icon: IconComp,
   run: () => void | Promise<void>,
-  extra?: Partial<CommandPaletteActionItem>,
-): CommandPaletteActionItem => ({
+  extra?: Partial<CP.CommandPaletteActionItem>,
+): CP.CommandPaletteActionItem => ({
   kind: "action",
   value,
   title,
   searchTerms: [],
-  icon: <Icon className={ITEM_ICON_CLASS} />,
+  icon: <Icon className={CP.ITEM_ICON_CLASS} />,
   run: async () => {
     await run();
   },
@@ -966,14 +886,14 @@ export function useCommandPaletteLocalMirrorItems({
   activeWorkspace: ws,
 }: {
   readonly activeWorkspace: {
-    readonly environmentId: EnvironmentId;
+    readonly environmentId: C.EnvironmentId;
     readonly workspaceRoot: string;
   } | null;
 }) {
   const gt = useGT();
-  const { mirrors } = useLocalMirrorSnapshot();
+  const { mirrors } = LM.useLocalMirrorSnapshot();
 
-  const activeMirror = useLocalMirrorWorkspaceStatus(
+  const activeMirror = LM.useLocalMirrorWorkspaceStatus(
     ws?.environmentId ?? null,
     ws?.workspaceRoot ?? null,
   );
@@ -982,81 +902,114 @@ export function useCommandPaletteLocalMirrorItems({
   const [pinnedKeys, setPinnedKeys] = useState<ReadonlySet<string>>(() => new Set());
   const openIn = useOpenInDispatch(ws?.environmentId ?? null, "open workspace locally");
   const [preferredEditor] = usePreferredEditor(openIn.desktopLocalEditors);
-
-  const mirrorBridge =
-    typeof window !== "undefined" ? window.desktopBridge?.localMirror : undefined;
-
-  const editor: EditorId = preferredEditor ?? openIn.desktopLocalEditors[0] ?? "file-manager";
+  const lm = typeof window !== "undefined" ? window.desktopBridge?.localMirror : undefined;
+  const editor: C.EditorId = preferredEditor ?? openIn.desktopLocalEditors[0] ?? "file-manager";
   const wsDesc = ws ? { description: fileDisplayName(ws.workspaceRoot) } : undefined;
 
   const copyToast = async (p: string, title: string) => {
-    await copyLocalMirrorPath(p);
+    await LM.copyLocalMirrorPath(p);
+    toastManager.add({ type: "success", title });
+  };
+
+  const openWs = () => {
+    if (ws)
+      void openIn.dispatch({
+        action: "open-editor",
+        targetPath: ws.workspaceRoot,
+        editor,
+        isFile: false,
+        transport: "local-mirror",
+      });
+  };
+
+  const copyWs = async () => {
+    if (!ws) return;
+    const title = gt("Copied local workspace path");
+
+    if (activeMirror) return copyToast(activeMirror.localPath, title);
+    await openIn.dispatch({
+      action: "copy-local-path",
+      targetPath: ws.workspaceRoot,
+      isFile: false,
+      transport: "local-mirror",
+    });
     toastManager.add({ type: "success", title });
   };
 
   const localMirrorActions =
     ws && openIn.canOpenLocally
       ? [
-          paletteAct(
+          act(
             "action:local-mirror:open-workspace",
             gt("Open Workspace Locally"),
             FolderSyncIcon,
-            () =>
-              void openIn.dispatch({
-                action: "open-editor",
-                targetPath: ws.workspaceRoot,
-                editor,
-                isFile: false,
-                transport: "local-mirror",
-              }),
+            openWs,
             { ...wsDesc, searchTerms: ["open locally", "local mirror", "mirror"] },
           ),
-          paletteAct(
+          act(
             "action:local-mirror:copy-workspace-path",
             gt("Copy Local Workspace Path"),
             ClipboardCopyIcon,
-            async () => {
-              const title = gt("Copied local workspace path");
-
-              if (activeMirror) return copyToast(activeMirror.localPath, title);
-              await openIn.dispatch({
-                action: "copy-local-path",
-                targetPath: ws.workspaceRoot,
-                isFile: false,
-                transport: "local-mirror",
-              });
-              toastManager.add({ type: "success", title });
-            },
+            copyWs,
             { ...wsDesc, searchTerms: ["copy local path", "local mirror"] },
           ),
         ]
       : [];
 
-  if (!mirrorBridge || (mirrors.length === 0 && localMirrorActions.length === 0))
+  if (!lm || (mirrors.length === 0 && localMirrorActions.length === 0))
     return { localMirrorItem: null, localMirrorActions };
 
-  const toSubmenu = (m: DesktopLocalMirrorWorkspaceStatus): CommandPaletteSubmenuItem => {
+  const toSubmenu = (m: C.DesktopLocalMirrorWorkspaceStatus): CP.CommandPaletteSubmenuItem => {
     const name = fileDisplayName(m.workspaceRoot);
 
     const env =
       environments.find((e) => e.environmentId === m.environmentId)?.label ?? m.environmentId;
 
-    const key = pinKey(m.environmentId, m.workspaceRoot);
+    const key = `${m.environmentId}\0${m.workspaceRoot}`;
     const [pinned, paused] = [pinnedKeys.has(key), m.state === "paused"];
     const [, statusText] = describeMirrorBadge(m, gt);
     const id = { environmentId: m.environmentId, workspaceRoot: m.workspaceRoot };
 
     const togglePin = async () => {
-      await mirrorBridge.pinMirror?.({ ...id, pinned: !pinned });
-      setPinnedKeys((prev) => {
-        const next = new Set(prev);
-
-        if (!pinned) next.add(key);
-        else next.delete(key);
-
-        return next;
-      });
+      await lm.pinMirror?.({ ...id, pinned: !pinned });
+      setPinnedKeys(
+        (prev) => new Set(pinned ? [...prev].filter((x) => x !== key) : [...prev, key]),
+      );
     };
+
+    const openEd = () =>
+      void window.desktopBridge?.localLauncher?.openPath({ path: m.localPath, editor });
+
+    const openLbl = gt("Open", { $context: "verb, opens the local mirror in an editor" });
+    const revLbl = gt("Reveal", { $context: "verb, reveals local mirror in file manager" });
+
+    const pinLbl = pinned
+      ? gt("Unpin", { $context: "verb, unpins a cached local mirror" })
+      : gt("Pin", { $context: "verb, pins a cached local mirror" });
+
+    const onPause = () => void (paused ? lm.resumeMirror?.(id) : lm.pauseMirror?.(id));
+    const onCopy = () => copyToast(m.localPath, gt("Copied local path"));
+
+    const items = [
+      act("local-mirror:open", openLbl, SquareArrowOutUpRightIcon, openEd),
+      act("local-mirror:reveal", revLbl, FolderOpenIcon, () =>
+        LM.revealLocalMirrorPath(m.localPath),
+      ),
+      act("local-mirror:copy", gt("Copy Local Path"), ClipboardCopyIcon, onCopy),
+      act("local-mirror:pin", pinLbl, pinned ? PinOffIcon : PinIcon, togglePin),
+      act(
+        "local-mirror:pause",
+        paused ? gt("Resume Sync") : gt("Pause Sync"),
+        paused ? PlayIcon : PauseIcon,
+        onPause,
+      ),
+      act(
+        "local-mirror:remove",
+        gt("Stop & Remove"),
+        Trash2Icon,
+        () => void LM.removeMirrorStatus(m),
+      ),
+    ];
 
     return {
       kind: "submenu",
@@ -1064,67 +1017,21 @@ export function useCommandPaletteLocalMirrorItems({
       title: name,
       description: [env, statusText, ...(pinned ? [gt("Pinned")] : [])].join(" · "),
       searchTerms: [name, m.workspaceRoot, env, statusText, "local mirror"],
-      icon: <HardDriveIcon className={ITEM_ICON_CLASS} />,
-      addonIcon: <HardDriveIcon className={ADDON_ICON_CLASS} />,
-      groups: [
-        {
-          value: "local-mirror-actions",
-          label: `${name} (${env})`,
-          items: [
-            paletteAct(
-              "local-mirror:open",
-              gt("Open", { $context: "verb, opens the local mirror in an editor" }),
-              SquareArrowOutUpRightIcon,
-              () =>
-                void window.desktopBridge?.localLauncher?.openPath({ path: m.localPath, editor }),
-            ),
-            paletteAct(
-              "local-mirror:reveal",
-              gt("Reveal", { $context: "verb, reveals local mirror in file manager" }),
-              FolderOpenIcon,
-              () =>
-                void window.desktopBridge?.localLauncher?.openPath({
-                  path: m.localPath,
-                  editor: "file-manager",
-                  reveal: true,
-                }),
-            ),
-            paletteAct("local-mirror:copy", gt("Copy Local Path"), ClipboardCopyIcon, () =>
-              copyToast(m.localPath, gt("Copied local path")),
-            ),
-            paletteAct(
-              "local-mirror:pin",
-              pinned
-                ? gt("Unpin", { $context: "verb, unpins a cached local mirror" })
-                : gt("Pin", { $context: "verb, pins a cached local mirror" }),
-              pinned ? PinOffIcon : PinIcon,
-              togglePin,
-            ),
-            paletteAct(
-              "local-mirror:pause",
-              paused ? gt("Resume Sync") : gt("Pause Sync"),
-              paused ? PlayIcon : PauseIcon,
-              () =>
-                void (paused ? mirrorBridge.resumeMirror?.(id) : mirrorBridge.pauseMirror?.(id)),
-            ),
-            paletteAct(
-              "local-mirror:remove",
-              gt("Stop & Remove"),
-              Trash2Icon,
-              () =>
-                void removeLocalMirror({
-                  ...id,
-                  pendingLocalChanges: m.pendingLocalChanges ?? 0,
-                  conflictCount: m.conflicts.length,
-                }),
-            ),
-          ],
-        },
-      ],
+      icon: <HardDriveIcon className={CP.ITEM_ICON_CLASS} />,
+      addonIcon: <HardDriveIcon className={CP.ADDON_ICON_CLASS} />,
+      groups: [{ value: "local-mirror-actions", label: `${name} (${env})`, items }],
     };
   };
 
-  const groups: CommandPaletteGroup[] =
+  const emptyItem = act(
+    "local-mirror:empty",
+    gt("No active Local Mirrors"),
+    FolderSyncIcon,
+    () => undefined,
+    { disabled: true },
+  );
+
+  const groups =
     mirrors.length > 0
       ? [
           {
@@ -1133,21 +1040,7 @@ export function useCommandPaletteLocalMirrorItems({
             items: mirrors.map(toSubmenu),
           },
         ]
-      : [
-          {
-            value: `${LOCAL_MIRROR_GROUP_PREFIX}status`,
-            label: "",
-            items: [
-              paletteAct(
-                "local-mirror:empty",
-                gt("No active Local Mirrors"),
-                FolderSyncIcon,
-                () => undefined,
-                { disabled: true },
-              ),
-            ],
-          },
-        ];
+      : [{ value: `${LOCAL_MIRROR_GROUP_PREFIX}status`, label: "", items: [emptyItem] }];
 
   return {
     localMirrorItem: {
@@ -1155,8 +1048,8 @@ export function useCommandPaletteLocalMirrorItems({
       value: "action:local-mirrors",
       title: gt("Local Mirrors"),
       searchTerms: ["local mirrors", "open locally", "mirror", "sync"],
-      icon: <FolderSyncIcon className={ITEM_ICON_CLASS} />,
-      addonIcon: <FolderSyncIcon className={ADDON_ICON_CLASS} />,
+      icon: <FolderSyncIcon className={CP.ITEM_ICON_CLASS} />,
+      addonIcon: <FolderSyncIcon className={CP.ADDON_ICON_CLASS} />,
       groups,
     },
     localMirrorActions,
