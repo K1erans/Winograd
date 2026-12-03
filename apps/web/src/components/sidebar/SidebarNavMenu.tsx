@@ -11,7 +11,7 @@ const ROW_CLASS_NAME =
 
 const ICON_CLASS_NAME = "size-4 shrink-0 text-(--sidebar-icon-color)";
 
-/** The sidebar's top menu: start a thread, open projects, and switch to scheduled tasks. */
+/** The sidebar's top menu: start a thread, open projects, and open scheduled tasks. */
 export function SidebarNavMenu(props: {
   newThread: {
     onClick: (event: ReactMouseEvent) => void;
@@ -21,7 +21,7 @@ export function SidebarNavMenu(props: {
   };
   onOpenProjects: () => void;
   scheduledActive: boolean;
-  onToggleScheduled: () => void;
+  onOpenScheduled: () => void;
 }) {
   const gt = useGT();
 
@@ -52,9 +52,9 @@ export function SidebarNavMenu(props: {
       </button>
       <button
         type="button"
-        aria-pressed={props.scheduledActive}
+        aria-current={props.scheduledActive ? "page" : undefined}
         data-testid="sidebar-nav-scheduled"
-        onClick={props.onToggleScheduled}
+        onClick={props.onOpenScheduled}
         className={cn(ROW_CLASS_NAME, props.scheduledActive && "bg-sidebar-row-selected")}
       >
         <ClockIcon aria-hidden className={ICON_CLASS_NAME} />

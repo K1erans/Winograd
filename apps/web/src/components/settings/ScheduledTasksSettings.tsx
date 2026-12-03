@@ -568,12 +568,12 @@ export function ScheduledTasksSettings(target: {
   );
 }
 
-const scheduledTaskCreatePermissionsAtom = environmentAtomList(
+export const scheduledTaskCreatePermissionsAtom = environmentAtomList(
   "web-scheduled-task-create-permissions",
   serverEnvironment.upsertScheduledTask.permissionAtom,
 );
 
-const scheduledTasksListAtom = environmentAtomList("web-scheduled-tasks-list", (environmentId) =>
+export const scheduledTasksListAtom = environmentAtomList("web-scheduled-tasks-list", (environmentId) =>
   serverEnvironment.scheduledTasksLive({ environmentId, input: {} }),
 );
 
@@ -831,7 +831,7 @@ function ScheduledTaskEnvironmentSection({
 
 const SKELETON_ROWS = [0, 1] as const;
 
-function ScheduledTaskRowsSkeleton() {
+export function ScheduledTaskRowsSkeleton() {
   const gt = useGT();
 
   return (
@@ -861,7 +861,7 @@ function ScheduledTaskRowsSkeleton() {
   );
 }
 
-function ScheduledTaskRow({
+export function ScheduledTaskRow({
   environmentId,
   task,
   timeZone,
@@ -1374,13 +1374,21 @@ function WebhookDeliveryMode({ environmentId }: { readonly environmentId: Enviro
   );
 }
 
-function ScheduledTaskEditorDialog({
+/** What a template fills into a new task's form. */
+export type ScheduledTaskTemplateDraft = Pick<
+  DraftState,
+  "title" | "prompt" | "timeOfDay" | "weekdays"
+>;
+
+export function ScheduledTaskEditorDialog({
   initialEnvironmentId,
   task,
+  template,
   onClose,
 }: {
   readonly initialEnvironmentId: EnvironmentId;
   readonly task: ScheduledTask | null;
+  readonly template?: ScheduledTaskTemplateDraft | undefined;
   readonly onClose: () => void;
 }) {
   const [saving, setSaving] = useState(false);
@@ -1399,6 +1407,7 @@ function ScheduledTaskEditorDialog({
         <ScheduledTaskEditorForm
           initialEnvironmentId={initialEnvironmentId}
           task={task}
+          template={template}
           saving={saving}
           onSavingChange={setSaving}
           onClose={onClose}
@@ -1601,12 +1610,14 @@ function ScheduledTaskDestination({
 function ScheduledTaskEditorForm({
   initialEnvironmentId,
   task,
+  template,
   saving,
   onSavingChange: setSaving,
   onClose,
 }: {
   readonly initialEnvironmentId: EnvironmentId;
   readonly task: ScheduledTask | null;
+  readonly template: ScheduledTaskTemplateDraft | undefined;
   readonly saving: boolean;
   readonly onSavingChange: (saving: boolean) => void;
   readonly onClose: () => void;
@@ -1666,6 +1677,7 @@ function ScheduledTaskEditorForm({
       ? taskToDraft(task)
       : {
           ...EMPTY_DRAFT,
+          ...template,
           projectId: defaultScheduledTaskProjectId(scopedProjects, scope),
         },
   );

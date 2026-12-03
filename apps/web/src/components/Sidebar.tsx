@@ -87,7 +87,7 @@ import {
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
 } from "react";
-import { type AnyRouter, useRouter } from "@tanstack/react-router";
+import { type AnyRouter, useLocation, useRouter } from "@tanstack/react-router";
 
 import {
   isAtomCommandInterrupted,
@@ -1134,6 +1134,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const localLastVisitedAtById = useUiStateStore((state) => state.threadLastVisitedAtById);
 
   const [sidebarLens, setSidebarLens] = useLocalStorage(SIDEBAR_LENS_KEY, "threads", SidebarLens);
+
+  const scheduledPageOpen = useLocation({
+    select: (location) => location.pathname === "/scheduled",
+  });
 
   const [automationsQuery, setAutomationsQuery] = useState("");
 
@@ -3689,10 +3693,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   ),
                 }}
                 onOpenProjects={() => void router.navigate({ to: "/settings/projects" })}
-                scheduledActive={sidebarLens === "automations"}
-                onToggleScheduled={() =>
-                  setSidebarLens(sidebarLens === "automations" ? "threads" : "automations")
-                }
+                scheduledActive={scheduledPageOpen}
+                onOpenScheduled={() => {
+                  setSidebarLens("threads");
+                  void router.navigate({ to: "/scheduled" });
+                }}
               />
             </div>
             <SidebarThreadHeader
