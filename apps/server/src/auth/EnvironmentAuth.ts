@@ -57,7 +57,7 @@ import {
   MCP_APPROVAL_SUBJECT_PREFIX,
   PEER_LINK_PAIRING_SUBJECT_PREFIX,
 } from "../persistence/AuthPairingLinks.ts";
-import { requestUrl } from "../requestUrl.ts";
+import { isRequestOverTls, requestUrl } from "../requestUrl.ts";
 import { Predicate, Match } from "effect";
 
 const DEFAULT_SESSION_SUBJECT = "cli-issued-session";
@@ -1790,7 +1790,7 @@ export const make = Effect.gen(function* () {
           });
         }
 
-        if (session.requireTls && !Option.exists(url, (parsed) => parsed.protocol === "https:")) {
+        if (session.requireTls && !isRequestOverTls(request)) {
           return yield* new ServerAuthInvalidCredentialError({
             diagnostic: "Ticket issued over HTTPS cannot be used over plaintext HTTP.",
           });

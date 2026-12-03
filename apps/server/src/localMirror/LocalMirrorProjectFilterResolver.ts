@@ -10,6 +10,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as SqlClient from "effect/sql/SqlClient";
 
@@ -26,65 +27,56 @@ export class LocalMirrorProjectFilterResolver extends Context.Service<
   }
 >()("wino/localMirror/LocalMirrorProjectFilterResolver") {}
 
+export const resolveOptionalFilter = (
+  resolver: Option.Option<LocalMirrorProjectFilterResolver["Service"]>,
+  workspaceRoot: string,
+  explicit?: LocalMirrorFilterOverrides,
+) =>
+  explicit !== undefined
+    ? Effect.succeed(normalizeLocalMirrorFilterOverrides(explicit))
+    : Option.isSome(resolver)
+      ? resolver.value.resolveForWorkspace(workspaceRoot)
+      : Effect.succeed(DEFAULT_LOCAL_MIRROR_FILTER_OVERRIDES);
+
 const make = Effect.gen(function* () {
-  const fileSystem = yield* FileSystem.FileSystem;
+  const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const settings = yield* ServerSettings.ServerSettingsService;
   const projectStore = yield* ProjectStore.ProjectStoreV2;
   const sql = yield* SqlClient.SqlClient;
 
-  const resolveRealPath = (candidate: string) => {
-    const resolved = path.resolve(candidate);
+  const realPath = (p: string) => {
+    const r = path.resolve(p);
 
-    return fileSystem.realPath(resolved).pipe(Effect.orElseSucceed(() => resolved));
+    return fs.realPath(r).pipe(Effect.orElseSucceed(() => r));
   };
 
   const resolveForWorkspace: LocalMirrorProjectFilterResolver["Service"]["resolveForWorkspace"] =
     Effect.fn("LocalMirrorProjectFilterResolver.resolveForWorkspace")(function* (workspaceRoot) {
       const serverSettings = yield* settings.getSettings.pipe(Effect.orElseSucceed(() => null));
 
-      if (serverSettings === null) return DEFAULT_LOCAL_MIRROR_FILTER_OVERRIDES;
-
-      const targetReal = yield* resolveRealPath(workspaceRoot);
+      if (!serverSettings) return DEFAULT_LOCAL_MIRROR_FILTER_OVERRIDES;
+      const targetReal = yield* realPath(workspaceRoot);
       const projects = yield* projectStore.listShells().pipe(Effect.orElseSucceed(() => []));
 
-      let matchedProjectId: ProjectId | null = null;
+      const projectReals = yield* Effect.forEach(projects, (p) =>
+        realPath(p.workspaceRoot).pipe(Effect.map((real) => ({ p, real }))),
+      );
 
-      // 1. Direct match on a project's workspaceRoot.
-      for (const project of projects) {
-        const projectReal = yield* resolveRealPath(project.workspaceRoot);
+      let matched: ProjectId | null = projectReals.find((x) => x.real === targetReal)?.p.id ?? null;
 
-        if (projectReal === targetReal) {
-          matchedProjectId = project.id;
-          break;
-        }
-      }
-
-      // 2. Match on tracked folders.
-      if (matchedProjectId === null) {
-        for (const project of projects) {
-          for (const folder of project.trackedFolders ?? []) {
-            const folderReal = yield* resolveRealPath(folder.path);
-
-            if (folderReal === targetReal) {
-              matchedProjectId = project.id;
-              break;
+      if (!matched) {
+        outer: for (const { p } of projectReals)
+          for (const f of p.trackedFolders ?? [])
+            if ((yield* realPath(f.path)) === targetReal) {
+              matched = p.id;
+              break outer;
             }
-          }
-
-          if (matchedProjectId !== null) break;
-        }
       }
 
-      // 3. Match on thread worktree paths belonging to a project.
-      if (matchedProjectId === null) {
-        const worktrees = yield* sql<{
-          readonly worktreePath: string;
-          readonly projectId: ProjectId;
-        }>`
-          SELECT DISTINCT
-            json_extract(payload_json, '$.worktreePath') AS "worktreePath",
-            project_id AS "projectId"
+      if (!matched) {
+        const wts = yield* sql<{ readonly worktreePath: string; readonly projectId: ProjectId }>`
+          SELECT DISTINCT json_extract(payload_json, '$.worktreePath') AS "worktreePath", project_id AS "projectId"
           FROM orchestration_v2_projection_threads
           WHERE deleted_at IS NULL AND json_extract(payload_json, '$.worktreePath') IS NOT NULL
         `.pipe(
@@ -92,32 +84,24 @@ const make = Effect.gen(function* () {
           Effect.orElseSucceed(() => []),
         );
 
-        for (const row of worktrees) {
-          if (!path.isAbsolute(row.worktreePath)) continue;
-          const wtReal = yield* resolveRealPath(row.worktreePath);
-
-          if (wtReal === targetReal) {
-            matchedProjectId = row.projectId;
+        for (const row of wts)
+          if (
+            path.isAbsolute(row.worktreePath) &&
+            (yield* realPath(row.worktreePath)) === targetReal
+          ) {
+            matched = row.projectId;
             break;
           }
-        }
       }
 
-      // 4. Fallback: workspaceRoot contained within a registered project's workspaceRoot.
-      if (matchedProjectId === null) {
-        for (const project of projects) {
-          const projectReal = yield* resolveRealPath(project.workspaceRoot);
+      if (!matched)
+        matched =
+          projectReals.find((x) => KnownWorkspaces.isWithinRoot(path, targetReal, x.real))?.p.id ??
+          null;
 
-          if (KnownWorkspaces.isWithinRoot(path, targetReal, projectReal)) {
-            matchedProjectId = project.id;
-            break;
-          }
-        }
-      }
-
-      const resolved = resolveProjectSettings(serverSettings, matchedProjectId);
-
-      return normalizeLocalMirrorFilterOverrides(resolved.settings.localMirrorFilter);
+      return normalizeLocalMirrorFilterOverrides(
+        resolveProjectSettings(serverSettings, matched).settings.localMirrorFilter,
+      );
     });
 
   return LocalMirrorProjectFilterResolver.of({ resolveForWorkspace });
@@ -135,13 +119,13 @@ export const layerEmpty = Layer.succeed(
 );
 
 export const layerStatic = (filter: LocalMirrorFilterOverrides) => {
-  const normalized = normalizeLocalMirrorFilterOverrides(filter);
+  const norm = normalizeLocalMirrorFilterOverrides(filter);
 
   return Layer.succeed(
     LocalMirrorProjectFilterResolver,
     LocalMirrorProjectFilterResolver.of({
       resolveForWorkspace: Effect.fn("LocalMirrorProjectFilterResolver.resolveForWorkspace")(() =>
-        Effect.succeed(normalized),
+        Effect.succeed(norm),
       ),
     }),
   );

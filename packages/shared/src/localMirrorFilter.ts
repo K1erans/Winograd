@@ -1,6 +1,8 @@
 import {
   DEFAULT_LOCAL_MIRROR_FILTER_OVERRIDES,
   LOCAL_MIRROR_DEFAULT_BULK_FILE_BYTES as CONTRACT_DEFAULT_BULK_FILE_BYTES,
+  LOCAL_MIRROR_MAX_BULK_FILE_BYTES,
+  LOCAL_MIRROR_MAX_SINGLE_FILE_BYTES,
   LOCAL_MIRROR_SAFETY_VALVE_MAX_BYTES as CONTRACT_SAFETY_VALVE_MAX_BYTES,
   LOCAL_MIRROR_SAFETY_VALVE_MAX_FILES as CONTRACT_SAFETY_VALVE_MAX_FILES,
   LOCAL_MIRROR_SAFETY_VALVE_TOP_DIRS_LIMIT,
@@ -14,156 +16,83 @@ import { isBlockedLocalMirrorVcsSegment, isIgnoredLocalMirrorFileName } from "./
 export const LOCAL_MIRROR_DEFAULT_BULK_FILE_BYTES = CONTRACT_DEFAULT_BULK_FILE_BYTES;
 export const LOCAL_MIRROR_SAFETY_VALVE_MAX_FILES = CONTRACT_SAFETY_VALVE_MAX_FILES;
 export const LOCAL_MIRROR_SAFETY_VALVE_MAX_BYTES = CONTRACT_SAFETY_VALVE_MAX_BYTES;
+const MAX_BULK = Math.min(LOCAL_MIRROR_MAX_SINGLE_FILE_BYTES, LOCAL_MIRROR_MAX_BULK_FILE_BYTES);
 
-const LOCAL_MIRROR_EXCLUDED_DIR_NAMES: ReadonlySet<string> = new Set([
-  "node_modules",
-  "target",
-  ".venv",
-  "venv",
-  "__pycache__",
-  "dist",
-  "build",
-  ".next",
-  ".nuxt",
-  ".turbo",
-  ".cache",
-  ".gradle",
-  "Pods",
-  "DerivedData",
-  "coverage",
-  ".terraform",
-  ".vite",
-  ".parcel-cache",
-  ".pnpm-store",
-]);
+export function clampLocalMirrorBulkFileBytes(raw?: number): number {
+  return raw === undefined || !Number.isFinite(raw) || raw <= 0
+    ? LOCAL_MIRROR_DEFAULT_BULK_FILE_BYTES
+    : Math.min(Math.floor(raw), MAX_BULK);
+}
 
-const PRECOMPRESSED_EXTENSIONS: ReadonlySet<string> = new Set([
-  ".png",
-  ".jpg",
-  ".jpeg",
-  ".webp",
-  ".gif",
-  ".avif",
-  ".ico",
-  ".gz",
-  ".tgz",
-  ".zip",
-  ".zst",
-  ".br",
-  ".xz",
-  ".bz2",
-  ".7z",
-  ".woff",
-  ".woff2",
-  ".mp4",
-  ".webm",
-  ".mov",
-  ".mp3",
-  ".ogg",
-  ".flac",
-]);
+const EXCLUDED_DIRS = new Set(
+  "node_modules target .venv venv __pycache__ dist build .next .nuxt .turbo .cache .gradle Pods DerivedData coverage .terraform .vite .parcel-cache .pnpm-store".split(
+    " ",
+  ),
+);
+
+const PRECOMPRESSED_EXTS = new Set(
+  ".png .jpg .jpeg .webp .gif .avif .ico .gz .tgz .zip .zst .br .xz .bz2 .7z .woff .woff2 .mp4 .webm .mov .mp3 .ogg .flac".split(
+    " ",
+  ),
+);
 
 const NON_ASCII = /[^\x00-\x7f]/;
 
-function splitNormalizedRelativeSegments(relativePath: string): readonly string[] | null {
-  const trimmed = relativePath.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
+function splitSegs(rel: string): readonly string[] | null {
+  const t = rel.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
 
-  if (trimmed.length === 0) return null;
+  if (!t) return null;
+  const segs = (NON_ASCII.test(t) ? t.normalize("NFC") : t).split("/");
 
-  const segments = (NON_ASCII.test(trimmed) ? trimmed.normalize("NFC") : trimmed).split("/");
-
-  for (const segment of segments) {
-    if (segment.length === 0 || segment === "." || segment === "..") return null;
-  }
-
-  return segments;
+  return segs.some((s) => !s || s === "." || s === "..") ? null : segs;
 }
 
-function hasHardBlockedSegment(segments: readonly string[]): boolean {
-  for (const segment of segments) {
-    if (isBlockedLocalMirrorVcsSegment(segment) || segment.startsWith(".wino-stage-")) {
-      return true;
-    }
-  }
+const isHardBlocked = (segs: readonly string[]) =>
+  segs.some((s) => isBlockedLocalMirrorVcsSegment(s) || s.startsWith(".wino-stage-"));
 
-  return false;
-}
+const isDefaultExcluded = (segs: readonly string[]) =>
+  segs.some(
+    (s, i) =>
+      EXCLUDED_DIRS.has(s) ||
+      isIgnoredLocalMirrorFileName(s) ||
+      (s === ".yarn" && segs[i + 1] === "cache"),
+  );
 
-function hasDefaultExcludedSegment(segments: readonly string[]): boolean {
-  for (let i = 0; i < segments.length; i++) {
-    const segment = segments[i]!;
+const segRe = (pat: string) =>
+  new RegExp(
+    `^${pat.replace(/[.*+?^${}()|[\]\\]/g, (c) => {
+      if (c === "*") return "[^/]*";
 
-    if (LOCAL_MIRROR_EXCLUDED_DIR_NAMES.has(segment)) return true;
+      if (c === "?") return "[^/]";
 
-    if (isIgnoredLocalMirrorFileName(segment)) return true;
+      return `\\${c}`;
+    })}$`,
+  );
 
-    if (segment === ".yarn" && segments[i + 1] === "cache") return true;
-  }
+function matchSegs(ps: readonly string[], pi: number, gs: readonly string[], gi: number): boolean {
+  while (gi < gs.length) {
+    const p = gs[gi]!;
 
-  return false;
-}
+    if (p === "**") {
+      while (gs[gi + 1] === "**") gi++;
 
-function escapeRegExp(literal: string): string {
-  return literal.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
+      if (gi === gs.length - 1) return true;
 
-function segmentGlobToRegExp(segmentPattern: string): RegExp {
-  let out = "^";
-
-  for (let i = 0; i < segmentPattern.length; i++) {
-    const ch = segmentPattern[i]!;
-
-    if (ch === "*") {
-      out += "[^/]*";
-    } else if (ch === "?") {
-      out += "[^/]";
-    } else {
-      out += escapeRegExp(ch);
-    }
-  }
-
-  out += "$";
-
-  return new RegExp(out);
-}
-
-function matchSegmentsRecursive(
-  pathSegments: readonly string[],
-  pi: number,
-  patSegments: readonly string[],
-  gi: number,
-): boolean {
-  while (gi < patSegments.length) {
-    const pat = patSegments[gi]!;
-
-    if (pat === "**") {
-      // Collapse consecutive `**` segments.
-      while (gi + 1 < patSegments.length && patSegments[gi + 1] === "**") {
-        gi += 1;
-      }
-
-      if (gi === patSegments.length - 1) return true;
-
-      for (let k = pi; k <= pathSegments.length; k++) {
-        if (matchSegmentsRecursive(pathSegments, k, patSegments, gi + 1)) return true;
-      }
+      for (let k = pi; k <= ps.length; k++) if (matchSegs(ps, k, gs, gi + 1)) return true;
 
       return false;
     }
 
-    if (pi >= pathSegments.length) return false;
-
-    if (!segmentGlobToRegExp(pat).test(pathSegments[pi]!)) return false;
-
-    pi += 1;
-    gi += 1;
+    if (pi >= ps.length || !segRe(p).test(ps[pi]!)) return false;
+    pi++;
+    gi++;
   }
 
-  return pi === pathSegments.length;
+  return pi === ps.length;
 }
 
 export function normalizeLocalMirrorGlob(raw: string): string | null {
-  const normalized = raw
+  const n = raw
     .trim()
     .replace(/\\/g, "/")
     .replace(/^(?:\.\/)+/, "")
@@ -171,7 +100,7 @@ export function normalizeLocalMirrorGlob(raw: string): string | null {
     .replace(/\/{2,}/g, "/")
     .normalize("NFC");
 
-  return normalized.length > 0 ? normalized : null;
+  return n || null;
 }
 
 export function normalizeLocalMirrorFilterOverrides(
@@ -179,22 +108,9 @@ export function normalizeLocalMirrorFilterOverrides(
 ): LocalMirrorFilterOverrides {
   if (!overrides) return DEFAULT_LOCAL_MIRROR_FILTER_OVERRIDES;
 
-  const dedupe = (items?: readonly string[]): string[] => {
-    if (!items || items.length === 0) return [];
-    const seen = new Set<string>();
-    const out: string[] = [];
-
-    for (const raw of items) {
-      const cleaned = normalizeLocalMirrorGlob(raw);
-
-      if (cleaned !== null && !seen.has(cleaned)) {
-        seen.add(cleaned);
-        out.push(cleaned);
-      }
-    }
-
-    return out;
-  };
+  const dedupe = (items?: readonly string[]) => [
+    ...new Set((items ?? []).map(normalizeLocalMirrorGlob).filter((x): x is string => x !== null)),
+  ];
 
   return {
     includeGlobs: dedupe(overrides.includeGlobs),
@@ -204,175 +120,99 @@ export function normalizeLocalMirrorFilterOverrides(
 
 export function addDirectoryExclusionGlob(
   current: LocalMirrorFilterOverrides | null | undefined,
-  directoryPath: string,
+  dir: string,
 ): LocalMirrorFilterOverrides {
   const base = normalizeLocalMirrorFilterOverrides(current);
-  const cleanedDir = normalizeLocalMirrorGlob(directoryPath)?.replace(/\/+$/, "");
+  const clean = normalizeLocalMirrorGlob(dir)?.replace(/\/+$/, "");
 
-  if (!cleanedDir || cleanedDir === ".") return base;
+  if (!clean || clean === ".") return base;
+  const glob = `${clean}/**`;
 
-  const glob = `${cleanedDir}/**`;
-
-  if (base.excludeGlobs.includes(glob)) return base;
-
-  return {
-    includeGlobs: [...base.includeGlobs],
-    excludeGlobs: [...base.excludeGlobs, glob],
-  };
+  return base.excludeGlobs.includes(glob)
+    ? base
+    : { includeGlobs: [...base.includeGlobs], excludeGlobs: [...base.excludeGlobs, glob] };
 }
 
-function matchesLocalMirrorGlob(segments: readonly string[], rawPattern: string): boolean {
-  const cleaned = normalizeLocalMirrorGlob(rawPattern);
+function matchGlob(segs: readonly string[], raw: string): boolean {
+  const clean = normalizeLocalMirrorGlob(raw);
 
-  if (cleaned === null) return false;
+  if (!clean) return false;
+  const trail = clean.endsWith("/");
+  const s = trail ? clean.replace(/\/+$/, "") : clean;
 
-  const trailingSlash = cleaned.endsWith("/");
-  const stripped = trailingSlash ? cleaned.replace(/\/+$/, "") : cleaned;
+  if (!s) return false;
+  const wild = s.includes("*") || s.includes("?");
 
-  if (stripped.length === 0) return false;
+  if (!s.includes("/")) {
+    if (!wild) return segs.includes(s);
+    const re = segRe(s);
 
-  const hasSlash = stripped.includes("/");
-  const hasWildcard = stripped.includes("*") || stripped.includes("?");
-
-  if (!hasSlash) {
-    if (!hasWildcard) {
-      // Bare name (e.g. `vendor` or `datasets/`): matches that segment or subtree at any depth.
-      return segments.includes(stripped);
-    }
-
-    const regex = segmentGlobToRegExp(stripped);
-    const basename = segments[segments.length - 1]!;
-
-    return regex.test(basename) || (trailingSlash && segments.some((seg) => regex.test(seg)));
+    return re.test(segs.at(-1)!) || (trail && segs.some((x) => re.test(x)));
   }
 
-  const patSegments = stripped.split("/").filter((s) => s.length > 0);
+  const ps = s.split("/").filter(Boolean);
 
-  if (patSegments.length === 0) return false;
+  if (!ps.length) return false;
 
-  // `foo/bar/**` should also match directory `foo/bar` itself when checking directory exclusion.
-  if (patSegments[patSegments.length - 1] === "**" && patSegments.length > 1) {
-    const prefix = patSegments.slice(0, -1);
+  if (ps.at(-1) === "**" && ps.length > 1 && matchSegs(segs, 0, ps.slice(0, -1), 0)) return true;
 
-    if (matchSegmentsRecursive(segments, 0, prefix, 0)) return true;
-  }
+  if (matchSegs(segs, 0, ps, 0)) return true;
 
-  if (matchSegmentsRecursive(segments, 0, patSegments, 0)) return true;
-
-  // Directory-style prefix (`foo/bar/` or literal `foo/bar` without wildcards) matches descendants.
-  if (
-    (trailingSlash || !hasWildcard) &&
-    segments.length >= patSegments.length &&
-    matchSegmentsRecursive(segments.slice(0, patSegments.length), 0, patSegments, 0)
-  ) {
-    return true;
-  }
-
-  return false;
+  return (
+    (trail || !wild) && segs.length >= ps.length && matchSegs(segs.slice(0, ps.length), 0, ps, 0)
+  );
 }
 
-function couldGlobMatchInsideDirectory(
-  dirSegments: readonly string[],
-  rawPattern: string,
-): boolean {
-  const cleaned = normalizeLocalMirrorGlob(rawPattern);
+function couldMatchInDir(dirSegs: readonly string[], raw: string): boolean {
+  const s = normalizeLocalMirrorGlob(raw)?.replace(/\/+$/, "");
 
-  if (cleaned === null) return false;
+  if (!s) return false;
 
-  const stripped = cleaned.replace(/\/+$/, "");
+  if (!s.includes("/")) return true;
+  const ps = s.split("/").filter(Boolean);
 
-  if (stripped.length === 0) return false;
+  for (let i = 0; i < dirSegs.length; i++) {
+    const p = ps[i];
 
-  if (!stripped.includes("/")) return true;
+    if (p === undefined) return false;
 
-  const patSegments = stripped.split("/").filter((s) => s.length > 0);
+    if (p === "**") return true;
 
-  for (let i = 0; i < dirSegments.length; i++) {
-    const pat = patSegments[i];
-
-    if (pat === undefined) return false;
-
-    if (pat === "**") return true;
-
-    if (!segmentGlobToRegExp(pat).test(dirSegments[i]!)) return false;
+    if (!segRe(p).test(dirSegs[i]!)) return false;
   }
 
   return true;
 }
 
-function matchesAnyGlob(segments: readonly string[], globs: readonly string[]): boolean {
-  for (const glob of globs) {
-    if (matchesLocalMirrorGlob(segments, glob)) return true;
-  }
+const anyGlob = (segs: readonly string[], globs?: readonly string[]) =>
+  globs?.some((g) => matchGlob(segs, g)) ?? false;
 
-  return false;
-}
-
-/**
- * Baseline denylist-first directory filter for full workspace Local Mirrors.
- * Excludes VCS metadata (hard-blocked), custom `excludeGlobs`, and heavy dependency/build/cache
- * trees (unless a custom `includeGlob` can match inside the directory).
- */
 export function isExcludedLocalMirrorDirectory(
-  relativeDirPath: string,
+  relDir: string,
   overrides?: LocalMirrorFilterOverrides | null,
 ): boolean {
-  const segments = splitNormalizedRelativeSegments(relativeDirPath);
+  const segs = splitSegs(relDir);
 
-  if (segments === null || hasHardBlockedSegment(segments)) return true;
+  if (!segs || isHardBlocked(segs) || anyGlob(segs, overrides?.excludeGlobs)) return true;
 
-  const excludeGlobs = overrides?.excludeGlobs;
+  if (!isDefaultExcluded(segs)) return false;
 
-  if (excludeGlobs && excludeGlobs.length > 0 && matchesAnyGlob(segments, excludeGlobs)) {
-    return true;
-  }
-
-  if (!hasDefaultExcludedSegment(segments)) return false;
-
-  const includeGlobs = overrides?.includeGlobs;
-
-  if (includeGlobs && includeGlobs.length > 0) {
-    for (const glob of includeGlobs) {
-      if (couldGlobMatchInsideDirectory(segments, glob)) return false;
-    }
-  }
-
-  return true;
+  return !(overrides?.includeGlobs?.some((g) => couldMatchInDir(segs, g)) ?? false);
 }
 
-/**
- * Baseline denylist-first workspace path filter for full workspace Local Mirrors.
- * Syncs dotfiles (`.env`, `.env.local`), untracked markdown/notes, and gitignored configs;
- * excludes VCS metadata (hard-blocked), custom `excludeGlobs`, built-in heavy trees (unless
- * re-included via `includeGlobs`), and OS/editor temp/lockfiles.
- */
 export function isExcludedLocalMirrorPath(
-  relativePath: string,
+  rel: string,
   overrides?: LocalMirrorFilterOverrides | null,
 ): boolean {
-  const segments = splitNormalizedRelativeSegments(relativePath);
+  const segs = splitSegs(rel);
 
-  if (segments === null || hasHardBlockedSegment(segments)) return true;
+  if (!segs || isHardBlocked(segs) || anyGlob(segs, overrides?.excludeGlobs)) return true;
 
-  const excludeGlobs = overrides?.excludeGlobs;
+  if (anyGlob(segs, overrides?.includeGlobs)) return false;
 
-  if (excludeGlobs && excludeGlobs.length > 0 && matchesAnyGlob(segments, excludeGlobs)) {
-    return true;
-  }
-
-  const includeGlobs = overrides?.includeGlobs;
-
-  if (includeGlobs && includeGlobs.length > 0 && matchesAnyGlob(segments, includeGlobs)) {
-    return false;
-  }
-
-  return hasDefaultExcludedSegment(segments);
+  return isDefaultExcluded(segs);
 }
 
-/**
- * Computes the heavy-workspace safety valve summary (`> 25,000` files or `> 500 MB`) and ranks
- * the top heaviest top-level directories for one-click exclusion.
- */
 export function computeLocalMirrorSafetyValve(
   files: ReadonlyArray<{ readonly relativePath: string; readonly sizeBytes: number }>,
   limits?: {
@@ -383,93 +223,53 @@ export function computeLocalMirrorSafetyValve(
 ): LocalMirrorSafetyValveSummary {
   const maxFiles = limits?.maxFiles ?? LOCAL_MIRROR_SAFETY_VALVE_MAX_FILES;
   const maxBytes = limits?.maxBytes ?? LOCAL_MIRROR_SAFETY_VALVE_MAX_BYTES;
-  const topDirsLimit = limits?.topDirsLimit ?? LOCAL_MIRROR_SAFETY_VALVE_TOP_DIRS_LIMIT;
-
+  const topLimit = limits?.topDirsLimit ?? LOCAL_MIRROR_SAFETY_VALVE_TOP_DIRS_LIMIT;
   let totalFiles = 0;
   let totalBytes = 0;
-  const dirStats = new Map<string, { fileCount: number; totalBytes: number }>();
+  const stats = new Map<string, { fileCount: number; totalBytes: number }>();
 
-  for (const file of files) {
-    totalFiles += 1;
-    totalBytes += file.sizeBytes;
+  for (const f of files) {
+    totalFiles++;
+    totalBytes += f.sizeBytes;
+    const i = f.relativePath.indexOf("/");
 
-    const slashIndex = file.relativePath.indexOf("/");
+    if (i <= 0) continue;
+    const top = f.relativePath.slice(0, i);
+    const e = stats.get(top);
 
-    if (slashIndex <= 0) continue;
-
-    const topDir = file.relativePath.slice(0, slashIndex);
-    const existing = dirStats.get(topDir);
-
-    if (existing) {
-      existing.fileCount += 1;
-      existing.totalBytes += file.sizeBytes;
-    } else {
-      dirStats.set(topDir, { fileCount: 1, totalBytes: file.sizeBytes });
-    }
+    if (e) {
+      e.fileCount++;
+      e.totalBytes += f.sizeBytes;
+    } else stats.set(top, { fileCount: 1, totalBytes: f.sizeBytes });
   }
 
-  const exceededFiles = totalFiles > maxFiles;
-  const exceededBytes = totalBytes > maxBytes;
-  const exceeded = exceededFiles || exceededBytes;
+  const exF = totalFiles > maxFiles;
+  const exB = totalBytes > maxBytes;
 
-  const topDirectories: LocalMirrorHeavyDirectory[] = [...dirStats.entries()]
-    .map(([path, stats]) => ({
-      path,
-      fileCount: stats.fileCount,
-      totalBytes: stats.totalBytes,
-    }))
-    .sort((a, b) => {
-      if (exceededBytes && !exceededFiles) {
-        return (
-          b.totalBytes - a.totalBytes || b.fileCount - a.fileCount || a.path.localeCompare(b.path)
-        );
-      }
+  const score = (d: LocalMirrorHeavyDirectory) =>
+    Math.max(maxBytes > 0 ? d.totalBytes / maxBytes : 0, maxFiles > 0 ? d.fileCount / maxFiles : 0);
 
-      if (exceededFiles && !exceededBytes) {
-        return (
-          b.fileCount - a.fileCount || b.totalBytes - a.totalBytes || a.path.localeCompare(b.path)
-        );
-      }
+  const topDirectories = [...stats.entries()]
+    .map(([path, s]): LocalMirrorHeavyDirectory => ({ path, ...s }))
+    .sort((a, b) =>
+      exB && !exF
+        ? b.totalBytes - a.totalBytes || b.fileCount - a.fileCount || a.path.localeCompare(b.path)
+        : exF && !exB
+          ? b.fileCount - a.fileCount || b.totalBytes - a.totalBytes || a.path.localeCompare(b.path)
+          : score(b) - score(a) ||
+            b.totalBytes - a.totalBytes ||
+            b.fileCount - a.fileCount ||
+            a.path.localeCompare(b.path),
+    )
+    .slice(0, topLimit);
 
-      const scoreA = Math.max(
-        maxBytes > 0 ? a.totalBytes / maxBytes : 0,
-        maxFiles > 0 ? a.fileCount / maxFiles : 0,
-      );
-
-      const scoreB = Math.max(
-        maxBytes > 0 ? b.totalBytes / maxBytes : 0,
-        maxFiles > 0 ? b.fileCount / maxFiles : 0,
-      );
-
-      return (
-        scoreB - scoreA ||
-        b.totalBytes - a.totalBytes ||
-        b.fileCount - a.fileCount ||
-        a.path.localeCompare(b.path)
-      );
-    })
-    .slice(0, topDirsLimit);
-
-  return {
-    exceeded,
-    totalFiles,
-    totalBytes,
-    maxFiles,
-    maxBytes,
-    topDirectories,
-  };
+  return { exceeded: exF || exB, totalFiles, totalBytes, maxFiles, maxBytes, topDirectories };
 }
 
-/**
- * Entropy-coded formats sent raw (`enc = 0`) in pack frames.
- * Compressible binary assets like `.glb` stay Zstd-compressed.
- */
-export function isPrecompressedLocalMirrorPath(relativePath: string): boolean {
-  const lastSlash = Math.max(relativePath.lastIndexOf("/"), relativePath.lastIndexOf("\\"));
-  const baseName = lastSlash === -1 ? relativePath : relativePath.slice(lastSlash + 1);
-  const dotIndex = baseName.lastIndexOf(".");
+export function isPrecompressedLocalMirrorPath(rel: string): boolean {
+  const i = Math.max(rel.lastIndexOf("/"), rel.lastIndexOf("\\"));
+  const base = i === -1 ? rel : rel.slice(i + 1);
+  const dot = base.lastIndexOf(".");
 
-  if (dotIndex <= 0) return false;
-
-  return PRECOMPRESSED_EXTENSIONS.has(baseName.slice(dotIndex).toLowerCase());
+  return dot > 0 && PRECOMPRESSED_EXTS.has(base.slice(dot).toLowerCase());
 }

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Needs O_NOFOLLOW/O_NONBLOCK open flags, lstat, readlink, and case-preserving realpath.
+// @effect-diagnostics nodeBuiltinImport:off -- Needs O_NOFOLLOW/O_NONBLOCK open flags, lstat, readlink, and case-preserving realpath.
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 
@@ -10,27 +10,19 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
-import type * as Types from "effect/Types";
 
 import * as ServerInternalPaths from "../auth/serverInternalPaths.ts";
 import * as KnownWorkspaces from "../workspace/KnownWorkspaces.ts";
 
-const WINDOWS_DRIVE_PREFIX = /^[A-Za-z]:/;
-const WINDOWS_GIT_SHORT_NAME = /^GIT~\d+$/;
+const WIN_DRIVE_RE = /^[A-Za-z]:/;
+const WIN_GIT_RE = /^GIT~\d+$/;
+const BARE_PROBES = ["HEAD", "config", "commondir", "objects", "refs", "hooks", ".git"] as const;
 
-/**
- * Matches VCS metadata directory/file names hard-blocked in Local Mirror, including
- * Windows NTFS 8.3 short-name aliases (`GIT~1`), trailing dots/spaces, and ADS `:stream` suffixes.
- */
 export function isBlockedVcsSegment(segment: string): boolean {
-  const candidates = [segment, segment.normalize("NFC")];
+  for (const c of [segment, segment.normalize("NFC")]) {
+    const base = (c.split(":")[0] ?? "").replace(/[. ]+$/, "").toUpperCase();
 
-  for (const candidate of candidates) {
-    const base = (candidate.split(":")[0] ?? "").replace(/[. ]+$/, "").toUpperCase();
-
-    if (base === ".GIT" || base === ".HG" || base === ".SVN" || WINDOWS_GIT_SHORT_NAME.test(base)) {
-      return true;
-    }
+    if (base === ".GIT" || base === ".HG" || base === ".SVN" || WIN_GIT_RE.test(base)) return true;
   }
 
   return false;
@@ -51,12 +43,9 @@ export type LocalMirrorPathBlockedReason = typeof LocalMirrorPathBlockedReason.T
 
 export class LocalMirrorWorkspaceUnauthorizedError extends Schema.TaggedError<LocalMirrorWorkspaceUnauthorizedError>()(
   "LocalMirrorWorkspaceUnauthorizedError",
-  {
-    workspaceRoot: Schema.String,
-    cause: Schema.optional(Schema.Defect()),
-  },
+  { workspaceRoot: Schema.String, cause: Schema.optional(Schema.Defect()) },
 ) {
-  override get message(): string {
+  override get message() {
     return `Workspace root '${this.workspaceRoot}' is not authorized for Local Mirror access.`;
   }
 }
@@ -69,19 +58,16 @@ export class LocalMirrorPathBlockedError extends Schema.TaggedError<LocalMirrorP
     reason: LocalMirrorPathBlockedReason,
   },
 ) {
-  override get message(): string {
+  override get message() {
     return `Local Mirror blocked path '${this.relativePath}' in '${this.workspaceRoot}' (${this.reason}).`;
   }
 }
 
 export class LocalMirrorFileNotFoundError extends Schema.TaggedError<LocalMirrorFileNotFoundError>()(
   "LocalMirrorFileNotFoundError",
-  {
-    workspaceRoot: Schema.String,
-    relativePath: Schema.String,
-  },
+  { workspaceRoot: Schema.String, relativePath: Schema.String },
 ) {
-  override get message(): string {
+  override get message() {
     return `Local Mirror path '${this.relativePath}' does not exist in '${this.workspaceRoot}'.`;
   }
 }
@@ -95,7 +81,7 @@ export class LocalMirrorFenceOperationError extends Schema.TaggedError<LocalMirr
     cause: Schema.Defect(),
   },
 ) {
-  override get message(): string {
+  override get message() {
     return `Local Mirror filesystem operation '${this.operation}' failed for '${this.relativePath}' in '${this.workspaceRoot}'.`;
   }
 }
@@ -148,557 +134,321 @@ export class LocalMirrorWorkspaceFence extends Context.Service<
       readonly relativePath: string;
       readonly mode: "read" | "write";
     }) => Effect.Effect<OpenedFencedFile, LocalMirrorFenceError, Scope.Scope>;
+    readonly isServerInternalPath: (absolutePath: string) => Effect.Effect<boolean>;
+    readonly isBareGitDirectory: (absoluteDir: string) => Effect.Effect<boolean>;
   }
 >()("wino/localMirror/LocalMirrorWorkspaceFence") {}
 
-function validateLexicalRelativePath(relativePath: string):
-  | { readonly ok: true; readonly segments: ReadonlyArray<string> }
-  | {
-      readonly ok: false;
-      readonly reason: "invalid_path" | "path_traversal" | "vcs_metadata";
-    } {
-  if (relativePath.length === 0 || relativePath.includes("\0")) {
-    return { ok: false, reason: "invalid_path" };
+const blocked = (w: string, r: string, reason: LocalMirrorPathBlockedReason) =>
+  new LocalMirrorPathBlockedError({ workspaceRoot: w, relativePath: r, reason });
+
+const opErr =
+  (w: string, r: string, operation: LocalMirrorFenceOperationError["operation"]) =>
+  (cause: unknown) =>
+    new LocalMirrorFenceOperationError({ workspaceRoot: w, relativePath: r, operation, cause });
+
+const tryOp = <A>(
+  w: string,
+  r: string,
+  op: LocalMirrorFenceOperationError["operation"],
+  fn: () => Promise<A>,
+) => Effect.tryPromise({ try: fn, catch: opErr(w, r, op) });
+
+function validateLexical(rel: string) {
+  if (!rel || rel.includes("\0")) return { ok: false as const, reason: "invalid_path" as const };
+
+  if (rel.startsWith("/") || rel.startsWith("\\") || WIN_DRIVE_RE.test(rel) || isNetworkPath(rel))
+    return { ok: false as const, reason: "path_traversal" as const };
+
+  for (const s of rel.split(/[\\/]/)) {
+    if (s === "..") return { ok: false as const, reason: "path_traversal" as const };
+
+    if (s && isBlockedVcsSegment(s)) return { ok: false as const, reason: "vcs_metadata" as const };
   }
+
+  if (rel.includes("\\")) return { ok: false as const, reason: "invalid_path" as const };
+  const segments = rel.split("/");
+
+  return segments.some((s) => !s || s === ".")
+    ? { ok: false as const, reason: "invalid_path" as const }
+    : { ok: true as const, segments };
+}
+
+async function probeBareDir(path: Path.Path, dir: string) {
+  const [head, config, commondir, objects, refs, hooks, dotGit] = await Promise.all(
+    BARE_PROBES.map((n) =>
+      NodeFSP.lstat(path.join(dir, n)).catch((e: NodeJS.ErrnoException) =>
+        e.code === "ENOENT" || e.code === "ENOTDIR" ? null : Promise.reject(e),
+      ),
+    ),
+  );
+
+  return { head, config, commondir, objects, refs, hooks, dotGit };
+}
+
+const isBareProbe = (p: Awaited<ReturnType<typeof probeBareDir>>) =>
+  Boolean(p.head && (p.commondir || (p.objects && p.refs)));
+
+function wouldCreateBareRepo(
+  p: Awaited<ReturnType<typeof probeBareDir>>,
+  child: string | undefined,
+) {
+  if (!child) return false;
+  const lo = child.toLowerCase();
 
   if (
-    relativePath.startsWith("/") ||
-    relativePath.startsWith("\\") ||
-    WINDOWS_DRIVE_PREFIX.test(relativePath) ||
-    isNetworkPath(relativePath)
-  ) {
-    return { ok: false, reason: "path_traversal" };
-  }
+    (lo === "head" || lo === "config" || lo === "commondir") &&
+    Boolean(p.objects || p.refs || p.commondir || p.hooks)
+  )
+    return true;
 
-  // Inspect both `/` and `\` segments first so backslash traversal/VCS bypasses get precise reasons.
-  const crossPlatformSegments = relativePath.split(/[\\/]/);
+  if (
+    (lo === "objects" || lo === "refs" || lo === "hooks" || lo === "commondir") &&
+    Boolean(p.head || p.config)
+  )
+    return true;
 
-  for (const segment of crossPlatformSegments) {
-    if (segment === "..") {
-      return { ok: false, reason: "path_traversal" };
-    }
-
-    if (segment.length > 0 && isBlockedVcsSegment(segment)) {
-      return { ok: false, reason: "vcs_metadata" };
-    }
-  }
-
-  if (relativePath.includes("\\")) {
-    return { ok: false, reason: "invalid_path" };
-  }
-
-  const segments = relativePath.split("/");
-
-  for (const segment of segments) {
-    if (segment.length === 0 || segment === ".") {
-      return { ok: false, reason: "invalid_path" };
-    }
-  }
-
-  return { ok: true, segments };
+  return (lo === "head" && Boolean(p.config)) || (lo === "config" && Boolean(p.head));
 }
 
 const make = Effect.gen(function* () {
   const path = yield* Path.Path;
-  const knownWorkspaces = yield* KnownWorkspaces.KnownWorkspaces;
-  const serverInternalPaths = yield* ServerInternalPaths.ServerInternalPaths;
+  const known = yield* KnownWorkspaces.KnownWorkspaces;
+  const internal = yield* ServerInternalPaths.ServerInternalPaths;
 
-  // Detects `.git`/`.hg`/`.svn`/`GIT~1` path segments and renamed bare Git repositories
-  // whose config/hooks could escalate `filesystem:write` to code execution.
-  const isInBlockedVcsPath = async (
-    absolutePath: string,
-    includeSelfAsDirectory: boolean,
-    stopAtDir?: string,
-  ): Promise<boolean> => {
-    const rawSegments = absolutePath.split(path.sep).filter((segment) => segment.length > 0);
-
-    if (rawSegments.some(isBlockedVcsSegment)) return true;
-
-    let folder = includeSelfAsDirectory ? absolutePath : path.dirname(absolutePath);
-
-    // When bounded by an already-verified workspace root, check all intermediate folders in one batch.
-    if (stopAtDir !== undefined) {
-      const folders: string[] = [];
-
-      while (folder !== stopAtDir) {
-        folders.push(folder);
-        const parent = path.dirname(folder);
-
-        if (parent === folder) break;
-        folder = parent;
-      }
-
-      if (folders.length === 0) return false;
-
-      const checks = await Promise.all(
-        folders.map(async (dir) => {
-          const [head, commondir, objects, refs, dotGit] = await Promise.all(
-            ["HEAD", "commondir", "objects", "refs", ".git"].map((name) =>
-              NodeFSP.lstat(path.join(dir, name)).catch((error: NodeJS.ErrnoException) => {
-                if (error.code === "ENOENT" || error.code === "ENOTDIR") return null;
-                throw error;
-              }),
-            ),
-          );
-
-          return {
-            isBare: Boolean(head && (commondir || (objects && refs))),
-            isWorktreeRoot: Boolean(dotGit?.isFile() || dotGit?.isDirectory()),
-          };
-        }),
-      );
-
-      for (const check of checks) {
-        if (check.isBare) return true;
-
-        if (check.isWorktreeRoot) return false;
-      }
-
-      return false;
-    }
+  const isInBlockedVcs = async (
+    abs: string,
+    selfDir: boolean,
+    stopAt?: string,
+    isWrite = false,
+  ) => {
+    if (abs.split(path.sep).some((s) => s.length > 0 && isBlockedVcsSegment(s))) return true;
+    let folder = selfDir ? abs : path.dirname(abs);
+    let child = selfDir ? undefined : path.basename(abs);
 
     while (true) {
-      const [head, commondir, objects, refs, dotGit] = await Promise.all(
-        ["HEAD", "commondir", "objects", "refs", ".git"].map((name) =>
-          NodeFSP.lstat(path.join(folder, name)).catch((error: NodeJS.ErrnoException) => {
-            if (error.code === "ENOENT" || error.code === "ENOTDIR") return null;
-            throw error;
-          }),
-        ),
-      );
+      const p = await probeBareDir(path, folder);
 
-      if (head && (commondir || (objects && refs))) return true;
+      if (isBareProbe(p) || (isWrite && wouldCreateBareRepo(p, child))) return true;
 
-      // Normal git repos (`.git/` dir) and linked worktrees (`.git` pointer file) are working trees,
-      // not bare repos; stop walking upward once we reach their root.
-      if (dotGit?.isFile() || dotGit?.isDirectory()) return false;
+      if (folder !== stopAt && (p.dotGit?.isFile() || p.dotGit?.isDirectory())) return false;
 
+      if (stopAt !== undefined && folder === stopAt) break;
       const parent = path.dirname(folder);
 
-      if (parent === folder) return false;
+      if (parent === folder) break;
+      child = path.basename(folder);
       folder = parent;
     }
+
+    return false;
   };
 
-  const checkBlockedVcs =
-    /* Shares the caller's fencing span. */
-    Effect.fnUntraced(function* (input: {
-      readonly workspaceRoot: string;
-      readonly relativePath: string;
-      readonly checkedPath: string;
-      readonly includeSelfAsDirectory: boolean;
-      readonly stopAtDir?: string;
-    }) {
-      return yield* Effect.tryPromise({
-        try: () =>
-          isInBlockedVcsPath(input.checkedPath, input.includeSelfAsDirectory, input.stopAtDir),
-        catch: (cause) =>
-          new LocalMirrorFenceOperationError({
-            workspaceRoot: input.workspaceRoot,
-            relativePath: input.relativePath,
-            operation: "lstat",
-            cause,
-          }),
-      });
-    });
+  const checkVcs = (
+    w: string,
+    r: string,
+    abs: string,
+    selfDir: boolean,
+    stopAt?: string,
+    isWrite = false,
+  ) => tryOp(w, r, "lstat", () => isInBlockedVcs(abs, selfDir, stopAt, isWrite));
+
+  const isBareGitDirectory = (dir: string) =>
+    Effect.promise(() =>
+      probeBareDir(path, dir)
+        .then(isBareProbe)
+        .catch(() => false),
+    );
 
   const authorizeWorkspaceRoot: LocalMirrorWorkspaceFence["Service"]["authorizeWorkspaceRoot"] =
-    Effect.fn("LocalMirrorWorkspaceFence.authorizeWorkspaceRoot")(function* (workspaceRoot) {
-      if (
-        workspaceRoot.trim().length === 0 ||
-        workspaceRoot.includes("\0") ||
-        isNetworkPath(workspaceRoot)
-      ) {
-        return yield* new LocalMirrorWorkspaceUnauthorizedError({ workspaceRoot });
-      }
-
-      yield* knownWorkspaces
-        .assertContains(workspaceRoot)
+    Effect.fn("LocalMirrorWorkspaceFence.authorizeWorkspaceRoot")(function* (w) {
+      if (!w.trim() || w.includes("\0") || isNetworkPath(w))
+        return yield* new LocalMirrorWorkspaceUnauthorizedError({ workspaceRoot: w });
+      yield* known
+        .assertContains(w)
         .pipe(
           Effect.mapError(
-            (cause) => new LocalMirrorWorkspaceUnauthorizedError({ workspaceRoot, cause }),
+            (cause) => new LocalMirrorWorkspaceUnauthorizedError({ workspaceRoot: w, cause }),
           ),
         );
 
-      const realWorkspaceRoot = yield* Effect.tryPromise({
-        try: () => NodeFSP.realpath(path.resolve(workspaceRoot)),
-        catch: (cause) => new LocalMirrorWorkspaceUnauthorizedError({ workspaceRoot, cause }),
+      const realRoot = yield* Effect.tryPromise({
+        try: () => NodeFSP.realpath(path.resolve(w)),
+        catch: (cause) => new LocalMirrorWorkspaceUnauthorizedError({ workspaceRoot: w, cause }),
       });
 
-      const rootStat = yield* Effect.tryPromise({
-        try: () => NodeFSP.lstat(realWorkspaceRoot),
-        catch: (cause) =>
-          new LocalMirrorFenceOperationError({
-            workspaceRoot,
-            relativePath: ".",
-            operation: "lstat",
-            cause,
-          }),
-      });
-
-      if (!rootStat.isDirectory()) {
-        return yield* new LocalMirrorWorkspaceUnauthorizedError({ workspaceRoot });
-      }
-
-      if (yield* serverInternalPaths.isServerInternalPath(realWorkspaceRoot)) {
-        return yield* new LocalMirrorWorkspaceUnauthorizedError({ workspaceRoot });
-      }
+      const st = yield* tryOp(w, ".", "lstat", () => NodeFSP.lstat(realRoot));
 
       if (
-        yield* checkBlockedVcs({
-          workspaceRoot,
-          relativePath: ".",
-          checkedPath: realWorkspaceRoot,
-          includeSelfAsDirectory: true,
-        })
-      ) {
-        return yield* new LocalMirrorWorkspaceUnauthorizedError({ workspaceRoot });
-      }
+        !st.isDirectory() ||
+        (yield* internal.isServerInternalPath(realRoot)) ||
+        (yield* checkVcs(w, ".", realRoot, true))
+      )
+        return yield* new LocalMirrorWorkspaceUnauthorizedError({ workspaceRoot: w });
 
-      return { workspaceRoot, realWorkspaceRoot };
+      return { workspaceRoot: w, realWorkspaceRoot: realRoot };
     });
 
   const resolvePath: LocalMirrorWorkspaceFence["Service"]["resolvePath"] = Effect.fn(
     "LocalMirrorWorkspaceFence.resolvePath",
-  )(function* (input) {
-    const { workspaceRoot, relativePath, mode } = input;
-    const { realWorkspaceRoot } = yield* authorizeWorkspaceRoot(workspaceRoot);
+  )(function* ({ workspaceRoot: w, relativePath: r, mode }) {
+    const { realWorkspaceRoot: root } = yield* authorizeWorkspaceRoot(w);
+    const lex = validateLexical(r);
 
-    const lexical = validateLexicalRelativePath(relativePath);
+    if (!lex.ok) return yield* blocked(w, r, lex.reason);
+    const segs = lex.segments;
+    const namedAbs = path.join(root, ...segs);
+    const isWrite = mode === "write";
 
-    if (!lexical.ok) {
-      return yield* new LocalMirrorPathBlockedError({
-        workspaceRoot,
-        relativePath,
-        reason: lexical.reason,
-      });
-    }
+    if (yield* checkVcs(w, r, namedAbs, false, root, isWrite))
+      return yield* blocked(w, r, "vcs_metadata");
 
-    const segments = lexical.segments;
-    const namedTargetPath = path.join(realWorkspaceRoot, ...segments);
+    const prefixes = segs.map((_, i) => path.join(root, ...segs.slice(0, i + 1)));
 
-    if (
-      yield* checkBlockedVcs({
-        workspaceRoot,
-        relativePath,
-        checkedPath: namedTargetPath,
-        includeSelfAsDirectory: false,
-        stopAtDir: realWorkspaceRoot,
-      })
-    ) {
-      return yield* new LocalMirrorPathBlockedError({
-        workspaceRoot,
-        relativePath,
-        reason: "vcs_metadata",
-      });
-    }
-
-    const prefixPaths = segments.map((_, idx) =>
-      path.join(realWorkspaceRoot, ...segments.slice(0, idx + 1)),
-    );
-
-    const prefixStats = yield* Effect.promise(() =>
+    const probes = yield* Effect.promise(() =>
       Promise.all(
-        prefixPaths.map(async (prefixPath) => {
-          try {
-            return { ok: true as const, stat: await NodeFSP.lstat(prefixPath) };
-          } catch (cause) {
-            return { ok: false as const, cause };
-          }
-        }),
+        prefixes.map((p) =>
+          NodeFSP.lstat(p).then(
+            (stat) => ({ ok: true as const, stat }),
+            (cause) => ({ ok: false as const, cause }),
+          ),
+        ),
       ),
     );
 
     let isSymlink = false;
     let symlinkTarget: string | undefined;
 
-    for (let depth = 1; depth <= segments.length; depth++) {
-      const prefixPath = prefixPaths[depth - 1]!;
-      const probe = prefixStats[depth - 1]!;
-      let entryStat: NodeFS.Stats | null;
+    for (let i = 0; i < segs.length; i++) {
+      const probe = probes[i]!;
+      let st: NodeFS.Stats | null;
 
-      if (probe.ok) {
-        entryStat = probe.stat;
-      } else {
-        const code = errnoCode(probe.cause);
+      if (probe.ok) st = probe.stat;
+      else {
+        const c = errnoCode(probe.cause);
 
-        if (code === "ENOENT" && mode !== "read") {
-          entryStat = null;
-        } else if (code === "ENOENT") {
-          return yield* new LocalMirrorFileNotFoundError({ workspaceRoot, relativePath });
-        } else if (code === "ENOTDIR") {
-          return yield* new LocalMirrorPathBlockedError({
-            workspaceRoot,
-            relativePath,
-            reason: "invalid_path",
-          });
-        } else {
-          return yield* new LocalMirrorFenceOperationError({
-            workspaceRoot,
-            relativePath,
-            operation: "lstat",
-            cause: probe.cause,
-          });
-        }
+        if (c === "ENOENT" && mode !== "read") st = null;
+        else if (c === "ENOENT")
+          return yield* new LocalMirrorFileNotFoundError({ workspaceRoot: w, relativePath: r });
+        else if (c === "ENOTDIR") return yield* blocked(w, r, "invalid_path");
+        else return yield* opErr(w, r, "lstat")(probe.cause);
       }
 
-      if (entryStat === null) break;
+      if (!st) break;
 
-      if (entryStat.isSymbolicLink()) {
-        const rawTarget = yield* Effect.tryPromise({
-          try: () => NodeFSP.readlink(prefixPath),
-          catch: (cause) =>
-            new LocalMirrorFenceOperationError({
-              workspaceRoot,
-              relativePath,
-              operation: "readlink",
-              cause,
-            }),
-        });
+      if (!st.isSymbolicLink()) continue;
 
-        // Absolute symlinks are non-portable and rejected even if they point back inside root.
-        if (path.isAbsolute(rawTarget) || WINDOWS_DRIVE_PREFIX.test(rawTarget)) {
-          return yield* new LocalMirrorPathBlockedError({
-            workspaceRoot,
-            relativePath,
-            reason: "symlink_escape",
-          });
-        }
+      const rawTarget = yield* tryOp(w, r, "readlink", () => NodeFSP.readlink(prefixes[i]!));
 
-        const resolvedPrefix = yield* Effect.tryPromise({
-          try: () => NodeFSP.realpath(prefixPath),
-          catch: (cause): LocalMirrorFenceError => {
-            const code = errnoCode(cause);
+      if (path.isAbsolute(rawTarget) || WIN_DRIVE_RE.test(rawTarget))
+        return yield* blocked(w, r, "symlink_escape");
 
-            if (code === "ENOENT") {
-              return new LocalMirrorPathBlockedError({
-                workspaceRoot,
-                relativePath,
-                reason: "dangling_symlink",
-              });
-            }
+      const resPref = yield* Effect.tryPromise({
+        try: () => NodeFSP.realpath(prefixes[i]!),
+        catch: (c): LocalMirrorFenceError => {
+          const code = errnoCode(c);
 
-            if (code === "ELOOP") {
-              return new LocalMirrorPathBlockedError({
-                workspaceRoot,
-                relativePath,
-                reason: "symlink_escape",
-              });
-            }
+          if (code === "ENOENT") return blocked(w, r, "dangling_symlink");
 
-            return new LocalMirrorFenceOperationError({
-              workspaceRoot,
-              relativePath,
-              operation: "realpath",
-              cause,
-            });
-          },
-        });
+          if (code === "ELOOP") return blocked(w, r, "symlink_escape");
 
-        if (!KnownWorkspaces.isWithinRoot(path, resolvedPrefix, realWorkspaceRoot)) {
-          return yield* new LocalMirrorPathBlockedError({
-            workspaceRoot,
-            relativePath,
-            reason: "symlink_escape",
-          });
-        }
+          return opErr(w, r, "realpath")(c);
+        },
+      });
 
-        if (yield* serverInternalPaths.isServerInternalPath(resolvedPrefix)) {
-          return yield* new LocalMirrorPathBlockedError({
-            workspaceRoot,
-            relativePath,
-            reason: "server_internal_path",
-          });
-        }
+      if (!KnownWorkspaces.isWithinRoot(path, resPref, root))
+        return yield* blocked(w, r, "symlink_escape");
 
-        if (
-          yield* checkBlockedVcs({
-            workspaceRoot,
-            relativePath,
-            checkedPath: resolvedPrefix,
-            includeSelfAsDirectory: false,
-          })
-        ) {
-          return yield* new LocalMirrorPathBlockedError({
-            workspaceRoot,
-            relativePath,
-            reason: "vcs_metadata",
-          });
-        }
+      if (yield* internal.isServerInternalPath(resPref))
+        return yield* blocked(w, r, "server_internal_path");
 
-        if (depth === segments.length) {
-          if (mode === "write") {
-            return yield* new LocalMirrorPathBlockedError({
-              workspaceRoot,
-              relativePath,
-              reason: "symlink_not_allowed",
-            });
-          }
+      if (yield* checkVcs(w, r, resPref, false, undefined, isWrite))
+        return yield* blocked(w, r, "vcs_metadata");
 
-          isSymlink = true;
-          symlinkTarget = rawTarget;
-        }
+      if (i === segs.length - 1) {
+        if (isWrite) return yield* blocked(w, r, "symlink_not_allowed");
+        isSymlink = true;
+        symlinkTarget = rawTarget;
       }
     }
 
-    const realPath = yield* Effect.tryPromise({
-      try: async () => {
-        for (let depth = segments.length; depth > 0; depth--) {
-          const candidate = path.join(realWorkspaceRoot, ...segments.slice(0, depth));
-
-          try {
-            return path.join(await NodeFSP.realpath(candidate), ...segments.slice(depth));
-          } catch (error) {
-            if (errnoCode(error) !== "ENOENT") throw error;
-          }
+    const realPath = yield* tryOp(w, r, "realpath", async () => {
+      for (let d = segs.length; d > 0; d--) {
+        try {
+          return path.join(
+            await NodeFSP.realpath(path.join(root, ...segs.slice(0, d))),
+            ...segs.slice(d),
+          );
+        } catch (e) {
+          if (errnoCode(e) !== "ENOENT") throw e;
         }
+      }
 
-        return namedTargetPath;
-      },
-      catch: (cause) =>
-        new LocalMirrorFenceOperationError({
-          workspaceRoot,
-          relativePath,
-          operation: "realpath",
-          cause,
-        }),
+      return namedAbs;
     });
 
-    if (!KnownWorkspaces.isWithinRoot(path, realPath, realWorkspaceRoot)) {
-      return yield* new LocalMirrorPathBlockedError({
-        workspaceRoot,
-        relativePath,
-        reason: "symlink_escape",
-      });
-    }
+    if (!KnownWorkspaces.isWithinRoot(path, realPath, root))
+      return yield* blocked(w, r, "symlink_escape");
 
     if (
-      (yield* serverInternalPaths.isServerInternalPath(realPath)) ||
-      (namedTargetPath !== realPath &&
-        (yield* serverInternalPaths.isServerInternalPath(namedTargetPath)))
-    ) {
-      return yield* new LocalMirrorPathBlockedError({
-        workspaceRoot,
-        relativePath,
-        reason: "server_internal_path",
-      });
-    }
-
-    const relativeReal = path.relative(realWorkspaceRoot, realPath);
+      (yield* internal.isServerInternalPath(realPath)) ||
+      (namedAbs !== realPath && (yield* internal.isServerInternalPath(namedAbs)))
+    )
+      return yield* blocked(w, r, "server_internal_path");
+    const relReal = path.relative(root, realPath);
 
     if (
-      (relativeReal.length > 0 && relativeReal.split(path.sep).some(isBlockedVcsSegment)) ||
-      (realPath !== namedTargetPath &&
-        (yield* checkBlockedVcs({
-          workspaceRoot,
-          relativePath,
-          checkedPath: realPath,
-          includeSelfAsDirectory: false,
-          stopAtDir: realWorkspaceRoot,
-        })))
-    ) {
-      return yield* new LocalMirrorPathBlockedError({
-        workspaceRoot,
-        relativePath,
-        reason: "vcs_metadata",
-      });
-    }
+      (relReal && relReal.split(path.sep).some(isBlockedVcsSegment)) ||
+      (realPath !== namedAbs && (yield* checkVcs(w, r, realPath, false, root, isWrite)))
+    )
+      return yield* blocked(w, r, "vcs_metadata");
 
-    const result: Types.Mutable<FencedWorkspacePath> = {
-      workspaceRoot,
-      realWorkspaceRoot,
-      relativePath,
-      absolutePath: namedTargetPath,
+    const base = {
+      workspaceRoot: w,
+      realWorkspaceRoot: root,
+      relativePath: r,
+      absolutePath: namedAbs,
       realPath,
       isSymlink,
     };
 
-    if (symlinkTarget !== undefined) result.symlinkTarget = symlinkTarget;
-
-    return result;
+    return symlinkTarget !== undefined ? { ...base, symlinkTarget } : base;
   });
 
   const openFile: LocalMirrorWorkspaceFence["Service"]["openFile"] = Effect.fn(
     "LocalMirrorWorkspaceFence.openFile",
-  )(function* (input) {
-    const { workspaceRoot, relativePath, mode } = input;
-    const resolved = yield* resolvePath({ workspaceRoot, relativePath, mode });
+  )(function* ({ workspaceRoot: w, relativePath: r, mode }) {
+    const resolved = yield* resolvePath({ workspaceRoot: w, relativePath: r, mode });
 
-    if (resolved.isSymlink) {
-      return yield* new LocalMirrorPathBlockedError({
-        workspaceRoot,
-        relativePath,
-        reason: "symlink_not_allowed",
-      });
-    }
+    if (resolved.isSymlink) return yield* blocked(w, r, "symlink_not_allowed");
+    const nf = (NodeFS.constants.O_NOFOLLOW ?? 0) | (NodeFS.constants.O_NONBLOCK ?? 0);
 
-    // O_NOFOLLOW blocks symlink-swap TOCTOU races; O_NONBLOCK prevents FIFO hangs.
     const flags =
       mode === "read"
-        ? NodeFS.constants.O_RDONLY |
-          (NodeFS.constants.O_NOFOLLOW ?? 0) |
-          (NodeFS.constants.O_NONBLOCK ?? 0)
-        : NodeFS.constants.O_WRONLY |
-          NodeFS.constants.O_CREAT |
-          NodeFS.constants.O_TRUNC |
-          (NodeFS.constants.O_NOFOLLOW ?? 0) |
-          (NodeFS.constants.O_NONBLOCK ?? 0);
+        ? NodeFS.constants.O_RDONLY | nf
+        : NodeFS.constants.O_WRONLY | NodeFS.constants.O_CREAT | NodeFS.constants.O_TRUNC | nf;
 
     const handle = yield* Effect.acquireRelease(
       Effect.tryPromise({
         try: () => NodeFSP.open(resolved.realPath, flags),
-        catch: (cause): LocalMirrorFenceError => {
-          const code = errnoCode(cause);
+        catch: (c): LocalMirrorFenceError => {
+          const code = errnoCode(c);
 
-          if (code === "ELOOP" || code === "EMLINK") {
-            return new LocalMirrorPathBlockedError({
-              workspaceRoot,
-              relativePath,
-              reason: "symlink_not_allowed",
-            });
-          }
-
-          if (code === "ENOENT") {
-            return new LocalMirrorFileNotFoundError({ workspaceRoot, relativePath });
-          }
-
-          if (code === "EISDIR") {
-            return new LocalMirrorPathBlockedError({
-              workspaceRoot,
-              relativePath,
-              reason: "not_regular_file",
-            });
-          }
-
-          return new LocalMirrorFenceOperationError({
-            workspaceRoot,
-            relativePath,
-            operation: "open",
-            cause,
-          });
+          return code === "ELOOP" || code === "EMLINK"
+            ? blocked(w, r, "symlink_not_allowed")
+            : code === "ENOENT"
+              ? new LocalMirrorFileNotFoundError({ workspaceRoot: w, relativePath: r })
+              : code === "EISDIR"
+                ? blocked(w, r, "not_regular_file")
+                : opErr(w, r, "open")(c);
         },
       }),
-      (opened) => Effect.promise(() => opened.close()).pipe(Effect.ignore),
+      (h) => Effect.promise(() => h.close()).pipe(Effect.ignore),
     );
 
-    const stat = yield* Effect.tryPromise({
-      try: () => handle.stat(),
-      catch: (cause) =>
-        new LocalMirrorFenceOperationError({
-          workspaceRoot,
-          relativePath,
-          operation: "stat",
-          cause,
-        }),
-    });
+    const stat = yield* tryOp(w, r, "stat", () => handle.stat());
 
-    if (!stat.isFile()) {
-      return yield* new LocalMirrorPathBlockedError({
-        workspaceRoot,
-        relativePath,
-        reason: "not_regular_file",
-      });
-    }
+    if (!stat.isFile()) return yield* blocked(w, r, "not_regular_file");
 
     return { path: resolved, handle, stat };
   });
@@ -707,6 +457,8 @@ const make = Effect.gen(function* () {
     authorizeWorkspaceRoot,
     resolvePath,
     openFile,
+    isServerInternalPath: internal.isServerInternalPath,
+    isBareGitDirectory,
   });
 });
 

@@ -2,8 +2,12 @@
 import * as NodeUtil from "node:util";
 import * as NodeZlib from "node:zlib";
 
-const zstdCompressAsync = NodeUtil.promisify(NodeZlib.zstdCompress);
+const zstdAsync = NodeUtil.promisify(NodeZlib.zstdCompress);
 const gzipAsync = NodeUtil.promisify(NodeZlib.gzip);
+const HDR = 6;
+const MAX_FRAME = 64 * 1024 * 1024;
+const enc = new TextEncoder();
+const dec = new TextDecoder();
 
 export const LOCAL_MIRROR_PACK_FRAME_KIND = {
   META: 1,
@@ -22,11 +26,7 @@ export const LOCAL_MIRROR_PACK_FRAME_KIND = {
 export type LocalMirrorPackFrameKind =
   (typeof LOCAL_MIRROR_PACK_FRAME_KIND)[keyof typeof LOCAL_MIRROR_PACK_FRAME_KIND];
 
-export const LOCAL_MIRROR_PACK_ENCODING = {
-  RAW: 0,
-  ZSTD: 1,
-  GZIP: 2,
-} as const;
+export const LOCAL_MIRROR_PACK_ENCODING = { RAW: 0, ZSTD: 1, GZIP: 2 } as const;
 
 export type LocalMirrorPackEncoding =
   (typeof LOCAL_MIRROR_PACK_ENCODING)[keyof typeof LOCAL_MIRROR_PACK_ENCODING];
@@ -51,507 +51,319 @@ export interface LocalMirrorPackDedupRecord {
   readonly bytes: Uint8Array;
 }
 
-const FRAME_HEADER_BYTES = 6;
-const MAX_FRAME_PAYLOAD_BYTES = 64 * 1024 * 1024;
-const textEncoder = new TextEncoder();
-const textDecoder = new TextDecoder();
-
-const SOURCE_EXTENSIONS = new Set([
-  ".ts",
-  ".tsx",
-  ".js",
-  ".jsx",
-  ".mjs",
-  ".cjs",
-  ".json",
-  ".md",
-  ".mdx",
-  ".css",
-  ".scss",
-  ".less",
-  ".html",
-  ".yml",
-  ".yaml",
-  ".toml",
-  ".sh",
-  ".ps1",
-  ".py",
-  ".rs",
-  ".go",
-  ".swift",
-  ".kt",
-  ".java",
-  ".c",
-  ".h",
-  ".cpp",
-  ".hpp",
-  ".sql",
-  ".graphql",
-  ".gql",
-  ".env",
-  ".txt",
-  ".xml",
-  ".svg",
-  ".lock",
-  ".npmrc",
-  ".nvmrc",
-  ".gitignore",
-  ".gitattributes",
-  ".editorconfig",
-]);
-
-const LOCKFILE_NAMES = new Set([
-  "pnpm-lock.yaml",
-  "package-lock.json",
-  "yarn.lock",
-  "Cargo.lock",
-  "bun.lock",
-  "bun.lockb",
-]);
-
-function baseNameOf(relativePath: string): string {
-  const idx = relativePath.lastIndexOf("/");
-
-  return idx === -1 ? relativePath : relativePath.slice(idx + 1);
-}
-
-function extNameOf(baseName: string): string {
-  const idx = baseName.lastIndexOf(".");
-
-  return idx <= 0 ? "" : baseName.slice(idx).toLowerCase();
-}
-
-export function classifyLocalMirrorWave(relativePath: string, sizeBytes: number): 0 | 1 | 2 | 3 {
-  const base = baseNameOf(relativePath);
-  const ext = extNameOf(base);
-
-  if (LOCKFILE_NAMES.has(base)) return 2;
-
-  const isWave0 =
-    !relativePath.includes("/") ||
-    base === "package.json" ||
-    base.startsWith("tsconfig") ||
-    base === "Cargo.toml" ||
-    base === "pyproject.toml" ||
-    base === "go.mod" ||
-    base.endsWith(".config.ts") ||
-    base.endsWith(".config.js") ||
-    base.endsWith(".config.mjs") ||
-    base === ".env" ||
-    base.startsWith(".env.");
-
-  if (isWave0 && sizeBytes <= 1024 * 1024) return 0;
-
-  if ((SOURCE_EXTENSIONS.has(ext) || ext === "") && sizeBytes <= 1024 * 1024) {
-    const isTestOrFixture =
-      relativePath.includes(".test.") ||
-      relativePath.includes(".spec.") ||
-      relativePath.includes("__snapshots__") ||
-      relativePath.includes("/fixtures/") ||
-      relativePath.includes("replay") ||
-      ext === ".ndjson" ||
-      relativePath.endsWith(".snap");
-
-    return isTestOrFixture ? 2 : 1;
-  }
-
-  return 3;
-}
-
 export interface LocalMirrorZstdParamsOptions {
   readonly zstdLevel?: number;
   readonly enableLdm?: boolean;
   readonly windowLog?: number;
 }
 
-/**
- * Builds Zstd compression parameters for warm (`zstd-6 + LDM`) or cold (`zstd-1/3`) packs.
- * Never sets `ZSTD_c_nbWorkers` (avoids Node 26 multithreaded Zstd stream truncation).
- */
-export function buildZstdCompressParams(options?: LocalMirrorZstdParamsOptions) {
-  const compressionLevel = options?.zstdLevel ?? 3;
+const SRC_EXTS = new Set(
+  ".ts .tsx .js .jsx .mjs .cjs .json .md .mdx .css .scss .less .html .yml .yaml .toml .sh .ps1 .py .rs .go .swift .kt .java .c .h .cpp .hpp .sql .graphql .gql .env .txt .xml .svg .lock .npmrc .nvmrc .gitignore .gitattributes .editorconfig".split(
+    " ",
+  ),
+);
 
-  if (options?.enableLdm === true) {
-    return {
-      [NodeZlib.constants.ZSTD_c_compressionLevel]: compressionLevel,
-      [NodeZlib.constants.ZSTD_c_checksumFlag]: 1,
-      [NodeZlib.constants.ZSTD_c_enableLongDistanceMatching]: 1,
-      [NodeZlib.constants.ZSTD_c_windowLog]: options.windowLog ?? 26,
-    };
+const LOCKS = new Set(
+  "pnpm-lock.yaml package-lock.json yarn.lock Cargo.lock bun.lock bun.lockb".split(" "),
+);
+
+const W0_NAMES = new Set("package.json Cargo.toml pyproject.toml go.mod .env".split(" "));
+const REC_KINDS = new Set([2, 4, 6, 8, 9]);
+
+export function classifyLocalMirrorWave(rel: string, size: number): 0 | 1 | 2 | 3 {
+  const slash = rel.lastIndexOf("/");
+  const base = slash === -1 ? rel : rel.slice(slash + 1);
+  const dot = base.lastIndexOf(".");
+  const ext = dot <= 0 ? "" : base.slice(dot).toLowerCase();
+
+  if (LOCKS.has(base)) return 2;
+
+  if (size <= 1024 * 1024) {
+    if (
+      slash === -1 ||
+      W0_NAMES.has(base) ||
+      base.startsWith("tsconfig") ||
+      base.startsWith(".env.") ||
+      /\.config\.(ts|js|mjs)$/.test(base)
+    )
+      return 0;
+
+    if (SRC_EXTS.has(ext) || !ext)
+      return /\.(test|spec|snap)\b|__snapshots__|\/fixtures\/|replay/.test(rel) ||
+        ext === ".ndjson" ||
+        rel.endsWith(".snap")
+        ? 2
+        : 1;
   }
 
-  return {
-    [NodeZlib.constants.ZSTD_c_compressionLevel]: compressionLevel,
-    [NodeZlib.constants.ZSTD_c_checksumFlag]: 1,
-  };
+  return 3;
 }
 
-/**
- * Encodes one pack envelope: `[u8 kind][u8 enc][u32be payloadLen][payload]`.
- * Never sets `ZSTD_c_nbWorkers > 0` (avoids Node 26 multithreaded Zstd truncation).
- */
+/** Never sets `ZSTD_c_nbWorkers` (avoids Node 26 multithreaded Zstd stream truncation). */
+export function buildZstdCompressParams(opts?: LocalMirrorZstdParamsOptions) {
+  const c = NodeZlib.constants;
+  const level = opts?.zstdLevel ?? 3;
+
+  return opts?.enableLdm === true
+    ? {
+        [c.ZSTD_c_compressionLevel]: level,
+        [c.ZSTD_c_checksumFlag]: 1,
+        [c.ZSTD_c_enableLongDistanceMatching]: 1,
+        [c.ZSTD_c_windowLog]: opts.windowLog ?? 26,
+      }
+    : {
+        [c.ZSTD_c_compressionLevel]: level,
+        [c.ZSTD_c_checksumFlag]: 1,
+      };
+}
+
+function wrapFrame(kind: number, encoding: number, payload: Uint8Array): Uint8Array {
+  const out = Buffer.allocUnsafe(HDR + payload.byteLength);
+  out.writeUInt8(kind, 0);
+  out.writeUInt8(encoding, 1);
+  out.writeUInt32BE(payload.byteLength, 2);
+  out.set(payload, HDR);
+
+  return out;
+}
+
 export function encodePackFrame(
   kind: LocalMirrorPackFrameKind,
   encoding: LocalMirrorPackEncoding,
-  rawPayload: Uint8Array,
-  options?: LocalMirrorZstdParamsOptions & { readonly gzipLevel?: number },
+  raw: Uint8Array,
+  opts?: LocalMirrorZstdParamsOptions & { readonly gzipLevel?: number },
 ): Uint8Array {
-  let payload: Uint8Array = rawPayload;
-  let actualEncoding: LocalMirrorPackEncoding = encoding;
+  if (!raw.byteLength || encoding === 0) return wrapFrame(kind, 0, raw);
 
-  if (rawPayload.byteLength === 0) {
-    actualEncoding = LOCAL_MIRROR_PACK_ENCODING.RAW;
-  } else if (encoding === LOCAL_MIRROR_PACK_ENCODING.ZSTD) {
-    payload = NodeZlib.zstdCompressSync(rawPayload, {
-      params: buildZstdCompressParams(options),
-    });
-  } else if (encoding === LOCAL_MIRROR_PACK_ENCODING.GZIP) {
-    payload = NodeZlib.gzipSync(rawPayload, { level: options?.gzipLevel ?? 3 });
-  }
+  const body =
+    encoding === 1
+      ? NodeZlib.zstdCompressSync(raw, { params: buildZstdCompressParams(opts) })
+      : NodeZlib.gzipSync(raw, { level: opts?.gzipLevel ?? 3 });
 
-  const out = Buffer.allocUnsafe(FRAME_HEADER_BYTES + payload.byteLength);
-  out.writeUInt8(kind, 0);
-  out.writeUInt8(actualEncoding, 1);
-  out.writeUInt32BE(payload.byteLength, 2);
-  out.set(payload, FRAME_HEADER_BYTES);
-
-  return out;
+  return wrapFrame(kind, encoding, body);
 }
 
-/**
- * Async variant of `encodePackFrame` using libuv worker-pool Zstd/gzip compression
- * without setting `ZSTD_c_nbWorkers > 0`.
- */
 export async function encodePackFrameAsync(
   kind: LocalMirrorPackFrameKind,
   encoding: LocalMirrorPackEncoding,
-  rawPayload: Uint8Array,
-  options?: LocalMirrorZstdParamsOptions & { readonly gzipLevel?: number },
+  raw: Uint8Array,
+  opts?: LocalMirrorZstdParamsOptions & { readonly gzipLevel?: number },
 ): Promise<Uint8Array> {
-  let payload: Uint8Array = rawPayload;
-  let actualEncoding: LocalMirrorPackEncoding = encoding;
+  if (!raw.byteLength || encoding === 0) return wrapFrame(kind, 0, raw);
 
-  if (rawPayload.byteLength === 0) {
-    actualEncoding = LOCAL_MIRROR_PACK_ENCODING.RAW;
-  } else if (encoding === LOCAL_MIRROR_PACK_ENCODING.ZSTD) {
-    payload = await zstdCompressAsync(rawPayload, {
-      params: buildZstdCompressParams(options),
-    });
-  } else if (encoding === LOCAL_MIRROR_PACK_ENCODING.GZIP) {
-    payload = await gzipAsync(rawPayload, { level: options?.gzipLevel ?? 3 });
-  }
+  const body =
+    encoding === 1
+      ? await zstdAsync(raw, { params: buildZstdCompressParams(opts) })
+      : await gzipAsync(raw, { level: opts?.gzipLevel ?? 3 });
 
-  const out = Buffer.allocUnsafe(FRAME_HEADER_BYTES + payload.byteLength);
-  out.writeUInt8(kind, 0);
-  out.writeUInt8(actualEncoding, 1);
-  out.writeUInt32BE(payload.byteLength, 2);
-  out.set(payload, FRAME_HEADER_BYTES);
-
-  return out;
+  return wrapFrame(kind, encoding, body);
 }
 
-/** Returns only leaf directories (omitting ancestors already implied by deeper dirs). */
 export function dedupeLeafDirectories(dirs: readonly string[]): readonly string[] {
   const unique = new Set<string>();
 
-  for (const dir of dirs) {
-    const normalized = dir.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
+  for (const d of dirs) {
+    const n = d.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
 
-    if (normalized.length > 0) unique.add(normalized);
+    if (n) unique.add(n);
   }
 
-  const sorted = [...unique].sort();
-  const leaves: string[] = [];
+  const s = [...unique].sort();
 
-  for (let i = 0; i < sorted.length; i++) {
-    const candidate = sorted[i]!;
-    const next = sorted[i + 1];
-
-    if (next !== undefined && next.startsWith(`${candidate}/`)) {
-      continue;
-    }
-
-    leaves.push(candidate);
-  }
-
-  return leaves;
+  return s.filter((c, i) => !s[i + 1]?.startsWith(`${c}/`));
 }
 
-/** Partitions pre-ordered pack files into contiguous byte-balanced shards. */
-export function shardPackFiles<T extends { readonly sizeBytes: number }>(
+/** Deterministic path-only shard assignment so cold, warm, and rebuilt packs share identical boundaries. */
+export function shardIndexForLocalMirrorPath(rel: string, shardCount: number): number {
+  const n = Math.max(1, Math.floor(shardCount));
+
+  if (n === 1) return 0;
+  let h = 0x811c9dc5;
+
+  for (let i = 0; i < rel.length; i++) h = Math.imul(h ^ rel.charCodeAt(i), 0x01000193);
+
+  return (h >>> 0) % n;
+}
+
+export function shardPackFiles<T extends { readonly relativePath: string }>(
   files: readonly T[],
   shardCount: number,
 ): readonly (readonly T[])[] {
-  const normalizedCount = Math.max(1, Math.floor(shardCount));
-  const shards: T[][] = Array.from({ length: normalizedCount }, () => []);
+  const n = Math.max(1, Math.floor(shardCount));
+  const shards: T[][] = Array.from({ length: n }, () => []);
 
-  if (files.length === 0) return shards;
-
-  let totalBytes = 0;
-
-  for (const file of files) {
-    totalBytes += Math.max(1, file.sizeBytes);
-  }
-
-  const targetBytesPerShard = totalBytes / normalizedCount;
-  let currentShard = 0;
-  let currentBytes = 0;
-
-  for (const file of files) {
-    if (currentShard < normalizedCount - 1 && currentBytes >= targetBytesPerShard) {
-      currentShard += 1;
-      currentBytes = 0;
-    }
-
-    shards[currentShard]!.push(file);
-    currentBytes += Math.max(1, file.sizeBytes);
-  }
+  for (const f of files) shards[shardIndexForLocalMirrorPath(f.relativePath, n)]!.push(f);
 
   return shards;
 }
 
 export function decodePackFramePayload(encoding: number, payload: Uint8Array): Uint8Array {
-  if (payload.byteLength === 0 || encoding === LOCAL_MIRROR_PACK_ENCODING.RAW) {
-    return payload;
-  }
+  if (!payload.byteLength || encoding === 0) return payload;
 
-  if (encoding === LOCAL_MIRROR_PACK_ENCODING.ZSTD) {
-    return new Uint8Array(NodeZlib.zstdDecompressSync(payload));
-  }
+  if (encoding === 1) return new Uint8Array(NodeZlib.zstdDecompressSync(payload));
 
-  if (encoding === LOCAL_MIRROR_PACK_ENCODING.GZIP) {
-    return new Uint8Array(NodeZlib.gunzipSync(payload));
-  }
-
+  if (encoding === 2) return new Uint8Array(NodeZlib.gunzipSync(payload));
   throw new Error(`Unsupported Local Mirror pack encoding: ${encoding}`);
 }
 
-export function createPackFrameDecoder() {
-  let buffered = Buffer.alloc(0);
+export function createPackFrameDecoder(label = "Local Mirror pack") {
+  let buf = Buffer.alloc(0);
 
   return {
     push(chunk: Uint8Array): readonly LocalMirrorPackFrame[] {
-      if (chunk.byteLength > 0) {
-        buffered =
-          buffered.byteLength === 0
-            ? Buffer.from(chunk)
-            : Buffer.concat([buffered, Buffer.from(chunk)]);
-      }
-
+      if (chunk.byteLength)
+        buf = buf.byteLength ? Buffer.concat([buf, Buffer.from(chunk)]) : Buffer.from(chunk);
       const frames: LocalMirrorPackFrame[] = [];
-      let offset = 0;
+      let off = 0;
 
-      while (buffered.byteLength - offset >= FRAME_HEADER_BYTES) {
-        const kind = buffered.readUInt8(offset);
-        const encoding = buffered.readUInt8(offset + 1);
-        const payloadLen = buffered.readUInt32BE(offset + 2);
+      while (buf.byteLength - off >= HDR) {
+        const len = buf.readUInt32BE(off + 2);
 
-        if (payloadLen > MAX_FRAME_PAYLOAD_BYTES) {
-          throw new Error(`Local Mirror pack frame exceeds maximum size (${payloadLen} bytes).`);
-        }
+        if (len > MAX_FRAME) throw new Error(`${label} frame exceeds maximum size (${len} bytes).`);
 
-        const totalFrameLen = FRAME_HEADER_BYTES + payloadLen;
-
-        if (buffered.byteLength - offset < totalFrameLen) break;
-
-        const payload = new Uint8Array(
-          buffered.subarray(offset + FRAME_HEADER_BYTES, offset + totalFrameLen),
-        );
-
-        frames.push({ kind, encoding, payload });
-        offset += totalFrameLen;
+        if (buf.byteLength - off < HDR + len) break;
+        frames.push({
+          kind: buf.readUInt8(off),
+          encoding: buf.readUInt8(off + 1),
+          payload: new Uint8Array(buf.subarray(off + HDR, off + HDR + len)),
+        });
+        off += HDR + len;
       }
 
-      if (offset > 0) {
-        buffered = offset === buffered.byteLength ? Buffer.alloc(0) : buffered.subarray(offset);
-      }
+      if (off) buf = off === buf.byteLength ? Buffer.alloc(0) : buf.subarray(off);
 
       return frames;
     },
-    pendingBytes(): number {
-      return buffered.byteLength;
-    },
+    pendingBytes: () => buf.byteLength,
   };
 }
 
-/**
- * Encodes deduplicated file records:
- * `[u16be pathCount][32B sha256][u32be dataLen][u8 exec] pathCount*([u16be pathLen][pathUtf8]) [dataBytes]`
- */
+/** `[u16be pathCount][32B sha256][u32be dataLen][u8 exec] pathCount*([u16be pathLen][pathUtf8]) [dataBytes]` */
 export function encodeDedupFileRecords(files: readonly LocalMirrorPackFileInput[]): Uint8Array {
   const groups = new Map<
     string,
-    {
-      readonly sha256: string;
-      readonly executable: boolean;
-      readonly bytes: Uint8Array;
-      readonly paths: string[];
-    }
+    { sha256: string; executable: boolean; bytes: Uint8Array; paths: string[] }
   >();
 
-  for (const file of files) {
-    const key = `${file.sha256}:${file.executable ? 1 : 0}`;
-    const existing = groups.get(key);
+  for (const f of files) {
+    const k = `${f.sha256}:${f.executable ? 1 : 0}`;
+    const g = groups.get(k);
 
-    if (existing !== undefined) {
-      existing.paths.push(file.relativePath);
-    } else {
-      groups.set(key, {
-        sha256: file.sha256,
-        executable: file.executable,
-        bytes: file.bytes,
-        paths: [file.relativePath],
+    if (g) g.paths.push(f.relativePath);
+    else
+      groups.set(k, {
+        sha256: f.sha256,
+        executable: f.executable,
+        bytes: f.bytes,
+        paths: [f.relativePath],
       });
-    }
   }
 
   const parts: Buffer[] = [];
 
-  for (const group of groups.values()) {
-    const shaRaw = Buffer.from(group.sha256, "hex");
+  for (const g of groups.values()) {
+    const sha = Buffer.from(g.sha256, "hex");
 
-    if (shaRaw.byteLength !== 32) {
-      throw new Error(`Invalid sha256 digest length for pack record: ${group.sha256}`);
+    if (sha.byteLength !== 32)
+      throw new Error(`Invalid sha256 digest length for pack record: ${g.sha256}`);
+    const hdr = Buffer.allocUnsafe(39);
+    hdr.writeUInt16BE(g.paths.length, 0);
+    sha.copy(hdr, 2);
+    hdr.writeUInt32BE(g.bytes.byteLength, 34);
+    hdr.writeUInt8(g.executable ? 1 : 0, 38);
+    parts.push(hdr);
+
+    for (const rel of g.paths) {
+      const pb = enc.encode(rel);
+      const ph = Buffer.allocUnsafe(2);
+      ph.writeUInt16BE(pb.byteLength, 0);
+      parts.push(ph, Buffer.from(pb));
     }
 
-    const header = Buffer.allocUnsafe(39);
-    header.writeUInt16BE(group.paths.length, 0);
-    shaRaw.copy(header, 2);
-    header.writeUInt32BE(group.bytes.byteLength, 34);
-    header.writeUInt8(group.executable ? 1 : 0, 38);
-    parts.push(header);
-
-    for (const rel of group.paths) {
-      const pathBytes = textEncoder.encode(rel);
-      const pathHeader = Buffer.allocUnsafe(2);
-      pathHeader.writeUInt16BE(pathBytes.byteLength, 0);
-      parts.push(pathHeader, Buffer.from(pathBytes));
-    }
-
-    parts.push(Buffer.from(group.bytes));
+    parts.push(Buffer.from(g.bytes));
   }
 
   return Buffer.concat(parts);
 }
 
 export function decodeDedupFileRecords(buffer: Uint8Array): readonly LocalMirrorPackDedupRecord[] {
-  const view = Buffer.from(buffer.buffer, buffer.byteOffset, buffer.byteLength);
-  const records: LocalMirrorPackDedupRecord[] = [];
-  let offset = 0;
+  const v = Buffer.from(buffer.buffer, buffer.byteOffset, buffer.byteLength);
+  const out: LocalMirrorPackDedupRecord[] = [];
 
-  while (offset < view.byteLength) {
-    if (offset + 39 > view.byteLength) {
-      throw new Error("Truncated Local Mirror pack file record header.");
-    }
-
-    const pathCount = view.readUInt16BE(offset);
-    const sha256 = view.subarray(offset + 2, offset + 34).toString("hex");
-    const dataLen = view.readUInt32BE(offset + 34);
-    const executable = view.readUInt8(offset + 38) === 1;
-    offset += 39;
-
+  for (let off = 0; off < v.byteLength;) {
+    if (off + 39 > v.byteLength) throw new Error("Truncated Local Mirror pack file record header.");
+    const n = v.readUInt16BE(off);
+    const sha256 = v.subarray(off + 2, off + 34).toString("hex");
+    const len = v.readUInt32BE(off + 34);
+    const executable = v.readUInt8(off + 38) === 1;
+    off += 39;
     const paths: string[] = [];
 
-    for (let i = 0; i < pathCount; i++) {
-      if (offset + 2 > view.byteLength) {
-        throw new Error("Truncated Local Mirror pack path length.");
-      }
+    for (let i = 0; i < n; i++) {
+      if (off + 2 > v.byteLength) throw new Error("Truncated Local Mirror pack path length.");
+      const pl = v.readUInt16BE(off);
+      off += 2;
 
-      const pathLen = view.readUInt16BE(offset);
-      offset += 2;
-
-      if (offset + pathLen > view.byteLength) {
-        throw new Error("Truncated Local Mirror pack path bytes.");
-      }
-
-      paths.push(textDecoder.decode(view.subarray(offset, offset + pathLen)));
-      offset += pathLen;
+      if (off + pl > v.byteLength) throw new Error("Truncated Local Mirror pack path bytes.");
+      paths.push(dec.decode(v.subarray(off, off + pl)));
+      off += pl;
     }
 
-    if (offset + dataLen > view.byteLength) {
-      throw new Error("Truncated Local Mirror pack file data.");
-    }
-
-    const bytes = new Uint8Array(view.subarray(offset, offset + dataLen));
-    offset += dataLen;
-
-    records.push({ sha256, executable, paths, bytes });
+    if (off + len > v.byteLength) throw new Error("Truncated Local Mirror pack file data.");
+    out.push({ sha256, executable, paths, bytes: new Uint8Array(v.subarray(off, off + len)) });
+    off += len;
   }
 
-  return records;
+  return out;
 }
 
-class ChunkRingBuffer {
-  private readonly chunks: Buffer[] = [];
-  private headOffset = 0;
-  private totalBytes = 0;
-
-  get length(): number {
-    return this.totalBytes;
+class ChunkRing {
+  private readonly q: Buffer[] = [];
+  private off = 0;
+  len = 0;
+  push(c: Uint8Array) {
+    if (!c.byteLength) return;
+    this.q.push(Buffer.from(c.buffer, c.byteOffset, c.byteLength));
+    this.len += c.byteLength;
   }
+  peekU16() {
+    if (this.len < 2) return null;
+    const a = this.q[0]!;
 
-  push(chunk: Uint8Array): void {
-    if (chunk.byteLength === 0) return;
-    this.chunks.push(Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength));
-    this.totalBytes += chunk.byteLength;
+    return a.byteLength - this.off >= 2
+      ? a.readUInt16BE(this.off)
+      : (a[this.off]! << 8) | this.q[1]![0]!;
   }
+  take(n: number): Buffer {
+    if (!n) return Buffer.alloc(0);
+    const a = this.q[0]!;
 
-  peekBytes(count: number): Buffer | null {
-    if (this.totalBytes < count) return null;
-    const out = Buffer.allocUnsafe(count);
-    let copied = 0;
-    let chunkIndex = 0;
-    let offset = this.headOffset;
+    if (a.byteLength - this.off >= n) {
+      const s = a.subarray(this.off, this.off + n);
+      this.off += n;
+      this.len -= n;
 
-    while (copied < count) {
-      const chunk = this.chunks[chunkIndex]!;
-      const available = chunk.byteLength - offset;
-      const take = Math.min(count - copied, available);
-      chunk.copy(out, copied, offset, offset + take);
-      copied += take;
-      chunkIndex += 1;
-      offset = 0;
-    }
-
-    return out;
-  }
-
-  consume(count: number): Buffer {
-    if (count === 0) return Buffer.alloc(0);
-
-    if (this.chunks.length > 0) {
-      const first = this.chunks[0]!;
-      const available = first.byteLength - this.headOffset;
-
-      if (available >= count) {
-        const slice = first.subarray(this.headOffset, this.headOffset + count);
-        this.headOffset += count;
-        this.totalBytes -= count;
-
-        if (this.headOffset >= first.byteLength) {
-          this.chunks.shift();
-          this.headOffset = 0;
-        }
-
-        return slice;
+      if (this.off >= a.byteLength) {
+        this.q.shift();
+        this.off = 0;
       }
+
+      return s;
     }
 
-    const out = Buffer.allocUnsafe(count);
-    let copied = 0;
+    const out = Buffer.allocUnsafe(n);
 
-    while (copied < count) {
-      const chunk = this.chunks[0]!;
-      const available = chunk.byteLength - this.headOffset;
-      const take = Math.min(count - copied, available);
-      chunk.copy(out, copied, this.headOffset, this.headOffset + take);
-      copied += take;
-      this.headOffset += take;
-      this.totalBytes -= take;
+    for (let got = 0; got < n;) {
+      const c = this.q[0]!;
+      const k = Math.min(n - got, c.byteLength - this.off);
+      c.copy(out, got, this.off, this.off + k);
+      got += k;
+      this.off += k;
+      this.len -= k;
 
-      if (this.headOffset >= chunk.byteLength) {
-        this.chunks.shift();
-        this.headOffset = 0;
+      if (this.off >= c.byteLength) {
+        this.q.shift();
+        this.off = 0;
       }
     }
 
@@ -559,116 +371,57 @@ class ChunkRingBuffer {
   }
 }
 
-class IncrementalDedupRecordParser {
-  private readonly buffer = new ChunkRingBuffer();
-
-  private state:
-    | { readonly step: "header" }
-    | {
-        readonly step: "paths";
-        readonly pathCount: number;
-        readonly sha256: string;
-        readonly dataLen: number;
-        readonly executable: boolean;
-        readonly paths: string[];
-      }
-    | {
-        readonly step: "data";
-        readonly sha256: string;
-        readonly dataLen: number;
-        readonly executable: boolean;
-        readonly paths: readonly string[];
-      } = { step: "header" };
-
+class RecordParser {
+  private readonly ring = new ChunkRing();
+  private step: 0 | 1 | 2 = 0;
+  private pathCount = 0;
+  private sha256 = "";
+  private dataLen = 0;
+  private executable = false;
+  private paths: string[] = [];
   push(chunk: Uint8Array): readonly LocalMirrorPackDedupRecord[] {
-    this.buffer.push(chunk);
-    const completed: LocalMirrorPackDedupRecord[] = [];
+    this.ring.push(chunk);
+    const out: LocalMirrorPackDedupRecord[] = [];
 
     while (true) {
-      if (this.state.step === "header") {
-        if (this.buffer.length < 39) break;
-        const hdr = this.buffer.consume(39);
-        const pathCount = hdr.readUInt16BE(0);
-        const sha256 = hdr.subarray(2, 34).toString("hex");
-        const dataLen = hdr.readUInt32BE(34);
-        const executable = hdr.readUInt8(38) === 1;
+      if (this.step === 0) {
+        if (this.ring.len < 39) break;
+        const h = this.ring.take(39);
+        this.pathCount = h.readUInt16BE(0);
+        this.sha256 = h.subarray(2, 34).toString("hex");
+        this.dataLen = h.readUInt32BE(34);
+        this.executable = h.readUInt8(38) === 1;
+        this.paths = [];
+        this.step = 1;
+      } else if (this.step === 1) {
+        while (this.paths.length < this.pathCount) {
+          const pl = this.ring.peekU16();
 
-        this.state = {
-          step: "paths",
-          pathCount,
-          sha256,
-          dataLen,
-          executable,
-          paths: [],
-        };
-        continue;
-      }
-
-      if (this.state.step === "paths") {
-        let waiting = false;
-
-        while (this.state.paths.length < this.state.pathCount) {
-          const lenBuf = this.buffer.peekBytes(2);
-
-          if (lenBuf === null) {
-            waiting = true;
-            break;
-          }
-
-          const pathLen = lenBuf.readUInt16BE(0);
-
-          if (this.buffer.length < 2 + pathLen) {
-            waiting = true;
-            break;
-          }
-
-          this.buffer.consume(2);
-          const pathBuf = this.buffer.consume(pathLen);
-          this.state.paths.push(textDecoder.decode(pathBuf));
+          if (pl === null || this.ring.len < 2 + pl) return out;
+          this.ring.take(2);
+          this.paths.push(dec.decode(this.ring.take(pl)));
         }
 
-        if (waiting) break;
-
-        this.state = {
-          step: "data",
-          sha256: this.state.sha256,
-          dataLen: this.state.dataLen,
-          executable: this.state.executable,
-          paths: this.state.paths,
-        };
-        continue;
+        this.step = 2;
+      } else {
+        if (this.ring.len < this.dataLen) break;
+        const b = this.ring.take(this.dataLen);
+        out.push({
+          sha256: this.sha256,
+          executable: this.executable,
+          paths: this.paths,
+          bytes: new Uint8Array(b.buffer, b.byteOffset, b.byteLength),
+        });
+        this.step = 0;
       }
-
-      if (this.buffer.length < this.state.dataLen) break;
-      const dataBuf = this.buffer.consume(this.state.dataLen);
-
-      completed.push({
-        sha256: this.state.sha256,
-        executable: this.state.executable,
-        paths: this.state.paths,
-        bytes: new Uint8Array(dataBuf.buffer, dataBuf.byteOffset, dataBuf.byteLength),
-      });
-      this.state = { step: "header" };
     }
 
-    return completed;
+    return out;
   }
-
-  assertComplete(): void {
-    if (this.state.step !== "header" || this.buffer.length !== 0) {
+  assertComplete() {
+    if (this.step || this.ring.len)
       throw new Error("Truncated Local Mirror pack dedup record stream.");
-    }
   }
-}
-
-function isFileRecordFrameKind(kind: number): boolean {
-  return (
-    kind === LOCAL_MIRROR_PACK_FRAME_KIND.WAVE0 ||
-    kind === LOCAL_MIRROR_PACK_FRAME_KIND.WAVE1 ||
-    kind === LOCAL_MIRROR_PACK_FRAME_KIND.WAVE2 ||
-    kind === LOCAL_MIRROR_PACK_FRAME_KIND.WAVE3 ||
-    kind === LOCAL_MIRROR_PACK_FRAME_KIND.OVERLAY
-  );
 }
 
 export interface StreamingPackDecoderHandlers {
@@ -676,221 +429,153 @@ export interface StreamingPackDecoderHandlers {
   readonly onControlFrame?: (kind: number, payload: Uint8Array) => void | Promise<void>;
 }
 
-interface ActiveFrameStream {
-  readonly kind: number;
-  readonly encoding: number;
-  remaining: number;
-  readonly isRecordFrame: boolean;
-  readonly decompressor: NodeZlib.ZstdDecompress | NodeZlib.Gunzip | null;
-  readonly recordParser: IncrementalDedupRecordParser | null;
-  readonly controlChunks: Buffer[];
-  readonly pendingOutputs: Uint8Array[];
-  streamError: Error | null;
-  ended: boolean;
-  resolveEnd: (() => void) | null;
-  rejectEnd: ((error: Error) => void) | null;
-}
-
-/**
- * True streaming pack decoder: pipes incoming frame bytes directly into
- * `node:zlib` `createZstdDecompress()` / `createGunzip()` and emits deduplicated
- * file records incrementally without buffering whole decompressed frames.
- */
 export function createStreamingPackDecoder(handlers: StreamingPackDecoderHandlers) {
-  const headerBuffer = new ChunkRingBuffer();
-  let activeFrame: ActiveFrameStream | null = null;
+  type Frame = {
+    kind: number;
+    rem: number;
+    decomp: NodeZlib.ZstdDecompress | NodeZlib.Gunzip | null;
+    parser: RecordParser | null;
+    ctrl: Buffer[];
+    out: Uint8Array[];
+    err: Error | null;
+    ended: boolean;
+    resEnd: (() => void) | null;
+    rejEnd: ((e: Error) => void) | null;
+  };
 
-  const startFrame = (kind: number, encoding: number, payloadLen: number): ActiveFrameStream => {
-    let decompressor: NodeZlib.ZstdDecompress | NodeZlib.Gunzip | null = null;
+  const hdrRing = new ChunkRing();
+  let cur: Frame | null = null;
 
-    if (payloadLen > 0) {
-      if (encoding === LOCAL_MIRROR_PACK_ENCODING.ZSTD) {
-        decompressor = NodeZlib.createZstdDecompress({ chunkSize: 256 * 1024 });
-      } else if (encoding === LOCAL_MIRROR_PACK_ENCODING.GZIP) {
-        decompressor = NodeZlib.createGunzip({ chunkSize: 256 * 1024 });
-      } else if (encoding !== LOCAL_MIRROR_PACK_ENCODING.RAW) {
-        throw new Error(`Unsupported Local Mirror pack encoding: ${encoding}`);
-      }
-    }
+  const openFrame = (kind: number, encoding: number, len: number): Frame => {
+    const decomp =
+      len === 0 || encoding === 0
+        ? null
+        : encoding === 1
+          ? NodeZlib.createZstdDecompress({ chunkSize: 256 * 1024 })
+          : encoding === 2
+            ? NodeZlib.createGunzip({ chunkSize: 256 * 1024 })
+            : (() => {
+                throw new Error(`Unsupported Local Mirror pack encoding: ${encoding}`);
+              })();
 
-    const isRecordFrame = isFileRecordFrameKind(kind);
-
-    const frame: ActiveFrameStream = {
+    const f: Frame = {
       kind,
-      encoding,
-      remaining: payloadLen,
-      isRecordFrame,
-      decompressor,
-      recordParser: isRecordFrame ? new IncrementalDedupRecordParser() : null,
-      controlChunks: [],
-      pendingOutputs: [],
-      streamError: null,
-      ended: decompressor === null,
-      resolveEnd: null,
-      rejectEnd: null,
+      rem: len,
+      decomp,
+      parser: REC_KINDS.has(kind) ? new RecordParser() : null,
+      ctrl: [],
+      out: [],
+      err: null,
+      ended: !decomp,
+      resEnd: null,
+      rejEnd: null,
     };
 
-    if (decompressor !== null) {
-      decompressor.on("data", (chunk: Buffer) => {
-        frame.pendingOutputs.push(new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength));
-      });
-      decompressor.on("error", (error: Error) => {
-        frame.streamError = error;
-        frame.rejectEnd?.(error);
-      });
-      decompressor.on("end", () => {
-        frame.ended = true;
-        frame.resolveEnd?.();
-      });
-    }
-
-    return frame;
-  };
-
-  const drainFrameOutputs = async (frame: ActiveFrameStream): Promise<void> => {
-    if (frame.streamError !== null) {
-      throw frame.streamError;
-    }
-
-    while (frame.pendingOutputs.length > 0) {
-      const next = frame.pendingOutputs.shift()!;
-
-      if (frame.isRecordFrame && frame.recordParser !== null) {
-        const records = frame.recordParser.push(next);
-
-        for (const record of records) {
-          await handlers.onRecord(frame.kind, record);
-        }
-      } else {
-        frame.controlChunks.push(Buffer.from(next.buffer, next.byteOffset, next.byteLength));
-      }
-    }
-  };
-
-  const writeToDecompressor = (
-    decompressor: NodeZlib.ZstdDecompress | NodeZlib.Gunzip,
-    chunk: Uint8Array,
-  ): Promise<void> =>
-    new Promise<void>((resolve, reject) => {
-      const onError = (error: Error) => {
-        decompressor.off("error", onError);
-        reject(error);
-      };
-
-      decompressor.once("error", onError);
-
-      decompressor.write(chunk, (error) => {
-        decompressor.off("error", onError);
-
-        if (error) {
-          reject(error);
-        } else {
-          resolve();
-        }
-      });
+    decomp?.on("data", (c: Buffer) =>
+      f.out.push(new Uint8Array(c.buffer, c.byteOffset, c.byteLength)),
+    );
+    decomp?.on("error", (e: Error) => {
+      f.err = e;
+      f.rejEnd?.(e);
+    });
+    decomp?.on("end", () => {
+      f.ended = true;
+      f.resEnd?.();
     });
 
-  const finishFrame = async (frame: ActiveFrameStream): Promise<void> => {
-    if (frame.decompressor !== null && !frame.ended) {
-      await new Promise<void>((resolve, reject) => {
-        if (frame.streamError !== null) {
-          reject(frame.streamError);
+    return f;
+  };
 
-          return;
-        }
+  const drain = async (f: Frame) => {
+    if (f.err) throw f.err;
 
-        if (frame.ended) {
-          resolve();
+    while (f.out.length) {
+      const c = f.out.shift()!;
 
-          return;
-        }
-
-        frame.resolveEnd = resolve;
-        frame.rejectEnd = reject;
-        frame.decompressor!.end();
-      });
-      frame.decompressor.close();
-    } else if (frame.decompressor !== null) {
-      frame.decompressor.close();
-    }
-
-    await drainFrameOutputs(frame);
-
-    if (frame.isRecordFrame) {
-      frame.recordParser?.assertComplete();
-    } else if (handlers.onControlFrame !== undefined) {
-      const merged =
-        frame.controlChunks.length === 0
-          ? new Uint8Array(0)
-          : new Uint8Array(Buffer.concat(frame.controlChunks));
-
-      await handlers.onControlFrame(frame.kind, merged);
+      if (f.parser) for (const r of f.parser.push(c)) await handlers.onRecord(f.kind, r);
+      else f.ctrl.push(Buffer.from(c.buffer, c.byteOffset, c.byteLength));
     }
   };
 
-  const push = async (chunk: Uint8Array): Promise<void> => {
-    let offset = 0;
+  const finishFrame = async (f: Frame) => {
+    if (f.decomp) {
+      if (!f.ended) {
+        await new Promise<void>((res, rej) => {
+          if (f.err) return rej(f.err);
 
-    while (offset < chunk.byteLength) {
-      if (activeFrame === null) {
-        const needed = FRAME_HEADER_BYTES - headerBuffer.length;
-        const take = Math.min(needed, chunk.byteLength - offset);
-        headerBuffer.push(chunk.subarray(offset, offset + take));
-        offset += take;
-
-        if (headerBuffer.length < FRAME_HEADER_BYTES) {
-          break;
-        }
-
-        const hdr = headerBuffer.consume(FRAME_HEADER_BYTES);
-        const kind = hdr.readUInt8(0);
-        const encoding = hdr.readUInt8(1);
-        const payloadLen = hdr.readUInt32BE(2);
-
-        if (payloadLen > MAX_FRAME_PAYLOAD_BYTES) {
-          throw new Error(`Local Mirror pack frame exceeds maximum size (${payloadLen} bytes).`);
-        }
-
-        const started = startFrame(kind, encoding, payloadLen);
-
-        if (payloadLen === 0) {
-          await finishFrame(started);
-        } else {
-          activeFrame = started;
-        }
-
-        continue;
+          if (f.ended) return res();
+          f.resEnd = res;
+          f.rejEnd = rej;
+          f.decomp!.end();
+        });
       }
 
-      const frame = activeFrame;
-      const take = Math.min(frame.remaining, chunk.byteLength - offset);
-      const slice = chunk.subarray(offset, offset + take);
-      offset += take;
-      frame.remaining -= take;
-
-      if (frame.decompressor !== null) {
-        await writeToDecompressor(frame.decompressor, slice);
-        await drainFrameOutputs(frame);
-      } else {
-        frame.pendingOutputs.push(slice);
-        await drainFrameOutputs(frame);
-      }
-
-      if (frame.remaining === 0) {
-        activeFrame = null;
-        await finishFrame(frame);
-      }
+      f.decomp.close();
     }
-  };
 
-  const finish = async (): Promise<void> => {
-    if (activeFrame !== null || headerBuffer.length > 0) {
-      throw new Error("Truncated Local Mirror pack stream.");
-    }
+    await drain(f);
+
+    if (f.parser) f.parser.assertComplete();
+    else if (handlers.onControlFrame)
+      await handlers.onControlFrame(
+        f.kind,
+        f.ctrl.length ? new Uint8Array(Buffer.concat(f.ctrl)) : new Uint8Array(0),
+      );
   };
 
   return {
-    push,
-    finish,
+    async push(chunk: Uint8Array): Promise<void> {
+      for (let off = 0; off < chunk.byteLength;) {
+        if (!cur) {
+          const k = Math.min(HDR - hdrRing.len, chunk.byteLength - off);
+          hdrRing.push(chunk.subarray(off, off + k));
+          off += k;
+
+          if (hdrRing.len < HDR) break;
+          const h = hdrRing.take(HDR);
+          const len = h.readUInt32BE(2);
+
+          if (len > MAX_FRAME)
+            throw new Error(`Local Mirror pack frame exceeds maximum size (${len} bytes).`);
+          const f = openFrame(h.readUInt8(0), h.readUInt8(1), len);
+
+          if (len === 0) await finishFrame(f);
+          else cur = f;
+          continue;
+        }
+
+        const f = cur;
+        const k = Math.min(f.rem, chunk.byteLength - off);
+        const s = chunk.subarray(off, off + k);
+        off += k;
+        f.rem -= k;
+
+        if (f.decomp) {
+          await new Promise<void>((res, rej) => {
+            const onErr = (e: Error) => {
+              f.decomp!.off("error", onErr);
+              rej(e);
+            };
+
+            f.decomp!.once("error", onErr);
+            f.decomp!.write(s, (e) => {
+              f.decomp!.off("error", onErr);
+
+              if (e) rej(e);
+              else res();
+            });
+          });
+        } else f.out.push(s);
+        await drain(f);
+
+        if (!f.rem) {
+          cur = null;
+          await finishFrame(f);
+        }
+      }
+    },
+    async finish(): Promise<void> {
+      if (cur || hdrRing.len) throw new Error("Truncated Local Mirror pack stream.");
+    },
   };
 }

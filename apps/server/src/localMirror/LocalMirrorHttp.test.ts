@@ -1,451 +1,426 @@
 // @effect-diagnostics nodeBuiltinImport:off globalFetchInEffect:off -- Integration test drives a real ephemeral Node HTTP/WS server with fetch.
-import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
-import * as NodeHttp from "node:http";
-import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
-import * as PlatformNodeCrypto from "@effect/platform-node/NodeCrypto";
-import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
-import * as NodeServices from "@effect/platform-node/NodeServices";
-import {
-  AuthFilesystemReadScope,
-  AuthFilesystemWriteScope,
-  LOCAL_MIRROR_ENVIRONMENT_ID_HEADER,
-  LOCAL_MIRROR_EXECUTABLE_HEADER,
-  LOCAL_MIRROR_FILE_ROUTE,
-  LOCAL_MIRROR_INLINE_DELTA_MAX_BYTES,
-  LOCAL_MIRROR_SHA256_HEADER,
-  LOCAL_MIRROR_TICKET_HEADER,
-  LOCAL_MIRROR_WRITABLE_HEADER,
-  LOCAL_MIRROR_WS_ROUTE,
-  LocalMirrorConflictResponseSchema,
-  LocalMirrorWatchServerMessageSchema,
-  type LocalMirrorWatchServerMessage,
-} from "@t3tools/contracts";
-import type { WorkspaceWatchEvent, WorkspaceWatcher } from "@t3tools/shared/localMirrorWatcher";
+import * as C from "@t3tools/contracts";
+import * as Pack from "@t3tools/shared/localMirrorPack";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
-import * as Predicate from "effect/Predicate";
-import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
-import * as HttpRouter from "effect/http/HttpRouter";
-import * as HttpServer from "effect/http/HttpServer";
 
-import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
-import * as ServerInternalPaths from "../auth/serverInternalPaths.ts";
-import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as SessionStore from "../auth/SessionStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
-import * as ServerHttp from "../http.ts";
-import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
-import * as KnownWorkspaces from "../workspace/KnownWorkspaces.ts";
-import * as LocalMirrorFileService from "./LocalMirrorFileService.ts";
-import * as LocalMirrorHttp from "./LocalMirrorHttp.ts";
-import * as LocalMirrorPackCache from "./LocalMirrorPackCache.ts";
-import * as LocalMirrorWorkspaceFence from "./LocalMirrorWorkspaceFence.ts";
-import * as LocalMirrorWorktreeDelta from "./LocalMirrorWorktreeDelta.ts";
-import * as WorkspaceWatchService from "./WorkspaceWatchService.ts";
+import * as PackCache from "./LocalMirrorPackCache.ts";
+import * as H from "./testHarness.ts";
 
-const decodeWatchServerMessage = Schema.decodeUnknownSync(
-  Schema.fromJsonString(LocalMirrorWatchServerMessageSchema),
-);
+const K = Pack.LOCAL_MIRROR_PACK_FRAME_KIND;
+const decConflict = Schema.decodeUnknownSync(C.LocalMirrorConflictResponseSchema);
+const decManifest = Schema.decodeUnknownSync(C.LocalMirrorManifestResponseSchema);
 
-const decodeConflictResponse = Schema.decodeUnknownSync(LocalMirrorConflictResponseSchema);
-
-function sha256Hex(data: Uint8Array | string): string {
-  return NodeCrypto.createHash("sha256").update(data).digest("hex");
-}
-
-function createManualWatcher() {
-  const listeners = new Map<string, Set<(event: WorkspaceWatchEvent) => void>>();
-
-  const watcher: WorkspaceWatcher = {
-    watchDirectory(directoryPath, onEvent) {
-      let set = listeners.get(directoryPath);
-
-      if (!set) {
-        set = new Set();
-        listeners.set(directoryPath, set);
-      }
-
-      set.add(onEvent);
-
-      return {
-        close() {
-          set?.delete(onEvent);
-        },
-      };
-    },
-  };
-
-  const emit = (directoryPath: string, event: WorkspaceWatchEvent) => {
-    const set = listeners.get(directoryPath);
-
-    if (!set) return;
-
-    for (const listener of set) listener(event);
-  };
-
-  return { watcher, emit };
-}
-
-async function openWs(url: string) {
-  const ws = new WebSocket(url);
-  const messages: LocalMirrorWatchServerMessage[] = [];
-  const waiters: Array<(msg: LocalMirrorWatchServerMessage) => void> = [];
-  let resolveClosed!: (code: number) => void;
-
-  const closed = new Promise<number>((resolve) => {
-    resolveClosed = resolve;
-  });
-
-  ws.addEventListener("message", (event) => {
-    const text = Predicate.isString(event.data)
-      ? event.data
-      : new TextDecoder().decode(
-          event.data instanceof ArrayBuffer
-            ? new Uint8Array(event.data)
-            : new Uint8Array(Buffer.from(String(event.data))),
-        );
-
-    const parsed = decodeWatchServerMessage(text);
-    const waiter = waiters.shift();
-
-    if (waiter) waiter(parsed);
-    else messages.push(parsed);
-  });
-
-  ws.addEventListener("close", (event) => resolveClosed(event.code));
-
-  await new Promise<void>((resolve, reject) => {
-    ws.addEventListener("open", () => resolve(), { once: true });
-    ws.addEventListener("error", (err) => reject(err), { once: true });
-  });
-
-  const nextMessage = (): Promise<LocalMirrorWatchServerMessage> => {
-    const queued = messages.shift();
-
-    if (queued !== undefined) return Promise.resolve(queued);
-
-    return new Promise((resolve) => waiters.push(resolve));
-  };
-
-  return { ws, nextMessage, closed };
-}
-
-const BOOTSTRAP_TOKEN = "desktop-bootstrap-token-for-local-mirror-http";
-
-const requestMetadata = {
-  label: "Local Mirror HTTP Test",
-  deviceType: "desktop" as const,
-  os: "linux",
-};
-
-function makeHttpTestServerLayer(allowedWorkspaceRoot: string, watcher: WorkspaceWatcher) {
-  const knownWorkspacesLayer = Layer.succeed(
-    KnownWorkspaces.KnownWorkspaces,
-    KnownWorkspaces.KnownWorkspaces.of({
-      contains: (candidate) =>
-        Effect.sync(() => {
-          const resolvedAllowed = NodePath.resolve(allowedWorkspaceRoot);
-          const resolvedCandidate = NodePath.resolve(candidate);
-
-          return (
-            resolvedCandidate === resolvedAllowed ||
-            resolvedCandidate.startsWith(`${resolvedAllowed}${NodePath.sep}`)
-          );
-        }),
-      assertContains: (candidate) =>
-        Effect.gen(function* () {
-          const resolvedAllowed = NodePath.resolve(allowedWorkspaceRoot);
-          const resolvedCandidate = NodePath.resolve(candidate);
-
-          if (
-            resolvedCandidate !== resolvedAllowed &&
-            !resolvedCandidate.startsWith(`${resolvedAllowed}${NodePath.sep}`)
-          ) {
-            return yield* new KnownWorkspaces.UnknownWorkspaceError({ cwd: candidate });
-          }
-
-          return resolvedCandidate;
-        }),
-    }),
-  );
-
-  const coreLayer = Layer.empty.pipe(
-    Layer.provideMerge(EnvironmentAuth.layer),
-    Layer.provideMerge(ManagedPolicy.layerTest()),
-    Layer.provideMerge(SqlitePersistence.layerMemory),
-    Layer.provideMerge(ServerSecretStore.layer),
-    Layer.provideMerge(ServerEnvironment.layerIdentity),
-    Layer.provideMerge(
-      Layer.effect(
-        ServerConfig.ServerConfig,
-        Effect.map(ServerConfig.ServerConfig, (config) => ({
-          ...config,
-          mode: "desktop" as const,
-          desktopBootstrapToken: BOOTSTRAP_TOKEN,
-        })),
-      ).pipe(
-        Layer.provide(
-          ServerConfig.layerTest(allowedWorkspaceRoot, { prefix: "wino-lm-http-test-" }),
-        ),
-      ),
-    ),
-    Layer.provideMerge(knownWorkspacesLayer),
-    Layer.provideMerge(Layer.mergeAll(NodeServices.layer, PlatformNodeCrypto.layer)),
-  );
-
-  const internalPathsLayer = ServerInternalPaths.layer.pipe(Layer.provide(coreLayer));
-
-  const fenceLayer = LocalMirrorWorkspaceFence.layer.pipe(
-    Layer.provide(Layer.mergeAll(coreLayer, internalPathsLayer)),
-  );
-
-  const packCacheLayer = LocalMirrorPackCache.layer().pipe(
-    Layer.provide(Layer.mergeAll(coreLayer, fenceLayer)),
-  );
-
-  const mirrorServicesLayer = Layer.mergeAll(
-    LocalMirrorFileService.layer().pipe(Layer.provide(packCacheLayer)),
-    packCacheLayer,
-    LocalMirrorWorktreeDelta.layer.pipe(Layer.provide(packCacheLayer)),
-    WorkspaceWatchService.layer({ watcher }),
-  ).pipe(Layer.provide(Layer.mergeAll(coreLayer, fenceLayer)));
-
-  const routesLayer = HttpRouter.serve(
-    LocalMirrorHttp.routeLayer.pipe(Layer.provide(ServerHttp.layerHttpCompression)),
-  ).pipe(
-    Layer.provideMerge(NodeHttpServer.layer(NodeHttp.createServer, { port: 0, host: "127.0.0.1" })),
-    Layer.provideMerge(Layer.mergeAll(coreLayer, mirrorServicesLayer)),
-  );
-
-  return routesLayer;
-}
+const tk = (t: string, extra?: Record<string, string>) => ({
+  [C.LOCAL_MIRROR_TICKET_HEADER]: t,
+  ...extra,
+});
 
 describe("LocalMirrorHttp", () => {
   it.live(
-    "streams binary GET/PUT with CAS 409 conflict, bypasses double compression, and enforces scopes",
+    "enforces binary GET/PUT/DELETE CAS & Modify-vs-Delete races, scopes, compression bypass (L6), JSON cap (M12), and pack 409/413 (H1/H6)",
     () =>
-      Effect.gen(function* () {
-        const workspace = yield* Effect.promise(() =>
-          NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "wino-lm-http-")),
-        );
+      H.withTempDir("wino-lm-http-", (root) => {
+        const manual = H.createManualWatcher();
 
-        const realWorkspace = yield* Effect.promise(() => NodeFSP.realpath(workspace));
-        const manual = createManualWatcher();
+        return Effect.gen(function* () {
+          const init = Uint8Array.from([1, 2, 3, 0, 0xfe, 0xff]);
+          yield* Effect.promise(() =>
+            H.writeFiles(root, {
+              "data.bin": init,
+              "divergent.ts": "v0\n",
+              "mod-del.ts": "v0-del\n",
+              "del-mod.ts": "v0-rem\n",
+              ...Object.fromEntries(
+                Array.from({ length: 6 }, (_, i) => [
+                  `extra-${i}.ts`,
+                  `export const e${i} = "${"x".repeat(400)}";\n`,
+                ]),
+              ),
+            }),
+          );
+          const base = yield* H.getTestBaseUrl;
 
-        yield* Effect.ensuring(
-          Effect.gen(function* () {
-            const initialBytes = Uint8Array.from([0x01, 0x02, 0x03, 0x00, 0xfe, 0xff]);
-            const targetPath = NodePath.join(realWorkspace, "data.bin");
-            yield* Effect.promise(() => NodeFSP.writeFile(targetPath, initialBytes));
+          const envId = yield* (yield* ServerEnvironment.ServerEnvironmentIdentity)
+            .getEnvironmentId;
 
-            const server = yield* HttpServer.HttpServer;
-            const address = server.address;
+          const fUrl = (rel: string) =>
+            `${base}${C.LOCAL_MIRROR_FILE_ROUTE}?${new URLSearchParams({ workspaceRoot: root, relativePath: rel })}`;
 
-            if (!("port" in address)) {
-              throw new Error(`Expected TCP address, got ${address._tag}`);
-            }
+          const pUrl = (q = "") =>
+            `${base}${C.LOCAL_MIRROR_PACK_ROUTE}?workspaceRoot=${encodeURIComponent(root)}${q}`;
 
-            const baseUrl = `http://127.0.0.1:${address.port}`;
-            const sessions = yield* SessionStore.SessionStore;
-            const auth = yield* EnvironmentAuth.EnvironmentAuth;
-            const identity = yield* ServerEnvironment.ServerEnvironmentIdentity;
-            const expectedEnvironmentId = yield* identity.getEnvironmentId;
+          const ro = yield* H.mintTestTicket([C.AuthFilesystemReadScope]);
 
-            const roToken = yield* auth.exchangeBootstrapCredentialForAccessToken(
-              BOOTSTRAP_TOKEN,
-              [AuthFilesystemReadScope],
-              requestMetadata,
-            );
+          const getR = yield* H.httpReq(fUrl("data.bin"), {
+            headers: tk(ro.ticket, { "Accept-Encoding": "gzip" }),
+          });
 
-            const roSession = yield* sessions.verify(roToken.access_token);
-            const roTicket = yield* auth.issueWebSocketTicket(roSession, { use: "local-mirror" });
+          expect([
+            getR.status,
+            getR.headers.get("content-encoding"),
+            getR.headers.get(C.LOCAL_MIRROR_SHA256_HEADER),
+            getR.headers.get(C.LOCAL_MIRROR_ENVIRONMENT_ID_HEADER),
+            getR.headers.get(C.LOCAL_MIRROR_WRITABLE_HEADER),
+          ]).toEqual([200, null, H.sha256Hex(init), envId, "0"]);
+          expect(
+            Buffer.from(yield* Effect.promise(() => getR.arrayBuffer())).equals(Buffer.from(init)),
+          ).toBe(true);
+          expect(
+            (yield* H.httpReq(fUrl("data.bin"), {
+              method: "PUT",
+              headers: tk(ro.ticket, { "If-Match": H.sha256Hex(init) }),
+              body: "no",
+            })).status,
+          ).toBe(403);
 
-            const fileUrl = `${baseUrl}${LOCAL_MIRROR_FILE_ROUTE}?workspaceRoot=${encodeURIComponent(realWorkspace)}&relativePath=${encodeURIComponent("data.bin")}`;
+          const mR = yield* H.postJson(
+            `${base}${C.LOCAL_MIRROR_MANIFEST_ROUTE}`,
+            ro.ticket,
+            { workspaceRoot: root },
+            { "Accept-Encoding": "gzip" },
+          );
 
-            // 1. Read-only ticket can GET binary file (no double compression) but is rejected on PUT with 403
-            const getResp = yield* Effect.promise(() =>
-              fetch(fileUrl, {
-                headers: {
-                  [LOCAL_MIRROR_TICKET_HEADER]: Redacted.value(roTicket.ticket),
-                  "Accept-Encoding": "gzip",
-                },
-              }),
-            );
+          expect([mR.status, mR.headers.get("content-encoding")]).toEqual([200, "gzip"]);
+          expect((yield* H.httpReq(pUrl(), { headers: tk(ro.ticket) })).status).toBe(413);
+          expect(
+            (yield* H.httpReq(pUrl("&proceed=1&revision=999"), { headers: tk(ro.ticket) })).status,
+          ).toBe(409);
 
-            expect(getResp.status).toBe(200);
-            expect(getResp.headers.get("content-encoding")).toBeNull();
-            expect(getResp.headers.get(LOCAL_MIRROR_SHA256_HEADER)).toBe(sha256Hex(initialBytes));
-            expect(getResp.headers.get(LOCAL_MIRROR_EXECUTABLE_HEADER)).toBe("0");
-            expect(getResp.headers.get(LOCAL_MIRROR_ENVIRONMENT_ID_HEADER)).toBe(
-              expectedEnvironmentId,
-            );
-            expect(getResp.headers.get(LOCAL_MIRROR_WRITABLE_HEADER)).toBe("0");
-            const bodyBytes = new Uint8Array(yield* Effect.promise(() => getResp.arrayBuffer()));
-            expect(Buffer.from(bodyBytes).equals(Buffer.from(initialBytes))).toBe(true);
+          const rw = yield* H.mintTestTicket([
+            C.AuthFilesystemReadScope,
+            C.AuthFilesystemWriteScope,
+          ]);
 
-            const roPut = yield* Effect.promise(() =>
-              fetch(fileUrl, {
-                method: "PUT",
-                headers: {
-                  [LOCAL_MIRROR_TICKET_HEADER]: Redacted.value(roTicket.ticket),
-                  "If-Match": sha256Hex(initialBytes),
-                },
-                body: "nope",
-              }),
-            );
+          const put = (
+            rel: string,
+            ifMatch: string,
+            body: string | Uint8Array,
+            extra?: Record<string, string>,
+          ) =>
+            H.httpReq(fUrl(rel), {
+              method: "PUT",
+              headers: tk(rw.ticket, { "If-Match": ifMatch, ...extra }),
+              body,
+            });
 
-            expect(roPut.status).toBe(403);
+          const del = (rel: string, ifMatch: string) =>
+            H.httpReq(fUrl(rel), {
+              method: "DELETE",
+              headers: tk(rw.ticket, { "If-Match": ifMatch }),
+            });
 
-            // 2. Read-write ticket succeeds on valid CAS PUT
-            const rwToken = yield* auth.exchangeBootstrapCredentialForAccessToken(
-              BOOTSTRAP_TOKEN,
-              [AuthFilesystemReadScope, AuthFilesystemWriteScope],
-              requestMetadata,
-            );
+          const upd = new TextEncoder().encode("updated content");
 
-            const rwSession = yield* sessions.verify(rwToken.access_token);
-            const rwTicket = yield* auth.issueWebSocketTicket(rwSession, { use: "local-mirror" });
+          const putOk = yield* put("data.bin", H.sha256Hex(init), upd, {
+            [C.LOCAL_MIRROR_EXECUTABLE_HEADER]: "1",
+          });
 
-            const updatedBytes = new TextEncoder().encode("updated content");
+          expect([putOk.status, putOk.headers.get(C.LOCAL_MIRROR_WRITABLE_HEADER)]).toEqual([
+            200,
+            "1",
+          ]);
+          const stale = yield* put("data.bin", H.sha256Hex(init), "stale");
+          expect(stale.status).toBe(409);
+          expect(decConflict(yield* Effect.promise(() => stale.json())).remote?.sha256).toBe(
+            H.sha256Hex(upd),
+          );
 
-            const putResp = yield* Effect.promise(() =>
-              fetch(fileUrl, {
-                method: "PUT",
-                headers: {
-                  [LOCAL_MIRROR_TICKET_HEADER]: Redacted.value(rwTicket.ticket),
-                  "If-Match": sha256Hex(initialBytes),
-                  [LOCAL_MIRROR_EXECUTABLE_HEADER]: "1",
-                },
-                body: updatedBytes,
-              }),
-            );
+          yield* Effect.promise(() =>
+            NodeFSP.writeFile(NodePath.join(root, "divergent.ts"), "remote-v1\n"),
+          );
+          const r1 = yield* put("divergent.ts", H.sha256Hex("v0\n"), "local-v1\n");
+          const c1 = decConflict(yield* Effect.promise(() => r1.json()));
+          expect(
+            (yield* put("divergent.ts", c1.remote!.sha256, "local-v1\n")).headers.get(
+              C.LOCAL_MIRROR_SHA256_HEADER,
+            ),
+          ).toBe(H.sha256Hex("local-v1\n"));
 
-            expect(putResp.status).toBe(200);
-            expect(putResp.headers.get(LOCAL_MIRROR_SHA256_HEADER)).toBe(sha256Hex(updatedBytes));
-            expect(putResp.headers.get(LOCAL_MIRROR_ENVIRONMENT_ID_HEADER)).toBe(
-              expectedEnvironmentId,
-            );
-            expect(putResp.headers.get(LOCAL_MIRROR_WRITABLE_HEADER)).toBe("1");
+          yield* Effect.promise(() => NodeFSP.unlink(NodePath.join(root, "mod-del.ts")));
+          const modDel = yield* put("mod-del.ts", H.sha256Hex("v0-del\n"), "local-kept\n");
+          expect([
+            modDel.status,
+            decConflict(yield* Effect.promise(() => modDel.json())).remote,
+          ]).toEqual([409, null]);
+          expect(
+            (yield* put("mod-del.ts", C.LOCAL_MIRROR_IF_MATCH_NONE, "local-kept\n")).status,
+          ).toBe(200);
 
-            // 3. Stale CAS PUT fails with 409 Conflict carrying current remote sha256
-            const conflictResp = yield* Effect.promise(() =>
-              fetch(fileUrl, {
-                method: "PUT",
-                headers: {
-                  [LOCAL_MIRROR_TICKET_HEADER]: Redacted.value(rwTicket.ticket),
-                  "If-Match": sha256Hex(initialBytes),
-                },
-                body: "stale",
-              }),
-            );
+          yield* Effect.promise(() =>
+            NodeFSP.writeFile(NodePath.join(root, "del-mod.ts"), "remote-edited\n"),
+          );
+          const staleDel = yield* del("del-mod.ts", H.sha256Hex("v0-rem\n"));
+          expect(staleDel.status).toBe(409);
+          const c3 = decConflict(yield* Effect.promise(() => staleDel.json()));
+          expect((yield* del("del-mod.ts", c3.remote!.sha256)).status).toBe(200);
+          expect(
+            (yield* Effect.promise(() => NodeFSP.readdir(root))).some((e) =>
+              e.includes("conflict"),
+            ),
+          ).toBe(false);
 
-            expect(conflictResp.status).toBe(409);
-
-            const conflictBody = decodeConflictResponse(
-              yield* Effect.promise(() => conflictResp.json()),
-            );
-
-            expect(conflictBody.error).toBe("conflict");
-            expect(conflictBody.remote?.sha256).toBe(sha256Hex(updatedBytes));
-          }).pipe(Effect.provide(makeHttpTestServerLayer(realWorkspace, manual.watcher))),
-          Effect.promise(() => NodeFSP.rm(workspace, { recursive: true, force: true })),
+          expect(
+            (yield* H.postJson(`${base}${C.LOCAL_MIRROR_OPS_ROUTE}`, rw.ticket, {
+              op: "mkdir",
+              workspaceRoot: root,
+              relativePath: "x".repeat(1_100_000),
+            })).status,
+          ).toBe(413);
+        }).pipe(
+          Effect.provide(
+            H.makeMirrorHttpLayer([root], {
+              watcher: manual.watcher,
+              packCacheOptions: { safetyValveMaxFiles: 4 },
+            }),
+          ),
         );
       }),
   );
 
   it.live(
-    "multiplexes /ws/local-mirror delta/invalidation events and tears down immediately on session revocation",
+    "serves filtered manifest & Zstd/gzip sharded packs without ServerInternalPaths (C1), fenced POST /ops, and dirty PUT overlay",
     () =>
-      Effect.gen(function* () {
-        const workspace = yield* Effect.promise(() =>
-          NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "wino-lm-ws-")),
-        );
+      H.withTempDir("wino-lm-ws-http-", (root) => {
+        const stateBase = NodePath.join(root, ".t3-state");
 
-        const realWorkspace = yield* Effect.promise(() => NodeFSP.realpath(workspace));
-        const manual = createManualWatcher();
+        return Effect.gen(function* () {
+          const cfg = yield* ServerConfig.ServerConfig;
+          yield* Effect.promise(async () => {
+            await NodeFSP.mkdir(NodePath.join(root, "empty-dir"), { recursive: true });
+            await H.writeFiles(root, {
+              ".env": "SECRET=1\n",
+              "notes.md": "note\n",
+              "a.txt": "hello world",
+              "package.json": '{"name":"sharded"}\n',
+              "src/index.ts": "export const a = 1;\n",
+              "src/dup.ts": "export const a = 1;\n",
+              "src/run.sh": { body: "#!/bin/sh\necho ok\n", mode: 0o755 },
+              "src/big.bin": new Uint8Array(2048).fill(0x41),
+              ".git/config": "[core]\n",
+              "node_modules/pkg/index.js": "x",
+              "dist/bundle.js": "x",
+              ".yarn/cache/pkg.zip": "x",
+              ".DS_Store": "x",
+              "src/index.ts.swp": "x",
+              ...Object.fromEntries(
+                Array.from({ length: 6 }, (_, i) => [
+                  `src/file-${i}.ts`,
+                  `export const f${i} = ${i};\n`,
+                ]),
+              ),
+            });
+            await H.writeFiles(cfg.secretsDir, { "key.bin": "SECRET" });
+          });
 
-        yield* Effect.ensuring(
-          Effect.gen(function* () {
-            const smallFile = NodePath.join(realWorkspace, "hello.ts");
-            const largeFile = NodePath.join(realWorkspace, "blob.bin");
-            yield* Effect.promise(() => NodeFSP.writeFile(smallFile, "v0"));
-            yield* Effect.promise(() => NodeFSP.writeFile(largeFile, "v0"));
+          const base = yield* H.getTestBaseUrl;
+          const packCache = yield* PackCache.LocalMirrorPackCache;
+          const opsUrl = `${base}${C.LOCAL_MIRROR_OPS_ROUTE}`;
 
-            const server = yield* HttpServer.HttpServer;
-            const address = server.address;
+          const pUrl = (q: string) =>
+            `${base}${C.LOCAL_MIRROR_PACK_ROUTE}?workspaceRoot=${encodeURIComponent(root)}${q}`;
 
-            if (!("port" in address)) {
-              throw new Error(`Expected TCP address, got ${address._tag}`);
-            }
+          const ro = yield* H.mintTestTicket([C.AuthFilesystemReadScope]);
 
-            const sessions = yield* SessionStore.SessionStore;
-            const auth = yield* EnvironmentAuth.EnvironmentAuth;
+          const mR = yield* H.postJson(`${base}${C.LOCAL_MIRROR_MANIFEST_ROUTE}`, ro.ticket, {
+            workspaceRoot: root,
+            maxBulkFileBytes: 1024,
+          });
 
-            const wsToken = yield* auth.exchangeBootstrapCredentialForAccessToken(
-              BOOTSTRAP_TOKEN,
-              [AuthFilesystemReadScope],
-              requestMetadata,
+          const manifest = decManifest(yield* Effect.promise(() => mR.json()));
+          expect(manifest.entries.some((e) => /secrets|key\.bin/.test(e.relativePath))).toBe(false);
+          expect(manifest.skippedLargeFiles.map((f) => f.relativePath)).toEqual(["src/big.bin"]);
+
+          for (const enc of ["zstd", "gzip"] as const) {
+            const pR = yield* H.httpReq(pUrl(`&encoding=${enc}&maxBulkFileBytes=1024`), {
+              headers: tk(ro.ticket, { "Accept-Encoding": "gzip" }),
+            });
+
+            expect([pR.status, pR.headers.get("content-encoding")]).toEqual([200, "identity"]);
+
+            const frames = Pack.createPackFrameDecoder().push(
+              new Uint8Array(yield* Effect.promise(() => pR.arrayBuffer())),
             );
 
-            const session = yield* sessions.verify(wsToken.access_token);
+            expect([frames[0]?.kind, frames.at(-1)?.kind]).toEqual([K.META, K.DONE]);
 
-            const ticket = yield* auth.issueWebSocketTicket(session, { use: "local-mirror" });
-
-            const wsUrl = `ws://127.0.0.1:${address.port}${LOCAL_MIRROR_WS_ROUTE}?wsTicket=${encodeURIComponent(Redacted.value(ticket.ticket))}`;
-            const client = yield* Effect.promise(() => openWs(wsUrl));
-
-            client.ws.send(
-              JSON.stringify({
-                type: "subscribe",
-                watchId: "watch-1",
-                workspaceRoot: realWorkspace,
-                paths: ["hello.ts", "blob.bin"],
-              }),
+            const meta = H.decodePackMeta(
+              new TextDecoder().decode(
+                Pack.decodePackFramePayload(frames[0]!.encoding, frames[0]!.payload),
+              ),
             );
 
-            const subAck = yield* Effect.promise(() => client.nextMessage());
-            expect(subAck).toEqual({ type: "subscribed", watchId: "watch-1" });
+            expect([
+              meta.dirs.includes("empty-dir"),
+              meta.dirs.some((d) => d.includes("secrets")),
+            ]).toEqual([true, false]);
+            const unpacked = H.unpackPackFiles(frames, [K.WAVE0, K.WAVE1, K.WAVE2, K.WAVE3]);
+            expect([
+              unpacked.has(".env"),
+              [...unpacked.keys()].some((p) => /key\.bin|node_modules/.test(p)),
+            ]).toEqual([true, false]);
+          }
 
-            // Trigger inline delta (<= 64 KB)
-            yield* Effect.promise(() => NodeFSP.writeFile(smallFile, "v1 remote edit"));
-            manual.emit(realWorkspace, { kind: "change", fileName: "hello.ts" });
-            const deltaMsg = yield* Effect.promise(() => client.nextMessage());
-            expect(deltaMsg.type).toBe("delta");
+          expect(
+            (yield* H.postJson(opsUrl, ro.ticket, {
+              op: "mkdir",
+              workspaceRoot: root,
+              relativePath: "nested/dir",
+            })).status,
+          ).toBe(403);
 
-            if (deltaMsg.type === "delta") {
-              expect(deltaMsg.relativePath).toBe("hello.ts");
-              expect(Buffer.from(deltaMsg.contentBase64, "base64").toString("utf8")).toBe(
-                "v1 remote edit",
-              );
-            }
+          const rw = yield* H.mintTestTicket([
+            C.AuthFilesystemReadScope,
+            C.AuthFilesystemWriteScope,
+          ]);
 
-            // Trigger > 64 KB invalidation
-            const bigPayload = new Uint8Array(LOCAL_MIRROR_INLINE_DELTA_MAX_BYTES + 64).fill(0x7f);
-            yield* Effect.promise(() => NodeFSP.writeFile(largeFile, bigPayload));
-            manual.emit(realWorkspace, { kind: "change", fileName: "blob.bin" });
-            const invMsg = yield* Effect.promise(() => client.nextMessage());
-            expect(invMsg.type).toBe("invalidate");
+          const sha = H.sha256Hex("hello world");
+          expect(
+            (yield* H.postJson(opsUrl, rw.ticket, {
+              op: "mkdir",
+              workspaceRoot: root,
+              relativePath: "nested/dir",
+            })).status,
+          ).toBe(200);
+          expect(
+            (yield* H.postJson(opsUrl, rw.ticket, {
+              op: "rename",
+              workspaceRoot: root,
+              fromRelativePath: "a.txt",
+              toRelativePath: "nested/dir/b.txt",
+              expectedFromSha256: "0".repeat(64),
+            })).status,
+          ).toBe(409);
+          expect(
+            (yield* H.postJson(opsUrl, rw.ticket, {
+              op: "rename",
+              workspaceRoot: root,
+              fromRelativePath: "a.txt",
+              toRelativePath: "nested/dir/b.txt",
+              expectedFromSha256: sha,
+            })).status,
+          ).toBe(200);
+          expect(
+            (yield* H.postJson(opsUrl, rw.ticket, {
+              op: "rename",
+              workspaceRoot: root,
+              fromRelativePath: "nested/dir/b.txt",
+              toRelativePath: ".git/hooks/evil",
+            })).status,
+          ).toBe(403);
 
-            if (invMsg.type === "invalidate") {
-              expect(invMsg.kind).toBe("modified");
-              expect(invMsg.relativePath).toBe("blob.bin");
-              expect(invMsg.sha256).toBe(sha256Hex(bigPayload));
-            }
+          const delUrl = `${base}${C.LOCAL_MIRROR_FILE_ROUTE}?${new URLSearchParams({ workspaceRoot: root, relativePath: "nested/dir/b.txt" })}`;
+          expect(
+            (yield* H.httpReq(delUrl, {
+              method: "DELETE",
+              headers: tk(rw.ticket, { "If-Match": "0".repeat(64) }),
+            })).status,
+          ).toBe(409);
+          expect(
+            (yield* H.httpReq(delUrl, {
+              method: "DELETE",
+              headers: tk(rw.ticket, { "If-Match": sha }),
+            })).status,
+          ).toBe(200);
+          expect(
+            (yield* H.postJson(opsUrl, rw.ticket, {
+              op: "rmdir",
+              workspaceRoot: root,
+              relativePath: "nested/dir",
+            })).status,
+          ).toBe(200);
 
-            // Revoke session -> WS must close immediately with 4401
-            yield* sessions.revoke(session.sessionId);
-            const closeCode = yield* Effect.promise(() => client.closed);
-            expect(closeCode).toBe(4401);
-          }).pipe(Effect.provide(makeHttpTestServerLayer(realWorkspace, manual.watcher))),
-          Effect.promise(() => NodeFSP.rm(workspace, { recursive: true, force: true })),
-        );
+          yield* packCache.warmWorkspace({ workspaceRoot: root });
+          expect((yield* H.httpReq(pUrl("&wave=9"), { headers: tk(rw.ticket) })).status).toBe(400);
+          expect(
+            (yield* H.httpReq(pUrl("&wave=1&shard=4&shards=4"), { headers: tk(rw.ticket) })).status,
+          ).toBe(400);
+
+          const putUrl = `${base}${C.LOCAL_MIRROR_FILE_ROUTE}?${new URLSearchParams({ workspaceRoot: root, relativePath: "src/file-0.ts" })}`;
+          expect(
+            (yield* H.httpReq(putUrl, {
+              method: "PUT",
+              headers: tk(rw.ticket, { "If-Match": H.sha256Hex("export const f0 = 0;\n") }),
+              body: "export const f0 = 777;\n",
+            })).status,
+          ).toBe(200);
+          yield* packCache.awaitPendingRebuilds();
+
+          const shard = Pack.shardIndexForLocalMirrorPath("src/file-0.ts", 4);
+
+          const afterR = yield* H.httpReq(pUrl(`&wave=1&shard=${shard}&shards=4`), {
+            headers: tk(rw.ticket),
+          });
+
+          const afterF = Pack.createPackFrameDecoder().push(
+            new Uint8Array(yield* Effect.promise(() => afterR.arrayBuffer())),
+          );
+
+          expect(
+            new TextDecoder().decode(
+              H.unpackPackFiles(afterF, [K.WAVE1, K.OVERLAY]).get("src/file-0.ts"),
+            ),
+          ).toBe("export const f0 = 777;\n");
+        }).pipe(Effect.provide(H.makeMirrorHttpLayer([root], { configBaseDir: stateBase })));
+      }),
+  );
+
+  it.live(
+    "multiplexes /ws/local-mirror delta/invalidation events and closes 4401 on revocation",
+    () =>
+      H.withTempDir("wino-lm-ws-", (root) => {
+        const manual = H.createManualWatcher();
+
+        return Effect.gen(function* () {
+          yield* Effect.promise(() => H.writeFiles(root, { "hello.ts": "v0", "blob.bin": "v0" }));
+          const base = yield* H.getTestBaseUrl;
+          const sessions = yield* SessionStore.SessionStore;
+          const { session, ticket } = yield* H.mintTestTicket([C.AuthFilesystemReadScope]);
+
+          const client = yield* Effect.promise(() =>
+            H.openWatchWs(
+              `${base.replace("http://", "ws://")}${C.LOCAL_MIRROR_WS_ROUTE}?wsTicket=${encodeURIComponent(ticket)}`,
+            ),
+          );
+
+          client.ws.send(
+            JSON.stringify({
+              type: "subscribe",
+              watchId: "w1",
+              workspaceRoot: root,
+              paths: ["hello.ts", "blob.bin"],
+            }),
+          );
+          expect(yield* Effect.promise(() => client.nextMessage())).toEqual({
+            type: "subscribed",
+            watchId: "w1",
+          });
+
+          yield* Effect.promise(() =>
+            NodeFSP.writeFile(NodePath.join(root, "hello.ts"), "v1 remote edit"),
+          );
+          manual.emit(root, { kind: "change", fileName: "hello.ts" });
+          const d = yield* Effect.promise(() => client.nextMessage());
+          expect(
+            d.type === "delta" && Buffer.from(d.contentBase64, "base64").toString("utf8"),
+          ).toBe("v1 remote edit");
+
+          const big = new Uint8Array(C.LOCAL_MIRROR_INLINE_DELTA_MAX_BYTES + 64).fill(0x7f);
+          yield* Effect.promise(() => NodeFSP.writeFile(NodePath.join(root, "blob.bin"), big));
+          manual.emit(root, { kind: "change", fileName: "blob.bin" });
+          const inv = yield* Effect.promise(() => client.nextMessage());
+          expect(inv.type === "invalidate" && inv.sha256).toBe(H.sha256Hex(big));
+
+          yield* sessions.revoke(session.sessionId);
+          expect(yield* Effect.promise(() => client.closed)).toBe(4401);
+        }).pipe(Effect.provide(H.makeMirrorHttpLayer([root], { watcher: manual.watcher })));
       }),
   );
 });

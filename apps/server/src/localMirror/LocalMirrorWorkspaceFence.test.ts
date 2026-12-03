@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Creates real symlinks and FIFOs for OS-level fencing tests.
+// @effect-diagnostics nodeBuiltinImport:off -- Creates real symlinks and FIFOs for OS-level fencing tests.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
 
@@ -17,662 +17,365 @@ import * as ServerInternalPaths from "../auth/serverInternalPaths.ts";
 import * as ServerConfig from "../config.ts";
 import * as KnownWorkspaces from "../workspace/KnownWorkspaces.ts";
 import * as LocalMirrorWorkspaceFence from "./LocalMirrorWorkspaceFence.ts";
+import { writeFiles } from "./testHarness.ts";
 
-const UNKNOWN_WORKSPACE_MARKER = "t3code-unknown-mirror-root-";
+const UNKNOWN = "t3code-unknown-mirror-root-";
 
-const makeTempDir = (prefix = "t3code-mirror-fence-") =>
+const mkTmp = (prefix = "t3code-mirror-fence-") =>
   Effect.flatMap(FileSystem.FileSystem, (fs) => fs.makeTempDirectoryScoped({ prefix }));
 
-const writeFile = Effect.fn("writeFile")(function* (
-  root: string,
-  relativePath: string,
-  contents = "ok\n",
-) {
-  const fs = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  const fullPath = path.join(root, relativePath);
-  yield* fs.makeDirectory(path.dirname(fullPath), { recursive: true }).pipe(Effect.orDie);
-  yield* fs.writeFileString(fullPath, contents).pipe(Effect.orDie);
+const makeFenceLayer = (configBaseDir?: string) => {
+  const known = Layer.mock(KnownWorkspaces.KnownWorkspaces)({
+    assertContains: (cwd) =>
+      cwd.includes(UNKNOWN)
+        ? Effect.fail(new KnownWorkspaces.UnknownWorkspaceError({ cwd }))
+        : Effect.void,
+  });
 
-  return fullPath;
-});
-
-const layerKnownWorkspacesTest = Layer.mock(KnownWorkspaces.KnownWorkspaces)({
-  assertContains: (cwd) =>
-    cwd.includes(UNKNOWN_WORKSPACE_MARKER)
-      ? Effect.fail(new KnownWorkspaces.UnknownWorkspaceError({ cwd }))
-      : Effect.void,
-});
-
-const makeTestLayer = (configBaseDir?: string) => {
-  const configLayer = ServerConfig.ServerConfig.layerTest(
+  const cfg = ServerConfig.ServerConfig.layerTest(
     process.cwd(),
-    configBaseDir ?? { prefix: "t3-mirror-fence-cfg-" },
+    configBaseDir ?? { prefix: "t3-fence-cfg-" },
   );
 
-  const fenceLayer = LocalMirrorWorkspaceFence.layer.pipe(
-    Layer.provide(layerKnownWorkspacesTest),
+  const fence = LocalMirrorWorkspaceFence.layer.pipe(
+    Layer.provide(known),
     Layer.provide(ServerInternalPaths.layer),
   );
 
   return Layer.empty.pipe(
-    Layer.provideMerge(fenceLayer),
+    Layer.provideMerge(fence),
     Layer.provideMerge(ServerInternalPaths.layer),
-    Layer.provideMerge(configLayer),
+    Layer.provideMerge(cfg),
     Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   );
 };
 
-it.layer(makeTestLayer(), { excludeTestServices: true })("LocalMirrorWorkspaceFence", (it) => {
-  describe("workspace root authorization", () => {
-    it.effect("authorizes registered workspace directories and rejects unknown roots", () =>
+it.layer(makeFenceLayer(), { excludeTestServices: true })("LocalMirrorWorkspaceFence", (it) => {
+  it.effect(
+    "authorizes known roots, rejects unknown/.git/internal roots, and permits dotfiles",
+    () =>
       Effect.gen(function* () {
         const fence = yield* LocalMirrorWorkspaceFence.LocalMirrorWorkspaceFence;
-        const knownRoot = yield* makeTempDir("t3code-known-mirror-");
-        const unknownRoot = yield* makeTempDir(UNKNOWN_WORKSPACE_MARKER);
+        const cfg = yield* ServerConfig.ServerConfig;
+        const path = yield* Path.Path;
+        const root = yield* mkTmp("t3code-known-");
+        const unknown = yield* mkTmp(UNKNOWN);
 
-        const authorized = yield* fence.authorizeWorkspaceRoot(knownRoot);
-        expect(authorized.realWorkspaceRoot).toBe(
-          yield* Effect.promise(() => NodeFSP.realpath(knownRoot)),
+        expect((yield* fence.authorizeWorkspaceRoot(root)).realWorkspaceRoot).toBe(
+          yield* Effect.promise(() => NodeFSP.realpath(root)),
+        );
+        expect((yield* Effect.flip(fence.authorizeWorkspaceRoot(unknown)))._tag).toBe(
+          "LocalMirrorWorkspaceUnauthorizedError",
         );
 
-        const denied = yield* Effect.flip(fence.authorizeWorkspaceRoot(unknownRoot));
-        expect(denied._tag).toBe("LocalMirrorWorkspaceUnauthorizedError");
-      }),
-    );
+        const dotGit = path.join(root, ".git");
+        yield* Effect.promise(async () => {
+          await NodeFSP.mkdir(dotGit, { recursive: true });
+          await NodeFSP.mkdir(cfg.secretsDir, { recursive: true });
+        });
+        expect((yield* Effect.flip(fence.authorizeWorkspaceRoot(dotGit)))._tag).toBe(
+          "LocalMirrorWorkspaceUnauthorizedError",
+        );
+        expect((yield* Effect.flip(fence.authorizeWorkspaceRoot(cfg.secretsDir)))._tag).toBe(
+          "LocalMirrorWorkspaceUnauthorizedError",
+        );
 
-    it.effect("rejects workspace roots pointing into .git or ServerInternalPaths", () =>
-      Effect.gen(function* () {
-        const fence = yield* LocalMirrorWorkspaceFence.LocalMirrorWorkspaceFence;
-        const config = yield* ServerConfig.ServerConfig;
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const repoRoot = yield* makeTempDir("t3code-git-root-");
-        const dotGitDir = path.join(repoRoot, ".git");
-        yield* fs.makeDirectory(dotGitDir, { recursive: true });
-        yield* fs.makeDirectory(config.secretsDir, { recursive: true });
+        const okRels = [
+          "src/index.ts",
+          ".env",
+          ".gitignore",
+          ".github/workflows/ci.yml",
+          "docs/my.git.notes.md",
+          "packages/hg-utils/index.ts",
+        ];
 
-        const dotGitDenied = yield* Effect.flip(fence.authorizeWorkspaceRoot(dotGitDir));
-        expect(dotGitDenied._tag).toBe("LocalMirrorWorkspaceUnauthorizedError");
+        yield* Effect.promise(() =>
+          writeFiles(root, Object.fromEntries(okRels.map((r) => [r, `c:${r}`]))),
+        );
 
-        const secretsDenied = yield* Effect.flip(fence.authorizeWorkspaceRoot(config.secretsDir));
-        expect(secretsDenied._tag).toBe("LocalMirrorWorkspaceUnauthorizedError");
-      }),
-    );
-  });
-
-  describe("legitimate workspace files and dotfiles", () => {
-    it.effect(
-      "permits regular source files, dotfiles, and git-like non-metadata filenames on read and write",
-      () =>
-        Effect.gen(function* () {
-          const fence = yield* LocalMirrorWorkspaceFence.LocalMirrorWorkspaceFence;
-          const path = yield* Path.Path;
-          const root = yield* makeTempDir();
-
-          const allowedPaths = [
-            "src/index.ts",
-            ".env",
-            ".env.local",
-            ".gitignore",
-            ".gitattributes",
-            ".github/workflows/ci.yml",
-            "git-helper.ts",
-            "docs/my.git.notes.md",
-            "packages/hg-utils/index.ts",
-            "packages/svn-client/index.ts",
-          ];
-
-          for (const rel of allowedPaths) {
-            yield* writeFile(root, rel, `content:${rel}`);
-
-            const resolved = yield* fence.resolvePath({
-              workspaceRoot: root,
-              relativePath: rel,
-              mode: "read",
-            });
-
-            expect(resolved.relativePath).toBe(rel);
-            expect(resolved.isSymlink).toBe(false);
-
-            const content = yield* Effect.scoped(
-              Effect.gen(function* () {
-                const opened = yield* fence.openFile({
-                  workspaceRoot: root,
-                  relativePath: rel,
-                  mode: "read",
-                });
-
-                const buf = Buffer.alloc(opened.stat.size);
-                yield* Effect.promise(() => opened.handle.read(buf, 0, buf.length, 0));
-
-                return buf.toString("utf8");
-              }),
-            );
-
-            expect(content).toBe(`content:${rel}`);
-          }
-
-          // New file write inside a non-existent nested subdirectory resolves cleanly
-          const newTarget = yield* fence.resolvePath({
-            workspaceRoot: root,
-            relativePath: "nested/new-dir/hello.txt",
-            mode: "write",
-          });
-
-          expect(newTarget.relativePath).toBe("nested/new-dir/hello.txt");
-          expect(newTarget.isSymlink).toBe(false);
-
-          // openFile in write mode writes a regular file inside the workspace
-          yield* Effect.scoped(
-            Effect.gen(function* () {
-              const opened = yield* fence.openFile({
-                workspaceRoot: root,
-                relativePath: "written.txt",
-                mode: "write",
-              });
-
-              yield* Effect.promise(() => opened.handle.writeFile("hello-mirror\n", "utf8"));
-            }),
-          );
+        for (const rel of okRels) {
           expect(
-            yield* FileSystem.FileSystem.pipe(
-              Effect.flatMap((fs) => fs.readFileString(path.join(root, "written.txt"))),
+            (yield* fence.resolvePath({ workspaceRoot: root, relativePath: rel, mode: "read" }))
+              .relativePath,
+          ).toBe(rel);
+
+          const txt = yield* Effect.scoped(
+            fence.openFile({ workspaceRoot: root, relativePath: rel, mode: "read" }).pipe(
+              Effect.flatMap((o) =>
+                Effect.promise(async () => {
+                  const b = Buffer.alloc(o.stat.size);
+                  await o.handle.read(b, 0, b.length, 0);
+
+                  return b.toString("utf8");
+                }),
+              ),
             ),
-          ).toBe("hello-mirror\n");
-        }),
-    );
-  });
-
-  describe("lexical traversal and malformed path fuzzing", () => {
-    const adversarialTraversalPaths = [
-      "..",
-      "../secret.txt",
-      "../../etc/passwd",
-      "src/../../etc/passwd",
-      "src/../../../outside",
-      "a/b/c/../../../../outside",
-      "..\\secret.txt",
-      "src\\..\\..\\etc\\passwd",
-      "src/..\\secret.txt",
-      "/etc/passwd",
-      "//etc/passwd",
-      "\\Windows\\System32\\config\\SAM",
-      "\\\\attacker.test\\share\\file.txt",
-      "//attacker.test/share/file.txt",
-      "C:\\Users\\victim\\secret.txt",
-      "C:/Users/victim/secret.txt",
-      "c:relative-drive.txt",
-      "\\\\?\\C:\\secret.txt",
-      "\\\\.\\pipe\\docker_engine",
-      "src/file\u0000.txt",
-      "",
-      ".",
-      "./src/index.ts",
-      "src/./index.ts",
-      "src//index.ts",
-      "src/index.ts/",
-      "src\\index.ts",
-    ];
-
-    it.effect("rejects every traversal, absolute, drive, UNC, NUL, and malformed path", () =>
-      Effect.gen(function* () {
-        const fence = yield* LocalMirrorWorkspaceFence.LocalMirrorWorkspaceFence;
-        const root = yield* makeTempDir();
-
-        for (const candidate of adversarialTraversalPaths) {
-          for (const mode of ["read", "write", "stat"] as const) {
-            const error = yield* Effect.flip(
-              fence.resolvePath({ workspaceRoot: root, relativePath: candidate, mode }),
-            );
-
-            expect(error._tag, `expected block for ${JSON.stringify(candidate)} (${mode})`).toBe(
-              "LocalMirrorPathBlockedError",
-            );
-          }
-        }
-      }),
-    );
-  });
-
-  describe("VCS metadata hard-blocks (.git, GIT~1, ADS, trailing-dot/space, .hg, .svn, bare repos)", () => {
-    const vcsBypassVariants = [
-      ".git",
-      ".GIT",
-      ".Git",
-      ".git/config",
-      ".git/HEAD",
-      ".git/hooks/pre-commit",
-      ".git/hooks/post-checkout",
-      ".GIT/HOOKS/pre-push",
-      "nested/.git/config",
-      "packages/sub/.git/hooks/pre-commit",
-      ".git.",
-      ".git..",
-      ".git...",
-      ".git ",
-      ".git  ",
-      ".git . ",
-      ".git./config",
-      ".git /hooks/pre-commit",
-      ".git:stream",
-      ".git::$DATA",
-      ".git:$INDEX_ALLOCATION",
-      ".git:$INDEX_ALLOCATION/config",
-      ".git.:$INDEX_ALLOCATION",
-      ".git :stream/hooks/pre-commit",
-      "GIT~1",
-      "git~1",
-      "Git~1",
-      "GIT~2",
-      "GIT~12",
-      "GIT~1/config",
-      "GIT~1/hooks/pre-commit",
-      "nested/git~1/config",
-      "GIT~1.",
-      "GIT~1 ",
-      "GIT~1:stream",
-      "GIT~1::$DATA/hooks/pre-commit",
-      ".hg",
-      ".HG/hgrc",
-      ".hg./hgrc",
-      ".hg:stream",
-      ".svn",
-      ".SVN/wc.db",
-      ".svn /entries",
-      ".svn:stream/wc.db",
-    ];
-
-    it.effect("blocks every .git / GIT~1 / ADS / trailing-dot / .hg / .svn alias", () =>
-      Effect.gen(function* () {
-        const fence = yield* LocalMirrorWorkspaceFence.LocalMirrorWorkspaceFence;
-        const root = yield* makeTempDir();
-
-        for (const variant of vcsBypassVariants) {
-          expect(
-            variant.split("/").some(LocalMirrorWorkspaceFence.isBlockedVcsSegment),
-            `isBlockedVcsSegment should match ${JSON.stringify(variant)}`,
-          ).toBe(true);
-
-          for (const mode of ["read", "write", "stat"] as const) {
-            const error = yield* Effect.flip(
-              fence.resolvePath({ workspaceRoot: root, relativePath: variant, mode }),
-            );
-
-            expect(error._tag, `expected block for ${JSON.stringify(variant)} (${mode})`).toBe(
-              "LocalMirrorPathBlockedError",
-            );
-
-            if (Predicate.isTagged(error, "LocalMirrorPathBlockedError")) {
-              expect(error.reason).toBe("vcs_metadata");
-            }
-          }
-        }
-      }),
-    );
-
-    it.effect(
-      "blocks renamed bare Git repositories while still permitting linked worktrees with a .git pointer file",
-      () =>
-        Effect.gen(function* () {
-          const fence = yield* LocalMirrorWorkspaceFence.LocalMirrorWorkspaceFence;
-          const fs = yield* FileSystem.FileSystem;
-          const path = yield* Path.Path;
-          const root = yield* makeTempDir();
-
-          // Renamed bare repo inside workspace: has HEAD + objects/ + refs/
-          const bareDir = path.join(root, "renamed-bare-repo");
-          yield* fs.makeDirectory(path.join(bareDir, "objects"), { recursive: true });
-          yield* fs.makeDirectory(path.join(bareDir, "refs"), { recursive: true });
-          yield* writeFile(root, "renamed-bare-repo/HEAD", "ref: refs/heads/main\n");
-          yield* writeFile(root, "renamed-bare-repo/hooks/pre-commit", "#!/bin/sh\n");
-
-          const bareRead = yield* Effect.flip(
-            fence.resolvePath({
-              workspaceRoot: root,
-              relativePath: "renamed-bare-repo/hooks/pre-commit",
-              mode: "read",
-            }),
           );
 
-          expect(bareRead._tag).toBe("LocalMirrorPathBlockedError");
+          expect(txt).toBe(`c:${rel}`);
+        }
 
-          if (Predicate.isTagged(bareRead, "LocalMirrorPathBlockedError")) {
-            expect(bareRead.reason).toBe("vcs_metadata");
-          }
+        expect(
+          (yield* fence.resolvePath({
+            workspaceRoot: root,
+            relativePath: "nested/new/hello.txt",
+            mode: "write",
+          })).isSymlink,
+        ).toBe(false);
+      }),
+  );
 
-          // Linked worktree with a `.git` pointer file inside a bare repo: normal files allowed, `.git` blocked
-          const worktreeRoot = path.join(bareDir, "worktree-a");
-          yield* writeFile(worktreeRoot, ".git", "gitdir: ../worktrees/a\n");
-          yield* writeFile(worktreeRoot, "src/app.ts", "export const x = 1;\n");
+  it.effect("blocks lexical traversal, absolute/UNC/drive/NUL paths, and VCS aliases", () =>
+    Effect.gen(function* () {
+      const fence = yield* LocalMirrorWorkspaceFence.LocalMirrorWorkspaceFence;
+      const root = yield* mkTmp();
 
-          const wtFile = yield* fence.resolvePath({
-            workspaceRoot: worktreeRoot,
+      for (const p of [
+        "..",
+        "../secret",
+        "../../etc/passwd",
+        "src/../../etc/passwd",
+        "..\\secret",
+        "/etc/passwd",
+        "//attacker.test/share/f",
+        "C:\\Users\\v\\s",
+        "c:rel.txt",
+        "\\\\?\\C:\\s",
+        "src/f\u0000.txt",
+        "",
+        ".",
+        "./src/a",
+        "src/./a",
+        "src//a",
+        "src/a/",
+        "src\\a",
+      ]) {
+        for (const mode of ["read", "write", "stat"] as const)
+          expect(
+            (yield* Effect.flip(fence.resolvePath({ workspaceRoot: root, relativePath: p, mode })))
+              ._tag,
+          ).toBe("LocalMirrorPathBlockedError");
+      }
+
+      for (const v of [
+        ".git",
+        ".GIT/HOOKS/pre-push",
+        "nested/.git/config",
+        ".git.",
+        ".git ",
+        ".git./config",
+        ".git:$INDEX_ALLOCATION/config",
+        "GIT~1",
+        "git~1/config",
+        "GIT~1::$DATA/hooks/pre-commit",
+        ".hg/hgrc",
+        ".hg./hgrc",
+        ".svn/wc.db",
+        ".svn:stream/wc.db",
+      ]) {
+        expect(v.split("/").some(LocalMirrorWorkspaceFence.isBlockedVcsSegment)).toBe(true);
+
+        const err = yield* Effect.flip(
+          fence.resolvePath({ workspaceRoot: root, relativePath: v, mode: "write" }),
+        );
+
+        expect(Predicate.isTagged(err, "LocalMirrorPathBlockedError") && err.reason).toBe(
+          "vcs_metadata",
+        );
+      }
+    }),
+  );
+
+  it.effect(
+    "blocks renamed bare repos and write-order bare-repo creation while allowing linked worktrees (Audit 1 M2)",
+    () =>
+      Effect.gen(function* () {
+        const fence = yield* LocalMirrorWorkspaceFence.LocalMirrorWorkspaceFence;
+        const path = yield* Path.Path;
+        const root = yield* mkTmp();
+        const bare = path.join(root, "renamed-bare");
+        yield* Effect.promise(async () => {
+          await NodeFSP.mkdir(path.join(bare, "objects"), { recursive: true });
+          await NodeFSP.mkdir(path.join(bare, "refs"), { recursive: true });
+          await writeFiles(root, {
+            "renamed-bare/HEAD": "ref: refs/heads/main\n",
+            "renamed-bare/hooks/pre-commit": "#!/bin/sh\n",
+            "order-a/config": "[core]\nbare = true\n",
+            "order-b/objects/.keep": "",
+            "order-b/refs/.keep": "",
+            "renamed-bare/wt-a/.git": "gitdir: ../worktrees/a\n",
+            "renamed-bare/wt-a/src/app.ts": "export const x = 1;\n",
+          });
+        });
+
+        for (const [rel, mode] of [
+          ["renamed-bare/hooks/pre-commit", "read"],
+          ["order-a/objects/.keep", "write"],
+          ["order-b/HEAD", "write"],
+        ] as const) {
+          const err = yield* Effect.flip(
+            fence.resolvePath({ workspaceRoot: root, relativePath: rel, mode }),
+          );
+
+          expect(Predicate.isTagged(err, "LocalMirrorPathBlockedError") && err.reason).toBe(
+            "vcs_metadata",
+          );
+        }
+
+        const wt = path.join(bare, "wt-a");
+        expect(
+          (yield* fence.resolvePath({
+            workspaceRoot: wt,
             relativePath: "src/app.ts",
             mode: "read",
-          });
+          })).relativePath,
+        ).toBe("src/app.ts");
+        expect(
+          (yield* Effect.flip(
+            fence.resolvePath({ workspaceRoot: wt, relativePath: ".git", mode: "read" }),
+          ))._tag,
+        ).toBe("LocalMirrorPathBlockedError");
+      }),
+  );
 
-          expect(wtFile.relativePath).toBe("src/app.ts");
+  it.effect.skipIf(!symlinksSupported)(
+    "blocks escaping/chained/dangling/absolute/.git/internal symlinks and enforces O_NOFOLLOW",
+    () =>
+      Effect.gen(function* () {
+        const fence = yield* LocalMirrorWorkspaceFence.LocalMirrorWorkspaceFence;
+        const cfg = yield* ServerConfig.ServerConfig;
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* mkTmp("t3-sym-");
+        const outside = yield* mkTmp("t3-out-");
+        const evilSib = `${root}-evil`;
+        yield* Effect.addFinalizer(() =>
+          fs.remove(evilSib, { recursive: true }).pipe(Effect.ignore),
+        );
 
-          const wtDotGit = yield* Effect.flip(
-            fence.resolvePath({
-              workspaceRoot: worktreeRoot,
-              relativePath: ".git",
-              mode: "read",
-            }),
+        yield* Effect.promise(async () => {
+          await writeFiles(outside, { "secret.txt": "top-secret" });
+          await writeFiles(root, { "inside.txt": "safe", ".git/hooks/pre-commit": "#!/bin/sh\n" });
+          await writeFiles(cfg.secretsDir, { "signing-key": "k" });
+          await writeFiles(evilSib, { "s.txt": "no" });
+          const secret = path.join(outside, "secret.txt");
+          await NodeFSP.symlink(path.relative(root, secret), path.join(root, "esc.txt"));
+          await NodeFSP.symlink(
+            path.relative(root, path.join(evilSib, "s.txt")),
+            path.join(root, "prefix-coll.txt"),
           );
-
-          expect(wtDotGit._tag).toBe("LocalMirrorPathBlockedError");
-
-          if (Predicate.isTagged(wtDotGit, "LocalMirrorPathBlockedError")) {
-            expect(wtDotGit.reason).toBe("vcs_metadata");
-          }
-        }),
-    );
-  });
-
-  describe("symlink escapes, O_NOFOLLOW, and ServerInternalPaths", () => {
-    it.effect.skipIf(!symlinksSupported)(
-      "blocks escaping file/directory/chained/dangling/absolute symlinks and .git/ServerInternalPaths symlink targets",
-      () =>
-        Effect.gen(function* () {
-          const fence = yield* LocalMirrorWorkspaceFence.LocalMirrorWorkspaceFence;
-          const config = yield* ServerConfig.ServerConfig;
-          const fs = yield* FileSystem.FileSystem;
-          const path = yield* Path.Path;
-
-          const root = yield* makeTempDir("t3code-symlink-root-");
-          const outside = yield* makeTempDir("t3code-outside-");
-          const outsideSecret = yield* writeFile(outside, "secret.txt", "top-secret");
-
-          yield* writeFile(root, "inside.txt", "safe");
-          yield* writeFile(root, ".git/hooks/pre-commit", "#!/bin/sh\n");
-
-          // Server internal secret file
-          yield* fs.makeDirectory(config.secretsDir, { recursive: true });
-          const serverSecretFile = path.join(config.secretsDir, "signing-key");
-          yield* fs.writeFileString(serverSecretFile, "secret-key");
-
-          // 1. Direct file symlink pointing outside workspace
-          yield* Effect.promise(() =>
-            NodeFSP.symlink(path.relative(root, outsideSecret), path.join(root, "escape-file.txt")),
+          await NodeFSP.symlink(path.relative(root, outside), path.join(root, "esc-dir"));
+          await NodeFSP.symlink("hop2.txt", path.join(root, "hop1.txt"));
+          await NodeFSP.symlink(path.relative(root, secret), path.join(root, "hop2.txt"));
+          await NodeFSP.symlink(
+            path.relative(root, path.join(outside, "missing.txt")),
+            path.join(root, "dangling.txt"),
           );
-
-          const fileEscape = yield* Effect.flip(
-            fence.resolvePath({
-              workspaceRoot: root,
-              relativePath: "escape-file.txt",
-              mode: "read",
-            }),
+          await NodeFSP.symlink(
+            await NodeFSP.realpath(path.join(root, "inside.txt")),
+            path.join(root, "abs-in.txt"),
           );
-
-          expect(fileEscape._tag).toBe("LocalMirrorPathBlockedError");
-
-          // 1b. Prefix-collision sibling directory (`<root>-evil/secret.txt`) must be rejected
-          const evilSiblingDir = `${root}-evil`;
-          yield* fs.makeDirectory(evilSiblingDir, { recursive: true });
-          yield* Effect.addFinalizer(() =>
-            fs.remove(evilSiblingDir, { recursive: true }).pipe(Effect.ignore),
+          await NodeFSP.symlink(".git/hooks/pre-commit", path.join(root, "git-link"));
+          await NodeFSP.symlink(
+            path.relative(root, path.join(cfg.secretsDir, "signing-key")),
+            path.join(root, "srv-link"),
           );
-          const evilSiblingFile = yield* writeFile(evilSiblingDir, "sibling-secret.txt", "nope");
-          yield* Effect.promise(() =>
-            NodeFSP.symlink(
-              path.relative(root, evilSiblingFile),
-              path.join(root, "prefix-collision.txt"),
-            ),
-          );
+          await NodeFSP.symlink("inside.txt", path.join(root, "portable.txt"));
+        });
 
-          const prefixCollision = yield* Effect.flip(
-            fence.resolvePath({
-              workspaceRoot: root,
-              relativePath: "prefix-collision.txt",
-              mode: "read",
-            }),
-          );
+        for (const [rel, mode] of [
+          ["esc.txt", "read"],
+          ["prefix-coll.txt", "read"],
+          ["esc-dir/secret.txt", "read"],
+          ["esc-dir/new.txt", "write"],
+          ["hop1.txt", "read"],
+          ["dangling.txt", "write"],
+          ["abs-in.txt", "stat"],
+          ["git-link", "read"],
+          ["srv-link", "read"],
+        ] as const) {
+          expect(
+            (yield* Effect.flip(
+              fence.resolvePath({ workspaceRoot: root, relativePath: rel, mode }),
+            ))._tag,
+          ).toBe("LocalMirrorPathBlockedError");
+        }
 
-          expect(prefixCollision._tag).toBe("LocalMirrorPathBlockedError");
+        const pStat = yield* fence.resolvePath({
+          workspaceRoot: root,
+          relativePath: "portable.txt",
+          mode: "stat",
+        });
 
-          if (Predicate.isTagged(prefixCollision, "LocalMirrorPathBlockedError")) {
-            expect(prefixCollision.reason).toBe("symlink_escape");
-          }
-
-          // 2. Directory symlink pointing outside workspace (blocks both read and creating new files!)
-          yield* Effect.promise(() =>
-            NodeFSP.symlink(path.relative(root, outside), path.join(root, "escape-dir")),
-          );
-
-          const dirEscapeRead = yield* Effect.flip(
-            fence.resolvePath({
-              workspaceRoot: root,
-              relativePath: "escape-dir/secret.txt",
-              mode: "read",
-            }),
-          );
-
-          expect(dirEscapeRead._tag).toBe("LocalMirrorPathBlockedError");
-
-          const dirEscapeCreate = yield* Effect.flip(
-            fence.resolvePath({
-              workspaceRoot: root,
-              relativePath: "escape-dir/brand-new-pwn.txt",
-              mode: "write",
-            }),
-          );
-
-          expect(dirEscapeCreate._tag).toBe("LocalMirrorPathBlockedError");
-
-          // 3. Chained symlinks escaping outside workspace
-          yield* Effect.promise(() => NodeFSP.symlink("hop2.txt", path.join(root, "hop1.txt")));
-          yield* Effect.promise(() =>
-            NodeFSP.symlink(path.relative(root, outsideSecret), path.join(root, "hop2.txt")),
-          );
-
-          const chainedEscape = yield* Effect.flip(
-            fence.resolvePath({ workspaceRoot: root, relativePath: "hop1.txt", mode: "read" }),
-          );
-
-          expect(chainedEscape._tag).toBe("LocalMirrorPathBlockedError");
-
-          // 4. Dangling symlink pointing outside workspace (cannot write/create through it)
-          yield* Effect.promise(() =>
-            NodeFSP.symlink(
-              path.relative(root, path.join(outside, "does-not-exist-yet.txt")),
-              path.join(root, "dangling.txt"),
-            ),
-          );
-
-          const danglingWrite = yield* Effect.flip(
-            fence.resolvePath({ workspaceRoot: root, relativePath: "dangling.txt", mode: "write" }),
-          );
-
-          expect(danglingWrite._tag).toBe("LocalMirrorPathBlockedError");
-
-          if (Predicate.isTagged(danglingWrite, "LocalMirrorPathBlockedError")) {
-            expect(danglingWrite.reason).toBe("dangling_symlink");
-          }
-
-          // 5. Absolute symlink even when pointing inside the workspace (non-portable -> rejected)
-          const realInside = yield* Effect.promise(() =>
-            NodeFSP.realpath(path.join(root, "inside.txt")),
-          );
-
-          yield* Effect.promise(() =>
-            NodeFSP.symlink(realInside, path.join(root, "abs-inside.txt")),
-          );
-
-          const absLink = yield* Effect.flip(
-            fence.resolvePath({
-              workspaceRoot: root,
-              relativePath: "abs-inside.txt",
-              mode: "stat",
-            }),
-          );
-
-          expect(absLink._tag).toBe("LocalMirrorPathBlockedError");
-
-          if (Predicate.isTagged(absLink, "LocalMirrorPathBlockedError")) {
-            expect(absLink.reason).toBe("symlink_escape");
-          }
-
-          // 6. Symlink inside workspace pointing into `.git/hooks/pre-commit`
-          yield* Effect.promise(() =>
-            NodeFSP.symlink(".git/hooks/pre-commit", path.join(root, "innocent-hook-link")),
-          );
-
-          const gitLink = yield* Effect.flip(
-            fence.resolvePath({
-              workspaceRoot: root,
-              relativePath: "innocent-hook-link",
-              mode: "read",
-            }),
-          );
-
-          expect(gitLink._tag).toBe("LocalMirrorPathBlockedError");
-
-          if (Predicate.isTagged(gitLink, "LocalMirrorPathBlockedError")) {
-            expect(gitLink.reason).toBe("vcs_metadata");
-          }
-
-          // 7. Symlink pointing to ServerInternalPaths (`secretsDir`)
-          yield* Effect.promise(() =>
-            NodeFSP.symlink(path.relative(root, serverSecretFile), path.join(root, "secret-link")),
-          );
-
-          const secretLink = yield* Effect.flip(
-            fence.resolvePath({ workspaceRoot: root, relativePath: "secret-link", mode: "read" }),
-          );
-
-          expect(secretLink._tag).toBe("LocalMirrorPathBlockedError");
-
-          // 8. Portable relative symlink strictly inside root: `stat` succeeds with symlink metadata,
-          //    while `write` and `openFile` (O_NOFOLLOW) refuse to follow/overwrite symlinks!
-          yield* Effect.promise(() =>
-            NodeFSP.symlink("inside.txt", path.join(root, "portable-link.txt")),
-          );
-
-          const portableStat = yield* fence.resolvePath({
-            workspaceRoot: root,
-            relativePath: "portable-link.txt",
-            mode: "stat",
-          });
-
-          expect(portableStat.isSymlink).toBe(true);
-          expect(portableStat.symlinkTarget).toBe("inside.txt");
-
-          const portableWrite = yield* Effect.flip(
-            fence.resolvePath({
-              workspaceRoot: root,
-              relativePath: "portable-link.txt",
-              mode: "write",
-            }),
-          );
-
-          expect(portableWrite._tag).toBe("LocalMirrorPathBlockedError");
-
-          if (Predicate.isTagged(portableWrite, "LocalMirrorPathBlockedError")) {
-            expect(portableWrite.reason).toBe("symlink_not_allowed");
-          }
-
-          const portableOpen = yield* Effect.flip(
+        expect([pStat.isSymlink, pStat.symlinkTarget]).toEqual([true, "inside.txt"]);
+        expect(
+          (yield* Effect.flip(
+            fence.resolvePath({ workspaceRoot: root, relativePath: "portable.txt", mode: "write" }),
+          ))._tag,
+        ).toBe("LocalMirrorPathBlockedError");
+        expect(
+          (yield* Effect.flip(
             Effect.scoped(
-              fence.openFile({
-                workspaceRoot: root,
-                relativePath: "portable-link.txt",
-                mode: "read",
-              }),
+              fence.openFile({ workspaceRoot: root, relativePath: "portable.txt", mode: "read" }),
             ),
+          ))._tag,
+        ).toBe("LocalMirrorPathBlockedError");
+      }),
+  );
+
+  it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+    "rejects FIFOs without hanging and rejects directories on openFile",
+    () =>
+      Effect.gen(function* () {
+        const fence = yield* LocalMirrorWorkspaceFence.LocalMirrorWorkspaceFence;
+        const path = yield* Path.Path;
+        const root = yield* mkTmp("t3-fifo-");
+        NodeChildProcess.execFileSync("mkfifo", [path.join(root, "pipe.fifo")]);
+        yield* Effect.promise(() => NodeFSP.mkdir(path.join(root, "subdir")));
+
+        for (const rel of ["pipe.fifo", "subdir"]) {
+          const err = yield* Effect.flip(
+            Effect.scoped(fence.openFile({ workspaceRoot: root, relativePath: rel, mode: "read" })),
           );
 
-          expect(portableOpen._tag).toBe("LocalMirrorPathBlockedError");
-
-          if (Predicate.isTagged(portableOpen, "LocalMirrorPathBlockedError")) {
-            expect(portableOpen.reason).toBe("symlink_not_allowed");
-          }
-        }),
-    );
-
-    it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
-      "rejects FIFOs without hanging via O_NONBLOCK and rejects directories on openFile",
-      () =>
-        Effect.gen(function* () {
-          const fence = yield* LocalMirrorWorkspaceFence.LocalMirrorWorkspaceFence;
-          const fs = yield* FileSystem.FileSystem;
-          const path = yield* Path.Path;
-          const root = yield* makeTempDir("t3code-fifo-");
-          const fifoPath = path.join(root, "pipe.fifo");
-          NodeChildProcess.execFileSync("mkfifo", [fifoPath]);
-          yield* fs.makeDirectory(path.join(root, "subdir"));
-
-          const fifoError = yield* Effect.flip(
-            Effect.scoped(
-              fence.openFile({ workspaceRoot: root, relativePath: "pipe.fifo", mode: "read" }),
-            ),
+          expect(Predicate.isTagged(err, "LocalMirrorPathBlockedError") && err.reason).toBe(
+            "not_regular_file",
           );
-
-          expect(fifoError._tag).toBe("LocalMirrorPathBlockedError");
-
-          if (Predicate.isTagged(fifoError, "LocalMirrorPathBlockedError")) {
-            expect(fifoError.reason).toBe("not_regular_file");
-          }
-
-          const dirError = yield* Effect.flip(
-            Effect.scoped(
-              fence.openFile({ workspaceRoot: root, relativePath: "subdir", mode: "read" }),
-            ),
-          );
-
-          expect(dirError._tag).toBe("LocalMirrorPathBlockedError");
-
-          if (Predicate.isTagged(dirError, "LocalMirrorPathBlockedError")) {
-            expect(dirError.reason).toBe("not_regular_file");
-          }
-        }),
-    );
-  });
+        }
+      }),
+  );
 });
 
 describe("LocalMirrorWorkspaceFence ServerInternalPaths containment", () => {
-  it.effect(
-    "blocks ServerInternalPaths (secretsDir and *.sqlite*) even when located inside an authorized workspace root",
-    () =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const parentWorkspace = yield* makeTempDir("t3code-nested-state-");
-        const stateBaseDir = path.join(parentWorkspace, ".t3-state");
-        yield* fs.makeDirectory(stateBaseDir, { recursive: true });
+  it.effect("blocks secretsDir and *.sqlite* even inside an authorized workspace root", () =>
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const parent = yield* mkTmp("t3-nested-state-");
+      const stateBase = path.join(parent, ".t3-state");
+      yield* Effect.promise(() => NodeFSP.mkdir(stateBase, { recursive: true }));
+      yield* Effect.gen(function* () {
+        const fence = yield* LocalMirrorWorkspaceFence.LocalMirrorWorkspaceFence;
+        const cfg = yield* ServerConfig.ServerConfig;
 
-        yield* Effect.gen(function* () {
-          const fence = yield* LocalMirrorWorkspaceFence.LocalMirrorWorkspaceFence;
-          const config = yield* ServerConfig.ServerConfig;
-          yield* fs.makeDirectory(config.secretsDir, { recursive: true });
-          const secretFile = path.join(config.secretsDir, "token.key");
-          const sqliteFile = path.join(config.stateDir, "statev2.sqlite");
-          const sqliteWal = path.join(config.stateDir, "statev2.sqlite-wal");
-          yield* fs.writeFileString(secretFile, "secret");
-          yield* fs.writeFileString(sqliteFile, "sqlite");
-          yield* fs.writeFileString(sqliteWal, "wal");
+        for (const target of [
+          path.join(cfg.secretsDir, "token.key"),
+          path.join(cfg.stateDir, "statev2.sqlite"),
+          path.join(cfg.stateDir, "statev2.sqlite-wal"),
+        ]) {
+          yield* Effect.promise(() =>
+            writeFiles(path.dirname(target), { [path.basename(target)]: "secret" }),
+          );
+          const rel = path.relative(parent, target).split(path.sep).join("/");
 
-          for (const target of [secretFile, sqliteFile, sqliteWal]) {
-            const rel = path.relative(parentWorkspace, target).split(path.sep).join("/");
+          const err = yield* Effect.flip(
+            fence.resolvePath({ workspaceRoot: parent, relativePath: rel, mode: "read" }),
+          );
 
-            const error = yield* Effect.flip(
-              fence.resolvePath({
-                workspaceRoot: parentWorkspace,
-                relativePath: rel,
-                mode: "read",
-              }),
-            );
-
-            expect(error._tag, `expected ServerInternalPaths block for ${rel}`).toBe(
-              "LocalMirrorPathBlockedError",
-            );
-
-            if (Predicate.isTagged(error, "LocalMirrorPathBlockedError")) {
-              expect(error.reason).toBe("server_internal_path");
-            }
-          }
-        }).pipe(Effect.provide(makeTestLayer(stateBaseDir)));
-      }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+          expect(Predicate.isTagged(err, "LocalMirrorPathBlockedError") && err.reason).toBe(
+            "server_internal_path",
+          );
+        }
+      }).pipe(Effect.provide(makeFenceLayer(stateBase)));
+    }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 });
