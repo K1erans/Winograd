@@ -632,7 +632,7 @@ export const ClientSettingsSchema = Schema.Struct({
     Schema.withDecodingDefault(Effect.succeed(false)),
   ),
   toolCallVisibility: ToolCallVisibility.pipe(
-    Schema.withDecodingDefault(Effect.succeed("showAll" as const)),
+    Schema.withDecodingDefault(Effect.succeed("hideAll" as const)),
   ),
   screenReaderAnnouncements: ScreenReaderAnnouncements.pipe(
     Schema.withDecodingDefault(Effect.succeed("status" as const)),

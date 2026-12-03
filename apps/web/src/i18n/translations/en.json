@@ -4649,20 +4649,22 @@
   ],
   "91aadfc843c600de": "Verify Google account",
   "a2aaca7ff8310186": "Open chat",
+  "19716fdaca23d08e": "Thinking…",
+  "3aae0c466446fa53": "Pondering…",
+  "9100016fb1aee8da": "Musing…",
+  "a2037c160e9683e2": "Brewing…",
+  "23ada744145082d7": "Cooking…",
+  "9c27b348d8b9a279": "Tinkering…",
+  "fb616c18855f21fe": "Crafting…",
+  "2056ed31d6b59524": "Mulling…",
+  "45213fcd5dc40839": "Conjuring…",
+  "2faebe3214ab8c7a": "Percolating…",
   "a3048aaa541b7744": "Activity",
   "4a3cbccb2beedeb0": "image",
   "36fb7b9046d2e288": "Tool calls",
   "e81991d4a58ce959": "Setup script",
   "512e5f7d08325a74": "Background setup is still running: {scriptName}. Show setup progress.",
   "ff6edf13509031be": "Setting up worktree…",
-  "eb06160a98c4dd18": [
-    "Working for ",
-    {
-      "t": "WorkingTimer",
-      "i": 1
-    }
-  ],
-  "90e4f528f3f30fc2": "Working...",
   "6f4b0e797341e214": "Background setup",
   "e81927b01b8b505c": [
     "Compacting for ",

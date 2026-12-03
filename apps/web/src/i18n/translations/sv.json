@@ -4648,20 +4648,22 @@
   ],
   "91aadfc843c600de": "Verifiera Google-konto",
   "a2aaca7ff8310186": "Öppna chatt",
+  "19716fdaca23d08e": "Tänker…",
+  "3aae0c466446fa53": "Funderar…",
+  "9100016fb1aee8da": "Grubblar…",
+  "a2037c160e9683e2": "Brygger…",
+  "23ada744145082d7": "Lagar…",
+  "9c27b348d8b9a279": "Pysslar…",
+  "fb616c18855f21fe": "Skapar…",
+  "2056ed31d6b59524": "Begrundar…",
+  "45213fcd5dc40839": "Trollar…",
+  "2faebe3214ab8c7a": "Sipprar…",
   "a3048aaa541b7744": "Aktivitet",
   "4a3cbccb2beedeb0": "bild",
   "36fb7b9046d2e288": "Verktygsanrop",
   "e81991d4a58ce959": "Konfigurationsskript",
   "512e5f7d08325a74": "Konfigurationen i bakgrunden körs fortfarande: {scriptName}. Visa förloppet.",
   "ff6edf13509031be": "Konfigurerar worktree…",
-  "eb06160a98c4dd18": [
-    "Har arbetat i ",
-    {
-      "t": "WorkingTimer",
-      "i": 1
-    }
-  ],
-  "90e4f528f3f30fc2": "Arbetar...",
   "6f4b0e797341e214": "Konfiguration i bakgrunden",
   "e81927b01b8b505c": [
     "Har komprimerat i ",

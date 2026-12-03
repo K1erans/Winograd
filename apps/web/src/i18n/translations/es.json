@@ -4647,20 +4647,22 @@
   ],
   "91aadfc843c600de": "Verificar cuenta de Google",
   "a2aaca7ff8310186": "Abrir chat",
+  "19716fdaca23d08e": "Pensando…",
+  "3aae0c466446fa53": "Reflexionando…",
+  "9100016fb1aee8da": "Cavilando…",
+  "a2037c160e9683e2": "Preparando…",
+  "23ada744145082d7": "Cocinando…",
+  "9c27b348d8b9a279": "Trasteando…",
+  "fb616c18855f21fe": "Elaborando…",
+  "2056ed31d6b59524": "Rumiando…",
+  "45213fcd5dc40839": "Conjurando…",
+  "2faebe3214ab8c7a": "Filtrando…",
   "a3048aaa541b7744": "Actividad",
   "4a3cbccb2beedeb0": "imagen",
   "36fb7b9046d2e288": "Llamadas a herramientas",
   "e81991d4a58ce959": "Script de configuración",
   "512e5f7d08325a74": "La configuración en segundo plano aún se está ejecutando: {scriptName}. Mostrar el progreso.",
   "ff6edf13509031be": "Configurando el worktree…",
-  "eb06160a98c4dd18": [
-    "Trabajando durante ",
-    {
-      "t": "WorkingTimer",
-      "i": 1
-    }
-  ],
-  "90e4f528f3f30fc2": "Trabajando...",
   "6f4b0e797341e214": "Configuración en segundo plano",
   "e81927b01b8b505c": [
     "Compactando durante ",

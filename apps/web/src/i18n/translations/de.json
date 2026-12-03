@@ -4651,20 +4651,22 @@
   ],
   "91aadfc843c600de": "Google-Konto bestätigen",
   "a2aaca7ff8310186": "Chat öffnen",
+  "19716fdaca23d08e": "Denke nach…",
+  "3aae0c466446fa53": "Grüble…",
+  "9100016fb1aee8da": "Sinniere…",
+  "a2037c160e9683e2": "Braue…",
+  "23ada744145082d7": "Koche…",
+  "9c27b348d8b9a279": "Tüftle…",
+  "fb616c18855f21fe": "Werkle…",
+  "2056ed31d6b59524": "Überlege…",
+  "45213fcd5dc40839": "Zaubere…",
+  "2faebe3214ab8c7a": "Lasse durchsickern…",
   "a3048aaa541b7744": "Aktivität",
   "4a3cbccb2beedeb0": "Bild",
   "36fb7b9046d2e288": "Tool-Aufrufe",
   "e81991d4a58ce959": "Setup-Skript",
   "512e5f7d08325a74": "Die Einrichtung im Hintergrund läuft noch: {scriptName}. Fortschritt anzeigen.",
   "ff6edf13509031be": "Worktree wird eingerichtet…",
-  "eb06160a98c4dd18": [
-    "Arbeitet seit ",
-    {
-      "t": "WorkingTimer",
-      "i": 1
-    }
-  ],
-  "90e4f528f3f30fc2": "Arbeitet...",
   "6f4b0e797341e214": "Einrichtung im Hintergrund",
   "e81927b01b8b505c": [
     "Komprimiert seit ",

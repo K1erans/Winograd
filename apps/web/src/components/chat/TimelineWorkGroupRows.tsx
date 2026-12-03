@@ -12,7 +12,7 @@ import { useAssetUrls } from "~/assets/assetUrls";
 import { observeResize } from "~/lib/observeResize";
 import { tickTextContent } from "~/lib/tickTextContent";
 import { observeVisibleAnimation } from "../../lib/visibleAnimation";
-import { T, useGT, useMessages } from "gt-react";
+import { T, msg, useGT, useMessages } from "gt-react";
 import { memo, use, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import { workEntryDisplayIndicatesToolFailure } from "../../session-logic";
@@ -140,6 +140,35 @@ function WorkingTimer({ createdAt }: { createdAt: string }) {
     <span
       ref={tickTextContent(() => formatWorkingTimerNow(createdAt, activeThreadEnvironmentId), true)}
       className="tabular-nums"
+    />
+  );
+}
+
+const WORKING_VERBS = [
+  msg("Thinking…"),
+  msg("Pondering…"),
+  msg("Musing…"),
+  msg("Brewing…"),
+  msg("Cooking…"),
+  msg("Tinkering…"),
+  msg("Crafting…"),
+  msg("Mulling…"),
+  msg("Conjuring…"),
+  msg("Percolating…"),
+];
+
+const WORKING_VERB_INTERVAL_MS = 4_000;
+
+function WorkingVerb() {
+  const m = useMessages();
+  const verbs = WORKING_VERBS.map((verb) => m(verb));
+
+  return (
+    <span
+      ref={tickTextContent(
+        (nowMs) => verbs[Math.floor(nowMs / WORKING_VERB_INTERVAL_MS) % verbs.length]!,
+        true,
+      )}
     />
   );
 }
@@ -389,17 +418,27 @@ export function WorkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
     <T>Setting up worktree…</T>
   ) : compacting ? (
     <CompactingLabel createdAt={row.createdAt} />
-  ) : row.createdAt ? (
-    <T>
-      Working for <WorkingTimer createdAt={row.createdAt} />
-    </T>
   ) : (
-    <T>Working...</T>
+    <>
+      <WorkingVerb />
+      {row.createdAt ? (
+        <span className="ms-1.5 text-muted-foreground/70">
+          <WorkingTimer createdAt={row.createdAt} />
+        </span>
+      ) : null}
+    </>
   );
 
   return (
     <div className="border-b border-border/60 pb-2 pt-1">
       <div className="flex h-6 min-w-0 items-baseline gap-2 px-1 text-sm leading-relaxed text-muted-foreground tabular-nums">
+        {shimmer ? null : (
+          <span
+            ref={observeVisibleAnimation}
+            aria-hidden="true"
+            className="working-glyph inline-block w-[1ch] shrink-0 text-center text-primary"
+          />
+        )}
         <span
           ref={shimmer ? observeVisibleAnimation : undefined}
           className="relative shrink-0 overflow-hidden whitespace-nowrap"

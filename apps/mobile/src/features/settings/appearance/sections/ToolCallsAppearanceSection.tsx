@@ -27,7 +27,7 @@ export function ToolCallsAppearanceSection() {
   const preferences = useAtomValue(mobilePreferencesAtom);
 
   const selected = AsyncResult.isSuccess(preferences)
-    ? (preferences.value.toolCallVisibility ?? "showAll")
+    ? (preferences.value.toolCallVisibility ?? "hideAll")
     : null;
 
   return (

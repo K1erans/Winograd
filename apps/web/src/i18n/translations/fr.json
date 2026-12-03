@@ -4648,20 +4648,22 @@
   ],
   "91aadfc843c600de": "Vérifier le compte Google",
   "a2aaca7ff8310186": "Ouvrir la discussion",
+  "19716fdaca23d08e": "Réflexion…",
+  "3aae0c466446fa53": "Méditation…",
+  "9100016fb1aee8da": "Rêverie…",
+  "a2037c160e9683e2": "Infusion…",
+  "23ada744145082d7": "Cuisine…",
+  "9c27b348d8b9a279": "Bricolage…",
+  "fb616c18855f21fe": "Façonnage…",
+  "2056ed31d6b59524": "Ruminations…",
+  "45213fcd5dc40839": "Incantation…",
+  "2faebe3214ab8c7a": "Percolation…",
   "a3048aaa541b7744": "Activité",
   "4a3cbccb2beedeb0": "image",
   "36fb7b9046d2e288": "Appels d’outils",
   "e81991d4a58ce959": "Script de configuration",
   "512e5f7d08325a74": "La configuration en arrière-plan est toujours en cours : {scriptName}. Afficher la progression.",
   "ff6edf13509031be": "Configuration du worktree…",
-  "eb06160a98c4dd18": [
-    "Travaille depuis ",
-    {
-      "t": "WorkingTimer",
-      "i": 1
-    }
-  ],
-  "90e4f528f3f30fc2": "Travail en cours...",
   "6f4b0e797341e214": "Configuration en arrière-plan",
   "e81927b01b8b505c": [
     "Compactage depuis ",

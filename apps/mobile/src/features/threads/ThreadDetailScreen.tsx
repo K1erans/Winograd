@@ -554,8 +554,8 @@ function ThreadDetailBody(
   const preferences = useAtomValue(mobilePreferencesAtom);
 
   const toolCallVisibility = AsyncResult.isSuccess(preferences)
-    ? (preferences.value.toolCallVisibility ?? "showAll")
-    : "showAll";
+    ? (preferences.value.toolCallVisibility ?? "hideAll")
+    : "hideAll";
 
   const queuedCount = useThreadQueuedCount(props.selectedThreadDetailRef);
   const turnSubagents = useThreadTurnSubagents(props.selectedThreadDetailRef);
