@@ -1,30 +1,43 @@
-// @effect-diagnostics globalTimers:off globalDate:off nodeBuiltinImport:off -- Desktop Standby CoW Worktree Pool running inside Electron UtilityProcess.
+// @effect-diagnostics globalTimers:off globalDate:off nodeBuiltinImport:off -- Desktop Standby CoW Worktree Pool and predictive pre-warm coordinator running inside Electron UtilityProcess.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
-import { EnvironmentId, LocalMirrorWorktreeDeltaMetaSchema } from "@t3tools/contracts";
-import type * as C from "@t3tools/contracts";
+import * as C from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Dict from "@t3tools/shared/localMirrorDictDelta";
-import { isExcludedLocalMirrorPath } from "@t3tools/shared/localMirrorFilter";
+import * as Filter from "@t3tools/shared/localMirrorFilter";
 import { errnoCode, toReadableSlug } from "@t3tools/shared/localMirrorPath";
+import * as Prewarm from "@t3tools/shared/localMirrorPrewarm";
 import type { LocalMirrorEntrySnapshot } from "@t3tools/shared/localMirrorReconcile";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type * as Types from "effect/Types";
-import { resolveWorkspaceMirrorChildPath } from "./LocalMirrorCacheLayout.ts";
+import { createLocalMirrorPackHydrator } from "./LocalMirrorPackHydrator.ts";
 import * as S from "./localMirrorShared.ts";
 
-const CONCURRENCY = 16;
-const textDecoder = new TextDecoder();
+const { join, dirname } = NodePath;
+const { LOCAL_MIRROR_WORKTREE_DELTA_FRAME_KIND: FK, LOCAL_MIRROR_DELTA_OP: OP } = Dict;
+const { resolveWorkspaceMirrorChildPath: childPath, decJson, q } = S;
+const CONC = 16;
+const dec = new TextDecoder();
 export const STANDBY_META_DIR_NAME = ".standby-meta";
+const decodeDeltaMeta = decJson(C.LocalMirrorWorktreeDeltaMetaSchema);
+const decodeManifest = Schema.decodeUnknownOption(C.LocalMirrorManifestResponseSchema);
+const CANCEL = { status: "cancelled" as const };
+const WARM = { status: "already-warm" as const };
+const failS = (reason: string) => ({ status: "failed" as const, reason });
+const failOk = (reason: string) => ({ ok: false as const, reason });
+
+type Opt<T> = { readonly [K in keyof T]?: T[K] | undefined };
+
+type Snap = LocalMirrorEntrySnapshot;
 
 const StandbyMetaSchema = Schema.Struct({
   version: Schema.Literal(1),
   projectId: Schema.String,
-  environmentId: EnvironmentId,
+  environmentId: C.EnvironmentId,
   sourceWorkspaceRoot: Schema.String,
   baseCommitSha: Schema.optionalKey(Schema.String),
   baseManifestRev: Schema.optionalKey(Schema.Number),
@@ -36,323 +49,272 @@ const StandbyMetaSchema = Schema.Struct({
 
 type StandbyMeta = typeof StandbyMetaSchema.Type;
 
-const decodeDeltaMeta = Schema.decodeUnknownOption(
-  Schema.fromJsonString(LocalMirrorWorktreeDeltaMetaSchema),
-);
+const decodeStandbyMeta = decJson(StandbyMetaSchema);
 
-const decodeStandbyMeta = Schema.decodeUnknownOption(Schema.fromJsonString(StandbyMetaSchema));
-
-export interface StandbySiblingSource {
+export type StandbySiblingSource = {
   readonly workspaceRoot: string;
   readonly localPath: string;
-  readonly baseCommitSha?: string | undefined;
-  readonly baseManifestRev?: number | undefined;
-  readonly ancestor: ReadonlyMap<string, LocalMirrorEntrySnapshot>;
-}
+  readonly ancestor: ReadonlyMap<string, Snap>;
+} & Opt<{ baseCommitSha: string; baseManifestRev: number }>;
 
-interface WarmStandbyInput {
-  readonly projectId: string;
-  readonly environmentId: EnvironmentId;
-  readonly sourceWorkspaceRoot: string;
-  readonly sourceLocalPath: string;
-  readonly baseCommitSha?: string | undefined;
-  readonly baseManifestRev?: number | undefined;
-  readonly ancestor: ReadonlyMap<string, LocalMirrorEntrySnapshot>;
-}
+export const resolveStandbySlotName = (id: string) =>
+  `.standby-${toReadableSlug(id, "proj", 32)}-${S.shortHash4(id)}`;
 
-export const resolveStandbySlotName = (projectId: string) =>
-  `.standby-${toReadableSlug(projectId, "proj", 32)}-${S.shortHash4(projectId)}`;
+export const resolveStandbySlotPath = (root: string, id: string) =>
+  join(root, ".meta", resolveStandbySlotName(id));
 
-export const resolveStandbySlotPath = (cacheRoot: string, projectId: string) =>
-  NodePath.join(cacheRoot, ".meta", resolveStandbySlotName(projectId));
+export const resolveStandbyMetadataPath = (root: string, id: string) =>
+  join(root, ".meta", STANDBY_META_DIR_NAME, `${resolveStandbySlotName(id)}.json`);
 
-export const resolveStandbyMetadataPath = (cacheRoot: string, projectId: string) =>
-  NodePath.join(
-    cacheRoot,
-    ".meta",
-    STANDBY_META_DIR_NAME,
-    `${resolveStandbySlotName(projectId)}.json`,
-  );
-
-async function cloneDirectoryTreeCoW(
-  srcDir: string,
-  dstDir: string,
-  platform: NodeJS.Platform,
-  cloneFileFn: (src: string, dst: string) => Promise<void>,
+async function cloneTree(
+  src: string,
+  dst: string,
+  plat: NodeJS.Platform,
+  cloneFile: (a: string, b: string) => Promise<void>,
 ) {
-  await S.mkdirp(dstDir);
-  const { dirs, files } = await S.walkCleanTree(srcDir);
-  await S.runConcurrent(dirs, CONCURRENCY, (d) =>
-    S.mkdirp(NodePath.join(dstDir, d.rel)).then(() => undefined),
-  );
+  await S.mkdirp(dst);
+  const { dirs, files } = await S.walkCleanTree(src);
+  await S.runConcurrent(dirs, CONC, (d) => S.mkdirp(join(dst, d.rel)).then(() => undefined));
   let estimatedBytes = 0;
-
-  await S.runConcurrent(files, CONCURRENCY, async (f) => {
+  await S.runConcurrent(files, CONC, async (f) => {
     const st = await NodeFSP.lstat(f.abs).catch(() => null);
 
     if (!st?.isFile()) return;
-    const dst = NodePath.join(dstDir, f.rel);
-    await cloneFileFn(f.abs, dst);
-
-    if (platform !== "win32" && (st.mode & 0o111) !== 0)
-      await NodeFSP.chmod(dst, 0o755).catch(() => undefined);
-    estimatedBytes += st.size;
+    const out = join(dst, f.rel);
+    await cloneFile(f.abs, out);
+    void (
+      plat !== "win32" && (st.mode & 0o111) !== 0 && (await q(NodeFSP.chmod(out, 0o755))),
+      (estimatedBytes += st.size)
+    );
   });
 
   return { fileCount: files.length, estimatedBytes };
 }
 
-async function scanDirectoryAncestor(rootDir: string, platform: NodeJS.Platform) {
-  const entries = new Map<string, LocalMirrorEntrySnapshot>();
-  const { dirs, files } = await S.walkCleanTree(rootDir);
-
-  for (const d of dirs) {
+async function scanAncestor(root: string, plat: NodeJS.Platform) {
+  const entries = new Map<string, Snap>();
+  const { dirs, files } = await S.walkCleanTree(root);
+  await S.runConcurrent(dirs, CONC, async (d) => {
     const st = await NodeFSP.lstat(d.abs).catch(() => null);
-
-    if (st?.isDirectory()) entries.set(d.rel, { kind: "dir", mtimeMs: st.mtimeMs });
-  }
-
-  await S.runConcurrent(files, CONCURRENCY, async (f) => {
+    void (st?.isDirectory() && entries.set(d.rel, { kind: "dir", mtimeMs: st.mtimeMs }));
+  });
+  await S.runConcurrent(files, CONC, async (f) => {
     const [st, bytes] = await Promise.all([
       NodeFSP.lstat(f.abs).catch(() => null),
       NodeFSP.readFile(f.abs).catch(() => null),
     ]);
 
-    if (st?.isFile() && bytes)
+    void (
+      st?.isFile() &&
+      bytes &&
       entries.set(f.rel, {
         kind: "file",
         sha256: S.sha256Hex(bytes),
-        executable: platform !== "win32" && (st.mode & 0o111) !== 0,
+        executable: plat !== "win32" && (st.mode & 0o111) !== 0,
         sizeBytes: bytes.byteLength,
         mtimeMs: st.mtimeMs,
-      });
+      })
+    );
   });
 
   return entries;
 }
 
-export async function writeRecycledStandbySlotMetadata(input: {
-  readonly cacheRoot: string;
-  readonly projectId: string;
-  readonly environmentId: EnvironmentId;
-  readonly sourceWorkspaceRoot: string;
-  readonly slotPath: string;
-  readonly ancestorMetaPath?: string | undefined;
-  readonly estimatedBytes: number;
-  readonly createdAtMs: number;
-  readonly platform: NodeJS.Platform;
-}) {
-  const ancFile = input.ancestorMetaPath
-    ? input.ancestorMetaPath.endsWith(".json")
-      ? input.ancestorMetaPath
-      : NodePath.join(input.ancestorMetaPath, "ancestors.json")
-    : null;
+export async function writeRecycledStandbySlotMetadata(
+  cacheRoot: string,
+  projectId: string,
+  environmentId: C.EnvironmentId,
+  sourceWorkspaceRoot: string,
+  slotPath: string,
+  estimatedBytes: number,
+  createdAtMs: number,
+  plat: NodeJS.Platform,
+  ancMeta?: string,
+) {
+  const ancFile = !ancMeta
+    ? null
+    : ancMeta.endsWith(".json")
+      ? ancMeta
+      : join(ancMeta, "ancestors.json");
 
   const loaded = ancFile ? await S.readJson(ancFile, S.decodeAncestorEntriesJson) : null;
+
   await S.writeJsonAtomic(
-    resolveStandbyMetadataPath(input.cacheRoot, input.projectId),
-    NodePath.join(input.cacheRoot, ".meta", STANDBY_META_DIR_NAME),
+    resolveStandbyMetadataPath(cacheRoot, projectId),
+    join(cacheRoot, ".meta", STANDBY_META_DIR_NAME),
     {
       version: 1,
-      projectId: input.projectId,
-      environmentId: input.environmentId,
-      sourceWorkspaceRoot: input.sourceWorkspaceRoot,
+      projectId,
+      environmentId,
+      sourceWorkspaceRoot,
       cowUsed: true,
-      estimatedBytes: Math.max(0, Math.floor(input.estimatedBytes)),
-      createdAtMs: input.createdAtMs,
+      estimatedBytes: Math.max(0, Math.floor(estimatedBytes)),
+      createdAtMs,
       entries: loaded
         ? { ...loaded.entries }
-        : Object.fromEntries(await scanDirectoryAncestor(input.slotPath, input.platform)),
+        : Object.fromEntries(await scanAncestor(slotPath, plat)),
     },
-    input.platform,
+    plat,
   );
 }
 
 async function applyDeltaStream(
   workDir: string,
-  response: Response | null,
-  ancestor: Map<string, LocalMirrorEntrySnapshot>,
-  platform: NodeJS.Platform,
-  onFileBlobPatched?: (sha256: string, bytes: Uint8Array) => Promise<void>,
+  resp: Response | null,
+  anc: Map<string, Snap>,
+  plat: NodeJS.Platform,
+  onPatched?: (sha256: string, bytes: Uint8Array) => Promise<void>,
 ) {
-  if (!response?.ok)
-    return {
-      ok: false as const,
-      reason: response
-        ? `Worktree delta endpoint returned HTTP ${response.status}.`
-        : "No authenticated connection available for worktree delta.",
-    };
+  if (!resp?.ok)
+    return failOk(resp ? `Worktree delta HTTP ${resp.status}.` : "No authenticated connection.");
   const decoder = Dict.createWorktreeDeltaFrameDecoder();
   const records: Dict.LocalMirrorWorktreeDeltaRecord[] = [];
   let meta: C.LocalMirrorWorktreeDeltaMeta | null = null;
   let sawDone = false;
-  const getMeta = (): C.LocalMirrorWorktreeDeltaMeta | null => meta;
-
-  const push = (chunk: Uint8Array) => {
-    for (const f of decoder.push(chunk)) {
-      if (f.kind === Dict.LOCAL_MIRROR_WORKTREE_DELTA_FRAME_KIND.DONE) sawDone = true;
-      else {
-        const payload = Dict.decodeWorktreeDeltaFramePayload(f.encoding, f.payload);
-
-        if (f.kind === Dict.LOCAL_MIRROR_WORKTREE_DELTA_FRAME_KIND.META) {
-          const p = decodeDeltaMeta(textDecoder.decode(payload));
-
-          if (Option.isSome(p)) meta = p.value;
-        } else if (f.kind === Dict.LOCAL_MIRROR_WORKTREE_DELTA_FRAME_KIND.RECORDS)
-          records.push(...Dict.decodeWorktreeDeltaRecords(payload));
-      }
-    }
-  };
+  const getMeta = () => meta;
 
   try {
-    await S.readResponseChunks(response, push);
+    await S.readResponseChunks(resp, (chunk) =>
+      decoder.push(chunk).forEach((f) => {
+        if (f.kind === FK.DONE) sawDone = true;
+        else {
+          const p = Dict.decodeWorktreeDeltaFramePayload(f.encoding, f.payload);
+          void (f.kind === FK.META
+            ? (meta = Option.getOrNull(decodeDeltaMeta(dec.decode(p))) ?? meta)
+            : f.kind === FK.RECORDS && records.push(...Dict.decodeWorktreeDeltaRecords(p)));
+        }
+      }),
+    );
     const parsedMeta = getMeta();
 
     if (decoder.pendingBytes() !== 0 || !sawDone || !parsedMeta)
-      return { ok: false as const, reason: "Incomplete or malformed worktree delta stream." };
+      return failOk("Malformed worktree delta stream.");
     const dirs = new Set<string>(parsedMeta.dirs);
+    records.forEach((r) => {
+      const i = r.op !== OP.DELETE ? r.relativePath.lastIndexOf("/") : -1;
+      void (i > 0 && dirs.add(r.relativePath.slice(0, i)));
+    });
+    const verified = new Set<string>([workDir]);
+    await S.runConcurrent([...dirs], CONC, async (d) => {
+      const c = childPath(workDir, d);
 
-    for (const r of records) {
-      const i = r.op !== Dict.LOCAL_MIRROR_DELTA_OP.DELETE ? r.relativePath.lastIndexOf("/") : -1;
-
-      if (i > 0) dirs.add(r.relativePath.slice(0, i));
-    }
-
-    const verifiedParents = new Set<string>([workDir]);
-
-    const verifyParent = async (absPath: string) => {
-      const parent = NodePath.dirname(absPath);
-
-      if (verifiedParents.has(parent)) return;
-      await S.assertSafeLocalChildPath(workDir, absPath);
-      verifiedParents.add(parent);
-    };
-
-    await S.runConcurrent([...dirs], CONCURRENCY, async (d) => {
-      const c = resolveWorkspaceMirrorChildPath(workDir, d);
-
-      if (!c.ok) throw new Error(`Unsafe directory path in worktree delta: ${d}`);
+      if (!c.ok) throw new Error(`Unsafe dir in delta: ${d}`);
       await S.assertSafeLocalChildPath(workDir, c.localPath);
       await S.mkdirp(c.localPath);
-      verifiedParents.add(c.localPath);
-      ancestor.set(c.normalizedRelativePath, { kind: "dir", mtimeMs: Date.now() });
+      void (
+        verified.add(c.localPath),
+        anc.set(c.normalizedRelativePath, { kind: "dir", mtimeMs: Date.now() })
+      );
     });
+    await S.runConcurrent(records, CONC, async (r) => {
+      const c = childPath(workDir, r.relativePath);
 
-    await S.runConcurrent(records, CONCURRENCY, async (r) => {
-      const c = resolveWorkspaceMirrorChildPath(workDir, r.relativePath);
+      if (!c.ok) throw new Error(`Unsafe file in delta: ${r.relativePath}`);
+      const parent = dirname(c.localPath);
 
-      if (!c.ok) throw new Error(`Unsafe file path in worktree delta: ${r.relativePath}`);
-      await verifyParent(c.localPath);
+      if (!verified.has(parent))
+        void (await S.assertSafeLocalChildPath(workDir, c.localPath), verified.add(parent));
+      const norm = c.normalizedRelativePath;
 
-      if (r.op === Dict.LOCAL_MIRROR_DELTA_OP.DELETE) {
-        await NodeFSP.unlink(c.localPath).catch(() => undefined);
-        ancestor.delete(c.normalizedRelativePath);
+      if (r.op === OP.DELETE) return void (await q(NodeFSP.unlink(c.localPath)), anc.delete(norm));
+      else if (r.op === OP.CHMOD) {
+        void (
+          plat !== "win32" && (await q(NodeFSP.chmod(c.localPath, r.executable ? 0o755 : 0o644)))
+        );
+        const cur = anc.get(norm);
 
-        return;
+        return void (cur?.kind === "file" && anc.set(norm, { ...cur, executable: r.executable }));
       }
 
-      if (r.op === Dict.LOCAL_MIRROR_DELTA_OP.CHMOD) {
-        if (platform !== "win32")
-          await NodeFSP.chmod(c.localPath, r.executable ? 0o755 : 0o644).catch(() => undefined);
-        const cur = ancestor.get(c.normalizedRelativePath);
-
-        if (cur?.kind === "file")
-          ancestor.set(c.normalizedRelativePath, { ...cur, executable: r.executable });
-
-        return;
-      }
-
-      let nextBytes: Uint8Array;
-
-      if (r.op === Dict.LOCAL_MIRROR_DELTA_OP.FULL_RAW) nextBytes = r.payload;
-      else if (r.op === Dict.LOCAL_MIRROR_DELTA_OP.FULL_ZSTD)
-        nextBytes = await Dict.decompressZstd(r.payload);
-      else if (r.op === Dict.LOCAL_MIRROR_DELTA_OP.DICT_DELTA_ZSTD) {
+      const readBase = async () => {
         const base = await NodeFSP.readFile(c.localPath).catch(() => null);
 
         if (!base || (r.baseSha256 && S.sha256Hex(base) !== r.baseSha256))
-          throw new Error(
-            `Base blob missing or mismatched for dictionary delta: ${r.relativePath}`,
-          );
-        nextBytes = await Dict.decompressZstdWithDictionary(r.payload, base);
-      } else throw new Error(`Unsupported delta op for ${r.relativePath}`);
+          throw new Error(`Base blob mismatch: ${r.relativePath}`);
 
-      const sha = S.sha256Hex(nextBytes);
+        return Dict.decompressZstdWithDictionary(r.payload, base);
+      };
 
-      if (sha !== r.sha256) throw new Error(`Patched sha256 mismatch for ${r.relativePath}`);
+      const bytes =
+        r.op === OP.FULL_RAW
+          ? r.payload
+          : r.op === OP.FULL_ZSTD
+            ? await Dict.decompressZstd(r.payload)
+            : r.op === OP.DICT_DELTA_ZSTD
+              ? await readBase()
+              : (() => {
+                  throw new Error(`Unsupported delta op: ${r.relativePath}`);
+                })();
 
+      const sha = S.sha256Hex(bytes);
+
+      if (sha !== r.sha256) throw new Error(`Patched sha256 mismatch: ${r.relativePath}`);
       // Unlink before writing so CoW-cloned files get a fresh inode without mutating shared extents.
-      await NodeFSP.unlink(c.localPath).catch(() => undefined);
-      await NodeFSP.writeFile(c.localPath, nextBytes, {
-        mode: platform !== "win32" && r.executable ? 0o755 : 0o644,
+      await q(NodeFSP.unlink(c.localPath));
+      await NodeFSP.writeFile(c.localPath, bytes, {
+        mode: plat !== "win32" && r.executable ? 0o755 : 0o644,
       });
-      ancestor.set(c.normalizedRelativePath, {
+      anc.set(norm, {
         kind: "file",
         sha256: sha,
         executable: r.executable,
-        sizeBytes: nextBytes.byteLength,
+        sizeBytes: bytes.byteLength,
         mtimeMs: Date.now(),
       });
-      void onFileBlobPatched?.(sha, nextBytes).catch(() => undefined);
+      void onPatched?.(sha, bytes).catch(() => undefined);
     });
 
     return { ok: true as const, meta: parsedMeta, records };
   } catch (e) {
-    return {
-      ok: false as const,
-      reason: e instanceof Error ? e.message : "Failed to apply worktree delta.",
-    };
+    return failOk(e instanceof Error ? e.message : "Failed to apply worktree delta.");
   }
 }
 
-export function createLocalMirrorStandbyPool(options: {
-  readonly cacheRoot: string;
-  readonly platform?: NodeJS.Platform | undefined;
-  readonly maxStandbyProjects?: number | undefined;
-  readonly maxNonCowStandbyBytes?: number | undefined;
-  readonly nowFn?: (() => number) | undefined;
-  readonly probeCowSupport?: ((stageDir: string) => Promise<boolean>) | undefined;
-  readonly cloneFileFn?: ((srcPath: string, dstPath: string) => Promise<void>) | undefined;
-}) {
-  const platform = options.platform ?? HostProcess.Platform.defaultValue();
-  const maxProjects = Math.max(1, Math.floor(options.maxStandbyProjects ?? 2));
+export function createLocalMirrorStandbyPool(
+  opts: { readonly cacheRoot: string } & Opt<{
+    platform: NodeJS.Platform;
+    maxStandbyProjects: number;
+    maxNonCowStandbyBytes: number;
+    nowFn: () => number;
+    probeCowSupport: (stageDir: string) => Promise<boolean>;
+    cloneFileFn: (src: string, dst: string) => Promise<void>;
+  }>,
+) {
+  const [plat, maxProj, maxNonCow, nowFn] = [
+    opts.platform ?? HostProcess.Platform.defaultValue(),
+    Math.max(1, Math.floor(opts.maxStandbyProjects ?? 2)),
+    Math.max(0, Math.floor(opts.maxNonCowStandbyBytes ?? 512 * 1024 * 1024)),
+    opts.nowFn ?? (() => Date.now()),
+  ];
 
-  const maxNonCowBytes = Math.max(
-    0,
-    Math.floor(options.maxNonCowStandbyBytes ?? 512 * 1024 * 1024),
-  );
-
-  const nowFn = options.nowFn ?? (() => Date.now());
-
-  const cloneFileFn =
-    options.cloneFileFn ??
+  const cloneFile =
+    opts.cloneFileFn ??
     ((a: string, b: string) => NodeFSP.copyFile(a, b, NodeFS.constants.COPYFILE_FICLONE));
 
-  const metaDir = NodePath.join(options.cacheRoot, ".meta");
-  const stageDir = NodePath.join(metaDir, "stage");
-  const standbyMetaDir = NodePath.join(metaDir, STANDBY_META_DIR_NAME);
+  const metaDir = join(opts.cacheRoot, ".meta");
+  const [stageDir, sbMetaDir] = [join(metaDir, "stage"), join(metaDir, STANDBY_META_DIR_NAME)];
   const activity = new Map<string, { openCount: number; lastActivityAt: number }>();
-  const activeMeta = new Map<string, StandbyMeta>();
-  const inFlight = new Map<string, Promise<boolean>>();
-  const replenishments = new Set<Promise<void>>();
+
+  const [activeMeta, inFlight, replenishments] = [
+    new Map<string, StandbyMeta>(),
+    new Map<string, Promise<boolean>>(),
+    new Set<Promise<void>>(),
+  ];
+
   let cowPromise: Promise<boolean> | null = null;
   let disposed = false;
-
-  const metaPathOf = (id: string) => resolveStandbyMetadataPath(options.cacheRoot, id);
-  const slotPathOf = (id: string) => resolveStandbySlotPath(options.cacheRoot, id);
+  const metaPathOf = (id: string) => resolveStandbyMetadataPath(opts.cacheRoot, id);
+  const slotPathOf = (id: string) => resolveStandbySlotPath(opts.cacheRoot, id);
+  const stageName = (pfx: string) => join(metaDir, `.stage-${pfx}-${NodeCrypto.randomUUID()}`);
 
   const detectCow = () =>
     (cowPromise ??= (
-      options.probeCowSupport
-        ? options.probeCowSupport(stageDir)
+      opts.probeCowSupport
+        ? opts.probeCowSupport(stageDir)
         : (async () => {
             await S.mkdirp(stageDir);
             const id = NodeCrypto.randomUUID();
-
-            const [src, dst] = [
-              NodePath.join(stageDir, `.cow-src-${id}`),
-              NodePath.join(stageDir, `.cow-dst-${id}`),
-            ];
+            const [src, dst] = [join(stageDir, `.cow-src-${id}`), join(stageDir, `.cow-dst-${id}`)];
 
             try {
               await NodeFSP.writeFile(src, "x", { mode: 0o600 });
@@ -373,34 +335,38 @@ export function createLocalMirrorStandbyPool(options: {
       lastActivityAt: nowFn(),
     });
 
-  const withinNonCowBudget = (id: string, nextBytes: number) => {
-    let total = 0;
-
-    for (const m of activeMeta.values()) if (!m.cowUsed) total += m.estimatedBytes;
+  const withinBudget = (id: string, nextBytes: number) => {
     const prev = activeMeta.get(id);
 
-    return total - (prev?.cowUsed ? 0 : (prev?.estimatedBytes ?? 0)) + nextBytes <= maxNonCowBytes;
+    const total = [...activeMeta.values()].reduce(
+      (s, m) => s + (m.cowUsed ? 0 : m.estimatedBytes),
+      0,
+    );
+
+    return total - (prev?.cowUsed ? 0 : (prev?.estimatedBytes ?? 0)) + nextBytes <= maxNonCow;
   };
 
-  const removeSlot = async (id: string) => {
-    activeMeta.delete(id);
-    await Promise.all([S.rmQuiet(slotPathOf(id)), S.rmQuiet(metaPathOf(id))]);
-  };
+  const removeSlot = async (id: string) => (
+    activeMeta.delete(id),
+    await Promise.all([S.rmQuiet(slotPathOf(id)), S.rmQuiet(metaPathOf(id))])
+  );
 
   const enforceCap = async (incomingId: string) => {
-    for (const f of await S.readDirs(standbyMetaDir)) {
+    for (const f of await S.readDirs(sbMetaDir)) {
       if (!f.isFile() || !f.name.endsWith(".json")) continue;
-      const loaded = await S.readJson(NodePath.join(standbyMetaDir, f.name), decodeStandbyMeta);
-
-      if (loaded && !activeMeta.has(loaded.projectId)) activeMeta.set(loaded.projectId, loaded);
+      const loaded = await S.readJson(join(sbMetaDir, f.name), decodeStandbyMeta);
+      void (
+        loaded &&
+        !activeMeta.has(loaded.projectId) &&
+        activeMeta.set(loaded.projectId, loaded)
+      );
     }
 
     const existing: string[] = [];
 
-    for (const id of activeMeta.keys()) {
+    for (const id of activeMeta.keys())
       if (!(await S.pathExists(slotPathOf(id)))) activeMeta.delete(id);
       else if (id !== incomingId) existing.push(id);
-    }
 
     const score = (id: string) => {
       const a = activity.get(id);
@@ -410,120 +376,125 @@ export function createLocalMirrorStandbyPool(options: {
 
     existing.sort((a, b) => score(a) - score(b));
 
-    while (existing.length >= maxProjects) await removeSlot(existing.shift()!);
+    while (existing.length >= maxProj) await removeSlot(existing.shift()!);
   };
 
-  const replaceAtomically = async (stagePath: string, destPath: string) => {
-    if (await S.pathExists(destPath)) {
-      const trash = NodePath.join(metaDir, `.trash-${NodeCrypto.randomUUID()}`);
-      await NodeFSP.rename(destPath, trash).catch(() => S.rmQuiet(destPath));
+  const replaceAtomic = async (stage: string, dest: string) => {
+    if (await S.pathExists(dest)) {
+      const trash = join(metaDir, `.trash-${NodeCrypto.randomUUID()}`);
+      await NodeFSP.rename(dest, trash).catch(() => S.rmQuiet(dest));
       await S.rmQuiet(trash);
     }
 
-    await NodeFSP.rename(stagePath, destPath);
+    await NodeFSP.rename(stage, dest);
   };
 
-  const saveMeta = async (
-    base: Omit<StandbyMeta, "version" | "baseCommitSha" | "baseManifestRev">,
+  const commitSlot = async (
+    staging: string,
+    base: Omit<StandbyMeta, "version" | "baseCommitSha" | "baseManifestRev" | "createdAtMs">,
     sha?: string,
     rev?: number,
   ) => {
-    const meta: Types.Mutable<StandbyMeta> = { version: 1, ...base };
-    S.setIf(meta, "baseCommitSha", sha);
-    S.setIf(meta, "baseManifestRev", rev);
-    await S.writeJsonAtomic(metaPathOf(meta.projectId), standbyMetaDir, meta, platform);
+    await replaceAtomic(staging, slotPathOf(base.projectId));
+
+    const meta = S.assignDefined<Types.Mutable<StandbyMeta>>(
+      { version: 1, ...base, createdAtMs: nowFn() },
+      { baseCommitSha: sha, baseManifestRev: rev },
+    );
+
+    await S.writeJsonAtomic(metaPathOf(meta.projectId), sbMetaDir, meta, plat);
     activeMeta.set(meta.projectId, meta);
   };
 
-  const warmStandby = async (input: WarmStandbyInput): Promise<boolean> => {
+  const warmStandby = async (
+    projectId: string,
+    environmentId: C.EnvironmentId,
+    sourceWorkspaceRoot: string,
+    sourceLocalPath: string,
+    ancestor: ReadonlyMap<string, Snap>,
+    baseCommitSha?: string,
+    baseManifestRev?: number,
+  ) => {
     if (disposed) return false;
-    const active = inFlight.get(input.projectId);
+    const active = inFlight.get(projectId);
 
     if (active) return active;
 
     const run = (async () => {
-      recordProjectActivity(input.projectId);
+      recordProjectActivity(projectId);
 
-      if (!(await S.pathExists(input.sourceLocalPath))) return false;
+      if (!(await S.pathExists(sourceLocalPath))) return false;
       const cowUsed = await detectCow();
 
-      if (!cowUsed && !withinNonCowBudget(input.projectId, S.estimateAncestorBytes(input.ancestor)))
-        return false;
-      await enforceCap(input.projectId);
-      await S.mkdirp(standbyMetaDir);
-      const staging = NodePath.join(metaDir, `.stage-standby-${NodeCrypto.randomUUID()}`);
+      if (!cowUsed && !withinBudget(projectId, S.estimateAncestorBytes(ancestor))) return false;
+      await enforceCap(projectId);
+      await S.mkdirp(sbMetaDir);
+      const staging = stageName("standby");
 
       try {
-        const cloned = await cloneDirectoryTreeCoW(
-          input.sourceLocalPath,
-          staging,
-          platform,
-          cloneFileFn,
+        const cloned = await cloneTree(sourceLocalPath, staging, plat, cloneFile);
+        // Audit 3 C1: hash-verify cloned staging tree against mirror ancestor so unsynced edits never leak.
+        const verified = await scanAncestor(staging, plat);
+
+        const expFiles = [...ancestor].filter(
+          ([r, e]) => e.kind === "file" && !Filter.isExcludedLocalMirrorPath(r),
         );
 
-        // Audit 3 C1: hash-verify cloned staging tree against mirror ancestor so unsynced edits never leak.
-        const verified = await scanDirectoryAncestor(staging, platform);
-        let expCount = 0;
-        let matches = !disposed;
+        const matches =
+          !disposed &&
+          [...verified.values()].filter((e) => e.kind === "file").length === expFiles.length &&
+          expFiles.every(([r, exp]) => {
+            const got = verified.get(r);
 
-        for (const [rel, exp] of input.ancestor) {
-          if (exp.kind !== "file" || isExcludedLocalMirrorPath(rel)) continue;
-          expCount += 1;
-          const got = verified.get(rel);
+            return (
+              exp.kind === "file" &&
+              got?.kind === "file" &&
+              got.sha256 === exp.sha256 &&
+              (plat === "win32" || got.executable === exp.executable)
+            );
+          });
 
-          if (
-            got?.kind !== "file" ||
-            got.sha256 !== exp.sha256 ||
-            (platform !== "win32" && got.executable !== exp.executable)
-          ) {
-            matches = false;
-            break;
-          }
-        }
-
-        if (
-          !matches ||
-          [...verified.values()].filter((e) => e.kind === "file").length !== expCount
-        ) {
-          await S.rmQuiet(staging);
-
-          return false;
-        }
-
-        await replaceAtomically(staging, slotPathOf(input.projectId));
-        await saveMeta(
+        if (!matches) return (await S.rmQuiet(staging), false);
+        await commitSlot(
+          staging,
           {
-            projectId: input.projectId,
-            environmentId: input.environmentId,
-            sourceWorkspaceRoot: input.sourceWorkspaceRoot,
+            projectId,
+            environmentId,
+            sourceWorkspaceRoot,
             cowUsed,
             estimatedBytes: cloned.estimatedBytes,
-            createdAtMs: nowFn(),
             entries: Object.fromEntries(verified),
           },
-          input.baseCommitSha,
-          input.baseManifestRev,
+          baseCommitSha,
+          baseManifestRev,
         );
 
         return true;
       } catch {
-        await S.rmQuiet(staging);
-
-        return false;
+        return (await S.rmQuiet(staging), false);
       }
     })();
 
-    inFlight.set(input.projectId, run);
+    inFlight.set(projectId, run);
 
     try {
       return await run;
     } finally {
-      if (inFlight.get(input.projectId) === run) inFlight.delete(input.projectId);
+      void (inFlight.get(projectId) === run && inFlight.delete(projectId));
     }
   };
 
-  const scheduleReplenish = (input: WarmStandbyInput) => {
+  const scheduleReplenish = (
+    projectId: string,
+    envId: C.EnvironmentId,
+    srcRoot: string,
+    srcDir: string,
+    anc: ReadonlyMap<string, Snap>,
+    sha?: string,
+    rev?: number,
+  ) => {
     if (disposed) return;
+    const snap = new Map(anc);
 
     const p = new Promise<void>((r) =>
       setTimeout(
@@ -531,29 +502,23 @@ export function createLocalMirrorStandbyPool(options: {
           void (
             disposed
               ? Promise.resolve()
-              : warmStandby({ ...input, ancestor: new Map(input.ancestor) })
+              : warmStandby(projectId, envId, srcRoot, srcDir, snap, sha, rev)
           ).finally(r),
         25,
       ),
     );
 
-    replenishments.add(p);
-    void p.finally(() => replenishments.delete(p));
+    void (replenishments.add(p), p.finally(() => replenishments.delete(p)));
   };
 
-  const inspectValidSlot = async (id: string, envId: EnvironmentId) => {
+  const inspectValidSlot = async (id: string, envId: C.EnvironmentId) => {
     const slotPath = slotPathOf(id);
 
     if (!(await S.pathExists(slotPath))) return null;
     const meta = activeMeta.get(id) ?? (await S.readJson(metaPathOf(id), decodeStandbyMeta));
 
     // Audit 4 H6: reject & trash standby slot with missing/corrupt metadata (never allow cross-env claim).
-    if (!meta) {
-      await removeSlot(id);
-
-      return null;
-    }
-
+    if (!meta) return (await removeSlot(id), null);
     activeMeta.set(id, meta);
 
     return meta.environmentId === envId ? { slotPath, meta } : null;
@@ -564,51 +529,49 @@ export function createLocalMirrorStandbyPool(options: {
       await Promise.all([...replenishments, ...inFlight.values()]);
   };
 
-  const runDelta = async (opts: {
-    readonly workspaceRoot: string;
-    readonly base: {
-      readonly workspaceRoot?: string | undefined;
-      readonly baseCommitSha?: string | undefined;
-      readonly baseManifestRev?: number | undefined;
-    };
-    readonly targetCommitSha?: string | undefined;
-    readonly workDir: string;
-    readonly cloneFrom?: string | undefined;
-    readonly ancestor: Map<string, LocalMirrorEntrySnapshot>;
-    readonly onBeforeApply?: (() => void) | undefined;
-    readonly cancelled?: () => boolean;
-    readonly fetchDelta: (req: C.LocalMirrorWorktreeDeltaRequest) => Promise<Response | null>;
-    readonly onFileBlobPatched?: ((sha256: string, bytes: Uint8Array) => Promise<void>) | undefined;
-  }) => {
+  const runDelta = async (
+    workspaceRoot: string,
+    base: Opt<{ workspaceRoot: string; baseCommitSha: string; baseManifestRev: number }>,
+    workDir: string,
+    anc: Map<string, Snap>,
+    fetchDelta: (req: C.LocalMirrorWorktreeDeltaRequest) => Promise<Response | null>,
+    extra?: Opt<{
+      targetCommitSha: string;
+      cloneFrom: string;
+      onBeforeApply: () => void;
+      cancelled: () => boolean;
+      onPatched: (sha256: string, bytes: Uint8Array) => Promise<void>;
+    }>,
+  ) => {
     // Audit 3 M9: include baseEntries whenever targetCommitSha is unset (live worktree) so
     // uncommitted/gitignored base state never leaks; committed targetCommitSha diffs use git diff.
-    const req: Types.Mutable<C.LocalMirrorWorktreeDeltaRequest> = {
-      workspaceRoot: opts.workspaceRoot,
-      ...(opts.base.baseCommitSha === undefined || opts.targetCommitSha === undefined
-        ? {
-            baseEntries: [...opts.ancestor].flatMap(([relativePath, e]) =>
-              e.kind === "file"
-                ? [{ relativePath, sha256: e.sha256, executable: e.executable }]
-                : [],
-            ),
-          }
-        : undefined),
-    };
+    const baseEntries =
+      base.baseCommitSha === undefined || extra?.targetCommitSha === undefined
+        ? [...anc].flatMap(([relativePath, e]) =>
+            e.kind === "file" ? [{ relativePath, sha256: e.sha256, executable: e.executable }] : [],
+          )
+        : undefined;
 
-    S.setIf(req, "baseWorkspaceRoot", opts.base.workspaceRoot);
-    S.setIf(req, "baseCommitSha", opts.base.baseCommitSha);
-    S.setIf(req, "baseManifestRev", opts.base.baseManifestRev);
-    S.setIf(req, "targetCommitSha", opts.targetCommitSha);
+    const req = S.assignDefined<Types.Mutable<C.LocalMirrorWorktreeDeltaRequest>>(
+      { workspaceRoot },
+      {
+        baseEntries,
+        baseWorkspaceRoot: base.workspaceRoot,
+        baseCommitSha: base.baseCommitSha,
+        baseManifestRev: base.baseManifestRev,
+        targetCommitSha: extra?.targetCommitSha,
+      },
+    );
 
     try {
       let clonedBytes = 0;
-      const respPromise = opts.fetchDelta(req);
-      opts.onBeforeApply?.();
+      const respPromise = fetchDelta(req);
+      extra?.onBeforeApply?.();
 
-      const resp = opts.cloneFrom
+      const resp = extra?.cloneFrom
         ? (
             await Promise.all([
-              cloneDirectoryTreeCoW(opts.cloneFrom, opts.workDir, platform, cloneFileFn).then(
+              cloneTree(extra.cloneFrom, workDir, plat, cloneFile).then(
                 (c) => void (clonedBytes = c.estimatedBytes),
               ),
               respPromise,
@@ -616,39 +579,25 @@ export function createLocalMirrorStandbyPool(options: {
           )[1]
         : await respPromise;
 
-      if (opts.cancelled?.())
-        return { ok: false as const, cancelled: true as const, reason: "cancelled" };
+      if (extra?.cancelled?.()) return { ...failOk("cancelled"), cancelled: true as const };
+      const applied = await applyDeltaStream(workDir, resp, anc, plat, extra?.onPatched);
 
-      const applied = await applyDeltaStream(
-        opts.workDir,
-        resp,
-        opts.ancestor,
-        platform,
-        opts.onFileBlobPatched,
-      );
-
-      if (opts.cancelled?.() || !applied.ok)
-        return {
-          ok: false as const,
-          cancelled: Boolean(opts.cancelled?.()),
-          reason: applied.ok ? "cancelled" : applied.reason,
-        };
-
-      return { ok: true as const, meta: applied.meta, records: applied.records, clonedBytes };
+      return extra?.cancelled?.() || !applied.ok
+        ? {
+            ...failOk(applied.ok ? "cancelled" : applied.reason),
+            cancelled: Boolean(extra?.cancelled?.()),
+          }
+        : { ok: true as const, meta: applied.meta, records: applied.records, clonedBytes };
     } catch (e) {
       return {
-        ok: false as const,
-        cancelled: Boolean(opts.cancelled?.() || (e instanceof Error && e.name === "AbortError")),
-        reason: e instanceof Error ? e.message : "Worktree delta pipeline failed.",
+        ...failOk(e instanceof Error ? e.message : "Delta failed."),
+        cancelled: Boolean(extra?.cancelled?.() || (e instanceof Error && e.name === "AbortError")),
       };
     }
   };
 
-  const resolveSibling = async (fallback?: StandbySiblingSource) =>
-    fallback && (await S.pathExists(fallback.localPath)) ? fallback : null;
-
-  const stageDirName = (prefix: string) =>
-    NodePath.join(metaDir, `.stage-${prefix}-${NodeCrypto.randomUUID()}`);
+  const resolveSibling = async (fb?: StandbySiblingSource) =>
+    fb && (await S.pathExists(fb.localPath)) ? fb : null;
 
   const baseFrom = (meta: StandbyMeta | null, sib: StandbySiblingSource | null) =>
     meta ? { workspaceRoot: meta.sourceWorkspaceRoot, ...meta } : sib!;
@@ -657,103 +606,82 @@ export function createLocalMirrorStandbyPool(options: {
     hasStandby: (id: string) => S.pathExists(slotPathOf(id)),
     warmStandby,
     scheduleReplenish,
-    hydrateWorktree: async (input: {
-      readonly projectId: string;
-      readonly environmentId: EnvironmentId;
-      readonly workspaceRoot: string;
-      readonly targetLocalPath: string;
-      readonly ancestor: Map<string, LocalMirrorEntrySnapshot>;
-      readonly targetCommitSha?: string | undefined;
-      readonly fallbackSibling?: StandbySiblingSource | undefined;
-      readonly fetchDelta: (request: C.LocalMirrorWorktreeDeltaRequest) => Promise<Response | null>;
-      readonly onFileBlobPatched?:
-        | ((sha256: string, bytes: Uint8Array) => Promise<void>)
-        | undefined;
-    }) => {
-      recordProjectActivity(input.projectId);
-      const validSlot = await inspectValidSlot(input.projectId, input.environmentId);
+    hydrateWorktree: async (
+      projectId: string,
+      envId: C.EnvironmentId,
+      wsRoot: string,
+      targetDir: string,
+      anc: Map<string, Snap>,
+      fetchDelta: (r: C.LocalMirrorWorktreeDeltaRequest) => Promise<Response | null>,
+      extra?: Opt<{
+        targetCommitSha: string;
+        fallbackSibling: StandbySiblingSource;
+        onFileBlobPatched: (sha256: string, bytes: Uint8Array) => Promise<void>;
+      }>,
+    ) => {
+      recordProjectActivity(projectId);
+      const validSlot = await inspectValidSlot(projectId, envId);
       await S.mkdirp(metaDir);
       let claimed: { workDir: string; meta: StandbyMeta } | null = null;
 
       if (validSlot) {
-        const workDir = stageDirName("wt");
+        const workDir = stageName("wt");
 
         try {
           await NodeFSP.rename(validSlot.slotPath, workDir);
-          activeMeta.delete(input.projectId);
-          void S.rmQuiet(metaPathOf(input.projectId));
+          void (activeMeta.delete(projectId), S.rmQuiet(metaPathOf(projectId)));
           claimed = { workDir, meta: validSlot.meta };
         } catch (e) {
           if (!(e instanceof Error) || errnoCode(e) !== "ENOENT") throw e;
         }
       }
 
-      const sib = !claimed ? await resolveSibling(input.fallbackSibling) : null;
+      const sib = !claimed ? await resolveSibling(extra?.fallbackSibling) : null;
 
-      if (!claimed && !sib)
-        return {
-          ok: false as const,
-          reason: "No standby slot or sibling project mirror available.",
-        };
-      const workDir = claimed ? claimed.workDir : stageDirName("wt");
-      const baseAnc = input.ancestor;
-      baseAnc.clear();
+      if (!claimed && !sib) return failOk("No standby slot or sibling available.");
+      const workDir = claimed ? claimed.workDir : stageName("wt");
+      anc.clear();
 
       const populateAnc = () => {
         if (claimed) {
-          const ents = claimed.meta.entries;
-
-          for (const k in ents) if (Object.hasOwn(ents, k)) baseAnc.set(k, ents[k]!);
-        } else for (const [k, v] of sib!.ancestor) baseAnc.set(k, v);
+          for (const k in claimed.meta.entries)
+            if (Object.hasOwn(claimed.meta.entries, k)) anc.set(k, claimed.meta.entries[k]!);
+        } else sib!.ancestor.forEach((v, k) => anc.set(k, v));
       };
 
-      const needBaseEntries =
-        baseFrom(claimed?.meta ?? null, sib).baseCommitSha === undefined ||
-        input.targetCommitSha === undefined;
+      const base = baseFrom(claimed?.meta ?? null, sib);
+      const needBase = base.baseCommitSha === undefined || extra?.targetCommitSha === undefined;
+      void (needBase && populateAnc());
 
-      if (needBaseEntries) populateAnc();
-
-      const res = await runDelta({
-        workspaceRoot: input.workspaceRoot,
-        base: baseFrom(claimed?.meta ?? null, sib),
-        targetCommitSha: input.targetCommitSha,
-        workDir,
+      const res = await runDelta(wsRoot, base, workDir, anc, fetchDelta, {
+        targetCommitSha: extra?.targetCommitSha,
         cloneFrom: sib?.localPath,
-        ancestor: baseAnc,
-        onBeforeApply: needBaseEntries ? undefined : populateAnc,
-        fetchDelta: input.fetchDelta,
-        onFileBlobPatched: input.onFileBlobPatched,
+        onBeforeApply: needBase ? undefined : populateAnc,
+        onPatched: extra?.onFileBlobPatched,
       });
 
-      if (!res.ok) {
-        baseAnc.clear();
-        await S.rmQuiet(workDir);
-
-        return { ok: false as const, reason: res.reason };
-      }
+      if (!res.ok) return (anc.clear(), await S.rmQuiet(workDir), failOk(res.reason));
 
       try {
-        await S.mkdirp(NodePath.dirname(input.targetLocalPath));
-        await replaceAtomically(workDir, input.targetLocalPath);
+        await S.mkdirp(dirname(targetDir));
+        await replaceAtomic(workDir, targetDir);
       } catch (e) {
-        baseAnc.clear();
-        await S.rmQuiet(workDir);
-
-        return {
-          ok: false as const,
-          reason: e instanceof Error ? e.message : "Failed to promote patched worktree.",
-        };
+        return (
+          anc.clear(),
+          await S.rmQuiet(workDir),
+          failOk(e instanceof Error ? e.message : "Failed to promote worktree.")
+        );
       }
 
-      scheduleReplenish({
-        projectId: input.projectId,
-        environmentId: input.environmentId,
-        sourceWorkspaceRoot: input.workspaceRoot,
-        sourceLocalPath: input.targetLocalPath,
-        ancestor: input.ancestor,
-        baseCommitSha: res.meta.targetCommitSha,
-        baseManifestRev: res.meta.targetManifestRev,
-      });
+      scheduleReplenish(
+        projectId,
+        envId,
+        wsRoot,
+        targetDir,
+        anc,
+        res.meta.targetCommitSha,
+        res.meta.targetManifestRev,
+      );
 
       return {
         ok: true as const,
@@ -765,98 +693,326 @@ export function createLocalMirrorStandbyPool(options: {
         targetManifestRev: res.meta.targetManifestRev,
       };
     },
-    prewarmWorktreeDelta: async (input: {
-      readonly projectId: string;
-      readonly environmentId: EnvironmentId;
-      readonly workspaceRoot: string;
-      readonly targetCommitSha?: string | undefined;
-      readonly fallbackSibling?: StandbySiblingSource | undefined;
-      readonly signal?: AbortSignal | undefined;
-      readonly fetchDelta: (
-        request: C.LocalMirrorWorktreeDeltaRequest,
+    prewarmWorktreeDelta: async (
+      projectId: string,
+      envId: C.EnvironmentId,
+      wsRoot: string,
+      fetchDelta: (
+        r: C.LocalMirrorWorktreeDeltaRequest,
         signal?: AbortSignal,
-      ) => Promise<Response | null>;
-    }): Promise<
-      | { readonly status: "warmed"; readonly appliedDeltas: number }
-      | { readonly status: "already-warm" | "skipped-no-standby" | "cancelled" }
-      | { readonly status: "failed"; readonly reason: string }
-    > => {
-      const cancelled = () => disposed || input.signal?.aborted === true;
+      ) => Promise<Response | null>,
+      extra?: Opt<{
+        targetCommitSha: string;
+        fallbackSibling: StandbySiblingSource;
+        signal: AbortSignal;
+      }>,
+    ) => {
+      const cancelled = () => disposed || extra?.signal?.aborted === true;
 
-      if (cancelled()) return { status: "cancelled" };
-      const validSlot = await inspectValidSlot(input.projectId, input.environmentId);
+      if (cancelled()) return CANCEL;
+      const validSlot = await inspectValidSlot(projectId, envId);
 
       if (
         validSlot &&
-        validSlot.meta.sourceWorkspaceRoot === input.workspaceRoot &&
-        (input.targetCommitSha === undefined ||
-          validSlot.meta.baseCommitSha === input.targetCommitSha)
+        validSlot.meta.sourceWorkspaceRoot === wsRoot &&
+        (extra?.targetCommitSha === undefined ||
+          validSlot.meta.baseCommitSha === extra.targetCommitSha)
       )
-        return { status: "already-warm" };
-      const sib = !validSlot ? await resolveSibling(input.fallbackSibling) : null;
+        return WARM;
+      const sib = !validSlot ? await resolveSibling(extra?.fallbackSibling) : null;
 
-      if (!validSlot && !sib) return { status: "skipped-no-standby" };
+      if (!validSlot && !sib) return { status: "skipped-no-standby" as const };
       const baseAnc = new Map(validSlot ? Object.entries(validSlot.meta.entries) : sib!.ancestor);
       const cowUsed = await detectCow();
 
-      if (
-        cancelled() ||
-        (!cowUsed && !withinNonCowBudget(input.projectId, S.estimateAncestorBytes(baseAnc)))
-      )
-        return { status: cancelled() ? "cancelled" : "skipped-no-standby" };
-      await enforceCap(input.projectId);
-      await S.mkdirp(standbyMetaDir);
-      const staging = stageDirName("prewarm-standby");
+      if (cancelled() || (!cowUsed && !withinBudget(projectId, S.estimateAncestorBytes(baseAnc))))
+        return cancelled() ? CANCEL : { status: "skipped-no-standby" as const };
+      await enforceCap(projectId);
+      await S.mkdirp(sbMetaDir);
+      const staging = stageName("prewarm-standby");
 
-      const res = await runDelta({
-        workspaceRoot: input.workspaceRoot,
-        base: baseFrom(validSlot?.meta ?? null, sib),
-        targetCommitSha: input.targetCommitSha,
-        workDir: staging,
-        cloneFrom: validSlot ? validSlot.slotPath : sib!.localPath,
-        ancestor: baseAnc,
-        cancelled,
-        fetchDelta: (r) => input.fetchDelta(r, input.signal),
-      });
+      const res = await runDelta(
+        wsRoot,
+        baseFrom(validSlot?.meta ?? null, sib),
+        staging,
+        baseAnc,
+        (r) => fetchDelta(r, extra?.signal),
+        {
+          targetCommitSha: extra?.targetCommitSha,
+          cloneFrom: validSlot ? validSlot.slotPath : sib!.localPath,
+          cancelled,
+        },
+      );
 
-      if (!res.ok) {
-        await S.rmQuiet(staging);
-
-        return res.cancelled ? { status: "cancelled" } : { status: "failed", reason: res.reason };
-      }
+      if (!res.ok) return (await S.rmQuiet(staging), res.cancelled ? CANCEL : failS(res.reason));
 
       try {
-        await replaceAtomically(staging, slotPathOf(input.projectId));
-        await saveMeta(
+        await commitSlot(
+          staging,
           {
-            projectId: input.projectId,
-            environmentId: input.environmentId,
-            sourceWorkspaceRoot: input.workspaceRoot,
+            projectId,
+            environmentId: envId,
+            sourceWorkspaceRoot: wsRoot,
             cowUsed,
             estimatedBytes: Math.max(res.clonedBytes, S.estimateAncestorBytes(baseAnc)),
-            createdAtMs: nowFn(),
             entries: Object.fromEntries(baseAnc),
           },
-          res.meta.targetCommitSha ?? input.targetCommitSha,
+          res.meta.targetCommitSha ?? extra?.targetCommitSha,
           res.meta.targetManifestRev,
         );
-        recordProjectActivity(input.projectId);
 
-        return { status: "warmed", appliedDeltas: res.records.length };
+        return (
+          recordProjectActivity(projectId),
+          { status: "warmed" as const, appliedDeltas: res.records.length }
+        );
       } catch (e) {
-        await S.rmQuiet(staging);
-
-        return {
-          status: "failed",
-          reason: e instanceof Error ? e.message : "Failed to promote pre-warmed standby.",
-        };
+        return (
+          await S.rmQuiet(staging),
+          failS(e instanceof Error ? e.message : "Failed to promote standby.")
+        );
       }
     },
     recordProjectActivity,
     awaitPendingReplenishments,
-    dispose: async () => {
-      disposed = true;
-      await awaitPendingReplenishments().catch(() => undefined);
+    dispose: async () => void ((disposed = true), await q(awaitPendingReplenishments())),
+  };
+}
+
+const isWarm = async (db: string, dir: string) => {
+  const [f, d] = await Promise.all([
+    NodeFSP.stat(db).then(
+      (s) => s.isFile(),
+      () => false,
+    ),
+    NodeFSP.stat(dir).then(
+      (s) => s.isDirectory(),
+      () => false,
+    ),
+  ]);
+
+  return f && d;
+};
+
+export function createLocalMirrorPrewarmCoordinator(
+  opts: {
+    readonly cacheRoot: string;
+    readonly authedFetch: S.RawFetchFn;
+    readonly standbyPool: ReturnType<typeof createLocalMirrorStandbyPool>;
+  } & Opt<{
+    hasActiveMirror: (envId: C.EnvironmentId, root: string) => boolean;
+    findCleanSiblingForProject: (
+      envId: C.EnvironmentId,
+      projectId: string,
+    ) => StandbySiblingSource | undefined;
+    onProjectPrewarmed: (
+      i: {
+        readonly projectId: string;
+        readonly environmentId: C.EnvironmentId;
+        readonly workspaceRoot: string;
+        readonly localPath: string;
+        readonly ancestorMetaPath: string;
+        readonly conflictDirPath: string;
+        readonly sizeBytes: number;
+      } & Opt<{ environmentLabel: string }>,
+    ) => void | Promise<void>;
+    platform: NodeJS.Platform;
+    clock: Prewarm.PrewarmClock;
+    maxBytesPerSec: number;
+    burstBytes: number;
+    initialEnabled: boolean;
+    projectDwellMs: number;
+  }>,
+) {
+  const plat = opts.platform ?? HostProcess.Platform.defaultValue();
+
+  const pacer = Prewarm.createTokenBucketPacer({
+    maxBytesPerSec: opts.maxBytesPerSec ?? Prewarm.LOCAL_MIRROR_PREWARM_MAX_BYTES_PER_SEC,
+    burstBytes: opts.burstBytes,
+    clock: opts.clock,
+  });
+
+  const scheduler = Prewarm.createLocalMirrorPrewarmScheduler({
+    dwellMs: opts.projectDwellMs ?? 0,
+    initialEnabled: opts.initialEnabled ?? true,
+    clock: opts.clock,
+  });
+
+  const pace = (r: Response | null, signal?: AbortSignal) =>
+    !r?.ok ? r : Prewarm.paceFetchResponse(r, pacer, signal ? { signal } : undefined);
+
+  const hydrator = createLocalMirrorPackHydrator({
+    authedFetch: async (e, m, p, i) => pace(await opts.authedFetch(e, m, p, i), i?.signal),
+    maxConcurrentStreamsPerEnv: 2,
+    platform: plat,
+  });
+
+  const postJson = <T>(envId: C.EnvironmentId, path: string, body: T, signal?: AbortSignal) =>
+    opts.authedFetch(envId, "POST", path, {
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+      signal,
+    });
+
+  const alreadyWarm = async (
+    envId: C.EnvironmentId,
+    root: string,
+    paths: { ancestorDbPath: string; localPath: string },
+  ) =>
+    Boolean(
+      opts.hasActiveMirror?.(envId, root) || (await isWarm(paths.ancestorDbPath, paths.localPath)),
+    );
+
+  const checkSkip = async (
+    i: { readonly environmentId: C.EnvironmentId; readonly workspaceRoot: string } & Opt<{
+      environmentLabel: string;
+      workspaceLabel: string;
+    }>,
+  ) => {
+    if (!scheduler.isEnabled()) return { skip: { status: "skipped-disabled" as const } };
+    const paths = S.resolveWorkspaceMirrorCachePaths({ cacheRoot: opts.cacheRoot, ...i });
+
+    return (await alreadyWarm(i.environmentId, i.workspaceRoot, paths))
+      ? { skip: WARM }
+      : { paths };
+  };
+
+  const setEnabled = (enabled: boolean) =>
+    void (scheduler.setEnabled(enabled), !enabled && hydrator.cancelAll());
+
+  return {
+    prewarmProject: async (i: C.DesktopLocalMirrorPrewarmProjectInput) => {
+      const check = await checkSkip(i);
+
+      if ("skip" in check) return check.skip;
+      const { paths } = check;
+      const { environmentId: envId, workspaceRoot: wsRoot } = i;
+
+      return scheduler.scheduleProjectPrewarm({
+        key: `project:${envId}\0${wsRoot}`,
+        ...i,
+        run: async (signal) => {
+          if (signal.aborted) return CANCEL;
+          else if (await alreadyWarm(envId, wsRoot, paths)) return WARM;
+          await S.ensureLocalMirrorCacheDirectories(opts.cacheRoot, plat);
+
+          const body = S.assignDefined<Types.Mutable<C.LocalMirrorManifestRequest>>(
+            { workspaceRoot: wsRoot, summaryOnly: true },
+            {
+              filterOverrides: i.filterOverrides
+                ? Filter.normalizeLocalMirrorFilterOverrides(i.filterOverrides)
+                : undefined,
+            },
+          );
+
+          const resp = await postJson(envId, C.LOCAL_MIRROR_MANIFEST_ROUTE, body, signal);
+
+          if (signal.aborted) return CANCEL;
+          else if (!resp?.ok)
+            return failS(
+              resp ? `Pre-warm preflight HTTP ${resp.status}.` : "No authenticated connection.",
+            );
+          // Audit 4 M6: fail closed when manifest preflight cannot be decoded.
+          const manifest = Option.getOrNull(decodeManifest(await resp.json().catch(() => null)));
+
+          if (signal.aborted) return CANCEL;
+          else if (!manifest) return failS("Invalid pre-warm manifest response.");
+
+          const filter = manifest.appliedFilter
+            ? Filter.normalizeLocalMirrorFilterOverrides(manifest.appliedFilter)
+            : i.filterOverrides;
+
+          const valve = manifest.safetyValve ?? manifest;
+
+          if (Prewarm.shouldAbortPrewarmForSafetyValve(valve))
+            return {
+              status: "skipped-safety-valve" as const,
+              reason: `Exceeds pre-warm limits (${valve.totalFiles} files, ${valve.totalBytes} bytes).`,
+            };
+          const anc = new Map<string, Snap>();
+
+          const hydrated = await hydrator.hydrateWorkspace(
+            `prewarm-${NodeCrypto.randomUUID()}`,
+            envId,
+            wsRoot,
+            paths.localPath,
+            paths.stagingDirPath,
+            anc,
+            {
+              supportsExecBit: plat !== "win32",
+              stopAfterWave1: true,
+              emitProgress: false,
+              signal,
+              filterOverrides: filter,
+              sendFilterQueryParams: filter ? i.filterOverrides !== undefined : undefined,
+            },
+          );
+
+          if (signal.aborted || (!hydrated.ok && hydrated.code === "cancelled")) return CANCEL;
+          else if (!hydrated.ok) return failS(hydrated.message);
+          await S.writeJsonAtomic(
+            paths.ancestorDbPath,
+            paths.stagingDirPath,
+            {
+              version: 1,
+              environmentId: envId,
+              workspaceRoot: wsRoot,
+              entries: Object.fromEntries(anc),
+            },
+            plat,
+          );
+
+          if (signal.aborted) return CANCEL;
+          await opts.standbyPool
+            .warmStandby(i.projectId, envId, wsRoot, paths.localPath, anc, i.baseCommitSha)
+            .catch(() => false);
+          await q(
+            Promise.resolve(
+              opts.onProjectPrewarmed?.({
+                ...i,
+                localPath: paths.localPath,
+                ancestorMetaPath: dirname(paths.ancestorDbPath),
+                conflictDirPath: paths.conflictDirPath,
+                sizeBytes: S.estimateAncestorBytes(anc),
+              }),
+            ),
+          );
+
+          return { status: "warmed" as const };
+        },
+      });
     },
+    prewarmWorktree: async (i: C.DesktopLocalMirrorPrewarmWorktreeInput) => {
+      const check = await checkSkip(i);
+
+      if ("skip" in check) return check.skip;
+
+      return scheduler.scheduleWorktreePrewarm({
+        key: `worktree:${i.environmentId}\0${i.projectId}\0${i.workspaceRoot}`,
+        ...i,
+        run: async (signal) => {
+          if (signal.aborted) return CANCEL;
+
+          const res = await opts.standbyPool.prewarmWorktreeDelta(
+            i.projectId,
+            i.environmentId,
+            i.workspaceRoot,
+            async (req, s) =>
+              pace(await postJson(i.environmentId, C.LOCAL_MIRROR_WORKTREE_DELTA_ROUTE, req, s), s),
+            {
+              targetCommitSha: i.targetCommitSha,
+              signal,
+              fallbackSibling: opts.findCleanSiblingForProject?.(i.environmentId, i.projectId),
+            },
+          );
+
+          return res.status === "failed" ? failS(res.reason) : { status: res.status };
+        },
+      });
+    },
+    cancelPrewarm: (i?: C.DesktopLocalMirrorCancelPrewarmInput) =>
+      scheduler.cancel(i ? { ...i } : { kind: "all" }),
+    setEnabled,
+    isEnabled: () => scheduler.isEnabled(),
+    dispose: () => setEnabled(false),
   };
 }

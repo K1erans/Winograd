@@ -1,6 +1,9 @@
-// @effect-diagnostics globalFetch:off globalDate:off globalTimers:off nodeBuiltinImport:off -- Shared Desktop UtilityProcess Local Mirror fs, containment, schema, and WS transport helpers.
+// @effect-diagnostics globalFetch:off globalDate:off globalTimers:off nodeBuiltinImport:off -- Shared Desktop UtilityProcess Local Mirror layout, connection, fs, containment, schema, and WS transport helpers.
+import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
+import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
+import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import * as C from "@t3tools/contracts";
@@ -11,21 +14,37 @@ import {
   isExcludedLocalMirrorPath,
 } from "@t3tools/shared/localMirrorFilter";
 import * as FsT from "@t3tools/shared/localMirrorFsTranslation";
-import { errnoCode } from "@t3tools/shared/localMirrorPath";
+import * as PathUtil from "@t3tools/shared/localMirrorPath";
 import type { LocalMirrorEntrySnapshot } from "@t3tools/shared/localMirrorReconcile";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
-import {
-  createLocalMirrorConnectionManager,
-  type LocalMirrorRouteDecision,
-  type LocalMirrorWsAccessResult,
-} from "./LocalMirrorConnectionManager.ts";
 
+const { join, dirname, resolve, relative, isAbsolute, sep, posix, win32 } = NodePath;
+const { lstat, realpath, unlink, readFile, writeFile, chmod, mkdir, readdir } = NodeFSP;
+const { errnoCode } = PathUtil;
 const enc = new TextEncoder();
+const isNoEnt = (e: Error) => errnoCode(e) === "ENOENT";
+const hardenedRoots = new Set<string>();
 
-const decodeWsMsg = Schema.decodeUnknownOption(
-  Schema.fromJsonString(C.LocalMirrorWatchServerMessageSchema),
+const SUBDIRS =
+  ",m,f,.meta,.meta/ancestors,.meta/blobs,.meta/mirrors,.meta/conflicts,.meta/stage".split(",");
+
+export const decJson = <A>(s: Schema.Codec<A, unknown, never, never>) =>
+  Schema.decodeUnknownOption(Schema.fromJsonString(s));
+
+const decodeWsMsg = decJson(C.LocalMirrorWatchServerMessageSchema);
+
+const decodeTls = decJson(
+  Schema.Struct({ version: Schema.Literal(1), tlsEnvironmentIds: Schema.Array(Schema.String) }),
+);
+
+const decodeForbidden = Schema.decodeUnknownOption(
+  Schema.Struct({
+    code: Schema.optional(Schema.String),
+    requiredPermission: Schema.optional(Schema.String),
+    requiredScope: Schema.optional(Schema.String),
+  }),
 );
 
 export const LocalMirrorEntrySchema = Schema.Union([
@@ -44,10 +63,8 @@ export const LocalMirrorEntrySchema = Schema.Union([
   }),
 ]);
 
-export const decodeAncestorEntriesJson = Schema.decodeUnknownOption(
-  Schema.fromJsonString(
-    Schema.Struct({ entries: Schema.Record(Schema.String, LocalMirrorEntrySchema) }),
-  ),
+export const decodeAncestorEntriesJson = decJson(
+  Schema.Struct({ entries: Schema.Record(Schema.String, LocalMirrorEntrySchema) }),
 );
 
 export interface LocalMirrorWebSocketEvent {
@@ -58,8 +75,8 @@ export interface LocalMirrorWebSocketEvent {
 export interface LocalMirrorWebSocketLike {
   readonly readyState: number;
   readonly addEventListener: (
-    type: "open" | "message" | "close" | "error",
-    listener: (event: LocalMirrorWebSocketEvent) => void,
+    t: "open" | "message" | "close" | "error",
+    fn: (e: LocalMirrorWebSocketEvent) => void,
   ) => void;
   readonly send: (data: string) => void;
   readonly close: () => void;
@@ -72,25 +89,7 @@ export interface LocalMirrorAccessRequest {
   readonly forceRefresh?: boolean | undefined;
 }
 
-export type FetchedRemoteFileResult =
-  | {
-      readonly ok: true;
-      readonly bytes: Uint8Array;
-      readonly sha256: string;
-      readonly executable: boolean;
-      readonly mtimeMs: number;
-    }
-  | {
-      readonly ok: false;
-      readonly code:
-        | "no-access"
-        | "not-found"
-        | "too-large"
-        | "blocked"
-        | "unauthorized"
-        | "sync-failed";
-      readonly message: string;
-    };
+export const q = <T>(p: Promise<T>) => p.catch(() => undefined);
 
 export const fail = <Code extends string>(code: Code, message: string) => ({
   ok: false as const,
@@ -98,55 +97,482 @@ export const fail = <Code extends string>(code: Code, message: string) => ({
   message,
 });
 
-export const sha256Hex = (data: Uint8Array | string) =>
-  NodeCrypto.createHash("sha256").update(data).digest("hex");
+export const sha256Hex = (d: Uint8Array | string) =>
+  NodeCrypto.createHash("sha256").update(d).digest("hex");
 
-export const shortHash4 = (value: string) => sha256Hex(value).slice(0, 4);
+export const shortHash4 = (v: string) => sha256Hex(v).slice(0, 4);
 
 export const buildFileApiPath = (workspaceRoot: string, relativePath: string) =>
   `${C.LOCAL_MIRROR_FILE_ROUTE}?${new URLSearchParams({ workspaceRoot, relativePath }).toString()}`;
 
 export const pathExists = (p: string) =>
-  NodeFSP.lstat(p).then(
+  lstat(p).then(
     () => true,
     () => false,
   );
 
-export const rmQuiet = (p: string) =>
-  NodeFSP.rm(p, { recursive: true, force: true }).catch(() => undefined);
-
-export const mkdirp = (p: string) => NodeFSP.mkdir(p, { recursive: true, mode: 0o700 });
-
-export const readDirs = (p: string) => NodeFSP.readdir(p, { withFileTypes: true }).catch(() => []);
+export const rmQuiet = (p: string) => q(NodeFSP.rm(p, { recursive: true, force: true }));
+export const mkdirp = (p: string) => mkdir(p, { recursive: true, mode: 0o700 });
+export const readDirs = (p: string) => readdir(p, { withFileTypes: true }).catch(() => []);
 
 export const readOptionalBytes = (p: string) =>
-  NodeFSP.readFile(p).then(
+  readFile(p).then(
     (b) => new Uint8Array(b),
     () => null,
   );
 
-export const readJson = async <A>(
-  p: string,
-  decode: (raw: string) => Option.Option<A>,
-): Promise<A | null> => {
-  const raw = await NodeFSP.readFile(p, "utf8").catch(() => null);
+export const readJson = <A>(p: string, d: (raw: string) => Option.Option<A>) =>
+  readFile(p, "utf8").then(
+    (raw) => Option.getOrNull(d(raw)),
+    () => null,
+  );
 
-  return raw !== null ? Option.getOrNull(decode(raw)) : null;
-};
+export const assignDefined = <T extends object>(
+  t: T,
+  patch: { [K in keyof T]?: T[K] | undefined },
+): T => (
+  Object.entries(patch).forEach(([k, v]) => v !== undefined && Object.assign(t, { [k]: v })),
+  t
+);
 
-export const setIf = <T, K extends keyof T>(target: T, key: K, value: T[K] | undefined) => {
-  if (value !== undefined) target[key] = value;
-};
+export const removeEntryIfPresent = (p: string, isDir: boolean) =>
+  (isDir ? NodeFSP.rmdir(p) : unlink(p)).then(
+    () => true,
+    (e) => e instanceof Error && isNoEnt(e),
+  );
 
-export const removeEntryIfPresent = async (p: string, isDir: boolean) => {
-  try {
-    await (isDir ? NodeFSP.rmdir(p) : NodeFSP.unlink(p));
+const defaultExec = (f: string, a: readonly string[]) =>
+  new Promise<void>((res, rej) =>
+    NodeChildProcess.execFile(f, [...a], { windowsHide: true, timeout: 5_000 }, (e) =>
+      e ? rej(e) : res(),
+    ),
+  );
 
-    return true;
-  } catch (e) {
-    return e instanceof Error && errnoCode(e) === "ENOENT";
+export function resolveLocalMirrorCacheRoot(i?: {
+  readonly platform?: NodeJS.Platform;
+  readonly homeDir?: string;
+  readonly env?: Readonly<Record<string, string | undefined>>;
+}): string {
+  const [plat, home, env] = [
+    i?.platform ?? HostProcess.Platform.defaultValue(),
+    i?.homeDir ?? NodeOS.homedir(),
+    i?.env ?? process.env,
+  ];
+
+  if (plat === "darwin") return posix.join(home, "Library", "Caches", "Winograd");
+  else if (plat === "win32")
+    return win32.join(env.LOCALAPPDATA?.trim() || win32.join(home, "AppData", "Local"), "Winograd");
+
+  return posix.join(env.XDG_CACHE_HOME?.trim() || posix.join(home, ".cache"), "winograd");
+}
+
+export async function ensureLocalMirrorCacheDirectories(
+  cacheRoot: string,
+  plat: NodeJS.Platform = HostProcess.Platform.defaultValue(),
+  opts?: {
+    readonly execFile?: (f: string, a: readonly string[]) => Promise<void>;
+    readonly currentUserName?: () => string | null;
+  },
+) {
+  for (const s of SUBDIRS) {
+    const dir = s ? join(cacheRoot, ...s.split("/")) : cacheRoot;
+    await mkdirp(dir);
+    void (plat !== "win32" && (await chmod(dir, 0o700)));
   }
+
+  void (
+    plat === "darwin" &&
+    (await q(writeFile(join(cacheRoot, ".meta", ".metadata_never_index"), "", { flag: "a" })))
+  );
+  const [execFile, useDefault] = [opts?.execFile ?? defaultExec, !opts?.execFile];
+
+  if (useDefault && hardenedRoots.has(cacheRoot)) return;
+  else if (plat === "darwin")
+    await execFile("tmutil", ["addexclusion", cacheRoot]).catch(() =>
+      q(
+        execFile("xattr", [
+          "-w",
+          "com.apple.metadata:com_apple_backup_excludeItem",
+          "com.apple.backupd",
+          cacheRoot,
+        ]),
+      ),
+    );
+  else if (plat === "win32") {
+    let user: string | null = null;
+
+    try {
+      user = opts?.currentUserName
+        ? opts.currentUserName()
+        : NodeOS.userInfo().username.trim() || null;
+    } catch {}
+
+    void (
+      user &&
+      /^[\w.-]+$/.test(user) &&
+      (await q(execFile("icacls", [cacheRoot, "/inheritance:r", "/grant:r", `${user}:(OI)(CI)F`])))
+    );
+  }
+
+  void (useDefault && (plat === "darwin" || plat === "win32") && hardenedRoots.add(cacheRoot));
+}
+
+const slugPair = (envId: string, envLabel: string | undefined, root: string, wsLabel?: string) => {
+  const lbl =
+    root
+      .replace(/[\\/]+$/, "")
+      .split(/[\\/]/)
+      .filter(Boolean)
+      .at(-1) ?? "workspace";
+
+  return [
+    `${PathUtil.toReadableSlug(envLabel ?? envId, "env", 20)}-${shortHash4(envId)}`,
+    `${PathUtil.toReadableSlug(wsLabel ?? lbl, "root", 24)}-${shortHash4(root)}`,
+  ] as const;
 };
+
+interface CachePathBase {
+  readonly cacheRoot: string;
+  readonly environmentId: string;
+  readonly environmentLabel?: string | undefined;
+  readonly workspaceRoot: string;
+}
+
+export function resolveSingleFileCachePaths(i: CachePathBase & { readonly relativePath: string }) {
+  const v = PathUtil.validateUntrustedRelativePath(i.relativePath);
+
+  if (!v.ok) return v;
+  const [e, r] = slugPair(i.environmentId, i.environmentLabel, i.workspaceRoot);
+
+  const [key, meta] = [
+    sha256Hex(`${i.environmentId}\0${i.workspaceRoot}\0${v.normalized}`),
+    join(i.cacheRoot, ".meta"),
+  ];
+
+  return {
+    ok: true as const,
+    normalizedRelativePath: v.normalized,
+    localPath: join(i.cacheRoot, "f", e, r, ...v.segments),
+    ancestorKey: key,
+    ancestorFilePath: join(meta, "ancestors", `${key}.json`),
+    conflictDirPath: join(meta, "conflicts", key),
+    stagingDirPath: join(meta, "stage"),
+  };
+}
+
+export const resolveWorkspaceMirrorKey = (envId: string, root: string) =>
+  sha256Hex(`${envId}\0${root}`);
+
+export function resolveWorkspaceMirrorCachePaths(
+  i: CachePathBase & { readonly workspaceLabel?: string | undefined },
+) {
+  const [e, r] = slugPair(i.environmentId, i.environmentLabel, i.workspaceRoot, i.workspaceLabel);
+
+  const [mirrorKey, meta] = [
+    resolveWorkspaceMirrorKey(i.environmentId, i.workspaceRoot),
+    join(i.cacheRoot, ".meta"),
+  ];
+
+  return {
+    mirrorKey,
+    localPath: join(i.cacheRoot, "m", e, r),
+    ancestorDbPath: join(meta, "mirrors", mirrorKey, "ancestors.json"),
+    ancestorBlobsDirPath: join(meta, "blobs"),
+    conflictDirPath: join(meta, "conflicts", mirrorKey),
+    stagingDirPath: join(meta, "stage"),
+  };
+}
+
+export const resolveWorkspaceMirrorChildPath = (root: string, rel: string) => {
+  const v = PathUtil.validateUntrustedRelativePath(rel);
+
+  return v.ok
+    ? {
+        ok: true as const,
+        normalizedRelativePath: v.normalized,
+        localPath: join(root, ...v.segments),
+      }
+    : v;
+};
+
+type HttpMethod = "GET" | "PUT" | "POST" | "DELETE";
+
+type FetchInit = {
+  readonly headers?: Record<string, string> | undefined;
+  readonly body?: BodyInit | Uint8Array | undefined;
+  readonly signal?: AbortSignal | undefined;
+};
+
+const reject = <R extends string>(reason: R, message: string) => ({
+  ok: false as const,
+  reason,
+  message,
+});
+
+const nul = <T>(): T | null => null;
+
+export function createLocalMirrorConnectionManager(opts: {
+  readonly requestAccess: (
+    r: LocalMirrorAccessRequest,
+  ) => Promise<C.DesktopLocalMirrorAccessCredentials | null>;
+  readonly fetchFn: (input: string | URL, init?: RequestInit) => Promise<Response>;
+  readonly now?: (() => number) | undefined;
+  readonly cacheRoot?: string | undefined;
+}) {
+  const now = opts.now ?? (() => Date.now());
+
+  const mkS = (tls: boolean) => ({
+    baseUrl: nul<string>(),
+    tls,
+    offline: false,
+    readOnly: false,
+    expMs: nul<number>(),
+  });
+
+  const states = new Map<C.EnvironmentId, ReturnType<typeof mkS>>();
+  const [verified, tlsEnvs] = [new Set<string>(), new Set<string>()];
+  const tlsPath = opts.cacheRoot ? join(opts.cacheRoot, ".meta", "tls-origins.json") : null;
+  let tlsChain = Promise.resolve();
+
+  if (tlsPath) {
+    try {
+      (
+        Option.getOrNull(decodeTls(NodeFS.readFileSync(tlsPath, "utf8")))?.tlsEnvironmentIds ?? []
+      ).forEach((id) => tlsEnvs.add(id));
+    } catch {}
+  }
+
+  const getS = (envId: C.EnvironmentId) => {
+    let s = states.get(envId);
+
+    if (!s) states.set(envId, (s = mkS(tlsEnvs.has(envId))));
+
+    return s;
+  };
+
+  const recordTls = (envId: C.EnvironmentId, s: ReturnType<typeof mkS>) => {
+    s.tls = true;
+
+    if (tlsEnvs.has(envId) || (tlsEnvs.add(envId), !tlsPath)) return;
+    const data = JSON.stringify({ version: 1, tlsEnvironmentIds: [...tlsEnvs].sort() });
+    tlsChain = tlsChain
+      .then(async () => {
+        await mkdirp(dirname(tlsPath));
+        const tmp = `${tlsPath}.tmp-${NodeCrypto.randomUUID()}`;
+        await writeFile(tmp, data, { encoding: "utf8", mode: 0o600 });
+        await NodeFSP.rename(tmp, tlsPath).catch(() => q(unlink(tmp)));
+      })
+      .catch(() => undefined);
+  };
+
+  const validateOrigin = (
+    envId: C.EnvironmentId,
+    s: ReturnType<typeof mkS>,
+    raw: string,
+    reported?: C.EnvironmentId,
+  ) => {
+    if (reported !== undefined && reported !== envId)
+      return reject("environment-id-mismatch", `Mismatched env '${reported}'.`);
+    let u: URL;
+
+    try {
+      u = new URL(raw);
+    } catch {
+      return reject("invalid-url", `Invalid URL '${raw}'.`);
+    }
+
+    if (u.protocol !== "https:" && u.protocol !== "http:")
+      return reject("invalid-url", `Invalid URL '${raw}'.`);
+    const [isTls, h] = [u.protocol === "https:", u.hostname.toLowerCase()];
+
+    return s.tls && !isTls
+      ? reject("tls-downgrade", "Refused HTTPS-to-HTTP downgrade.")
+      : {
+          ok: true as const,
+          normalized: raw.replace(/\/+$/, ""),
+          isTls,
+          isLoopback: h === "localhost" || h === "127.0.0.1" || h === "::1" || h === "[::1]",
+        };
+  };
+
+  const reqAccess = async (
+    envId: C.EnvironmentId,
+    method: HttpMethod | "WS",
+    path: string,
+    force: boolean,
+  ) => {
+    const s = getS(envId);
+    const forceRefresh = force || (s.expMs !== null && s.expMs - now() <= 30_000) || undefined;
+
+    const access = await opts
+      .requestAccess({ environmentId: envId, method, path, forceRefresh })
+      .catch(() => null);
+
+    if (!access)
+      return ((s.offline = true), reject("offline", "No authenticated connection available."));
+    const v = validateOrigin(envId, s, access.httpBaseUrl, access.environmentId);
+
+    if (!v.ok) return v;
+    [s.offline, s.baseUrl, s.expMs] = [false, v.normalized, access.expiresAtMillis];
+    void (
+      v.isTls && recordTls(envId, s),
+      access.readOnly !== undefined && (s.readOnly = access.readOnly)
+    );
+
+    return { ok: true as const, access, origin: v.normalized, isLoopback: v.isLoopback, state: s };
+  };
+
+  const runFetch = async (
+    envId: C.EnvironmentId,
+    method: HttpMethod,
+    path: string,
+    i: FetchInit | undefined,
+    force: boolean,
+  ) => {
+    const a = await reqAccess(envId, method, path, force);
+
+    if (!a.ok) return a;
+    const headers = new Headers(i?.headers);
+    headers.set(C.LOCAL_MIRROR_TICKET_HEADER, a.access.ticket);
+    void (a.access.dpopProof && headers.set("DPoP", a.access.dpopProof));
+    const init: RequestInit = { method, headers };
+    void (
+      i?.body !== undefined &&
+        (init.body = i.body instanceof Uint8Array ? Buffer.from(i.body) : i.body),
+      i?.signal && (init.signal = i.signal)
+    );
+    let r: Response;
+
+    try {
+      r = await opts.fetchFn(`${a.origin}${path}`, init);
+    } catch (e) {
+      if (i?.signal?.aborted || (e instanceof Error && e.name === "AbortError")) throw e;
+
+      return (
+        (a.state.offline = true),
+        reject("network-error", e instanceof Error ? e.message : "Network error.")
+      );
+    }
+
+    const [rEnv, oKey] = [
+      r.headers.get(C.LOCAL_MIRROR_ENVIRONMENT_ID_HEADER)?.trim(),
+      `${envId}\0${a.origin}`,
+    ];
+
+    if (rEnv && rEnv !== envId)
+      return reject("environment-id-mismatch", `Server identity '${rEnv}' != '${envId}'.`);
+    else if (rEnv === envId) verified.add(oKey);
+    else if (r.status !== 401 && !a.isLoopback && !verified.has(oKey))
+      return reject(
+        "environment-id-mismatch",
+        `Missing '${C.LOCAL_MIRROR_ENVIRONMENT_ID_HEADER}' header.`,
+      );
+    const wr = r.headers.get(C.LOCAL_MIRROR_WRITABLE_HEADER)?.trim();
+
+    if (wr === "0") a.state.readOnly = true;
+    else if (wr === "1" && a.access.readOnly !== true) a.state.readOnly = false;
+
+    return { ok: true as const, response: r, readOnly: a.state.readOnly };
+  };
+
+  const inspectForbiddenScopeNarrowing = async (r: Response) => {
+    if (r.status !== 403) return false;
+
+    const d = decodeForbidden(
+      await r
+        .clone()
+        .json()
+        .catch(() => null),
+    );
+
+    return (
+      Option.isSome(d) &&
+      d.value.code === undefined &&
+      (d.value.requiredPermission === C.AuthFilesystemWriteScope ||
+        d.value.requiredScope === C.AuthFilesystemWriteScope)
+    );
+  };
+
+  return {
+    applyRouteUpdate: (i: C.DesktopLocalMirrorRouteUpdateInput) => {
+      const s = getS(i.environmentId);
+      void (i.readOnly !== undefined && (s.readOnly = i.readOnly));
+
+      if (i.httpBaseUrl === null) {
+        const changed = !s.offline || s.baseUrl !== null;
+
+        return (
+          ([s.offline, s.baseUrl, s.expMs] = [true, null, null]),
+          { ok: true as const, changed, origin: null, offline: true as const }
+        );
+      }
+
+      const v = validateOrigin(i.environmentId, s, i.httpBaseUrl, i.verifiedEnvironmentId);
+
+      if (!v.ok) return v;
+      const changed = s.offline || s.baseUrl !== v.normalized;
+      [s.offline, s.baseUrl] = [false, v.normalized];
+      void (v.isTls && recordTls(i.environmentId, s), changed && (s.expMs = null));
+
+      return { ok: true as const, changed, origin: v.normalized, offline: false as const };
+    },
+    authedFetch: async (
+      envId: C.EnvironmentId,
+      method: HttpMethod,
+      path: string,
+      i?: FetchInit,
+    ) => {
+      const first = await runFetch(envId, method, path, i, false);
+
+      return !first.ok || first.response.status !== 401
+        ? first
+        : runFetch(envId, method, path, i, true);
+    },
+    resolveWebSocketUrl: async (
+      envId: C.EnvironmentId,
+      wsOpts?: { readonly forceRefresh?: boolean },
+    ) => {
+      const a = await reqAccess(
+        envId,
+        "WS",
+        C.LOCAL_MIRROR_WS_ROUTE,
+        wsOpts?.forceRefresh === true,
+      );
+
+      if (!a.ok) return a;
+      const u = new URL(`${a.origin.replace(/^http/i, "ws")}${C.LOCAL_MIRROR_WS_ROUTE}`);
+      void (
+        u.searchParams.set("wsTicket", a.access.ticket),
+        a.access.dpopProof && u.searchParams.set("dpop", a.access.dpopProof)
+      );
+
+      return {
+        ok: true as const,
+        wsUrl: u.toString(),
+        origin: a.origin,
+        readOnly: a.state.readOnly,
+      };
+    },
+    inspectForbiddenScopeNarrowing,
+    checkScopeNarrowed: async (envId: C.EnvironmentId, r: Response) =>
+      (await inspectForbiddenScopeNarrowing(r)) ? ((getS(envId).readOnly = true), true) : false,
+    flushPersistedTlsState: () => tlsChain,
+    isReadOnly: (e: C.EnvironmentId) => states.get(e)?.readOnly === true,
+    isOffline: (e: C.EnvironmentId) => states.get(e)?.offline === true,
+    markOffline: (e: C.EnvironmentId) => void ([getS(e).offline, getS(e).expMs] = [true, null]),
+    invalidateTicket: (e: C.EnvironmentId) => {
+      const s = states.get(e);
+      void (s && (s.expMs = null));
+    },
+  };
+}
+
+export type RawFetchFn = (
+  envId: C.EnvironmentId,
+  method: HttpMethod,
+  path: string,
+  i?: FetchInit,
+) => Promise<Response | null>;
 
 export async function walkCleanTree(
   rootDir: string,
@@ -158,31 +584,24 @@ export async function walkCleanTree(
 ) {
   const dirs: Array<{ rel: string; abs: string }> = [];
   const files: Array<{ rel: string; abs: string }> = [];
-  const stack = [{ abs: rootDir, rel: "", raw: "" }];
 
-  while (stack.length) {
+  for (const stack = [{ abs: rootDir, rel: "", raw: "" }]; stack.length;) {
     const cur = stack.pop()!;
-    let entries;
 
-    try {
-      entries = await NodeFSP.readdir(cur.abs, { withFileTypes: true });
-    } catch (e) {
-      opts?.onIoError?.(cur.rel, e instanceof Error ? e : null);
-      continue;
-    }
+    const entries = await readdir(cur.abs, { withFileTypes: true }).catch(
+      (e) => (opts?.onIoError?.(cur.rel, e instanceof Error ? e : null), null),
+    );
+
+    if (!entries) continue;
 
     for (const d of entries) {
       if (d.isSymbolicLink()) continue;
       const rel = cur.rel ? `${cur.rel}/${d.name.normalize("NFC")}` : d.name.normalize("NFC");
-      const raw = cur.raw ? `${cur.raw}/${d.name}` : d.name;
-      const abs = NodePath.join(cur.abs, d.name);
+      const [raw, abs] = [cur.raw ? `${cur.raw}/${d.name}` : d.name, join(cur.abs, d.name)];
 
       if (d.isDirectory()) {
-        if (!isExcludedLocalMirrorDirectory(rel, filter)) {
-          opts?.rawPaths?.push(raw);
-          dirs.push({ rel, abs });
-          stack.push({ abs, rel, raw });
-        }
+        if (!isExcludedLocalMirrorDirectory(rel, filter))
+          void (opts?.rawPaths?.push(raw), dirs.push({ rel, abs }), stack.push({ abs, rel, raw }));
       } else if (d.isFile() && !isExcludedLocalMirrorPath(rel, filter)) files.push({ rel, abs });
     }
   }
@@ -192,27 +611,29 @@ export async function walkCleanTree(
 
 export async function readLocalFile(localPath: string, supportsExecBit: boolean, ancExec: boolean) {
   try {
-    const st = await NodeFSP.lstat(localPath);
+    const st = await lstat(localPath);
 
     if (!st.isFile()) return null;
-    const bytes = new Uint8Array(await NodeFSP.readFile(localPath));
+    const bytes = new Uint8Array(await readFile(localPath));
+
+    const executable = FsT.resolveLocalExecutableBit({
+      mode: st.mode,
+      supportsExecBit,
+      ancestorExecutable: ancExec,
+    });
 
     return {
       bytes,
       snapshot: {
         kind: "file" as const,
         sha256: sha256Hex(bytes),
-        executable: FsT.resolveLocalExecutableBit({
-          mode: st.mode,
-          supportsExecBit,
-          ancestorExecutable: ancExec,
-        }),
+        executable,
         sizeBytes: bytes.byteLength,
         mtimeMs: st.mtimeMs,
       },
     };
   } catch (e) {
-    if (e instanceof Error && errnoCode(e) === "ENOENT") return null;
+    if (e instanceof Error && isNoEnt(e)) return null;
     throw e;
   }
 }
@@ -239,16 +660,16 @@ export async function runConcurrent<T>(
   );
 }
 
-export function wrapNativeWebSocket(url: string): LocalMirrorWebSocketLike {
+function wrapNativeWebSocket(url: string): LocalMirrorWebSocketLike {
   const ws = new globalThis.WebSocket(url);
 
   return {
     get readyState() {
       return ws.readyState;
     },
-    addEventListener: (type, listener) =>
+    addEventListener: (type, fn) =>
       ws.addEventListener(type, (ev) =>
-        listener(
+        fn(
           "data" in ev && Predicate.isString(ev.data)
             ? { data: ev.data }
             : "code" in ev && Predicate.isNumber(ev.code)
@@ -256,121 +677,100 @@ export function wrapNativeWebSocket(url: string): LocalMirrorWebSocketLike {
               : {},
         ),
       ),
-    send: (data) => ws.send(data),
+    send: (d) => ws.send(d),
     close: () => ws.close(),
   };
 }
 
-export const mapHttpStatusError = (
-  status: number | null,
-  notFoundMsg: string,
-  fallbackMsg: string,
-) => {
-  if (status === null)
-    return fail("no-access", "No authenticated connection is available for this environment.");
-
-  if (status === 401 || status === 403)
-    return fail(
-      status === 401 ? "unauthorized" : "blocked",
-      `Remote server denied Local Mirror access (${status}).`,
-    );
-
-  if (status === 404) return fail("not-found", notFoundMsg);
-
-  return fail("sync-failed", fallbackMsg);
-};
+export const mapHttpStatusError = (s: number | null, notFound: string, fallback: string) =>
+  s === null
+    ? fail("no-access", "No authenticated connection available.")
+    : s === 401 || s === 403
+      ? fail(s === 401 ? "unauthorized" : "blocked", `Remote server denied access (${s}).`)
+      : s === 404
+        ? fail("not-found", notFound)
+        : fail("sync-failed", fallback);
 
 export async function readResponseChunks(
   resp: Response,
   onChunk: (chunk: Uint8Array) => void | Promise<void>,
   isCancelled?: () => boolean,
 ): Promise<boolean> {
-  if (!resp.body) {
-    if (isCancelled?.()) return false;
-    await onChunk(new Uint8Array(await resp.arrayBuffer()));
-
-    return !isCancelled?.();
-  }
-
+  if (!resp.body)
+    return isCancelled?.()
+      ? false
+      : (await onChunk(new Uint8Array(await resp.arrayBuffer())), !isCancelled?.());
   const reader = resp.body.getReader();
 
   for (;;) {
-    if (isCancelled?.()) {
-      await reader.cancel().catch(() => undefined);
-
-      return false;
-    }
-
+    if (isCancelled?.()) return (await q(reader.cancel()), false);
     const { done, value } = await reader.read();
 
     if (done) return true;
-
-    if (value?.byteLength) await onChunk(value);
+    else if (value?.byteLength) await onChunk(value);
   }
 }
 
-export async function fetchRemoteFileBytes(
-  res: Response | null,
-  relativePath: string,
-): Promise<FetchedRemoteFileResult> {
-  if (!res || !res.ok)
+export async function fetchRemoteFileBytes(res: Response | null, rel: string) {
+  if (!res?.ok)
     return res?.status === 413
       ? fail("too-large", "Remote file exceeds single-file limit.")
       : mapHttpStatusError(
           res?.status ?? null,
-          `Remote file not found: ${relativePath}`,
-          `Remote server returned HTTP ${res?.status ?? 0}.`,
+          `Remote file not found: ${rel}`,
+          `HTTP ${res?.status ?? 0}.`,
         );
   const bytes = new Uint8Array(await res.arrayBuffer());
-  const computed = sha256Hex(bytes);
-  const header = res.headers.get(C.LOCAL_MIRROR_SHA256_HEADER)?.trim();
+  const [computed, hdr] = [sha256Hex(bytes), res.headers.get(C.LOCAL_MIRROR_SHA256_HEADER)?.trim()];
 
   return {
-    ok: true,
+    ok: true as const,
     bytes,
-    sha256: header === computed ? header : computed,
+    sha256: hdr === computed ? hdr : computed,
     executable: res.headers.get(C.LOCAL_MIRROR_EXECUTABLE_HEADER) === "1",
     mtimeMs: Date.now(),
   };
 }
 
+export type FetchedRemoteFileResult = Awaited<ReturnType<typeof fetchRemoteFileBytes>>;
+
 export async function decodeVerifiedWsDeltaBytes(
   msg: Extract<C.LocalMirrorWatchServerMessage, { readonly type: "delta" }>,
-  loadBaseDict: (baseSha256: string) => Promise<Uint8Array | null>,
+  loadDict: (sha: string) => Promise<Uint8Array | null>,
 ): Promise<Uint8Array | null> {
   const raw = new Uint8Array(Buffer.from(msg.contentBase64, "base64"));
-  let decoded: Uint8Array | null = null;
 
-  if (msg.encoding === "raw") decoded = raw;
-  else if (msg.encoding === "zstd") decoded = await decompressZstd(raw).catch(() => null);
-  else if (msg.encoding === "zstd-dict" && msg.baseSha256 !== undefined) {
-    const dict = await loadBaseDict(msg.baseSha256);
-
-    if (dict) decoded = await decompressZstdWithDictionary(raw, dict).catch(() => null);
-  }
+  const decoded =
+    msg.encoding === "raw"
+      ? raw
+      : msg.encoding === "zstd"
+        ? await decompressZstd(raw).catch(() => null)
+        : msg.encoding === "zstd-dict" && msg.baseSha256 !== undefined
+          ? await loadDict(msg.baseSha256).then((d) =>
+              d ? decompressZstdWithDictionary(raw, d).catch(() => null) : null,
+            )
+          : null;
 
   return decoded && sha256Hex(decoded) === msg.sha256 ? decoded : null;
 }
 
-const isWithinRoot = (realRoot: string, candidate: string) =>
-  candidate === realRoot ||
-  candidate.startsWith(`${realRoot}${realRoot.endsWith(NodePath.sep) ? "" : NodePath.sep}`);
+const isWithinRoot = (realRoot: string, cand: string) =>
+  cand === realRoot || cand.startsWith(`${realRoot}${realRoot.endsWith(sep) ? "" : sep}`);
 
 export async function assertSafeLocalChildPath(mirrorRoot: string, targetPath: string) {
-  const absRoot = NodePath.resolve(mirrorRoot);
-  const rel = NodePath.relative(absRoot, NodePath.resolve(targetPath));
+  const [absRoot, rel] = [resolve(mirrorRoot), relative(resolve(mirrorRoot), resolve(targetPath))];
 
-  if (!rel || rel === ".." || rel.startsWith(`..${NodePath.sep}`) || NodePath.isAbsolute(rel))
+  if (!rel || rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel))
     throw new Error(`Refused local mirror write outside root: ${targetPath}`);
-  const realRoot = await NodeFSP.realpath(absRoot);
-  const segs = rel.split(NodePath.sep).filter(Boolean);
+  const realRoot = await realpath(absRoot);
+  const segs = rel.split(sep).filter(Boolean);
   let [cursor, deepest] = [absRoot, absRoot];
 
   for (let i = 0; i < segs.length - 1; i += 1) {
-    cursor = NodePath.join(cursor, segs[i]!);
+    cursor = join(cursor, segs[i]!);
 
     try {
-      const st = await NodeFSP.lstat(cursor);
+      const st = await lstat(cursor);
 
       if (st.isSymbolicLink() || !st.isDirectory())
         throw new Error(
@@ -378,12 +778,12 @@ export async function assertSafeLocalChildPath(mirrorRoot: string, targetPath: s
         );
       deepest = cursor;
     } catch (e) {
-      if (e instanceof Error && errnoCode(e) === "ENOENT") break;
+      if (e instanceof Error && isNoEnt(e)) break;
       throw e;
     }
   }
 
-  if (!isWithinRoot(realRoot, await NodeFSP.realpath(deepest)))
+  if (!isWithinRoot(realRoot, await realpath(deepest)))
     throw new Error(`Refused local mirror write escaping root realpath: ${targetPath}`);
 
   return realRoot;
@@ -391,27 +791,23 @@ export async function assertSafeLocalChildPath(mirrorRoot: string, targetPath: s
 
 export async function assertSafeIncomingSymlinkTarget(
   mirrorRoot: string,
-  linkAbsPath: string,
+  linkAbs: string,
   rawTarget: string,
 ) {
-  if (!rawTarget || NodePath.isAbsolute(rawTarget) || /^[a-zA-Z]:/.test(rawTarget)) return false;
-  const realRoot = await assertSafeLocalChildPath(mirrorRoot, linkAbsPath).catch(() => null);
-
-  const realParent = realRoot
-    ? await NodeFSP.realpath(NodePath.dirname(NodePath.resolve(linkAbsPath))).catch(() => null)
-    : null;
+  if (!rawTarget || isAbsolute(rawTarget) || /^[a-zA-Z]:/.test(rawTarget)) return false;
+  const realRoot = await assertSafeLocalChildPath(mirrorRoot, linkAbs).catch(() => null);
+  const realParent = realRoot ? await realpath(dirname(resolve(linkAbs))).catch(() => null) : null;
 
   if (!realRoot || !realParent || !isWithinRoot(realRoot, realParent)) return false;
-  const resolved = NodePath.resolve(realParent, rawTarget);
+  const resolved = resolve(realParent, rawTarget);
 
   if (!isWithinRoot(realRoot, resolved)) return false;
 
   for (let probe = resolved; ;) {
     try {
-      return isWithinRoot(realRoot, await NodeFSP.realpath(probe));
+      return isWithinRoot(realRoot, await realpath(probe));
     } catch (e) {
-      const next =
-        e instanceof Error && errnoCode(e) === "ENOENT" ? NodePath.dirname(probe) : probe;
+      const next = e instanceof Error && isNoEnt(e) ? dirname(probe) : probe;
 
       if (next === probe) return false;
       probe = next;
@@ -419,76 +815,72 @@ export async function assertSafeIncomingSymlinkTarget(
   }
 }
 
-export async function atomicWriteBytes(i: {
-  readonly targetPath: string;
-  readonly stagingDirPath: string;
-  readonly bytes: Uint8Array;
-  readonly executable?: boolean | undefined;
-  readonly supportsExecBit: boolean;
-  readonly platform: NodeJS.Platform;
-  readonly renameOptions?: FsT.RenameWithRetryOptions | undefined;
-  readonly containWithinRoot?: string | undefined;
-}) {
-  if (i.containWithinRoot !== undefined)
-    await assertSafeLocalChildPath(i.containWithinRoot, i.targetPath);
-  await mkdirp(NodePath.dirname(i.targetPath));
-  await mkdirp(i.stagingDirPath);
+export async function atomicWriteBytes(
+  target: string,
+  stage: string,
+  bytes: Uint8Array,
+  plat: NodeJS.Platform,
+  exec?: boolean,
+  execBit = false,
+  retryOpts?: FsT.RenameWithRetryOptions,
+  root?: string,
+) {
+  if (root !== undefined) await assertSafeLocalChildPath(root, target);
+  await Promise.all([mkdirp(dirname(target)), mkdirp(stage)]);
 
-  if (i.containWithinRoot !== undefined)
-    await assertSafeLocalChildPath(i.containWithinRoot, i.targetPath);
-  const retry: FsT.RenameWithRetryOptions = { ...i.renameOptions, platform: i.platform };
+  if (root !== undefined) await assertSafeLocalChildPath(root, target);
+  const retry: FsT.RenameWithRetryOptions = { ...retryOpts, platform: plat };
 
   const writeTemp = async (dir: string) => {
-    const tmp = NodePath.join(dir, `.wino-stage-${NodeCrypto.randomUUID()}`);
-    await NodeFSP.writeFile(tmp, i.bytes, { mode: 0o600 });
-
-    if (i.supportsExecBit && i.executable !== undefined)
-      await NodeFSP.chmod(tmp, FsT.modeForExecutableBit(i.executable));
+    const tmp = join(dir, `.wino-stage-${NodeCrypto.randomUUID()}`);
+    await writeFile(tmp, bytes, { mode: 0o600 });
+    void (execBit && exec !== undefined && (await chmod(tmp, FsT.modeForExecutableBit(exec))));
 
     return tmp;
   };
 
-  const stagePath = await writeTemp(i.stagingDirPath);
+  const stagePath = await writeTemp(stage);
 
   try {
     try {
-      await FsT.renameWithRetry(stagePath, i.targetPath, retry);
+      await FsT.renameWithRetry(stagePath, target, retry);
     } catch (e) {
       if (!(e instanceof Error) || errnoCode(e) !== "EXDEV") throw e;
-      const sameDir = await writeTemp(NodePath.dirname(i.targetPath));
+      const sameDir = await writeTemp(dirname(target));
 
       try {
-        await FsT.renameWithRetry(sameDir, i.targetPath, retry);
+        await FsT.renameWithRetry(sameDir, target, retry);
       } catch (inner) {
-        await NodeFSP.unlink(sameDir).catch(() => undefined);
+        await q(unlink(sameDir));
         throw inner;
       } finally {
-        await NodeFSP.unlink(stagePath).catch(() => undefined);
+        await q(unlink(stagePath));
       }
     }
 
-    return { mtimeMs: (await NodeFSP.lstat(i.targetPath)).mtimeMs };
+    return { mtimeMs: (await lstat(target)).mtimeMs };
   } catch (e) {
-    await NodeFSP.unlink(stagePath).catch(() => undefined);
+    await q(unlink(stagePath));
     throw e;
   }
 }
 
 export const writeJsonAtomic = <T>(
-  targetPath: string,
-  stagingDirPath: string,
-  value: T,
-  platform: NodeJS.Platform,
-  renameOptions?: FsT.RenameWithRetryOptions,
+  t: string,
+  st: string,
+  v: T,
+  p: NodeJS.Platform,
+  r?: FsT.RenameWithRetryOptions,
 ) =>
-  atomicWriteBytes({
-    targetPath,
-    stagingDirPath,
-    bytes: enc.encode(Predicate.isString(value) ? value : JSON.stringify(value)),
-    supportsExecBit: false,
-    platform,
-    renameOptions,
-  });
+  atomicWriteBytes(
+    t,
+    st,
+    enc.encode(Predicate.isString(v) ? v : JSON.stringify(v)),
+    p,
+    undefined,
+    false,
+    r,
+  );
 
 export interface MirrorEngineBaseOptions {
   readonly cacheRoot: string;
@@ -504,23 +896,24 @@ export interface MirrorEngineBaseOptions {
   readonly now?: (() => number) | undefined;
 }
 
-export function createMirrorRuntime(options: MirrorEngineBaseOptions) {
-  const platform = options.platform ?? HostProcess.Platform.defaultValue();
-  const fetchFn = options.fetchFn ?? globalThis.fetch.bind(globalThis);
-  const now = options.now ?? (() => Date.now());
+export function createMirrorRuntime(o: MirrorEngineBaseOptions) {
+  const [platform, now] = [
+    o.platform ?? HostProcess.Platform.defaultValue(),
+    o.now ?? (() => Date.now()),
+  ];
 
   const conn = createLocalMirrorConnectionManager({
-    requestAccess: options.requestAccess,
-    fetchFn,
+    requestAccess: o.requestAccess,
+    fetchFn: o.fetchFn ?? globalThis.fetch.bind(globalThis),
     now,
-    cacheRoot: options.cacheRoot,
+    cacheRoot: o.cacheRoot,
   });
 
-  let fsCaps: FsT.LocalMirrorFsCapabilities | null = options.fsCapabilities ?? null;
+  let fsCaps: FsT.LocalMirrorFsCapabilities | null = o.fsCapabilities ?? null;
   const pendingWork = new Set<Promise<unknown>>();
 
   const ensureCaps = async (): Promise<FsT.LocalMirrorFsCapabilities> =>
-    (fsCaps ??= await FsT.probeFsCapabilities(options.cacheRoot, { platform }).catch(() => ({
+    (fsCaps ??= await FsT.probeFsCapabilities(o.cacheRoot, { platform }).catch(() => ({
       dev: 0,
       caseSensitive: platform === "linux",
       supportsSymlinks: platform !== "win32",
@@ -528,12 +921,11 @@ export function createMirrorRuntime(options: MirrorEngineBaseOptions) {
       supportsClone: false,
     })));
 
-  const track = <T>(p: Promise<T>): Promise<T> => {
-    pendingWork.add(p);
-    void p.finally(() => pendingWork.delete(p));
-
-    return p;
-  };
+  const track = <T>(p: Promise<T>): Promise<T> => (
+    pendingWork.add(p),
+    void p.finally(() => pendingWork.delete(p)),
+    p
+  );
 
   return {
     platform,
@@ -542,306 +934,275 @@ export function createMirrorRuntime(options: MirrorEngineBaseOptions) {
     pendingWork,
     ensureCaps,
     track,
+    flushPending: async () => {
+      while (pendingWork.size) await Promise.all(pendingWork);
+    },
     enqueue: <T extends { queue: Promise<void> }>(item: T, fn: () => Promise<void>) =>
       track((item.queue = item.queue.then(fn, fn).catch(() => undefined))),
     writeAtom: (
-      stagingDirPath: string,
-      targetPath: string,
+      stage: string,
+      target: string,
       bytes: Uint8Array,
-      executable?: boolean,
-      supportsExecBit = false,
-      containWithinRoot?: string,
+      exec?: boolean,
+      supportsExec = false,
+      root?: string,
     ) =>
-      atomicWriteBytes({
-        targetPath,
-        stagingDirPath,
-        bytes,
-        executable,
-        supportsExecBit,
-        platform,
-        renameOptions: options.renameOptions,
-        containWithinRoot,
-      }),
-    writeJson: <T>(targetPath: string, stagingDirPath: string, value: T) =>
-      writeJsonAtomic(targetPath, stagingDirPath, value, platform, options.renameOptions),
+      atomicWriteBytes(target, stage, bytes, platform, exec, supportsExec, o.renameOptions, root),
+    writeJson: <T>(t: string, st: string, v: T) =>
+      writeJsonAtomic(t, st, v, platform, o.renameOptions),
   };
 }
 
-export function createEnvWatchSocketManager<TSub>(opts: {
-  readonly createWebSocket: (url: string) => LocalMirrorWebSocketLike;
-  readonly resolveWsUrl: (
-    envId: C.EnvironmentId,
-    o?: { readonly forceRefresh?: boolean },
-  ) => Promise<LocalMirrorWsAccessResult>;
-  readonly buildSubscribe: (sub: TSub) => string;
+export function createEngineBridge<
+  TItem extends {
+    readonly environmentId: C.EnvironmentId;
+    readonly watchId: string;
+    readonly state: string;
+    readonly pendingLocalChanges: number;
+    readOnly: boolean;
+    queue: Promise<void>;
+    readonly stopped?: boolean;
+  },
+>(cfg: {
+  readonly rt: ReturnType<typeof createMirrorRuntime>;
+  readonly options: MirrorEngineBaseOptions;
+  readonly listItems: () => readonly TItem[];
+  readonly buildSubscribe: (item: TItem) => string;
   readonly onMessage: (
     envId: C.EnvironmentId,
-    subs: ReadonlyMap<string, TSub>,
+    subs: ReadonlyMap<string, TItem>,
     msg: C.LocalMirrorWatchServerMessage,
   ) => void;
   readonly onAccessFailed?: (envId: C.EnvironmentId, reason: string, message: string) => void;
-  readonly onConnected?: (envId: C.EnvironmentId) => void;
-  readonly onUnexpectedClose: (envId: C.EnvironmentId, code: number | undefined) => void;
-  readonly onReconnectTick?: (envId: C.EnvironmentId) => Promise<boolean>;
+  readonly markDisconnected: (item: TItem) => Promise<void>;
+  readonly reconcileItem: (item: TItem, sleepWake: boolean) => Promise<boolean>;
+  readonly isDisposed: () => boolean;
+  readonly emit: () => void;
+  readonly autoReconnect?: boolean;
   readonly reconnectBaseDelayMs?: number | undefined;
 }) {
-  interface EnvSock {
-    ws: LocalMirrorWebSocketLike | null;
-    connecting: Promise<LocalMirrorWebSocketLike | null> | null;
-    reconnectTimer: ReturnType<typeof setTimeout> | null;
-    reconnectAttempt: number;
-    readonly subscriptions: Map<string, TSub>;
-  }
+  const { rt } = cfg;
+  const createWs = cfg.options.createWebSocket ?? wrapNativeWebSocket;
+
+  const mkSock = () => ({
+    ws: nul<LocalMirrorWebSocketLike>(),
+    conn: nul<Promise<LocalMirrorWebSocketLike | null>>(),
+    tm: nul<ReturnType<typeof setTimeout>>(),
+    att: 0,
+    subs: new Map<string, TItem>(),
+  });
+
+  type EnvSock = ReturnType<typeof mkSock>;
 
   const sockets = new Map<C.EnvironmentId, EnvSock>();
+  const intentional = new WeakSet<LocalMirrorWebSocketLike>();
   let disposed = false;
 
-  const clearTimer = (s: EnvSock) => {
-    if (s.reconnectTimer) {
-      clearTimeout(s.reconnectTimer);
-      s.reconnectTimer = null;
-    }
+  const closeWs = (w: LocalMirrorWebSocketLike | null) =>
+    void (w && (intentional.add(w), w.close()));
+
+  const clearTm = (s: EnvSock) => void (s.tm && (clearTimeout(s.tm), (s.tm = null)));
+
+  const syncRO = (envId: C.EnvironmentId) => {
+    const ro = rt.conn.isReadOnly(envId);
+    cfg.listItems().forEach((item) => void (item.environmentId === envId && (item.readOnly = ro)));
   };
 
   const scheduleReconnect = (envId: C.EnvironmentId, s: EnvSock) => {
-    if (disposed || !opts.onReconnectTick || !s.subscriptions.size || s.reconnectTimer) return;
-    const exp = Math.min(30_000, (opts.reconnectBaseDelayMs ?? 500) * 2 ** s.reconnectAttempt);
+    if (disposed || !cfg.autoReconnect || !s.subs.size || s.tm) return;
+    const exp = Math.min(30_000, (cfg.reconnectBaseDelayMs ?? 500) * 2 ** s.att);
     const jitter = 0.8 + ((NodeCrypto.randomBytes(1)[0] ?? 128) / 255) * 0.4;
-    s.reconnectAttempt = Math.min(s.reconnectAttempt + 1, 10);
-    s.reconnectTimer = setTimeout(
+    s.att = Math.min(s.att + 1, 10);
+    s.tm = setTimeout(
       () => {
-        s.reconnectTimer = null;
-
-        if (!disposed && s.subscriptions.size)
-          void opts.onReconnectTick!(envId).then((ok) => {
-            if (!ok && !disposed && s.subscriptions.size && s.ws?.readyState !== 1)
-              scheduleReconnect(envId, s);
-          });
+        s.tm = null;
+        void (
+          !disposed &&
+          s.subs.size &&
+          rt
+            .track(reconnectEnv(envId, false))
+            .then(
+              (ok) =>
+                !ok &&
+                !disposed &&
+                s.subs.size &&
+                s.ws?.readyState !== 1 &&
+                scheduleReconnect(envId, s),
+            )
+        );
       },
       Math.max(1, Math.round(exp * jitter)),
     );
-    s.reconnectTimer.unref?.();
+    s.tm.unref?.();
   };
 
   const ensureSocket = async (
     envId: C.EnvironmentId,
     wsOpts?: { readonly forceRefresh?: boolean },
   ) => {
-    const s = sockets.get(envId) ?? {
-      ws: null,
-      connecting: null,
-      reconnectTimer: null,
-      reconnectAttempt: 0,
-      subscriptions: new Map(),
-    };
+    let s = sockets.get(envId);
 
-    sockets.set(envId, s);
+    if (!s) sockets.set(envId, (s = mkSock()));
 
     if (s.ws?.readyState === 1) return s;
+    else if (s.conn) return (await s.conn, s);
+    s.conn = (async () => {
+      const a = await rt.conn.resolveWebSocketUrl(envId, wsOpts);
 
-    if (s.connecting) {
-      await s.connecting;
-
-      return s;
-    }
-
-    s.connecting = (async () => {
-      const access = await opts.resolveWsUrl(envId, wsOpts);
-
-      if (!access.ok || disposed) {
-        if (!access.ok) opts.onAccessFailed?.(envId, access.reason, access.message);
-
-        return null;
-      }
-
-      opts.onConnected?.(envId);
-      const ws = opts.createWebSocket(access.wsUrl);
-      let intentional = false;
-
-      const tracked: LocalMirrorWebSocketLike = {
-        get readyState() {
-          return ws.readyState;
-        },
-        addEventListener: ws.addEventListener.bind(ws),
-        send: ws.send.bind(ws),
-        close() {
-          intentional = true;
-          ws.close();
-        },
-      };
-
-      s.ws = tracked;
-      ws.addEventListener("message", (ev) => {
-        const dec = Predicate.isString(ev.data) && ev.data ? decodeWsMsg(ev.data) : Option.none();
-
-        if (Option.isSome(dec)) opts.onMessage(envId, s.subscriptions, dec.value);
+      if (!a.ok || disposed)
+        return (!a.ok && cfg.onAccessFailed?.(envId, a.reason, a.message), null);
+      syncRO(envId);
+      const rawWs = (s.ws = createWs(a.wsUrl));
+      rawWs.addEventListener("message", (ev) => {
+        const d = Predicate.isString(ev.data) && ev.data ? decodeWsMsg(ev.data) : Option.none();
+        void (Option.isSome(d) && cfg.onMessage(envId, s.subs, d.value));
       });
-      ws.addEventListener("close", (ev) => {
-        if (s.ws !== tracked) return;
+      rawWs.addEventListener("close", (ev) => {
+        if (s.ws !== rawWs) return;
         s.ws = null;
 
-        if (disposed || intentional) return;
+        if (disposed || intentional.has(rawWs)) return;
+        rt.conn.markOffline(envId);
 
-        if (ev.code === 4401) clearTimer(s);
-        opts.onUnexpectedClose(envId, ev.code);
-
-        if (ev.code !== 4401) scheduleReconnect(envId, s);
+        if (ev.code === 4401)
+          return void (
+            clearTm(s),
+            rt.conn.invalidateTicket(envId),
+            cfg.options.onSessionRevoked?.(envId)
+          );
+        cfg
+          .listItems()
+          .forEach((item) => void (item.environmentId === envId && cfg.markDisconnected(item)));
+        scheduleReconnect(envId, s);
       });
-      await new Promise<void>((r) => {
-        if (ws.readyState === 1) return r();
+      await new Promise<void>((r) =>
+        rawWs.readyState === 1
+          ? r()
+          : (["open", "error", "close"] as const).forEach((ev) =>
+              rawWs.addEventListener(ev, () => r()),
+            ),
+      );
 
-        for (const ev of ["open", "error", "close"] as const) ws.addEventListener(ev, () => r());
-      });
+      if (disposed || rawWs.readyState !== 1)
+        return (s.ws === rawWs && (s.ws = null), closeWs(rawWs), null);
+      void (
+        clearTm(s),
+        (s.att = 0),
+        [...s.subs.values()].forEach((sub) => rawWs.send(cfg.buildSubscribe(sub)))
+      );
 
-      if (disposed || ws.readyState !== 1) {
-        if (s.ws === tracked) s.ws = null;
-        tracked.close();
-
-        return null;
-      }
-
-      clearTimer(s);
-      s.reconnectAttempt = 0;
-
-      for (const sub of s.subscriptions.values()) tracked.send(opts.buildSubscribe(sub));
-
-      return tracked;
+      return rawWs;
     })();
 
     try {
-      await s.connecting;
+      await s.conn;
     } finally {
-      s.connecting = null;
+      s.conn = null;
     }
 
     return s;
   };
 
-  return {
+  const ws = {
     isConnected: (envId: C.EnvironmentId) => sockets.get(envId)?.ws?.readyState === 1,
     subscribe: async (
       envId: C.EnvironmentId,
       watchId: string,
-      sub: TSub,
+      sub: TItem,
       wsOpts?: { readonly forceRefresh?: boolean },
     ) => {
       const s = await ensureSocket(envId, wsOpts);
-      s.subscriptions.set(watchId, sub);
-
-      if (s.ws?.readyState === 1) s.ws.send(opts.buildSubscribe(sub));
+      void (s.subs.set(watchId, sub), s.ws?.readyState === 1 && s.ws.send(cfg.buildSubscribe(sub)));
     },
-    subscribeFastIfOpen: (envId: C.EnvironmentId, watchId: string, sub: TSub) => {
+    subscribeFastIfOpen: (envId: C.EnvironmentId, watchId: string, sub: TItem) => {
       const s = sockets.get(envId);
 
-      if (s?.ws?.readyState !== 1) return false;
-      s.subscriptions.set(watchId, sub);
-      s.ws.send(opts.buildSubscribe(sub));
-
-      return true;
+      return s?.ws?.readyState === 1
+        ? (s.subs.set(watchId, sub), s.ws.send(cfg.buildSubscribe(sub)), true)
+        : false;
     },
     unsubscribe: (envId: C.EnvironmentId, watchId: string, closeIfEmpty: boolean) => {
       const s = sockets.get(envId);
 
       if (!s) return;
-      s.subscriptions.delete(watchId);
-
-      if (s.ws?.readyState === 1) s.ws.send(JSON.stringify({ type: "unsubscribe", watchId }));
-
-      if (closeIfEmpty && !s.subscriptions.size) {
-        clearTimer(s);
-        s.ws?.close();
-        sockets.delete(envId);
-      }
+      void (
+        s.subs.delete(watchId),
+        s.ws?.readyState === 1 && s.ws.send(JSON.stringify({ type: "unsubscribe", watchId }))
+      );
+      void (closeIfEmpty && !s.subs.size && (clearTm(s), closeWs(s.ws), sockets.delete(envId)));
     },
     closeEnv: (envId: C.EnvironmentId) => {
       const s = sockets.get(envId);
-
-      if (!s) return;
-      clearTimer(s);
-      const ws = s.ws;
-      s.ws = null;
-      ws?.close();
+      void (s && (clearTm(s), closeWs(s.ws), (s.ws = null)));
     },
-    dispose: () => {
-      disposed = true;
-
-      for (const s of sockets.values()) {
-        clearTimer(s);
-        s.ws?.close();
-      }
-
-      sockets.clear();
-    },
+    dispose: () =>
+      void (
+        (disposed = true),
+        [...sockets.values()].forEach((s) => void (clearTm(s), closeWs(s.ws))),
+        sockets.clear()
+      ),
   };
-}
 
-export function createRouteLifecycle<
-  T extends {
-    readonly environmentId: C.EnvironmentId;
-    readonly state: string;
-    readonly pendingLocalChanges: number;
-  },
->(opts: {
-  readonly conn: {
-    readonly applyRouteUpdate: (
-      i: C.DesktopLocalMirrorRouteUpdateInput,
-    ) => LocalMirrorRouteDecision;
-    readonly markOffline: (envId: C.EnvironmentId) => void;
-    readonly invalidateTicket: (envId: C.EnvironmentId) => void;
+  const reconnectEnv = async (envId: C.EnvironmentId, sleepWake: boolean): Promise<boolean> => {
+    if (cfg.isDisposed()) return false;
+    const list = cfg.listItems().filter((x) => x.environmentId === envId && !x.stopped);
+
+    if (!list.length) return true;
+    ws.closeEnv(envId);
+    let ok = true;
+
+    for (const item of list) if (!(await cfg.reconcileItem(item, sleepWake))) ok = false;
+
+    if (ok)
+      for (const item of list)
+        await ws.subscribe(envId, item.watchId, item, { forceRefresh: true });
+
+    return ok;
   };
-  readonly ws: { readonly closeEnv: (envId: C.EnvironmentId) => void };
-  readonly listItems: () => readonly T[];
-  readonly syncReadOnly: (envId: C.EnvironmentId) => void;
-  readonly markDisconnected: (item: T) => Promise<void>;
-  readonly reconnectEnv: (envId: C.EnvironmentId, resume: boolean) => Promise<boolean>;
-  readonly emit: () => void;
-}) {
+
   return {
-    handleRouteChange: async (
-      i: C.DesktopLocalMirrorRouteUpdateInput,
-    ): Promise<LocalMirrorRouteDecision> => {
-      const dec = opts.conn.applyRouteUpdate(i);
-      opts.syncReadOnly(i.environmentId);
+    ws,
+    syncRO,
+    lifecycle: {
+      handleRouteChange: async (i: C.DesktopLocalMirrorRouteUpdateInput) => {
+        const dec = rt.conn.applyRouteUpdate(i);
+        syncRO(i.environmentId);
 
-      if (!dec.ok) return dec;
-      const list = opts.listItems().filter((x) => x.environmentId === i.environmentId);
+        if (!dec.ok) return dec;
+        const list = cfg.listItems().filter((x) => x.environmentId === i.environmentId);
 
-      if (dec.offline) {
-        opts.ws.closeEnv(i.environmentId);
+        if (dec.offline) {
+          ws.closeEnv(i.environmentId);
 
-        for (const x of list) await opts.markDisconnected(x);
+          for (const x of list) await cfg.markDisconnected(x);
 
-        return dec;
-      }
+          return dec;
+        }
 
-      if (
-        list.length &&
-        (dec.changed ||
+        const needRec =
+          dec.changed ||
           list.some(
             (x) =>
               x.state === "disconnected" || (i.readOnly === false && x.pendingLocalChanges > 0),
-          ))
-      )
-        await opts.reconnectEnv(i.environmentId, false);
-      else if (i.readOnly !== undefined && list.length) opts.emit();
+          );
 
-      return dec;
-    },
-    handleSystemSuspend: async () => {
-      const items = opts.listItems();
+        if (list.length && needRec) await reconnectEnv(i.environmentId, false);
+        else if (i.readOnly !== undefined && list.length) cfg.emit();
 
-      for (const envId of new Set(items.map((x) => x.environmentId))) {
-        opts.conn.markOffline(envId);
-        opts.ws.closeEnv(envId);
-      }
+        return dec;
+      },
+      handleSystemSuspend: async () => {
+        const items = cfg.listItems();
+        new Set(items.map((x) => x.environmentId)).forEach(
+          (e) => void (rt.conn.markOffline(e), ws.closeEnv(e)),
+        );
 
-      for (const x of items) await opts.markDisconnected(x);
-    },
-    handleSystemResume: async () => {
-      for (const envId of new Set(opts.listItems().map((x) => x.environmentId))) {
-        opts.conn.invalidateTicket(envId);
-        await opts.reconnectEnv(envId, true);
-      }
+        for (const x of items) await cfg.markDisconnected(x);
+      },
+      handleSystemResume: async () => {
+        for (const e of new Set(cfg.listItems().map((x) => x.environmentId)))
+          void (rt.conn.invalidateTicket(e), await reconnectEnv(e, true));
+      },
     },
   };
 }

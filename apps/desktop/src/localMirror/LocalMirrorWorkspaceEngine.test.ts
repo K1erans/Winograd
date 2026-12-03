@@ -8,38 +8,22 @@ import {
 } from "@t3tools/contracts";
 import type { TreeScanner } from "@t3tools/shared/localMirrorWatcher";
 import { describe, expect, it } from "vite-plus/test";
-import { resolveWorkspaceMirrorCachePaths } from "./LocalMirrorCacheLayout.ts";
 import { createLocalMirrorStandbyPool } from "./LocalMirrorStandbyPool.ts";
-import { pathExists } from "./localMirrorShared.ts";
-import {
-  ancJson,
-  buildPackResponse,
-  createMockRemote,
-  makeWsEngine,
-  readTxt,
-  withTempCacheRoot,
-  writeTxt,
-} from "./testFixture.ts";
+import { pathExists, resolveWorkspaceMirrorCachePaths } from "./localMirrorShared.ts";
+import * as F from "./testFixture.ts";
 
+const { join, dirname } = NodePath;
 const ENV = EnvironmentId.make("env-ws");
 const ws = (workspaceRoot: string) => ({ environmentId: ENV, workspaceRoot });
 
-const WIN_CAPS = {
-  dev: 1,
-  caseSensitive: false,
-  supportsSymlinks: false,
-  supportsExecBit: false,
-  supportsClone: false,
-};
-
 describe("LocalMirrorWorkspaceEngine", () => {
   it("hydrates, syncs CRUD/renames, filters temp files, verifies Audit 3 M6 WS sha, Audit 1 H4 symlink escape, and Audit 3 M2 safetyValve/filterOverrides", async () => {
-    await withTempCacheRoot("wino-ws-crud-", async (cacheRoot) => {
-      const remote = createMockRemote(ENV);
+    await F.withTempCacheRoot("wino-ws-crud-", async (cacheRoot) => {
+      const remote = F.createMockRemote(ENV);
       remote.setFile("src/index.ts", "v1\n");
       remote.symlinks.set("src/good.ts", "index.ts");
       remote.symlinks.set("src/bad.ts", "../../../etc/passwd");
-      const { engine, manual } = makeWsEngine(cacheRoot, remote, { platform: "linux" });
+      const { engine, manual } = F.makeWsEngine(cacheRoot, remote, { platform: "linux" });
       const ref = ws("/r/repo");
       const o = await engine.openWorkspace(ref);
 
@@ -53,29 +37,22 @@ describe("LocalMirrorWorkspaceEngine", () => {
 
       expect([
         Boolean(reused?.ok && reused.reusedWorkspaceMirror && remote.counts.get === g0),
-        await NodeFSP.readlink(NodePath.join(o.localPath, "src/good.ts")),
-        await pathExists(NodePath.join(o.localPath, "src/bad.ts")),
+        await NodeFSP.readlink(join(o.localPath, "src/good.ts")),
+        await pathExists(join(o.localPath, "src/bad.ts")),
       ]).toEqual([true, "index.ts", false]);
 
       // Audit 1 H4: chained symlink escape blocked.
-      const outside = NodePath.join(cacheRoot, "outside");
+      const outside = join(cacheRoot, "outside");
       await NodeFSP.mkdir(outside, { recursive: true });
-      await NodeFSP.symlink(outside, NodePath.join(o.localPath, "src/pivot"));
-      remote.broadcastWs({
-        type: "invalidate",
-        watchId: remote.watchId(),
-        relativePath: "src/chain",
-        kind: "modified",
-        entryKind: "symlink",
-        symlinkTarget: "pivot/secret",
-      });
+      await NodeFSP.symlink(outside, join(o.localPath, "src/pivot"));
+      remote.inv("src/chain", { entryKind: "symlink", symlinkTarget: "pivot/secret" });
       await engine.flushPending();
-      expect(await pathExists(NodePath.join(o.localPath, "src/chain"))).toBe(false);
+      expect(await pathExists(join(o.localPath, "src/chain"))).toBe(false);
 
-      await writeTxt(o.localPath, "src/.index.ts.swp", "tmp");
-      await writeTxt(o.localPath, "src/new.ts", "b=2\n");
-      manual.emit(NodePath.join(o.localPath, "src"), ".index.ts.swp");
-      manual.emit(NodePath.join(o.localPath, "src"), "new.ts");
+      await F.writeTxt(o.localPath, "src/.index.ts.swp", "tmp");
+      await F.writeTxt(o.localPath, "src/new.ts", "b=2\n");
+      manual.emit(join(o.localPath, "src"), ".index.ts.swp");
+      manual.emit(join(o.localPath, "src"), "new.ts");
       await engine.flushPending();
       expect(!remote.files.has("src/.index.ts.swp") && remote.text("src/new.ts") === "b=2\n").toBe(
         true,
@@ -87,16 +64,16 @@ describe("LocalMirrorWorkspaceEngine", () => {
       remote.emitRawDelta("src/index.ts", "v3\n", "BAD_PAYLOAD");
       await engine.flushPending();
       expect(
-        remote.counts.get === g2 + 1 && (await readTxt(o.localPath, "src/index.ts")) === "v3\n",
+        remote.counts.get === g2 + 1 && (await F.readTxt(o.localPath, "src/index.ts")) === "v3\n",
       ).toBe(true);
       await engine.dispose();
 
       // Case-conflict on case-insensitive FS.
-      const rCi = createMockRemote(ENV);
+      const rCi = F.createMockRemote(ENV);
       rCi.setFile("README.md", "upper\n");
 
-      const { engine: eCi } = makeWsEngine(cacheRoot, rCi, {
-        fsCapabilities: WIN_CAPS,
+      const { engine: eCi } = F.makeWsEngine(cacheRoot, rCi, {
+        fsCapabilities: F.WIN_CAPS,
         platform: "win32",
       });
 
@@ -104,23 +81,18 @@ describe("LocalMirrorWorkspaceEngine", () => {
 
       if (oCi.ok) {
         rCi.setFile("readme.md", "lower\n");
-        rCi.broadcastWs({
-          type: "invalidate",
-          watchId: rCi.watchId(),
-          relativePath: "readme.md",
-          kind: "modified",
-        });
+        rCi.inv("readme.md");
         await eCi.flushPending();
         expect([
           eCi.listConflicts(ws("/r/ci"))[0]?.reason,
-          await readTxt(oCi.localPath, "README.md"),
+          await F.readTxt(oCi.localPath, "README.md"),
         ]).toEqual(["case-conflict", "upper\n"]);
       }
 
       await eCi.dispose();
 
       // Audit 3 M2: safety valve preflight + explicit filterOverrides preservation + skippedLarge download.
-      const rSv = createMockRemote(ENV);
+      const rSv = F.createMockRemote(ENV);
       rSv.setFile("src/app.ts", "1\n");
       rSv.setFile("assets/v.mp4", "vid");
       rSv.skippedLargeFiles.set("assets/v.mp4", {
@@ -136,7 +108,7 @@ describe("LocalMirrorWorkspaceEngine", () => {
         maxBytes: 500_000_000,
         topDirectories: [],
       };
-      const { engine: eSv } = makeWsEngine(cacheRoot, rSv);
+      const { engine: eSv } = F.makeWsEngine(cacheRoot, rSv);
       const big = ws("/r/big");
       expect(await eSv.openWorkspace(big)).toMatchObject({
         ok: false,
@@ -144,7 +116,6 @@ describe("LocalMirrorWorkspaceEngine", () => {
       });
       expect(rSv.counts.pack).toBe(0);
       rSv.state.safetyValve = undefined;
-
       const filterOverrides = { includeGlobs: [], excludeGlobs: ["gen/**", "assets/**"] };
       expect((await eSv.openWorkspace({ ...big, filterOverrides })).ok).toBe(true);
       rSv.state.appliedFilter = { includeGlobs: [], excludeGlobs: [] };
@@ -155,7 +126,7 @@ describe("LocalMirrorWorkspaceEngine", () => {
       expect([
         rSv.state.lastManifestReq?.filterOverrides,
         dl.ok &&
-          (await readTxt(dl.localPath)) === "vid" &&
+          (await F.readTxt(dl.localPath)) === "vid" &&
           eSv.getMirrorState(big)?.skippedLargeFiles === 0,
       ]).toEqual([filterOverrides, true]);
       await eSv.dispose();
@@ -163,8 +134,8 @@ describe("LocalMirrorWorkspaceEngine", () => {
   });
 
   it("Audit 3 C1 + C2 + H2 + H3: bg catch-up before standby, stale/corrupt DB, incomplete scan suppression, WS 4401", async () => {
-    await withTempCacheRoot("wino-ws-audits-", async (cacheRoot) => {
-      const rC2 = createMockRemote(ENV);
+    await F.withTempCacheRoot("wino-ws-audits-", async (cacheRoot) => {
+      const rC2 = F.createMockRemote(ENV);
       rC2.setFile("keep.ts", "stay\n");
 
       const [c2p, h2p] = ["/r/c2", "/r/h2"].map((p) =>
@@ -172,27 +143,27 @@ describe("LocalMirrorWorkspaceEngine", () => {
       );
 
       await Promise.all([
-        writeTxt(
-          NodePath.dirname(c2p!.ancestorDbPath),
+        F.writeTxt(
+          dirname(c2p!.ancestorDbPath),
           "ancestors.json",
-          ancJson({ "keep.ts": "stay\n" }),
+          F.ancJson({ "keep.ts": "stay\n" }),
         ),
-        writeTxt(h2p!.localPath, "wip.ts", "keep\n"),
-        writeTxt(NodePath.dirname(h2p!.ancestorDbPath), "ancestors.json", "{corrupt"),
+        F.writeTxt(h2p!.localPath, "wip.ts", "keep\n"),
+        F.writeTxt(dirname(h2p!.ancestorDbPath), "ancestors.json", "{corrupt"),
       ]);
-      const { engine: eC2 } = makeWsEngine(cacheRoot, rC2);
+      const { engine: eC2 } = F.makeWsEngine(cacheRoot, rC2);
       expect([
         (await eC2.openWorkspace(ws("/r/c2"))).ok &&
           rC2.counts.delete === 0 &&
           rC2.files.has("keep.ts"),
         (await eC2.openWorkspace(ws("/r/h2"))).ok,
-        (await NodeFSP.readdir(NodePath.join(cacheRoot, ".meta", "recovery"))).some((d) =>
+        (await NodeFSP.readdir(join(cacheRoot, ".meta", "recovery"))).some((d) =>
           d.startsWith("preserved-"),
         ),
       ]).toEqual([true, true, true]);
       await eC2.dispose();
 
-      const rH3 = createMockRemote(ENV);
+      const rH3 = F.createMockRemote(ENV);
       rH3.setFile("safe.ts", "stay\n");
       let [failScan, revokedEnv]: [boolean, EnvironmentId | null] = [false, null];
 
@@ -204,7 +175,7 @@ describe("LocalMirrorWorkspaceEngine", () => {
         },
       };
 
-      const { engine: eH3, manual: mH3 } = makeWsEngine(cacheRoot, rH3, {
+      const { engine: eH3, manual: mH3 } = F.makeWsEngine(cacheRoot, rH3, {
         treeScanner: flakyScanner,
         onSessionRevoked: (e) => void (revokedEnv = e),
       });
@@ -220,27 +191,21 @@ describe("LocalMirrorWorkspaceEngine", () => {
       ]);
       await eH3.dispose();
 
-      const rC1 = createMockRemote(ENV);
+      const rC1 = F.createMockRemote(ENV);
       rC1.setFile("a.ts", "v1\n");
       let releaseW2!: () => void;
       const w2Gate = new Promise<void>((r) => void (releaseW2 = r));
       rC1.state.onRequest = async (m, url) => {
         if (m !== "GET" || url.pathname !== LOCAL_MIRROR_PACK_ROUTE) return null;
-
-        if ((url.searchParams.get("wave") ?? "0") === "0")
-          return buildPackResponse({
+        else if ((url.searchParams.get("wave") ?? "0") === "0")
+          return F.packResp([["a.ts", "v1\n", 0]], {
             envId: ENV,
-            files: [{ path: "a.ts", content: "v1\n", wave: 0 }],
             wave1Shards: 1,
             waveCounts: [1, 0, 1, 0],
           });
         await w2Gate;
 
-        return buildPackResponse({
-          envId: ENV,
-          includeMeta: false,
-          files: [{ path: "b.ts", content: "v2\n", wave: 2 }],
-        });
+        return F.packResp([["b.ts", "v2\n", 2]], { envId: ENV, includeMeta: false });
       };
 
       const standbyPool = createLocalMirrorStandbyPool({
@@ -248,12 +213,12 @@ describe("LocalMirrorWorkspaceEngine", () => {
         probeCowSupport: async () => true,
       });
 
-      const { engine: eC1 } = makeWsEngine(cacheRoot, rC1, { standbyPool });
+      const { engine: eC1 } = F.makeWsEngine(cacheRoot, rC1, { standbyPool });
       const oC1 = await eC1.openWorkspace({ ...ws("/r/c1"), projectId: "p-c1" });
       expect(oC1.ok && oC1.backgroundSyncing).toBe(true);
 
       if (oC1.ok) {
-        await writeTxt(oC1.localPath, "a.ts", "edited-bg\n");
+        await F.writeTxt(oC1.localPath, "a.ts", "edited-bg\n");
         releaseW2();
         await eC1.flushPending();
         expect(rC1.text("a.ts") === "edited-bg\n" && (await standbyPool.hasStandby("p-c1"))).toBe(
@@ -266,32 +231,39 @@ describe("LocalMirrorWorkspaceEngine", () => {
   });
 
   it("Audit 3 H1 + H4 + M3 + M7 + L3 + M1 + M5: conflicts, race guard, circuit breakers, wake/readOnly/stop", async () => {
-    await withTempCacheRoot("wino-ws-safety-", async (cacheRoot) => {
-      const remote = createMockRemote(ENV);
+    await F.withTempCacheRoot("wino-ws-safety-", async (cacheRoot) => {
+      const remote = F.createMockRemote(ENV);
       remote.setFile("shared.ts", "base\n");
       remote.setFile("race.ts", "v1\n");
       let [openedPath, injectRace] = ["", false];
       remote.state.onRequest = async (m, url) => {
-        if (injectRace && m === "GET" && url.pathname === LOCAL_MIRROR_FILE_ROUTE) {
-          injectRace = false;
-          await writeTxt(openedPath, "race.ts", "concurrent-local\n");
-        }
+        if (injectRace && m === "GET" && url.pathname === LOCAL_MIRROR_FILE_ROUTE)
+          void (
+            (injectRace = false),
+            await F.writeTxt(openedPath, "race.ts", "concurrent-local\n")
+          );
 
         return null;
       };
 
-      const { engine, manual } = makeWsEngine(cacheRoot, remote, { wsReconnectBaseDelayMs: 5 });
+      const { engine, manual } = F.makeWsEngine(cacheRoot, remote, { wsReconnectBaseDelayMs: 5 });
       const ref = ws("/r/safety");
       const o = await engine.openWorkspace(ref);
 
       if (!o.ok) return;
       openedPath = o.localPath;
 
-      const edit = async (rel: string, text: string) => {
-        await writeTxt(o.localPath, rel, text);
-        manual.emit(o.localPath, rel);
-        await engine.flushPending();
-      };
+      const edit = async (rel: string, text: string) =>
+        void (
+          await F.writeTxt(o.localPath, rel, text),
+          manual.emit(o.localPath, rel),
+          await engine.flushPending()
+        );
+
+      const rc = (action: "keep-local" | "keep-remote") =>
+        engine.resolveConflict({ ...ref, relativePath: "shared.ts", action });
+
+      const diff = () => engine.getConflictDiff({ ...ref, relativePath: "shared.ts" });
 
       remote.setFile("shared.ts", "rem-v1\n");
       await edit("shared.ts", "loc-v1\n");
@@ -300,10 +272,9 @@ describe("LocalMirrorWorkspaceEngine", () => {
       // Audit 3 H4: stale keep-local on 409 returns conflict-changed & refreshes remote.blob.
       remote.setFile("shared.ts", "rem-v2\n");
       expect([
-        await engine.resolveConflict({ ...ref, relativePath: "shared.ts", action: "keep-local" }),
-        await engine.getConflictDiff({ ...ref, relativePath: "shared.ts" }),
-        (await engine.resolveConflict({ ...ref, relativePath: "shared.ts", action: "keep-local" }))
-          .ok && remote.text("shared.ts") === "loc-v1\n",
+        await rc("keep-local"),
+        await diff(),
+        (await rc("keep-local")).ok && remote.text("shared.ts") === "loc-v1\n",
       ]).toMatchObject([
         { ok: false, code: "conflict-changed" },
         { ok: true, remoteContent: "rem-v2\n" },
@@ -312,18 +283,18 @@ describe("LocalMirrorWorkspaceEngine", () => {
 
       // Audit 3 M3: DELETE 409 populates remote.blob; modify-delete-local unlinks stale remote.blob.
       remote.setFile("shared.ts", "rem-v3\n");
-      await NodeFSP.unlink(NodePath.join(o.localPath, "shared.ts"));
+      await NodeFSP.unlink(join(o.localPath, "shared.ts"));
       manual.emit(o.localPath, "shared.ts");
       await engine.flushPending();
-      expect(await engine.getConflictDiff({ ...ref, relativePath: "shared.ts" })).toMatchObject({
+      expect(await diff()).toMatchObject({
         ok: true,
         reason: "modify-delete-remote",
         remoteContent: "rem-v3\n",
       });
-      await engine.resolveConflict({ ...ref, relativePath: "shared.ts", action: "keep-remote" });
+      await rc("keep-remote");
       remote.files.delete("shared.ts");
       await edit("shared.ts", "loc-after-del\n");
-      expect(await engine.getConflictDiff({ ...ref, relativePath: "shared.ts" })).toMatchObject({
+      expect(await diff()).toMatchObject({
         ok: true,
         reason: "modify-delete-local",
         remoteExists: false,
@@ -332,23 +303,22 @@ describe("LocalMirrorWorkspaceEngine", () => {
       // Audit 3 H1: re-verify local disk state before overwrite holds conflict instead of clobbering.
       remote.setFile("race.ts", "rem-v2\n");
       injectRace = true;
-      remote.broadcastWs({
-        type: "invalidate",
-        watchId: remote.watchId(),
-        relativePath: "race.ts",
-        kind: "modified",
-      });
+      remote.inv("race.ts");
       await engine.flushPending();
 
       // Sleep/wake, 403 scope narrowing, M1 WS reconnect, M5 stopMirror queue drain + rm.
       await engine.handleSystemSuspend();
-      await writeTxt(o.localPath, "offline.ts", "off\n");
+      await F.writeTxt(o.localPath, "offline.ts", "off\n");
       await engine.handleSystemResume();
       await engine.flushPending();
       remote.state.force403 = true;
       await edit("offline.ts", "narrow\n");
-      const roAfter403 = engine.getMirrorState(ref)?.readOnly;
-      const offAfter403 = remote.text("offline.ts");
+
+      const [roAfter403, offAfter403] = [
+        engine.getMirrorState(ref)?.readOnly,
+        remote.text("offline.ts"),
+      ];
+
       remote.state.force403 = false;
       const sockN = remote.sockets.length;
 
@@ -360,7 +330,7 @@ describe("LocalMirrorWorkspaceEngine", () => {
       await reconnected;
       await engine.flushPending();
       expect([
-        (await readTxt(o.localPath, "race.ts")) === "concurrent-local\n" &&
+        (await F.readTxt(o.localPath, "race.ts")) === "concurrent-local\n" &&
           engine.listConflicts(ref).some((c) => c.relativePath === "race.ts"),
         offAfter403 === "off\n",
         roAfter403,
@@ -372,25 +342,24 @@ describe("LocalMirrorWorkspaceEngine", () => {
       await engine.dispose();
 
       // Audit 3 M7 + L3: scoped confirmMassDelete + NFC normalization on abortMassDelete + root-emptied.
-      const rCb = createMockRemote(ENV);
+      const rCb = F.createMockRemote(ENV);
       const nfd = "cafe\u0301.txt";
       const nfc = nfd.normalize("NFC");
 
       for (let i = 0; i < 60; i += 1) rCb.setFile(`f${i}.ts`, `v${i}\n`);
       rCb.setFile(nfd, "coffee\n");
-      const { engine: eCb, manual: mCb } = makeWsEngine(cacheRoot, rCb);
+      const { engine: eCb, manual: mCb } = F.makeWsEngine(cacheRoot, rCb);
       const refCb = ws("/r/cb");
       const oCb = await eCb.openWorkspace(refCb);
 
       if (!oCb.ok) return;
 
-      for (let i = 0; i < 52; i += 1)
-        await NodeFSP.unlink(NodePath.join(oCb.localPath, `f${i}.ts`));
-      await NodeFSP.unlink(NodePath.join(oCb.localPath, nfc));
+      for (let i = 0; i < 52; i += 1) await NodeFSP.unlink(join(oCb.localPath, `f${i}.ts`));
+      await NodeFSP.unlink(join(oCb.localPath, nfc));
       mCb.emitOverflow(oCb.localPath);
       await eCb.flushPending();
       const cbKind = eCb.getMirrorState(refCb)?.circuitBreaker?.kind;
-      await NodeFSP.unlink(NodePath.join(oCb.localPath, "f55.ts"));
+      await NodeFSP.unlink(join(oCb.localPath, "f55.ts"));
       const [conf, ab] = [await eCb.confirmMassDelete(refCb), await eCb.abortMassDelete(refCb)];
       rCb.files.clear();
       rCb.broadcastWs({
@@ -402,9 +371,9 @@ describe("LocalMirrorWorkspaceEngine", () => {
       expect([
         cbKind,
         conf.ok,
-        ab.ok && (await readTxt(oCb.localPath, nfc)) === "coffee\n",
+        ab.ok && (await F.readTxt(oCb.localPath, nfc)) === "coffee\n",
         eCb.getMirrorState(refCb)?.circuitBreaker?.kind,
-        await pathExists(NodePath.join(oCb.localPath, "f0.ts")),
+        await pathExists(join(oCb.localPath, "f0.ts")),
       ]).toEqual(["local-mass-delete", false, true, "root-emptied", true]);
       await eCb.dispose();
     });

@@ -9,146 +9,129 @@ import { createNativeOrFallbackWorkspaceWatcher } from "@t3tools/shared/localMir
 import { isIgnoredLocalMirrorFileName } from "@t3tools/shared/localMirrorPath";
 import type { WorkspaceWatchHandle, WorkspaceWatcher } from "@t3tools/shared/localMirrorWatcher";
 import type * as Types from "effect/Types";
-import {
-  ensureLocalMirrorCacheDirectories,
-  resolveSingleFileCachePaths,
-} from "./LocalMirrorCacheLayout.ts";
 import * as S from "./localMirrorShared.ts";
+
+const { join, dirname, basename } = NodePath;
+const ensureDirs = S.ensureLocalMirrorCacheDirectories;
+const sfPaths = S.resolveSingleFileCachePaths;
+const { q } = S;
+const canon = FsT.canonicalizeLocalMirrorPath;
 
 export interface LocalMirrorSingleFileEngineOptions extends S.MirrorEngineBaseOptions {
   readonly watcher?: WorkspaceWatcher | undefined;
-  readonly onStatusChange?:
-    | ((statuses: readonly C.DesktopLocalMirrorFileStatus[]) => void)
-    | undefined;
+  readonly onStatusChange?: ((s: readonly C.DesktopLocalMirrorFileStatus[]) => void) | undefined;
 }
 
-interface TrackedFile {
-  readonly key: string;
-  readonly watchId: string;
-  readonly environmentId: EnvironmentId;
-  readonly workspaceRoot: string;
-  readonly relativePath: string;
-  readonly localPath: string;
-  readonly ancestorFilePath: string;
-  readonly conflictDirPath: string;
-  readonly stagingDirPath: string;
-  sha256: string;
-  executable: boolean;
-  sizeBytes: number;
-  mtimeMs: number;
-  readOnly: boolean;
-  pendingLocalChanges: number;
-  state: C.DesktopLocalMirrorFileSyncState;
-  lastError?: string;
-  queue: Promise<void>;
-}
+type FileMeta = { sha256: string; executable: boolean; sizeBytes: number; mtimeMs: number };
 
-interface FileMeta {
-  readonly sha256: string;
-  readonly executable: boolean;
-  readonly sizeBytes: number;
-  readonly mtimeMs: number;
-}
+const optStr = (): string | undefined => undefined;
+const initSt = (): C.DesktopLocalMirrorFileSyncState => "synced";
+
+const mkEntry = (
+  p: Extract<ReturnType<typeof sfPaths>, { readonly ok: true }>,
+  i: C.DesktopLocalMirrorMaterializeFileInput,
+  m: FileMeta,
+  readOnly: boolean,
+) => ({
+  key: p.ancestorKey,
+  watchId: `f-${p.ancestorKey.slice(0, 12)}`,
+  environmentId: i.environmentId,
+  root: i.workspaceRoot,
+  rel: p.normalizedRelativePath,
+  abs: p.localPath,
+  ancPath: p.ancestorFilePath,
+  confDir: p.conflictDirPath,
+  stage: p.stagingDirPath,
+  ...m,
+  readOnly,
+  pendingLocalChanges: 0,
+  state: initSt(),
+  lastError: optStr(),
+  queue: Promise.resolve(),
+});
+
+type TrackedFile = ReturnType<typeof mkEntry>;
 
 export function createLocalMirrorSingleFileEngine(options: LocalMirrorSingleFileEngineOptions) {
   const rt = S.createMirrorRuntime(options);
   const ownedWatcher = options.watcher ? null : createNativeOrFallbackWorkspaceWatcher();
   const watcher = options.watcher ?? ownedWatcher!;
-  const filesRoot = NodePath.join(options.cacheRoot, "f");
+  const filesRoot = join(options.cacheRoot, "f");
   const tracked = new Map<string, TrackedFile>();
 
   const parentWatchers = new Map<
     string,
-    { readonly handle: WorkspaceWatchHandle; readonly files: Map<string, TrackedFile> }
+    { handle: WorkspaceWatchHandle; files: Map<string, TrackedFile> }
   >();
 
   let [cacheDirsEnsured, disposed] = [false, false];
 
-  const syncReadOnly = (envId: EnvironmentId) => {
-    const ro = rt.conn.isReadOnly(envId);
-
-    for (const e of tracked.values()) if (e.environmentId === envId) e.readOnly = ro;
-  };
-
   const listStatus = (): readonly C.DesktopLocalMirrorFileStatus[] =>
-    [...tracked.values()].map((e) => {
-      const out: Types.Mutable<C.DesktopLocalMirrorFileStatus> = {
-        environmentId: e.environmentId,
-        workspaceRoot: e.workspaceRoot,
-        relativePath: e.relativePath,
-        localPath: e.localPath,
-        state: e.state,
-        ancestorSha256: e.sha256,
-        readOnly: e.readOnly,
-        pendingLocalChanges: e.pendingLocalChanges,
-      };
-
-      S.setIf(out, "lastError", e.lastError);
-
-      return out;
-    });
+    [...tracked.values()].map((e) =>
+      S.assignDefined<Types.Mutable<C.DesktopLocalMirrorFileStatus>>(
+        {
+          environmentId: e.environmentId,
+          workspaceRoot: e.root,
+          relativePath: e.rel,
+          localPath: e.abs,
+          state: e.state,
+          ancestorSha256: e.sha256,
+          readOnly: e.readOnly,
+          pendingLocalChanges: e.pendingLocalChanges,
+        },
+        { lastError: e.lastError },
+      ),
+    );
 
   const emit = () => options.onStatusChange?.(listStatus());
 
-  const setStatus = (e: TrackedFile, state: C.DesktopLocalMirrorFileSyncState, err?: string) => {
-    e.state = state;
-
-    if (err !== undefined) e.lastError = err;
-    else delete e.lastError;
-    emit();
-  };
+  const setSt = (e: TrackedFile, s: C.DesktopLocalMirrorFileSyncState, err?: string) =>
+    void (([e.state, e.lastError] = [s, err]), emit());
 
   const readLocal = async (e: TrackedFile) =>
-    S.readLocalFile(e.localPath, (await rt.ensureCaps()).supportsExecBit, e.executable);
+    S.readLocalFile(e.abs, (await rt.ensureCaps()).supportsExecBit, e.executable);
 
-  const diverged = (local: Awaited<ReturnType<typeof S.readLocalFile>>, e: TrackedFile) =>
-    local !== null &&
-    (local.snapshot.sha256 !== e.sha256 || local.snapshot.executable !== e.executable);
+  const diverged = (l: Awaited<ReturnType<typeof S.readLocalFile>>, e: TrackedFile) =>
+    l !== null && (l.snapshot.sha256 !== e.sha256 || l.snapshot.executable !== e.executable);
 
-  const saveAncestor = async (e: TrackedFile, m: FileMeta) => {
-    [e.sha256, e.executable, e.sizeBytes, e.mtimeMs] = [
+  const saveAnc = (e: TrackedFile, m: FileMeta) => (
+    ([e.sha256, e.executable, e.sizeBytes, e.mtimeMs] = [
       m.sha256,
       m.executable,
       m.sizeBytes,
       m.mtimeMs,
-    ];
-    await rt.writeJson(e.ancestorFilePath, e.stagingDirPath, {
+    ]),
+    rt.writeJson(e.ancPath, e.stage, {
       environmentId: e.environmentId,
-      workspaceRoot: e.workspaceRoot,
-      relativePath: e.relativePath,
-      localPath: e.localPath,
+      workspaceRoot: e.root,
+      relativePath: e.rel,
+      localPath: e.abs,
       ...m,
-    });
-  };
+    })
+  );
 
-  const persistConflict = async (
+  const holdConf = async (
     e: TrackedFile,
     bytes: Uint8Array | undefined,
     meta: FileMeta | string,
     err: string,
   ) => {
-    await S.mkdirp(e.conflictDirPath);
-    const blob = NodePath.join(e.conflictDirPath, "remote.blob");
-
-    if (bytes) await rt.writeAtom(e.stagingDirPath, blob, bytes);
-    else await NodeFSP.unlink(blob).catch(() => undefined);
-    await rt.writeJson(NodePath.join(e.conflictDirPath, "remote.json"), e.stagingDirPath, meta);
-    setStatus(e, "conflict", err);
+    await S.mkdirp(e.confDir);
+    const blob = join(e.confDir, "remote.blob");
+    await (bytes ? rt.writeAtom(e.stage, blob, bytes) : q(NodeFSP.unlink(blob)));
+    await rt.writeJson(join(e.confDir, "remote.json"), e.stage, meta);
+    setSt(e, "conflict", err);
   };
 
-  const markDisconnected = async (e: TrackedFile) => {
-    e.pendingLocalChanges = diverged(await readLocal(e).catch(() => null), e) ? 1 : 0;
-    setStatus(e, "disconnected");
-  };
+  const markOff = async (e: TrackedFile) =>
+    void (
+      (e.pendingLocalChanges = diverged(await readLocal(e).catch(() => null), e) ? 1 : 0),
+      setSt(e, "disconnected")
+    );
 
   const fetchFile = async (envId: EnvironmentId, root: string, rel: string) => {
-    const res = await rt.conn.authedFetch({
-      environmentId: envId,
-      method: "GET",
-      path: S.buildFileApiPath(root, rel),
-    });
-
-    syncReadOnly(envId);
+    const res = await rt.conn.authedFetch(envId, "GET", S.buildFileApiPath(root, rel));
+    bridge.syncRO(envId);
 
     if (!res.ok)
       return S.fail(
@@ -160,12 +143,12 @@ export function createLocalMirrorSingleFileEngine(options: LocalMirrorSingleFile
     return parsed.ok ? { ...parsed, readOnly: res.readOnly } : parsed;
   };
 
-  const applyRemoteBytes = async (
+  const applyRemote = async (
     e: TrackedFile,
-    r: { readonly bytes: Uint8Array } & Omit<FileMeta, "sizeBytes">,
+    r: { bytes: Uint8Array } & Omit<FileMeta, "sizeBytes">,
   ) => {
-    const caps = await rt.ensureCaps();
-    const local = await S.readLocalFile(e.localPath, caps.supportsExecBit, e.executable);
+    const execBit = (await rt.ensureCaps()).supportsExecBit;
+    const local = await S.readLocalFile(e.abs, execBit, e.executable);
 
     const meta: FileMeta = {
       sha256: r.sha256,
@@ -174,404 +157,270 @@ export function createLocalMirrorSingleFileEngine(options: LocalMirrorSingleFile
       mtimeMs: r.mtimeMs,
     };
 
-    if (local && local.snapshot.sha256 === r.sha256 && local.snapshot.executable === r.executable) {
-      await saveAncestor(e, meta);
-
-      if (e.state !== "synced") setStatus(e, "synced");
-
-      return;
-    }
-
-    if (diverged(local, e))
-      return persistConflict(e, r.bytes, meta, "Concurrent remote and local edits detected.");
-
-    const w = await rt.writeAtom(
-      e.stagingDirPath,
-      e.localPath,
-      r.bytes,
-      r.executable,
-      caps.supportsExecBit,
-      filesRoot,
-    );
-
-    await saveAncestor(e, { ...meta, mtimeMs: w.mtimeMs });
-    setStatus(e, "synced");
+    if (local && local.snapshot.sha256 === r.sha256 && local.snapshot.executable === r.executable)
+      return void (await saveAnc(e, meta), e.state !== "synced" && setSt(e, "synced"));
+    else if (diverged(local, e))
+      return holdConf(e, r.bytes, meta, "Concurrent remote and local edits detected.");
+    const w = await rt.writeAtom(e.stage, e.abs, r.bytes, r.executable, execBit, filesRoot);
+    await saveAnc(e, { ...meta, mtimeMs: w.mtimeMs });
+    setSt(e, "synced");
   };
 
-  const handleLocalChange = async (e: TrackedFile) => {
+  const handleLocal = async (e: TrackedFile) => {
     if (disposed || !tracked.has(e.key) || e.state === "conflict") return;
     const local = await readLocal(e);
 
     if (!local) return;
-
-    if (!diverged(local, e)) {
-      if (e.pendingLocalChanges) {
-        e.pendingLocalChanges = 0;
-        emit();
-      }
-
-      return;
-    }
-
+    else if (!diverged(local, e))
+      return void (e.pendingLocalChanges && ((e.pendingLocalChanges = 0), emit()));
     e.pendingLocalChanges = 1;
 
     if (e.readOnly || rt.conn.isReadOnly(e.environmentId))
       return void ((e.readOnly = true), emit());
+    else if (e.state === "disconnected" || rt.conn.isOffline(e.environmentId))
+      return setSt(e, "disconnected");
+    setSt(e, "syncing");
 
-    if (e.state === "disconnected" || rt.conn.isOffline(e.environmentId))
-      return setStatus(e, "disconnected");
-    setStatus(e, "syncing");
+    const headers = {
+      "If-Match": e.sha256,
+      [LOCAL_MIRROR_EXECUTABLE_HEADER]: local.snapshot.executable ? "1" : "0",
+      "Content-Type": "application/octet-stream",
+    };
 
-    const res = await rt.conn.authedFetch({
-      environmentId: e.environmentId,
-      method: "PUT",
-      path: S.buildFileApiPath(e.workspaceRoot, e.relativePath),
-      headers: {
-        "If-Match": e.sha256,
-        [LOCAL_MIRROR_EXECUTABLE_HEADER]: local.snapshot.executable ? "1" : "0",
-        "Content-Type": "application/octet-stream",
-      },
-      body: local.bytes,
-    });
+    const res = await rt.conn.authedFetch(
+      e.environmentId,
+      "PUT",
+      S.buildFileApiPath(e.root, e.rel),
+      { headers, body: local.bytes },
+    );
 
-    syncReadOnly(e.environmentId);
+    bridge.syncRO(e.environmentId);
 
     if (!res.ok) {
       const off = res.reason === "offline" || res.reason === "network-error";
 
-      return setStatus(
+      return setSt(
         e,
         off ? "disconnected" : "error",
-        off ? "Disconnected while syncing local edit." : res.message,
+        off ? "Disconnected while syncing." : res.message,
       );
     }
 
-    const { response } = res;
+    const r = res.response;
 
-    if (response.status === 403 && (await rt.conn.inspectForbiddenScopeNarrowing(response))) {
-      rt.conn.markReadOnly(e.environmentId);
-      syncReadOnly(e.environmentId);
-
-      return setStatus(e, "synced");
-    }
-
-    if (response.status === 409) {
+    if (await rt.conn.checkScopeNarrowed(e.environmentId, r))
+      return void (bridge.syncRO(e.environmentId), setSt(e, "synced"));
+    else if (r.status === 409) {
       // Audit 3 L2: fetch current remote bytes on PUT 409 so remote.blob + remote.json stay populated.
-      const fallback = await response.text().catch(() => "{}");
-      const f = await fetchFile(e.environmentId, e.workspaceRoot, e.relativePath);
+      const fb = await r.text().catch(() => "{}");
+      const f = await fetchFile(e.environmentId, e.root, e.rel);
 
-      return persistConflict(
-        e,
-        f.ok ? f.bytes : undefined,
-        f.ok
-          ? {
-              sha256: f.sha256,
-              executable: f.executable,
-              sizeBytes: f.bytes.byteLength,
-              mtimeMs: f.mtimeMs,
-            }
-          : fallback,
-        "Remote file changed before local save could be uploaded.",
-      );
-    }
+      const m = f.ok
+        ? {
+            sha256: f.sha256,
+            executable: f.executable,
+            sizeBytes: f.bytes.byteLength,
+            mtimeMs: f.mtimeMs,
+          }
+        : fb;
 
-    if (!response.ok) return setStatus(e, "error", `Sync upload failed (HTTP ${response.status}).`);
+      return holdConf(e, f.ok ? f.bytes : undefined, m, "Remote file changed before local save.");
+    } else if (!r.ok) return setSt(e, "error", `Sync upload failed (HTTP ${r.status}).`);
     e.pendingLocalChanges = 0;
-    await saveAncestor(e, {
-      ...local.snapshot,
-      sizeBytes: local.bytes.byteLength,
-      mtimeMs: Date.now(),
-    });
-    setStatus(e, "synced");
+    await saveAnc(e, { ...local.snapshot, sizeBytes: local.bytes.byteLength, mtimeMs: Date.now() });
+    setSt(e, "synced");
   };
 
-  const applyRemoteDelete = async (
+  const applyDel = async (
     e: TrackedFile,
-    local: Awaited<ReturnType<typeof S.readLocalFile>>,
-    markSynced: boolean,
+    l: Awaited<ReturnType<typeof S.readLocalFile>>,
+    synced: boolean,
   ) => {
-    if (local && local.snapshot.sha256 !== e.sha256)
-      return setStatus(e, "conflict", "File was deleted remotely while modified locally.");
-
-    if (local) {
-      await S.assertSafeLocalChildPath(filesRoot, e.localPath);
-      await NodeFSP.unlink(e.localPath).catch(() => undefined);
-    }
-
-    if (markSynced) setStatus(e, "synced");
+    if (l && l.snapshot.sha256 !== e.sha256)
+      return setSt(e, "conflict", "Deleted remotely while modified locally.");
+    else if (l)
+      void (await S.assertSafeLocalChildPath(filesRoot, e.abs), await q(NodeFSP.unlink(e.abs)));
+    void (synced && setSt(e, "synced"));
   };
 
-  const okFileResult = (e: TrackedFile): C.DesktopLocalMirrorMaterializeFileResult => ({
+  const okRes = (e: TrackedFile): C.DesktopLocalMirrorMaterializeFileResult => ({
     ok: true,
-    localPath: e.localPath,
+    localPath: e.abs,
     sha256: e.sha256,
     executable: e.executable,
     sizeBytes: e.sizeBytes,
     readOnly: e.readOnly,
   });
 
-  const wsManager = S.createEnvWatchSocketManager<TrackedFile>({
-    createWebSocket: options.createWebSocket ?? S.wrapNativeWebSocket,
-    resolveWsUrl: (envId, o) => rt.conn.resolveWebSocketUrl(envId, o),
-    buildSubscribe: (e) =>
-      JSON.stringify({
-        type: "subscribe",
-        watchId: e.watchId,
-        workspaceRoot: e.workspaceRoot,
-        paths: [e.relativePath],
-      }),
-    onConnected: syncReadOnly,
-    onUnexpectedClose: (envId, code) => {
-      rt.conn.markOffline(envId);
-
-      if (code === 4401) {
-        rt.conn.invalidateTicket(envId);
-
-        return options.onSessionRevoked?.(envId);
-      }
-
-      for (const e of tracked.values())
-        if (e.environmentId === envId) rt.enqueue(e, () => markDisconnected(e));
-    },
-    onMessage: (_envId, subs, msg) => {
-      if (msg.type !== "delta" && msg.type !== "invalidate" && msg.type !== "rescan_required")
-        return;
-      const e = subs.get(msg.watchId);
-
-      if (!e || (msg.type !== "rescan_required" && msg.relativePath !== e.relativePath)) return;
-      rt.enqueue(e, async () => {
-        if (msg.type === "delta") {
-          const bytes = await S.decodeVerifiedWsDeltaBytes(msg, async (baseSha) => {
-            const local = await S.readOptionalBytes(e.localPath);
-
-            return local && S.sha256Hex(local) === baseSha ? local : null;
-          });
-
-          if (bytes) return applyRemoteBytes(e, { ...msg, bytes });
-        } else if (msg.type === "invalidate" && msg.kind === "deleted")
-          return applyRemoteDelete(e, await readLocal(e), false);
-
-        const f = await fetchFile(e.environmentId, e.workspaceRoot, e.relativePath);
-
-        if (f.ok) await applyRemoteBytes(e, f);
-      });
-    },
-  });
-
-  const ensureParentWatcher = (e: TrackedFile) => {
-    const parentDir = NodePath.dirname(e.localPath);
-    let dir = parentWatchers.get(parentDir);
-
-    if (!dir) {
-      const files = new Map<string, TrackedFile>();
-
-      const handle = watcher.watchDirectory(parentDir, (ev) => {
-        if (disposed) return;
-
-        if (ev.kind === "overflow") {
-          for (const t of files.values()) rt.enqueue(t, () => handleLocalChange(t));
-
-          return;
-        }
-
-        const name = FsT.canonicalizeLocalMirrorPath(NodePath.basename(ev.fileName));
-        const m = !isIgnoredLocalMirrorFileName(name) ? files.get(name) : undefined;
-
-        if (m) rt.enqueue(m, () => handleLocalChange(m));
-      });
-
-      dir = { handle, files };
-      parentWatchers.set(parentDir, dir);
-    }
-
-    dir.files.set(FsT.canonicalizeLocalMirrorPath(NodePath.basename(e.localPath)), e);
-  };
-
   const reconcileFile = async (e: TrackedFile): Promise<boolean> => {
     if (disposed || !tracked.has(e.key)) return false;
 
-    const [f, local] = [
-      await fetchFile(e.environmentId, e.workspaceRoot, e.relativePath),
+    const [f, l] = [
+      await fetchFile(e.environmentId, e.root, e.rel),
       await readLocal(e).catch(() => null),
     ];
 
     if (!f.ok) {
-      e.pendingLocalChanges = diverged(local, e) ? 1 : 0;
+      e.pendingLocalChanges = diverged(l, e) ? 1 : 0;
 
-      if (f.code === "not-found") {
-        await applyRemoteDelete(e, local, true);
-
-        return true;
-      }
-
-      setStatus(e, f.code === "no-access" ? "disconnected" : "error", f.message);
-
-      return false;
+      return f.code === "not-found"
+        ? (await applyDel(e, l, true), true)
+        : (setSt(e, f.code === "no-access" ? "disconnected" : "error", f.message), false);
     }
 
     e.readOnly = f.readOnly;
 
-    if (f.sha256 === e.sha256 && f.executable === e.executable && diverged(local, e)) {
-      if (e.readOnly) {
-        e.pendingLocalChanges = 1;
-        setStatus(e, "synced");
-
-        return true;
-      }
-
+    if (f.sha256 === e.sha256 && f.executable === e.executable && diverged(l, e)) {
+      if (e.readOnly) return ((e.pendingLocalChanges = 1), setSt(e, "synced"), true);
       e.state = "syncing";
-      await handleLocalChange(e);
+      await handleLocal(e);
       const cur = tracked.get(e.key);
 
       return cur?.state !== "disconnected" && cur?.state !== "error";
     }
 
-    await applyRemoteBytes(e, f);
+    await applyRemote(e, f);
 
-    if (e.state === "synced") {
-      e.pendingLocalChanges = 0;
-      emit();
-    }
-
-    return true;
+    return (void (e.state === "synced" && ((e.pendingLocalChanges = 0), emit())), true);
   };
 
-  const lifecycle = S.createRouteLifecycle({
-    conn: rt.conn,
-    ws: wsManager,
+  const bridge = S.createEngineBridge<TrackedFile>({
+    rt,
+    options,
     listItems: () => [...tracked.values()],
-    syncReadOnly,
-    markDisconnected: (e) => rt.enqueue(e, () => markDisconnected(e)),
-    reconnectEnv: async (envId) => {
-      if (disposed) return false;
-      const list = [...tracked.values()].filter((e) => e.environmentId === envId);
+    buildSubscribe: (e) =>
+      JSON.stringify({
+        type: "subscribe",
+        watchId: e.watchId,
+        workspaceRoot: e.root,
+        paths: [e.rel],
+      }),
+    markDisconnected: (e) => rt.enqueue(e, () => markOff(e)),
+    reconcileItem: async (e) => {
+      let ok = false;
 
-      if (!list.length) return true;
-      wsManager.closeEnv(envId);
-      let ok = true;
-
-      for (const e of list)
-        await rt.enqueue(e, async () => {
-          if (!(await reconcileFile(e))) ok = false;
-        });
-
-      if (ok)
-        for (const e of list)
-          await wsManager.subscribe(envId, e.watchId, e, { forceRefresh: true });
-
-      return ok;
+      return (await rt.enqueue(e, async () => void (ok = await reconcileFile(e))), ok);
     },
+    isDisposed: () => disposed,
     emit,
+    onMessage: (_envId, subs, msg) => {
+      if (msg.type !== "delta" && msg.type !== "invalidate" && msg.type !== "rescan_required")
+        return;
+      const e = subs.get(msg.watchId);
+
+      if (!e || (msg.type !== "rescan_required" && msg.relativePath !== e.rel)) return;
+      rt.enqueue(e, async () => {
+        if (msg.type === "delta") {
+          const bytes = await S.decodeVerifiedWsDeltaBytes(msg, async (sha) => {
+            const local = await S.readOptionalBytes(e.abs);
+
+            return local && S.sha256Hex(local) === sha ? local : null;
+          });
+
+          if (bytes) return applyRemote(e, { ...msg, bytes });
+        } else if (msg.type === "invalidate" && msg.kind === "deleted")
+          return applyDel(e, await readLocal(e), false);
+        const f = await fetchFile(e.environmentId, e.root, e.rel);
+        void (f.ok && (await applyRemote(e, f)));
+      });
+    },
   });
+
+  const watchParent = (e: TrackedFile) => {
+    const dirPath = dirname(e.abs);
+    let dir = parentWatchers.get(dirPath);
+
+    if (!dir) {
+      const files = new Map<string, TrackedFile>();
+
+      const handle = watcher.watchDirectory(dirPath, (ev) => {
+        if (disposed) return;
+        else if (ev.kind === "overflow")
+          return void [...files.values()].forEach((t) => rt.enqueue(t, () => handleLocal(t)));
+        const name = canon(basename(ev.fileName));
+        const m = !isIgnoredLocalMirrorFileName(name) ? files.get(name) : undefined;
+        void (m && rt.enqueue(m, () => handleLocal(m)));
+      });
+
+      parentWatchers.set(dirPath, (dir = { handle, files }));
+    }
+
+    dir.files.set(canon(basename(e.abs)), e);
+  };
 
   return {
     materializeFile: async (
-      input: C.DesktopLocalMirrorMaterializeFileInput,
+      i: C.DesktopLocalMirrorMaterializeFileInput,
     ): Promise<C.DesktopLocalMirrorMaterializeFileResult> => {
-      if (!cacheDirsEnsured) {
-        await ensureLocalMirrorCacheDirectories(options.cacheRoot, rt.platform);
-        cacheDirsEnsured = true;
-      }
+      if (!cacheDirsEnsured)
+        void (await ensureDirs(options.cacheRoot, rt.platform), (cacheDirsEnsured = true));
+      const p = sfPaths({ cacheRoot: options.cacheRoot, ...i });
 
-      const paths = resolveSingleFileCachePaths({ cacheRoot: options.cacheRoot, ...input });
-
-      if (!paths.ok) return S.fail("blocked", `Blocked remote file path (${paths.reason}).`);
-
-      const f = await fetchFile(
-        input.environmentId,
-        input.workspaceRoot,
-        paths.normalizedRelativePath,
-      );
+      if (!p.ok) return S.fail("blocked", `Blocked remote file path (${p.reason}).`);
+      const f = await fetchFile(i.environmentId, i.workspaceRoot, p.normalizedRelativePath);
 
       if (!f.ok) return f;
-      const existing = tracked.get(paths.ancestorKey);
+      const ex = tracked.get(p.ancestorKey);
 
-      if (existing) {
-        await rt.enqueue(existing, () => applyRemoteBytes(existing, f));
-
-        return okFileResult(existing);
-      }
+      if (ex) return (await rt.enqueue(ex, () => applyRemote(ex, f)), okRes(ex));
 
       const w = await rt.writeAtom(
-        paths.stagingDirPath,
-        paths.localPath,
+        p.stagingDirPath,
+        p.localPath,
         f.bytes,
         f.executable,
         (await rt.ensureCaps()).supportsExecBit,
         filesRoot,
       );
 
-      const entry: TrackedFile = {
-        ...paths,
-        key: paths.ancestorKey,
-        watchId: `f-${paths.ancestorKey.slice(0, 12)}`,
-        environmentId: input.environmentId,
-        workspaceRoot: input.workspaceRoot,
-        relativePath: paths.normalizedRelativePath,
+      const meta: FileMeta = {
         sha256: f.sha256,
         executable: f.executable,
         sizeBytes: f.bytes.byteLength,
         mtimeMs: w.mtimeMs,
-        readOnly: f.readOnly,
-        pendingLocalChanges: 0,
-        state: "synced",
-        queue: Promise.resolve(),
       };
 
-      void rt.track(
-        saveAncestor(entry, {
-          sha256: f.sha256,
-          executable: f.executable,
-          sizeBytes: f.bytes.byteLength,
-          mtimeMs: w.mtimeMs,
-        }).catch(() => undefined),
+      const entry = mkEntry(p, i, meta, f.readOnly);
+      void (
+        rt.track(q(saveAnc(entry, meta))),
+        tracked.set(entry.key, entry),
+        watchParent(entry),
+        emit()
       );
-      tracked.set(entry.key, entry);
-      ensureParentWatcher(entry);
-      emit();
+      void (
+        !bridge.ws.subscribeFastIfOpen(entry.environmentId, entry.watchId, entry) &&
+        rt.track(q(bridge.ws.subscribe(entry.environmentId, entry.watchId, entry)))
+      );
 
-      if (!wsManager.subscribeFastIfOpen(entry.environmentId, entry.watchId, entry))
-        void rt.track(
-          wsManager.subscribe(entry.environmentId, entry.watchId, entry).catch(() => undefined),
-        );
-
-      return okFileResult(entry);
+      return okRes(entry);
     },
-    closeFile: async (input: C.DesktopLocalMirrorCloseFileInput) => {
-      const paths = resolveSingleFileCachePaths({ cacheRoot: options.cacheRoot, ...input });
-      const e = paths.ok ? tracked.get(paths.ancestorKey) : undefined;
+    closeFile: async (i: C.DesktopLocalMirrorCloseFileInput) => {
+      const p = sfPaths({ cacheRoot: options.cacheRoot, ...i });
+      const e = p.ok ? tracked.get(p.ancestorKey) : undefined;
 
       if (!e) return;
       tracked.delete(e.key);
-      const parentDir = NodePath.dirname(e.localPath);
-      const pw = parentWatchers.get(parentDir);
+      const dir = dirname(e.abs);
+      const pw = parentWatchers.get(dir);
 
       if (pw) {
-        pw.files.delete(FsT.canonicalizeLocalMirrorPath(NodePath.basename(e.localPath)));
+        pw.files.delete(canon(basename(e.abs)));
 
-        if (!pw.files.size) {
-          parentWatchers.delete(parentDir);
-          await Promise.resolve(pw.handle.close()).catch(() => undefined);
-        }
+        if (!pw.files.size)
+          void (parentWatchers.delete(dir), await q(Promise.resolve(pw.handle.close())));
       }
 
-      wsManager.unsubscribe(e.environmentId, e.watchId, true);
-      emit();
+      void (bridge.ws.unsubscribe(e.environmentId, e.watchId, true), emit());
     },
     listStatus,
-    ...lifecycle,
-    flushPending: async () => {
-      while (rt.pendingWork.size) await Promise.all(rt.pendingWork);
-    },
+    ...bridge.lifecycle,
+    flushPending: rt.flushPending,
     dispose: async () => {
       disposed = true;
 
-      for (const pw of parentWatchers.values())
-        await Promise.resolve(pw.handle.close()).catch(() => undefined);
-      parentWatchers.clear();
-      wsManager.dispose();
-      tracked.clear();
-      await ownedWatcher?.dispose().catch(() => undefined);
+      for (const pw of parentWatchers.values()) await q(Promise.resolve(pw.handle.close()));
+      void (parentWatchers.clear(), bridge.ws.dispose(), tracked.clear());
+      await q(Promise.resolve(ownedWatcher?.dispose()));
     },
   };
 }

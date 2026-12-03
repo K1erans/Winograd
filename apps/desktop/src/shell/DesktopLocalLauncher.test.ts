@@ -24,7 +24,7 @@ const ok = (command: string, args: readonly string[], cwd?: string): L.LocalLaun
   spec: cwd ? { command, args, cwd, shell: false } : { command, args, shell: false },
 });
 
-const edBuild = (
+const ed = (
   id: (typeof EDITORS)[number]["id"],
   command: string,
   target: string,
@@ -50,26 +50,52 @@ const term = (
   env: NodeJS.ProcessEnv = {},
 ) => L.buildLocalTerminalLaunchCommand({ platform, directory, resolvedTerminal, env });
 
+const UNSAFE = { ok: false, reason: "unsafe-windows-shim-arg" } as const;
+const NO_TERM = { ok: false, reason: "terminal-not-found" } as const;
+
+const BAD_WIN = [
+  'f" & calc & "',
+  "f\r\ncalc",
+  "a&calc",
+  "a^b",
+  "%PATH%",
+  "a|calc",
+  "!ENV!",
+  "(sub)",
+].map((s) => `C:\\r\\${s}`);
+
+const FAKE_HANDLE = ChildProcessSpawner.makeHandle({
+  pid: ChildProcessSpawner.ProcessId(42),
+  exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+  isRunning: Effect.succeed(false),
+  kill: () => Effect.void,
+  stdin: Sink.drain,
+  stdout: Stream.empty,
+  stderr: Stream.empty,
+  all: Stream.empty,
+  getInputFd: () => Sink.drain,
+  getOutputFd: () => Stream.empty,
+  unref: Effect.succeed(Effect.void),
+});
+
 describe("DesktopLocalLauncher", () => {
   it("builds cross-OS specs and rejects Windows cmd/wt/batch injection (Audit 1 H3)", () => {
+    const winEnv = { ComSpec: "C:\\cmd.exe" };
+
     const cases: Array<[L.LocalLaunchBuildResult, L.LocalLaunchBuildResult]> = [
       [
-        edBuild("vscode", "/bin/code", "/h/a.ts", false, "linux", {
-          position: { line: 42, column: 7 },
-        }),
+        ed("vscode", "/bin/code", "/h/a.ts", false, "linux", { position: { line: 42, column: 7 } }),
         ok("/bin/code", ["--goto", "/h/a.ts:42:7"]),
       ],
       [
-        edBuild("webstorm", "/bin/ws", "/h/r/a.ts", false, "linux", {
+        ed("webstorm", "/bin/ws", "/h/r/a.ts", false, "linux", {
           projectRoot: "/h/r",
           position: { line: 15, column: 4 },
         }),
         ok("/bin/ws", ["/h/r", "--line", "15", "--column", "3", "/h/r/a.ts"]),
       ],
       [
-        edBuild("vscode", "C:\\VS\\code.cmd", "C:\\W\\my repo", true, "win32", {
-          env: { ComSpec: "C:\\cmd.exe" },
-        }),
+        ed("vscode", "C:\\VS\\code.cmd", "C:\\W\\my repo", true, "win32", { env: winEnv }),
         ok("C:\\cmd.exe", [
           "/d",
           "/c",
@@ -84,43 +110,27 @@ describe("DesktopLocalLauncher", () => {
         term("linux", "/h/r", "/bin/ghostty"),
         ok("/bin/ghostty", ["--working-directory=/h/r"], "/h/r"),
       ],
-      [term("linux", "/h/r", null), { ok: false, reason: "terminal-not-found" }],
+      [term("linux", "/h/r", null), NO_TERM],
       [
         term("win32", "C:\\u\\a;calc", "C:\\wt.exe"),
         ok("C:\\wt.exe", ["-d", "C:\\u\\a\\;calc"], "C:\\u\\a;calc"),
       ],
       [
-        term("win32", "C:\\r", "C:\\pwsh.exe", { ComSpec: "C:\\cmd.exe" }),
+        term("win32", "C:\\r", "C:\\pwsh.exe", winEnv),
         ok("C:\\cmd.exe", ["/d", "/c", "start", "", "/d", "C:\\r", "C:\\pwsh.exe"], "C:\\r"),
       ],
     ];
 
     for (const [got, exp] of cases) assert.deepStrictEqual(got, exp);
 
-    for (const bad of [
-      'C:\\r\\f" & calc & "',
-      "C:\\r\\f\r\ncalc",
-      "C:\\r\\a&calc",
-      "C:\\r\\a^b",
-      "C:\\r\\%PATH%",
-      "C:\\r\\a|calc",
-      "C:\\r\\!ENV!",
-      "C:\\r\\(sub)",
-    ]) {
-      assert.deepStrictEqual(edBuild("vscode", "C:\\VS\\code.cmd", bad, false, "win32"), {
-        ok: false,
-        reason: "unsafe-windows-shim-arg",
-      });
-      assert.deepStrictEqual(term("win32", bad, "C:\\pwsh.exe", { ComSpec: "C:\\cmd.exe" }), {
-        ok: false,
-        reason: "unsafe-windows-shim-arg",
-      });
+    for (const bad of BAD_WIN) {
+      assert.deepStrictEqual(ed("vscode", "C:\\VS\\code.cmd", bad, false, "win32"), UNSAFE);
+      assert.deepStrictEqual(term("win32", bad, "C:\\pwsh.exe", winEnv), UNSAFE);
     }
 
-    const prof = { id: "e", name: "E", command: "e.cmd", args: ["--dir={dir}", "{path}"] };
     assert.deepStrictEqual(
       L.buildLocalProfileLaunchCommand({
-        profile: prof,
+        profile: { id: "e", name: "E", command: "e.cmd", args: ["--dir={dir}", "{path}"] },
         resolvedCommand: "C:\\e.cmd",
         targetPath: "C:\\r\\a&calc",
         targetDirectory: "C:\\r",
@@ -149,7 +159,7 @@ describe("DesktopLocalLauncher", () => {
 
         const spawned: ChildProcess.StandardCommand[] = [];
 
-        const [openPathMock, showMock, copyMock] = [
+        const [openPath, showItemInFolder, copyText] = [
           vi.fn(() => Effect.succeed("")),
           vi.fn(() => Effect.void),
           vi.fn(() => Effect.void),
@@ -157,52 +167,33 @@ describe("DesktopLocalLauncher", () => {
 
         const env: NodeJS.ProcessEnv = { HOME: root, PATH: "", ELECTRON_RUN_AS_NODE: "1" };
 
+        const customOpenProfiles = [
+          {
+            id: "emacs",
+            name: "E",
+            command: "ghostty",
+            args: ["--working-directory={dir}", "{path}"],
+          },
+        ];
+
+        const spawner = ChildProcessSpawner.make(
+          (cmd) => (
+            Predicate.isTagged(cmd, "StandardCommand") && spawned.push(cmd),
+            Effect.succeed(FAKE_HANDLE)
+          ),
+        );
+
         const layer = L.layer.pipe(
           Layer.provideMerge(
             Layer.mergeAll(
               NodeServices.layer,
-              Layer.succeed(
-                ChildProcessSpawner.ChildProcessSpawner,
-                ChildProcessSpawner.make((cmd) => {
-                  if (Predicate.isTagged(cmd, "StandardCommand")) spawned.push(cmd);
-
-                  return Effect.succeed(
-                    ChildProcessSpawner.makeHandle({
-                      pid: ChildProcessSpawner.ProcessId(42),
-                      exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
-                      isRunning: Effect.succeed(false),
-                      kill: () => Effect.void,
-                      stdin: Sink.drain,
-                      stdout: Stream.empty,
-                      stderr: Stream.empty,
-                      all: Stream.empty,
-                      getInputFd: () => Sink.drain,
-                      getOutputFd: () => Stream.empty,
-                      unref: Effect.succeed(Effect.void),
-                    }),
-                  );
-                }),
-              ),
-              Layer.mock(ElectronShell.ElectronShell, {
-                openPath: openPathMock,
-                showItemInFolder: showMock,
-                copyText: copyMock,
-              }),
+              Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner),
+              Layer.mock(ElectronShell.ElectronShell, { openPath, showItemInFolder, copyText }),
               Layer.mock(DesktopShellEnvironment.DesktopShellEnvironment, {
                 awaitDiscovery: Effect.sync(() => ((env.PATH = binDir), true)),
               }),
               DesktopClientSettings.layerTest(
-                Option.some({
-                  ...DEFAULT_CLIENT_SETTINGS,
-                  customOpenProfiles: [
-                    {
-                      id: "emacs",
-                      name: "E",
-                      command: "ghostty",
-                      args: ["--working-directory={dir}", "{path}"],
-                    },
-                  ],
-                }),
+                Option.some({ ...DEFAULT_CLIENT_SETTINGS, customOpenProfiles }),
               ),
               Layer.succeed(HostProcess.Platform, "linux"),
               Layer.succeed(HostProcess.Environment, env),
@@ -228,7 +219,10 @@ describe("DesktopLocalLauncher", () => {
         assert.strictEqual(spawned.length, 3);
         assert.strictEqual(spawned[0]!.options.shell, false);
         assert.isUndefined(spawned[0]!.options.env?.ELECTRON_RUN_AS_NODE);
-        assert.deepStrictEqual([showMock.mock.calls, copyMock.mock.calls], [[[file]], [[file]]]);
+        assert.deepStrictEqual(
+          [showItemInFolder.mock.calls, copyText.mock.calls],
+          [[[file]], [[file]]],
+        );
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 });

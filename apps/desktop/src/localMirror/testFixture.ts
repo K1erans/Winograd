@@ -23,13 +23,16 @@ import {
 import * as S from "./localMirrorShared.ts";
 
 const enc = new TextEncoder();
+const decManifest = S.decJson(C.LocalMirrorManifestRequestSchema);
+const decSub = S.decJson(Schema.Struct({ watchId: Schema.optional(Schema.String) }));
 
-const [decManifest, decSub] = [
-  Schema.decodeUnknownOption(Schema.fromJsonString(C.LocalMirrorManifestRequestSchema)),
-  Schema.decodeUnknownOption(
-    Schema.fromJsonString(Schema.Struct({ watchId: Schema.optional(Schema.String) })),
-  ),
-];
+export const WIN_CAPS = {
+  dev: 1,
+  caseSensitive: false,
+  supportsSymlinks: false,
+  supportsExecBit: false,
+  supportsClone: false,
+};
 
 export const toBytes = (v: string | Uint8Array): Uint8Array =>
   Predicate.isString(v) ? enc.encode(v) : v;
@@ -75,71 +78,59 @@ export async function writeTree(root: string, files: Record<string, string>) {
   await S.mkdirp(root);
   const anc = new Map<string, LocalMirrorEntrySnapshot>();
 
-  for (const [rel, content] of Object.entries(files)) {
-    await writeTxt(root, rel, content);
-    anc.set(rel, fileSnap(content));
-  }
+  for (const [rel, content] of Object.entries(files))
+    void (await writeTxt(root, rel, content), anc.set(rel, fileSnap(content)));
 
   return anc;
 }
 
-interface PackFileSpec {
-  readonly path: string;
-  readonly content: string | Uint8Array;
-  readonly executable?: boolean;
-  readonly wave?: 0 | 1 | 2 | 3;
-}
+export type PackFileTuple = readonly [
+  path: string,
+  content: string | Uint8Array,
+  wave?: 0 | 1 | 2 | 3,
+  executable?: boolean,
+];
 
-interface MockPackSpec {
-  readonly files?: readonly PackFileSpec[];
-  readonly symlinks?: readonly C.LocalMirrorPackSymlinkEntry[];
-  readonly skippedLargeFiles?: readonly C.LocalMirrorSkippedLargeFile[];
-  readonly revision?: number;
-  readonly suppressedBasePaths?: readonly string[];
-  readonly overlayFiles?: readonly PackFileSpec[];
-  readonly wave1Shards?: number;
-  readonly waveCounts?: readonly [number, number, number, number];
-  readonly includeMeta?: boolean;
-  readonly envId?: C.EnvironmentId;
-}
-
-export function buildPackResponse(spec: MockPackSpec) {
+export function packResp(
+  files: readonly PackFileTuple[] = [],
+  spec: {
+    readonly symlinks?: readonly C.LocalMirrorPackSymlinkEntry[];
+    readonly skippedLargeFiles?: readonly C.LocalMirrorSkippedLargeFile[];
+    readonly revision?: number;
+    readonly suppressedBasePaths?: readonly string[];
+    readonly overlayFiles?: readonly PackFileTuple[];
+    readonly wave1Shards?: number;
+    readonly waveCounts?: readonly [number, number, number, number];
+    readonly includeMeta?: boolean;
+    readonly envId?: C.EnvironmentId;
+  } = {},
+) {
   const { LOCAL_MIRROR_PACK_FRAME_KIND: K, LOCAL_MIRROR_PACK_ENCODING: E } = Pack;
-  const files = spec.files ?? [];
   const frames: Uint8Array[] = [];
 
-  const toRec = (f: PackFileSpec) => {
-    const bytes = toBytes(f.content);
+  const toRec = ([relativePath, content, _w, executable]: PackFileTuple) => {
+    const bytes = toBytes(content);
 
-    return {
-      relativePath: f.path,
-      bytes,
-      sha256: S.sha256Hex(bytes),
-      executable: f.executable ?? false,
-    };
+    return { relativePath, bytes, sha256: S.sha256Hex(bytes), executable: executable ?? false };
   };
 
-  if (spec.includeMeta !== false)
-    frames.push(
-      Pack.encodePackFrame(
-        K.META,
-        E.RAW,
-        enc.encode(
-          JSON.stringify({
-            workspaceRoot: "/r/repo",
-            totalFiles: files.length,
-            totalBytes: files.reduce((s, f) => s + toBytes(f.content).byteLength, 0),
-            dirs: [],
-            skippedLargeFiles: spec.skippedLargeFiles ?? [],
-            ...spec,
-          }),
-        ),
-      ),
-    );
+  if (spec.includeMeta !== false) {
+    const meta = {
+      workspaceRoot: "/r/repo",
+      totalFiles: files.length,
+      totalBytes: files.reduce((s, f) => s + toBytes(f[1]).byteLength, 0),
+      dirs: [],
+      skippedLargeFiles: spec.skippedLargeFiles ?? [],
+      ...spec,
+    };
+
+    frames.push(Pack.encodePackFrame(K.META, E.RAW, enc.encode(JSON.stringify(meta))));
+  }
+
   const wk = [K.WAVE0, K.WAVE1, K.WAVE2, K.WAVE3] as const;
 
   for (const w of [0, 1, 2, 3] as const) {
-    const recs = files.flatMap((f) => ((f.wave ?? 0) === w ? [toRec(f)] : []));
+    const recs = files.flatMap((f) => ((f[2] ?? 0) === w ? [toRec(f)] : []));
 
     if (recs.length)
       frames.push(Pack.encodePackFrame(wk[w], E.ZSTD, Pack.encodeDedupFileRecords(recs)));
@@ -164,48 +155,36 @@ export function buildPackResponse(spec: MockPackSpec) {
   return new Response(new Uint8Array(Buffer.concat(frames)), { status: 200, headers });
 }
 
-export const buildWorktreeDeltaResponse = (input: {
-  readonly targetCommitSha?: string;
-  readonly records: readonly Dict.LocalMirrorWorktreeDeltaRecord[];
-}) => {
+export const deltaResp = (
+  records: readonly Dict.LocalMirrorWorktreeDeltaRecord[],
+  targetCommitSha?: string,
+) => {
   const FK = Dict.LOCAL_MIRROR_WORKTREE_DELTA_FRAME_KIND;
 
-  return new Response(
-    Buffer.concat([
-      Dict.encodeWorktreeDeltaFrame(
-        FK.META,
-        enc.encode(
-          JSON.stringify({
-            workspaceRoot: "/r/repo",
-            deltaCount: input.records.length,
-            dirs: [],
-            skippedLargeFiles: [],
-            targetCommitSha: input.targetCommitSha,
-          }),
-        ),
-      ),
-      Dict.encodeWorktreeDeltaFrame(FK.RECORDS, Dict.encodeWorktreeDeltaRecords(input.records)),
-      Dict.encodeWorktreeDeltaFrame(FK.DONE, new Uint8Array(0)),
-    ]),
-    { status: 200, headers: { "Content-Type": "application/octet-stream" } },
-  );
+  const meta = {
+    workspaceRoot: "/r/repo",
+    deltaCount: records.length,
+    dirs: [],
+    skippedLargeFiles: [],
+    targetCommitSha,
+  };
+
+  const body = Buffer.concat([
+    Dict.encodeWorktreeDeltaFrame(FK.META, enc.encode(JSON.stringify(meta))),
+    Dict.encodeWorktreeDeltaFrame(FK.RECORDS, Dict.encodeWorktreeDeltaRecords(records)),
+    Dict.encodeWorktreeDeltaFrame(FK.DONE, new Uint8Array(0)),
+  ]);
+
+  return new Response(body, {
+    status: 200,
+    headers: { "Content-Type": "application/octet-stream" },
+  });
 };
 
 interface FakeWs extends S.LocalMirrorWebSocketLike {
   readonly sent: string[];
   readonly emitMessage: (d: string | C.LocalMirrorWatchServerMessage) => void;
   readonly emitClose: (code?: number) => void;
-}
-
-interface MockRemoteState {
-  force403: boolean;
-  safetyValve?: C.LocalMirrorSafetyValveSummary | undefined;
-  appliedFilter?: C.LocalMirrorFilterOverrides | undefined;
-  lastManifestReq: C.LocalMirrorManifestRequest | null;
-  onSocket?: ((ws: FakeWs, count: number) => void) | undefined;
-  onRequest?:
-    | ((m: string, u: URL, i?: RequestInit) => Promise<Response | null> | Response | null)
-    | undefined;
 }
 
 export function createMockRemote(envId: C.EnvironmentId) {
@@ -216,7 +195,18 @@ export function createMockRemote(envId: C.EnvironmentId) {
   const counts = { pack: 0, get: 0, put: 0, delete: 0 };
   let ticket = 0;
 
-  const state: MockRemoteState = { force403: false, lastManifestReq: null };
+  const opt = <T>(): T | undefined => undefined;
+  const nul = <T>(): T | null => null;
+
+  const state = {
+    force403: false,
+    safetyValve: opt<C.LocalMirrorSafetyValveSummary>(),
+    appliedFilter: opt<C.LocalMirrorFilterOverrides>(),
+    lastManifestReq: nul<C.LocalMirrorManifestRequest>(),
+    onSocket: opt<(ws: FakeWs, count: number) => void>(),
+    onRequest:
+      opt<(m: string, u: URL, i?: RequestInit) => Promise<Response | null> | Response | null>(),
+  };
 
   const hdrs = (extra?: Record<string, string>) =>
     new Headers({
@@ -225,17 +215,16 @@ export function createMockRemote(envId: C.EnvironmentId) {
       ...extra,
     });
 
+  const resp = (body: BodyInit | null, status = 200, extra?: Record<string, string>) =>
+    new Response(body, { status, headers: hdrs(extra) });
+
   const json = <T>(body: T, status = 200, extra?: Record<string, string>) =>
-    new Response(JSON.stringify(body), {
-      status,
-      headers: hdrs({ "Content-Type": "application/json", ...extra }),
-    });
+    resp(JSON.stringify(body), status, { "Content-Type": "application/json", ...extra });
 
   const setFile = (rel: string, content: string | Uint8Array, executable = false) => {
     const bytes = toBytes(content);
-    files.set(rel, { bytes, executable });
 
-    return S.sha256Hex(bytes);
+    return (files.set(rel, { bytes, executable }), S.sha256Hex(bytes));
   };
 
   const fetchFn = async (input: string | URL, init?: RequestInit): Promise<Response> => {
@@ -244,8 +233,7 @@ export function createMockRemote(envId: C.EnvironmentId) {
     const custom = state.onRequest ? await state.onRequest(method, url, init) : null;
 
     if (custom) return custom;
-
-    if (url.pathname === C.LOCAL_MIRROR_MANIFEST_ROUTE && method === "POST") {
+    else if (url.pathname === C.LOCAL_MIRROR_MANIFEST_ROUTE && method === "POST") {
       const body = Option.getOrNull(decManifest(String(init?.body ?? "{}")));
       state.lastManifestReq = body;
 
@@ -256,14 +244,14 @@ export function createMockRemote(envId: C.EnvironmentId) {
       let totalBytes = 0;
 
       const entries: C.LocalMirrorManifestEntry[] = [
-        ...[...files].flatMap(([rel, f]) =>
-          Filter.isExcludedLocalMirrorPath(rel, rf)
+        ...[...files].flatMap(([relativePath, f]) =>
+          Filter.isExcludedLocalMirrorPath(relativePath, rf)
             ? []
             : ((totalBytes += f.bytes.byteLength),
               [
                 {
                   kind: "file" as const,
-                  relativePath: rel,
+                  relativePath,
                   sha256: S.sha256Hex(f.bytes),
                   executable: f.executable,
                   sizeBytes: f.bytes.byteLength,
@@ -271,9 +259,9 @@ export function createMockRemote(envId: C.EnvironmentId) {
                 },
               ]),
         ),
-        ...[...symlinks].map(([rel, target]) => ({
+        ...[...symlinks].map(([relativePath, target]) => ({
           kind: "symlink" as const,
-          relativePath: rel,
+          relativePath,
           target,
           mtimeMs: 1,
         })),
@@ -288,28 +276,20 @@ export function createMockRemote(envId: C.EnvironmentId) {
         appliedFilter: rf,
         safetyValve: state.safetyValve,
       });
-    }
-
-    if (url.pathname === C.LOCAL_MIRROR_PACK_ROUTE && method === "GET") {
+    } else if (url.pathname === C.LOCAL_MIRROR_PACK_ROUTE && method === "GET") {
       counts.pack += 1;
 
-      const resp = buildPackResponse({
-        envId,
-        files: [...files].map(([path, f]) => ({
-          path,
-          content: f.bytes,
-          executable: f.executable,
-        })),
-        symlinks: [...symlinks].map(([relativePath, target]) => ({ relativePath, target })),
-        skippedLargeFiles: [...skippedLargeFiles.values()],
-      });
+      const r = packResp(
+        [...files].map(([path, f]) => [path, f.bytes, 0, f.executable]),
+        {
+          envId,
+          symlinks: [...symlinks].map(([relativePath, target]) => ({ relativePath, target })),
+          skippedLargeFiles: [...skippedLargeFiles.values()],
+        },
+      );
 
-      resp.headers.set(C.LOCAL_MIRROR_WRITABLE_HEADER, "1");
-
-      return resp;
-    }
-
-    if (url.pathname === C.LOCAL_MIRROR_FILE_ROUTE) {
+      return (r.headers.set(C.LOCAL_MIRROR_WRITABLE_HEADER, "1"), r);
+    } else if (url.pathname === C.LOCAL_MIRROR_FILE_ROUTE) {
       const rel = url.searchParams.get("relativePath") ?? "";
       const h = new Headers(init?.headers);
 
@@ -321,17 +301,12 @@ export function createMockRemote(envId: C.EnvironmentId) {
           [...files].find(([k]) => k.normalize("NFC") === rel.normalize("NFC"))?.[1];
 
         return entry
-          ? new Response(Buffer.from(entry.bytes), {
-              status: 200,
-              headers: hdrs({
-                [C.LOCAL_MIRROR_SHA256_HEADER]: S.sha256Hex(entry.bytes),
-                [C.LOCAL_MIRROR_EXECUTABLE_HEADER]: entry.executable ? "1" : "0",
-              }),
+          ? resp(Buffer.from(entry.bytes), 200, {
+              [C.LOCAL_MIRROR_SHA256_HEADER]: S.sha256Hex(entry.bytes),
+              [C.LOCAL_MIRROR_EXECUTABLE_HEADER]: entry.executable ? "1" : "0",
             })
-          : new Response("not found", { status: 404, headers: hdrs() });
-      }
-
-      if (state.force403) return json({ requiredScope: "filesystem:write" }, 403);
+          : resp("not found", 404);
+      } else if (state.force403) return json({ requiredScope: "filesystem:write" }, 403);
       const cur = files.get(rel);
       const curSha = cur ? S.sha256Hex(cur.bytes) : C.LOCAL_MIRROR_IF_MATCH_NONE;
 
@@ -348,24 +323,18 @@ export function createMockRemote(envId: C.EnvironmentId) {
         const sha = setFile(rel, bytes, h.get(C.LOCAL_MIRROR_EXECUTABLE_HEADER) === "1");
 
         return json({ sha256: sha }, 200, { [C.LOCAL_MIRROR_SHA256_HEADER]: sha });
-      }
-
-      if (method === "DELETE") {
+      } else if (method === "DELETE") {
         counts.delete += 1;
 
-        if (!cur) return new Response(null, { status: 404, headers: hdrs() });
+        if (!cur) return resp(null, 404);
+        else if ((h.get("If-Match") ?? "") !== curSha) return json({ currentSha256: curSha }, 409);
 
-        if ((h.get("If-Match") ?? "") !== curSha) return json({ currentSha256: curSha }, 409);
-        files.delete(rel);
-
-        return new Response(null, { status: 204, headers: hdrs() });
+        return (files.delete(rel), resp(null, 204));
       }
-    }
-
-    if (url.pathname === C.LOCAL_MIRROR_OPS_ROUTE && method === "POST")
+    } else if (url.pathname === C.LOCAL_MIRROR_OPS_ROUTE && method === "POST")
       return state.force403 ? json({ requiredScope: "filesystem:write" }, 403) : json({ ok: true });
 
-    return new Response("not found", { status: 404, headers: hdrs() });
+    return resp("not found", 404);
   };
 
   const broadcastWs = (msg: C.LocalMirrorWatchServerMessage) => {
@@ -419,13 +388,21 @@ export function createMockRemote(envId: C.EnvironmentId) {
         emitClose,
       };
 
-      sockets.push(ws);
-      state.onSocket?.(ws, sockets.length);
-
-      return ws;
+      return (sockets.push(ws), state.onSocket?.(ws, sockets.length), ws);
     },
     watchId,
     broadcastWs,
+    inv: (
+      rel: string,
+      extra?: Partial<Extract<C.LocalMirrorWatchServerMessage, { readonly type: "invalidate" }>>,
+    ) =>
+      broadcastWs({
+        type: "invalidate",
+        watchId: watchId(),
+        relativePath: rel,
+        kind: "modified",
+        ...extra,
+      }),
     emitRawDelta: (rel: string, expected: string, payload = expected) =>
       broadcastWs({
         type: "delta",
@@ -453,10 +430,12 @@ const baseOpts = (cacheRoot: string, r: MockRemote) => {
   const watcher: WorkspaceWatcher = {
     watchDirectory: (dir, cb) => {
       const set = map.get(dir) ?? new Set();
-      map.set(dir, set);
-      set.add(cb);
 
-      return { close: () => void (set.delete(cb), !set.size && map.delete(dir)) };
+      return (
+        map.set(dir, set),
+        set.add(cb),
+        { close: () => void (set.delete(cb), !set.size && map.delete(dir)) }
+      );
     },
   };
 
