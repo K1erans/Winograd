@@ -7,12 +7,14 @@ import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 import { describe, expect, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 
 import * as ServerConfig from "../config.ts";
 import * as PackCache from "./LocalMirrorPackCache.ts";
+import * as Fence from "./LocalMirrorWorkspaceFence.ts";
 import * as WatchSvc from "./WorkspaceWatchService.ts";
 import * as H from "./testHarness.ts";
 
@@ -97,7 +99,7 @@ const runColdWarmShards = (root: string, outside: string) => {
       wave: "1",
       shard: 0,
       shards: 4,
-      expectedRevision: st!.revision,
+      expectedRevision: cold0.revision,
     });
 
     expect([
@@ -172,7 +174,7 @@ const runDirtyAndRebuild = (root: string) =>
       init.revision,
       (yield* cache.getWarmPackMeta(root, { maxBulkFileBytes: 1024 })) !== null,
       yield* cache.getWarmPackMeta(root, { maxBulkFileBytes: 512 }),
-    ]).toEqual([true, 1, true, null]);
+    ]).toEqual([true, 0, true, null]);
 
     const rel = "src/f-0.ts";
     yield* H.wf(root, { [rel]: "export const v0 = 999;\n" });
@@ -195,9 +197,9 @@ const runDirtyAndRebuild = (root: string) =>
     yield* cache.markDirty({ workspaceRoot: root, paths: ["src/f-1.ts"], kind: "modified" });
     const bf = yield* pull({ wave: "0" });
     const delF = bf.find((f) => f.kind === K.OVERLAY_DELETES)!;
-    const rev0 = (yield* cache.getCacheStats(root))!.revision;
     yield* H.wf(root, { "src/f-2.ts": "export const v2 = 42;\n" });
     yield* cache.markDirty({ workspaceRoot: root, paths: ["src/f-2.ts"], kind: "modified" });
+    const rev0 = (yield* cache.getCacheStats(root))!.revision;
     yield* cache.awaitPendingRebuilds();
     const after = yield* cache.getCacheStats(root);
     expect([
@@ -287,6 +289,81 @@ const runValveAndWatch = (root: string) => {
   );
 };
 
+const runStaleScan = (root: string) => {
+  let gate: {
+    readonly entered: Deferred.Deferred<void>;
+    readonly release: Deferred.Deferred<void>;
+  } | null = null;
+
+  const opts = { dirtyRebuildThresholdFiles: 0 };
+  const base = H.makeMirrorServicesLayer([root], { packCacheOptions: opts });
+
+  // Parks one scan after it has listed the root but before it walks `gate/`.
+  const gatedFence = Layer.effect(
+    Fence.LocalMirrorWorkspaceFence,
+    Effect.map(Fence.LocalMirrorWorkspaceFence, (inner) =>
+      Fence.LocalMirrorWorkspaceFence.of({
+        ...inner,
+        isServerInternalPath: (abs) =>
+          Effect.suspend(() => {
+            const g = gate;
+
+            if (!g || NodePath.basename(abs) !== "gate") return inner.isServerInternalPath(abs);
+            gate = null;
+
+            return Deferred.succeed(g.entered, undefined).pipe(
+              Effect.andThen(Deferred.await(g.release)),
+              Effect.andThen(inner.isServerInternalPath(abs)),
+            );
+          }),
+      }),
+    ),
+  ).pipe(Layer.provide(base));
+
+  return Effect.gen(function* () {
+    yield* H.wf(root, { "gate/a.ts": "export const a = 1;\n" });
+    const cache = yield* PackCache.LocalMirrorPackCache;
+
+    const parkedWarm = Effect.gen(function* () {
+      const g = { entered: yield* Deferred.make<void>(), release: yield* Deferred.make<void>() };
+      gate = g;
+      const fiber = yield* Effect.forkChild(cache.warmWorkspace({ workspaceRoot: root }));
+      yield* Deferred.await(g.entered);
+
+      return Deferred.succeed(g.release, undefined).pipe(Effect.andThen(Fiber.join(fiber)));
+    });
+
+    const edit = (rel: string) =>
+      H.wf(root, { [rel]: `export const v = "${rel}";\n` }).pipe(
+        Effect.andThen(cache.markDirty({ workspaceRoot: root, paths: [rel] })),
+      );
+
+    const files = Effect.flatMap(
+      cache.streamPack({ workspaceRoot: root, encoding: "zstd", wave: "all" }),
+      (r) =>
+        Effect.map(H.collectPackFrames(r.stream), (f) =>
+          H.unpackPackFiles(f, [K.WAVE0, K.WAVE1, K.WAVE2, K.WAVE3, K.OVERLAY]),
+        ),
+    );
+
+    // The rebuild must not reuse a scan that listed the root before the edit.
+    const finishWarm = yield* parkedWarm;
+    yield* edit("joined.ts");
+    yield* finishWarm;
+    yield* cache.awaitPendingRebuilds();
+    expect(H.decUtf8((yield* files).get("joined.ts"))).toBe('export const v = "joined.ts";\n');
+
+    // A warm pack from an older scan must not commit over a newer rebuild.
+    const finishOlder = yield* parkedWarm;
+    yield* edit("newer.ts");
+    yield* cache.awaitPendingRebuilds();
+    yield* finishOlder;
+    expect(H.decUtf8((yield* files).get("newer.ts"))).toBe('export const v = "newer.ts";\n');
+  }).pipe(
+    Effect.provide(PackCache.layer(opts).pipe(Layer.provide(Layer.mergeAll(base, gatedFence)))),
+  );
+};
+
 describe("LocalMirrorPackCache", () => {
   it.live(
     "matches cold/warm Wave-1 shards (H1), cold includeWave0 (H2), raw .png vs zstd .glb, gzip warming (L2), and C1/M5 exclusions",
@@ -301,5 +378,8 @@ describe("LocalMirrorPackCache", () => {
   );
   it.live("enforces safety valve (H6) and invalidates via pathsOnly watch subscription (M10)", () =>
     H.withTempDir("wino-pack-sv-", runValveAndWatch),
+  );
+  it.live("rebuilds never reuse or commit over a scan older than their dirty snapshot", () =>
+    H.withTempDir("wino-pack-stale-", runStaleScan),
   );
 });

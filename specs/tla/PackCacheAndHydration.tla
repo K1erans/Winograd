@@ -13,16 +13,16 @@ ShardOf(p) == p - 1
 
 VARIABLES
     disk, writeCount, rebuildCount, rev, prevRev, warmBase, warmRev, overlay,
-    rebuilding, rebuildReadDone, rebuildBuf, rebuildSnapSeq,
+    rebuilding, rebuildReadDone, rebuildBuf, rebuildSnapSeq, scanFrom,
     clientPhase, clientPinnedWarmRev, fetchedShards, clientAppliedOverlay,
     clientDisk, hydratedSnapshot
 
 packVars    == <<disk, writeCount, rebuildCount, rev, prevRev, warmBase, warmRev, overlay>>
-rebuildVars == <<rebuilding, rebuildReadDone, rebuildBuf, rebuildSnapSeq>>
+rebuildVars == <<rebuilding, rebuildReadDone, rebuildBuf, rebuildSnapSeq, scanFrom>>
 clientVars  == <<clientPhase, clientPinnedWarmRev, fetchedShards, clientAppliedOverlay,
                  clientDisk, hydratedSnapshot>>
 vars        == <<disk, writeCount, rebuildCount, rev, prevRev, warmBase, warmRev, overlay,
-                 rebuilding, rebuildReadDone, rebuildBuf, rebuildSnapSeq,
+                 rebuilding, rebuildReadDone, rebuildBuf, rebuildSnapSeq, scanFrom,
                  clientPhase, clientPinnedWarmRev, fetchedShards, clientAppliedOverlay,
                  clientDisk, hydratedSnapshot>>
 
@@ -33,6 +33,7 @@ TypeOK ==
     /\ overlay \in [Paths -> [kind: {"none", "modified", "deleted"}, seq: 0..MaxWrites]]
     /\ rebuilding \in BOOLEAN /\ rebuildReadDone \subseteq Paths
     /\ rebuildBuf \in [Paths -> Val] /\ rebuildSnapSeq \in [Paths -> 0..MaxWrites]
+    /\ scanFrom \in 0..MaxWrites
     /\ clientPhase \in {"idle", "fetching_shards", "hydrated"}
     /\ clientPinnedWarmRev \in 0..MaxRev /\ fetchedShards \subseteq Shards
     /\ clientAppliedOverlay \in BOOLEAN
@@ -43,7 +44,7 @@ Init ==
     /\ writeCount = 0 /\ rebuildCount = 0 /\ rev = 1 /\ prevRev = 1 /\ warmRev = 1
     /\ overlay = [p \in Paths |-> [kind |-> "none", seq |-> 0]]
     /\ rebuilding = FALSE /\ rebuildReadDone = {}
-    /\ rebuildBuf = [p \in Paths |-> 1] /\ rebuildSnapSeq = [p \in Paths |-> 0]
+    /\ rebuildBuf = [p \in Paths |-> 1] /\ rebuildSnapSeq = [p \in Paths |-> 0] /\ scanFrom = 0
     /\ clientPhase = "idle" /\ clientPinnedWarmRev = 0
     /\ fetchedShards = {} /\ clientAppliedOverlay = FALSE
     /\ clientDisk = [p \in Paths |-> 0] /\ hydratedSnapshot = [p \in Paths |-> 0]
@@ -61,23 +62,31 @@ ServerWrite(p) ==
     /\ UNCHANGED <<rebuildCount, warmBase, warmRev, rebuildVars, clientVars>>
 
 \* Snapshot per-path overlay seq BEFORE reading disk so concurrent edits survive rebuild (Audit 2 H4).
+\* A rebuild may join an in-flight scan only if no write landed since that scan began.
 RebuildStart ==
     /\ ~rebuilding /\ rebuildCount < MaxRebuilds
     /\ \E p \in Paths : overlay[p].kind # "none"
-    /\ rebuilding' = TRUE /\ rebuildReadDone' = {}
+    /\ rebuilding' = TRUE
+    /\ rebuildReadDone' = IF scanFrom = writeCount THEN rebuildReadDone ELSE {}
     /\ rebuildSnapSeq' = [p \in Paths |-> overlay[p].seq]
-    /\ UNCHANGED <<packVars, rebuildBuf, clientVars>>
+    /\ UNCHANGED <<packVars, rebuildBuf, scanFrom, clientVars>>
 
-RebuildReadPath(p) ==
-    /\ rebuilding /\ p \notin rebuildReadDone
+\* Reads also run outside a rebuild, modelling a cold/warm request scan a later rebuild may join.
+ScanReadPath(p) ==
+    /\ p \notin rebuildReadDone
     /\ rebuildBuf' = [rebuildBuf EXCEPT ![p] = disk[p]]
     /\ rebuildReadDone' = rebuildReadDone \cup {p}
+    /\ scanFrom' = IF rebuildReadDone = {} THEN writeCount ELSE scanFrom
     /\ UNCHANGED <<packVars, rebuilding, rebuildSnapSeq, clientVars>>
 
-\* Commit rebuild with strictly monotonic rev (Audit 2 L1) and seq-guarded overlay clear (Audit 2 H4).
+Folded == {p \in Paths : overlay[p].kind # "none" /\ overlay[p].seq = rebuildSnapSeq[p]}
+
+\* Seq-guarded overlay clear (Audit 2 H4). Rev only moves when the commit folds overlay paths a
+\* pinned hydration may have suppressed, so a no-op rebuild keeps pinned shard fetches valid.
 RebuildCommit ==
     /\ rebuilding /\ rebuildReadDone = Paths
-    /\ warmBase' = rebuildBuf /\ prevRev' = rev /\ rev' = rev + 1 /\ warmRev' = rev + 1
+    /\ warmBase' = rebuildBuf /\ prevRev' = rev
+    /\ rev' = (IF Folded # {} THEN rev + 1 ELSE rev) /\ warmRev' = rev'
     /\ rebuildCount' = rebuildCount + 1
     /\ overlay' = [p \in Paths |->
            IF overlay[p].seq = rebuildSnapSeq[p]
@@ -85,7 +94,7 @@ RebuildCommit ==
            ELSE overlay[p]
        ]
     /\ rebuilding' = FALSE /\ rebuildReadDone' = {}
-    /\ UNCHANGED <<disk, writeCount, rebuildBuf, rebuildSnapSeq, clientVars>>
+    /\ UNCHANGED <<disk, writeCount, rebuildBuf, rebuildSnapSeq, scanFrom, clientVars>>
 
 ClientBeginHydration ==
     /\ clientPhase \in {"idle", "hydrated"}
@@ -121,7 +130,7 @@ ClientApplyTerminalOverlay ==
     /\ UNCHANGED <<packVars, rebuildVars>>
 
 Next ==
-    \/ \E p \in Paths : ServerWrite(p) \/ RebuildReadPath(p)
+    \/ \E p \in Paths : ServerWrite(p) \/ ScanReadPath(p)
     \/ RebuildStart \/ RebuildCommit
     \/ ClientBeginHydration \/ (\E s \in Shards : ClientFetchShard(s)) \/ ClientApplyTerminalOverlay
 
