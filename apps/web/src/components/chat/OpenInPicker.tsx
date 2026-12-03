@@ -1,8 +1,7 @@
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
 import {
-  AuthOrchestrationOperateScope,
-  buildRemoteOpenUrl,
   EditorId,
+  findCustomOpenProfile,
   type EnvironmentId,
   type ResolvedKeybindingsConfig,
 } from "@t3tools/contracts";
@@ -12,17 +11,12 @@ import { BackgroundThreadContext } from "./backgroundThread";
 import { shortcutLabelForCommand } from "../../keybindings";
 import type { FileManagerAction } from "./OpenInPicker.logic";
 import { OPEN_FAVORITE_EDITOR_ATTRIBUTE } from "./OpenInPickerShortcut";
-import { usePreferredEditor } from "../../editorPreferences";
+import * as EP from "../../editorPreferences";
 import { editorLabelForPlatform } from "../../editorLabels";
 import type { MessageResolver } from "../../i18n/messages";
-import {
-  openRemoteEditorUrl,
-  useRemoteCapableEditors,
-  useRemoteOpenHint,
-  useRemoteOpenState,
-} from "../../remoteOpen";
+import { useRemoteOpenHint } from "../../remoteOpen";
 import { useEnvironment } from "../../state/environments";
-import { ChevronDownIcon, SquareArrowOutUpRightIcon } from "lucide-react";
+import { ChevronDownIcon, CopyIcon, SquareArrowOutUpRightIcon, TerminalIcon } from "lucide-react";
 
 import { Group, GroupSeparator } from "../ui/group";
 import {
@@ -30,6 +24,7 @@ import {
   MenuItem,
   MenuItemLabel,
   MenuPopup,
+  MenuSeparator,
   MenuShortcut,
   MenuSub,
   MenuSubTrigger,
@@ -40,8 +35,6 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { type EditorIconOption, editorIconOptions } from "../editorIcons";
 import { announce } from "~/lib/announce";
 import { cn } from "~/lib/utils";
-import { shellEnvironment } from "~/state/shell";
-import { useAtomCommand } from "~/state/use-atom-command";
 import {
   THREAD_DETAILS_PANEL_CHEVRON_CLASS,
   THREAD_DETAILS_PANEL_ICON_CLASS,
@@ -49,9 +42,11 @@ import {
   THREAD_DETAILS_PANEL_SPLIT_GROUP_CLASS,
   THREAD_DETAILS_PANEL_SPLIT_SEPARATOR_CLASS,
 } from "./threadDetailsPanelStyles";
-import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
 import { useComposerMenuState } from "./useComposerMenuState";
 import { Predicate } from "effect";
+import * as OD from "../../openInDispatch";
+import * as LM from "../../state/localMirrorStatus";
+import * as LMC from "../localMirror/LocalMirrorConflictPanel";
 
 type OpenInOption = EditorIconOption & { label: string };
 
@@ -74,91 +69,184 @@ function getOpenInIconClass(kind: OpenInOption["kind"]) {
   return cn(kind === "brand" ? "text-foreground opacity-100" : "text-muted-foreground");
 }
 
+function AltTransportMenu(p: {
+  options: ReadonlyArray<OpenInOption>;
+  label: React.ReactNode;
+  prefix: string;
+  density: "default" | "touch";
+  disabled: boolean;
+  onSelect: (editor: EditorId) => void;
+}) {
+  if (p.options.length === 0) return null;
+
+  const head = (
+    <>
+      <SquareArrowOutUpRightIcon aria-hidden="true" className="text-muted-foreground" />
+      <MenuItemLabel>{p.label}</MenuItemLabel>
+    </>
+  );
+
+  return (
+    <>
+      <MenuSeparator />
+      {p.options.length === 1 ? (
+        <MenuItem
+          density={p.density}
+          disabled={p.disabled}
+          onClick={() => p.onSelect(p.options[0]!.value)}
+        >
+          {head}
+        </MenuItem>
+      ) : (
+        <MenuSub>
+          <MenuSubTrigger density={p.density} disabled={p.disabled}>
+            {head}
+          </MenuSubTrigger>
+          <MenuSubPopup>
+            {p.options.map(({ label, Icon, value, kind }) => (
+              <MenuItem
+                density={p.density}
+                disabled={p.disabled}
+                key={`${p.prefix}:${value}`}
+                onClick={() => p.onSelect(value)}
+              >
+                <Icon aria-hidden="true" className={getOpenInIconClass(kind)} />
+                <MenuItemLabel>{label}</MenuItemLabel>
+              </MenuItem>
+            ))}
+          </MenuSubPopup>
+        </MenuSub>
+      )}
+    </>
+  );
+}
+
 export const OpenInPicker = memo(function OpenInPicker({
   environmentId,
   keybindings,
   availableEditors,
+  desktopLocalEditors,
   openInCwd,
   openInCwdIsFile = false,
+  openInWorkspaceRoot = null,
+  projectId = null,
+  projectWorkspaceRoot = null,
   presentation = "toolbar",
   compact = false,
   enableShortcut = true,
   displayMode = "toolbar",
   fileManagerAction = "open",
+  transport,
 }: {
   environmentId: EnvironmentId;
   keybindings: ResolvedKeybindingsConfig;
   availableEditors: ReadonlyArray<EditorId>;
+  desktopLocalEditors?: ReadonlyArray<EditorId>;
   openInCwd: string | null;
   openInCwdIsFile?: boolean;
+  openInWorkspaceRoot?: string | null;
+  projectId?: string | null;
+  projectWorkspaceRoot?: string | null;
   presentation?: "toolbar" | "menu";
   compact?: boolean;
   enableShortcut?: boolean;
   displayMode?: "toolbar" | "panel";
   fileManagerAction?: FileManagerAction;
+  transport?: OD.OpenInDispatchTransport;
 }) {
   const gt = useGT();
   const messages = useMessages();
   const isPanel = displayMode === "panel";
   const ActionGroup = isPanel ? "div" : Group;
   const panelAnchorRef = useRef<HTMLDivElement | null>(null);
-  const openInEditorMutation = useAtomCommand(shellEnvironment.openInEditor, "open in editor");
-  const remote = useRemoteOpenState(environmentId);
-  const canOperateHost = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
-  const isHostEditorDenied = remote.mode === "local-exec" && !canOperateHost;
-  const canOpenEditor = remote.mode !== "remote-unavailable" && !isHostEditorDenied;
+
+  const openIn = OD.useOpenInDispatch(
+    environmentId,
+    "open in editor",
+    transport ? { transport } : undefined,
+  );
+
+  const mode = openIn.mode;
+  const isLocalMirror = mode.kind === "local-mirror";
+  const isHostEditorDenied = mode.kind === "unavailable" && mode.reason === "unauthorized";
+  const canOpenEditor = mode.kind !== "unavailable";
   const [menuOpen, setMenuOpen] = useComposerMenuState(isHostEditorDenied);
-  const remoteCapableEditors = useRemoteCapableEditors();
   const [remoteHintSeen, markRemoteHintSeen] = useRemoteOpenHint();
   const environmentLabel = useEnvironment(environmentId)?.label ?? null;
-  // Remote editors run on the viewing machine; only desktop can probe that PATH.
-  const effectiveEditors = remote.mode === "local-exec" ? availableEditors : remoteCapableEditors;
-  const [preferredEditor, setPreferredEditor] = usePreferredEditor(effectiveEditors);
+  const wsRoot = openInCwd ? openInWorkspaceRoot || (!openInCwdIsFile ? openInCwd : null) : null;
+  const activeMirror = LM.useLocalMirrorWorkspaceStatus(environmentId, wsRoot);
 
-  const isEditorUnavailable = (editor: EditorId | null) =>
+  const skipped =
+    isLocalMirror && !openInCwdIsFile ? (activeMirror?.skippedLargeFileEntries ?? []) : [];
+
+  const effectiveEditors = OD.resolveOpenInAvailableEditors({
+    mode,
+    serverAvailableEditors: availableEditors,
+    remoteCapableEditors: openIn.remoteCapableEditors,
+    desktopLocalEditors:
+      desktopLocalEditors ?? (isLocalMirror ? openIn.desktopLocalEditors : availableEditors),
+    includeWhenUnauthorized: true,
+  });
+
+  const [preferredEditor, setPreferredEditor] = EP.usePreferredOpenTarget(
+    effectiveEditors,
+    openIn.customProfiles,
+  );
+
+  const isEditorUnavailable = (editor: EP.OpenInTargetId | null) =>
     editor === "file-manager" && fileManagerAction === "unavailable";
 
-  const openInEditor = async (editorId: EditorId | null): Promise<boolean> => {
-    if (!openInCwd) return false;
+  const rootField = openInWorkspaceRoot ? { workspaceRoot: openInWorkspaceRoot } : {};
+
+  const openInEditor = async (
+    editorId: EP.OpenInTargetId | null,
+    explicitTransport?: OD.OpenInDispatchTransport,
+  ): Promise<boolean> => {
     const editor = editorId ?? preferredEditor;
 
-    if (!editor || isEditorUnavailable(editor)) return false;
+    if (!openInCwd || !editor || (!explicitTransport && isEditorUnavailable(editor))) return false;
+    const profileId = explicitTransport ? null : EP.parseCustomOpenProfileTargetId(editor);
+    const common = { targetPath: openInCwd, isFile: openInCwdIsFile, ...rootField };
+    const nextTransport = explicitTransport ?? transport;
 
-    if (remote.mode === "remote-unavailable") return false;
+    const reveal =
+      fileManagerAction === "reveal" && editor === "file-manager" && !explicitTransport;
 
-    if (remote.mode === "remote-links") {
-      const url = buildRemoteOpenUrl({
-        editor,
-        ...remote.host,
-        absolutePath: openInCwd,
-        isFile: openInCwdIsFile,
-      });
+    const req: OD.OpenInDispatchRequest =
+      profileId !== null
+        ? { action: "open-profile", profileId, ...common }
+        : {
+            action: "open-editor",
+            // SAFETY: editor is not a custom profile id, so it is a built-in EditorId.
+            editor: editor as EditorId,
+            ...common,
+            ...(reveal && { reveal: true }),
+            ...(nextTransport !== undefined && { transport: nextTransport }),
+          };
 
-      if (url === undefined) return false;
-      // Only record hint-seen/preferred when the shell actually accepted
-      // the URL (an older desktop build can refuse the editor scheme).
-      const opened = await openRemoteEditorUrl(url);
+    const result = await openIn.dispatch(req);
 
-      if (!opened) return false;
-      markRemoteHintSeen();
-      setPreferredEditor(editor);
+    if (!Predicate.isTagged(result, "Success")) return false;
 
-      return true;
-    }
+    if (result.value === "remote-ssh") markRemoteHintSeen();
 
-    if (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) return false;
+    if (!explicitTransport) setPreferredEditor(editor);
 
-    const result = openInEditorMutation({
-      environmentId,
-      input:
-        fileManagerAction === "reveal" && editor === "file-manager"
-          ? { cwd: openInCwd, editor, reveal: true }
-          : { cwd: openInCwd, editor },
+    return true;
+  };
+
+  const runAux = async (action: "open-terminal" | "copy-local-path") => {
+    if (!openInCwd) return;
+
+    const r = await openIn.dispatch({
+      action,
+      targetPath: openInCwd,
+      isFile: openInCwdIsFile,
+      ...rootField,
     });
 
-    setPreferredEditor(editor);
-
-    return Predicate.isTagged(await result, "Success");
+    if (Predicate.isTagged(r, "Success") && action === "copy-local-path")
+      announce(gt("Copied local path"));
   };
 
   const openFavoriteEditorShortcutLabel = shortcutLabelForCommand(
@@ -167,8 +255,25 @@ export const OpenInPicker = memo(function OpenInPicker({
   );
 
   const backgroundThread = use(BackgroundThreadContext);
+
+  const handlePrewarmHover = LM.useOpenInPrewarmHover({
+    enabled: isLocalMirror && !openInCwdIsFile && !backgroundThread,
+    environmentId,
+    environmentLabel,
+    projectId,
+    workspaceRoot: openInCwd,
+    projectWorkspaceRoot,
+  });
+
   const options = resolveOpenInOptions(navigator.platform, effectiveEditors, messages);
-  const primaryOption = options.find(({ value }) => value === preferredEditor) ?? null;
+  const pid = EP.parseCustomOpenProfileTargetId(preferredEditor);
+  const preferredProfile = pid ? findCustomOpenProfile(openIn.customProfiles, pid) : undefined;
+
+  const primaryOption = preferredProfile
+    ? { label: preferredProfile.name, Icon: TerminalIcon, kind: "generic" as const }
+    : (options.find(({ value }) => value === preferredEditor) ?? null);
+
+  const hasTargets = options.length > 0 || openIn.customProfiles.length > 0;
 
   const primaryLabel = isPanel
     ? primaryOption
@@ -176,16 +281,41 @@ export const OpenInPicker = memo(function OpenInPicker({
       : gt("Open in editor")
     : gt("Open", { $context: "verb, opens the project in the preferred editor" });
 
+  const localUnavail =
+    mode.kind === "unavailable" && mode.reason === "server-upgrade-required"
+      ? environmentLabel !== null
+        ? gt("Update Winograd server on {environment} to enable Open Locally", {
+            environment: environmentLabel,
+          })
+        : gt("Update Winograd server to enable Open Locally")
+      : mode.kind === "unavailable" && mode.reason === "desktop-required"
+        ? gt("Open Locally requires Winograd Desktop")
+        : null;
+
   const unavailableReason =
-    remote.mode === "remote-unavailable"
+    localUnavail ??
+    (mode.kind === "unavailable" && mode.reason === "no-route"
       ? environmentLabel !== null
         ? gt("No SSH route to {environment}", { environment: environmentLabel })
         : gt("No SSH route to this machine")
-      : remote.mode === "remote-links" && options.length === 0
+      : mode.kind === "remote-ssh" && !hasTargets
         ? environmentLabel !== null
           ? gt("Open from a computer to edit on {environment}", { environment: environmentLabel })
           : gt("Open from a computer to edit on this machine")
-        : null;
+        : null);
+
+  const density = presentation === "menu" ? "touch" : "default";
+
+  const altEds = isLocalMirror
+    ? openIn.canOpenOverSsh
+      ? openIn.remoteCapableEditors
+      : []
+    : openIn.canOpenLocally
+      ? (desktopLocalEditors ?? openIn.desktopLocalEditors)
+      : [];
+
+  const altOptions = resolveOpenInOptions(navigator.platform, altEds, messages);
+  const itemDisabled = !openInCwd || !canOpenEditor;
 
   const editorItems = (
     <>
@@ -195,7 +325,7 @@ export const OpenInPicker = memo(function OpenInPicker({
         </MenuItem>
       ) : (
         <>
-          {options.length === 0 && (
+          {!hasTargets && (
             <MenuItem density={presentation === "menu" ? "touch" : "default"} disabled>
               <T>No installed editors found</T>
             </MenuItem>
@@ -224,7 +354,64 @@ export const OpenInPicker = memo(function OpenInPicker({
               )}
             </MenuItem>
           ))}
-          {remote.mode === "remote-links" && !remoteHintSeen && (
+          {options.length > 0 && openIn.customProfiles.length > 0 && <MenuSeparator />}
+          {openIn.customProfiles.map((p) => {
+            const id = EP.toCustomOpenProfileTargetId(p.id);
+
+            const onPick = () =>
+              presentation === "menu" ? void openInEditor(id) : setPreferredEditor(id);
+
+            return (
+              <MenuItem density={density} disabled={itemDisabled} key={id} onClick={onPick}>
+                <TerminalIcon aria-hidden="true" className="text-muted-foreground" />
+                <MenuItemLabel>{p.name}</MenuItemLabel>
+                {id === preferredEditor && openFavoriteEditorShortcutLabel && (
+                  <MenuShortcut>{openFavoriteEditorShortcutLabel}</MenuShortcut>
+                )}
+              </MenuItem>
+            );
+          })}
+          {isLocalMirror && openIn.hasDesktopLocalLauncher && (
+            <>
+              <MenuSeparator />
+              <MenuItem
+                density={density}
+                disabled={itemDisabled}
+                onClick={() => void runAux("open-terminal")}
+              >
+                <TerminalIcon aria-hidden="true" className="text-muted-foreground" />
+                <MenuItemLabel>
+                  <T>Open in Terminal</T>
+                </MenuItemLabel>
+              </MenuItem>
+              {activeMirror === null && (
+                <MenuItem
+                  density={density}
+                  disabled={itemDisabled}
+                  onClick={() => void runAux("copy-local-path")}
+                >
+                  <CopyIcon aria-hidden="true" className="text-muted-foreground" />
+                  <MenuItemLabel>{gt("Copy Local Path")}</MenuItemLabel>
+                </MenuItem>
+              )}
+            </>
+          )}
+          {isLocalMirror && activeMirror !== null && (
+            <LMC.LocalMirrorDropdownItems mirror={activeMirror} density={density} />
+          )}
+          {(isLocalMirror || mode.kind === "remote-ssh") && (
+            <AltTransportMenu
+              options={altOptions}
+              label={isLocalMirror ? <T>Open over SSH</T> : <T>Open Locally</T>}
+              prefix={isLocalMirror ? "ssh" : "local"}
+              density={density}
+              disabled={!openInCwd}
+              onSelect={(ed) =>
+                void openInEditor(ed, isLocalMirror ? "remote-ssh" : "local-mirror")
+              }
+            />
+          )}
+          {mode.kind === "remote-ssh" && !remoteHintSeen && (
             <MenuItem density={presentation === "menu" ? "touch" : "default"} disabled>
               {environmentLabel !== null
                 ? gt("Opens over SSH. Needs your key on {environment}", {
@@ -246,6 +433,8 @@ export const OpenInPicker = memo(function OpenInPicker({
             density={presentation === "menu" ? "touch" : "default"}
             disabled={!openInCwd || !canOpenEditor || isEditorUnavailable(preferredEditor)}
             onClick={() => openInEditor(preferredEditor)}
+            onPointerEnter={handlePrewarmHover}
+            onFocus={handlePrewarmHover}
           >
             <primaryOption.Icon className={cn("size-4", getOpenInIconClass(primaryOption.kind))} />
             <MenuItemLabel>
@@ -259,7 +448,12 @@ export const OpenInPicker = memo(function OpenInPicker({
           </MenuItem>
         )}
         <MenuSub>
-          <MenuSubTrigger density="touch" disabled={isHostEditorDenied}>
+          <MenuSubTrigger
+            density="touch"
+            disabled={isHostEditorDenied}
+            onPointerEnter={handlePrewarmHover}
+            onFocus={handlePrewarmHover}
+          >
             <SquareArrowOutUpRightIcon className="size-4" />
             <MenuItemLabel>
               <T>Open in…</T>
@@ -288,7 +482,15 @@ export const OpenInPicker = memo(function OpenInPicker({
       {...(enableShortcut && !backgroundThread ? { [OPEN_FAVORITE_EDITOR_ATTRIBUTE]: "" } : {})}
       onClick={() => {
         if (!preferredEditor) return;
-        const label = editorLabelForPlatform(preferredEditor, navigator.platform);
+
+        const label =
+          preferredProfile?.name ??
+          editorLabelForPlatform(
+            // SAFETY: preferredEditor is not a custom profile id, so it is a built-in EditorId.
+            preferredEditor as EditorId,
+            navigator.platform,
+          );
+
         void openInEditor(preferredEditor).then((opened) => {
           if (opened) announce(gt("Opened in {editor}", { editor: label }));
         });
@@ -318,10 +520,12 @@ export const OpenInPicker = memo(function OpenInPicker({
     </ThreadDetailsControl>
   );
 
-  return (
+  const actionGroup = (
     <ActionGroup
       aria-label={gt("Open in editor")}
       role="group"
+      onPointerEnter={handlePrewarmHover}
+      onFocus={handlePrewarmHover}
       {...(isPanel
         ? { className: THREAD_DETAILS_PANEL_SPLIT_GROUP_CLASS, ref: panelAnchorRef }
         : {})}
@@ -369,5 +573,27 @@ export const OpenInPicker = memo(function OpenInPicker({
         </MenuPopup>
       </Menu>
     </ActionGroup>
+  );
+
+  return (
+    <>
+      {isLocalMirror && (
+        <LMC.LocalMirrorStatusBadge
+          environmentId={environmentId}
+          isFile={openInCwdIsFile}
+          targetPath={openInCwd}
+          workspaceRoot={openInWorkspaceRoot}
+        />
+      )}
+      {actionGroup}
+      {skipped.length > 0 && openInCwd && (
+        <LMC.LocalMirrorSkippedFilesControl
+          environmentId={environmentId}
+          environmentLabel={environmentLabel}
+          workspaceRoot={openInCwd}
+          skippedFiles={skipped}
+        />
+      )}
+    </>
   );
 });

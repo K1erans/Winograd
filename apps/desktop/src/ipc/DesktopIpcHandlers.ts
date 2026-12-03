@@ -16,6 +16,8 @@ import {
   getLocalEnvironmentEnabled,
   setLocalEnvironmentEnabled,
 } from "./methods/localEnvironment.ts";
+import { LOCAL_LAUNCHER_IPC_METHODS } from "./methods/localLauncher.ts";
+import { LOCAL_MIRROR_IPC_METHODS } from "./methods/localMirror.ts";
 import {
   getAdvertisedEndpoints,
   getServerExposureState,
@@ -175,6 +177,9 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
   yield* ipc.handle(revealWindow);
   yield* ipc.handle(syncHtmlFullscreen);
   yield* ipc.handle(probeRemoteEditors);
+
+  for (const m of [...LOCAL_LAUNCHER_IPC_METHODS, ...LOCAL_MIRROR_IPC_METHODS])
+    yield* ipc.handle(m);
   yield* ipc.handle(getUpdateState);
   yield* ipc.handle(setUpdateChannel);
   yield* ipc.handle(downloadUpdate);

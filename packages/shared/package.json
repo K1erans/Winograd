@@ -698,6 +698,54 @@
     "./assistantInsights": {
       "types": "./src/assistantInsights.ts",
       "import": "./src/assistantInsights.ts"
+    },
+    "./localMirrorPath": {
+      "types": "./src/localMirrorPath.ts",
+      "import": "./src/localMirrorPath.ts"
+    },
+    "./localMirrorFilter": {
+      "types": "./src/localMirrorFilter.ts",
+      "import": "./src/localMirrorFilter.ts"
+    },
+    "./localMirrorReconcile": {
+      "types": "./src/localMirrorReconcile.ts",
+      "import": "./src/localMirrorReconcile.ts"
+    },
+    "./localMirrorPack": {
+      "types": "./src/localMirrorPack.ts",
+      "import": "./src/localMirrorPack.ts"
+    },
+    "./localMirrorDictDelta": {
+      "types": "./src/localMirrorDictDelta.ts",
+      "import": "./src/localMirrorDictDelta.ts"
+    },
+    "./localMirrorWatcher": {
+      "types": "./src/localMirrorWatcher.ts",
+      "import": "./src/localMirrorWatcher.ts"
+    },
+    "./localMirrorNativeHelper": {
+      "types": "./src/localMirrorNativeHelper.ts",
+      "import": "./src/localMirrorNativeHelper.ts"
+    },
+    "./localMirrorFsTranslation": {
+      "types": "./src/localMirrorFsTranslation.ts",
+      "import": "./src/localMirrorFsTranslation.ts"
+    },
+    "./localMirrorSafety": {
+      "types": "./src/localMirrorSafety.ts",
+      "import": "./src/localMirrorSafety.ts"
+    },
+    "./localMirrorLaunchGate": {
+      "types": "./src/localMirrorLaunchGate.ts",
+      "import": "./src/localMirrorLaunchGate.ts"
+    },
+    "./localMirrorEviction": {
+      "types": "./src/localMirrorEviction.ts",
+      "import": "./src/localMirrorEviction.ts"
+    },
+    "./localMirrorPrewarm": {
+      "types": "./src/localMirrorPrewarm.ts",
+      "import": "./src/localMirrorPrewarm.ts"
     }
   },
   "scripts": {

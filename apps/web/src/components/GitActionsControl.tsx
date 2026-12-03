@@ -1093,6 +1093,7 @@ function CheckoutGitActionsControl({
   const openInPreferredEditor = useOpenInPreferredEditor(
     activeEnvironmentId,
     serverConfig?.availableEditors ?? [],
+    gitCwd ?? undefined,
   );
 
   const threadToastData = activeThreadRef ? { threadRef: activeThreadRef } : undefined;
@@ -1607,7 +1608,10 @@ function CheckoutGitActionsControl({
 
     const target = resolvePathLinkTarget(filePath, workingTreeRoot);
     void (async () => {
-      const result = await openInPreferredEditor(target);
+      const result = await openInPreferredEditor(target, {
+        isFile: true,
+        workspaceRoot: workingTreeRoot,
+      });
 
       if (Predicate.isTagged(result, "Success") || isAtomCommandInterrupted(result)) {
         return;

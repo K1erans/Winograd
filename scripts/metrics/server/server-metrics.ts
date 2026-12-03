@@ -31,6 +31,12 @@ import type { Mutable } from "effect/Types";
 import { Argument, Command, Flag } from "effect/cli";
 import {
   CommandId,
+  LOCAL_MIRROR_FILE_ROUTE,
+  LOCAL_MIRROR_MANIFEST_ROUTE,
+  LOCAL_MIRROR_PACK_ROUTE,
+  LOCAL_MIRROR_SHA256_HEADER,
+  LOCAL_MIRROR_TICKET_HEADER,
+  LOCAL_MIRROR_WS_ROUTE,
   MessageId,
   type OrchestrationV2ThreadStreamItem,
   ORCHESTRATION_PROTOCOL_HEADER,
@@ -616,6 +622,29 @@ const sample = Effect.fn("serverMetrics.sample")(function* (pid: number) {
   return yield* checked(parsePsCpuTime(time), rss ? Number(rss) * 1024 : Number.NaN, "ps");
 });
 
+const openFdsOf = Effect.fn("serverMetrics.openFdsOf")(function* (pid: number) {
+  const platform = yield* HostProcess.Platform;
+
+  if (platform === "linux")
+    return yield* (yield* FileSystem.FileSystem).readDirectory(`/proc/${pid}/fd`).pipe(
+      Effect.map((e) => e.length),
+      Effect.orElseSucceed(() => null),
+    );
+
+  if (platform === "win32") {
+    const n = Number(
+      Option.getOrElse(yield* powershell(`(Get-Process -Id ${pid}).HandleCount`), () => "").trim(),
+    );
+
+    return Number.isFinite(n) ? n : null;
+  }
+
+  return Option.match(yield* output("lsof", ["-p", `${pid}`, "-Fn"]), {
+    onNone: () => null,
+    onSome: (v) => v.split("\n").filter((l) => l.startsWith("f")).length,
+  });
+});
+
 interface Environment {
   readonly home: string;
   readonly apiPort: number;
@@ -1025,6 +1054,19 @@ const startServer = Effect.fn("serverMetrics.startServer")(function* (
       allowExit: [0, 1, 2],
     });
 
+  const authCli = (op: "issue" | "revoke", arg: string) =>
+    cli(["auth", "session", op, arg]).pipe(
+      Effect.flatMap((r) =>
+        r.exitCode === 0
+          ? Effect.succeed(r.stdout.trim())
+          : Effect.fail(
+              new MetricsError({
+                message: `auth session ${op} failed: ${r.stderr.trim() || r.stdout.trim()}`,
+              }),
+            ),
+      ),
+    );
+
   const added = yield* cli(["project", "add", project]);
 
   if (added.exitCode !== 0) {
@@ -1144,6 +1186,14 @@ const startServer = Effect.fn("serverMetrics.startServer")(function* (
     issueToken: cli(["auth", "session", "issue", "--token-only"]).pipe(
       Effect.map(({ stdout }) => stdout.trim()),
     ),
+    issueSession: authCli("issue", "--json").pipe(
+      Effect.flatMap((stdout) =>
+        decodeJson(Schema.Struct({ sessionId: Schema.String, token: Schema.String }))(stdout).pipe(
+          Effect.mapError((cause) => new MetricsError({ message: String(cause) })),
+        ),
+      ),
+    ),
+    revokeSession: (sessionId: string) => Effect.asVoid(authCli("revoke", sessionId)),
     threadStart: (message: string, extra: ReadonlyArray<string> = [], root = project) =>
       cli([
         "thread",
@@ -1162,6 +1212,166 @@ const startServer = Effect.fn("serverMetrics.startServer")(function* (
 });
 
 type Server = Effect.Success<ReturnType<typeof startServer>>;
+
+const decodeTicket = decodeJson(Schema.Struct({ ticket: Schema.String }));
+const decodeWatchMsg = decodeJson(Schema.Struct({ type: Schema.String }));
+
+const startLocalMirrorSoakDriver = Effect.fn("serverMetrics.localMirrorSoak")(function* (
+  server: Server,
+) {
+  const [http, fs, path, decoder] = [
+    yield* HttpClient.HttpClient,
+    yield* FileSystem.FileSystem,
+    yield* Path.Path,
+    new TextDecoder(),
+  ];
+
+  let session: { readonly sessionId: string; readonly token: string } | null = null;
+  let ticket = "";
+  let wsScope: Scope.Closeable | null = null;
+  let wsClosed: Deferred.Deferred<void> | null = null;
+  let [casSha256, cycles] = ["NONE", 0];
+
+  const closeSocket = Effect.suspend(() => {
+    const s = wsScope;
+    wsScope = wsClosed = null;
+
+    return s ? Scope.close(s, Exit.void) : Effect.void;
+  });
+
+  const openWatch = Effect.fn("openWatchSocket")(function* (watchId: string) {
+    yield* closeSocket;
+    const scope = (wsScope = yield* Scope.make());
+
+    const [acked, closed] = [
+      yield* Deferred.make<void>(),
+      (wsClosed = yield* Deferred.make<void>()),
+    ];
+
+    const socket = yield* Socket.makeWebSocket(
+      `${server.origin.replace(/^http/, "ws")}${LOCAL_MIRROR_WS_ROUTE}?wsTicket=${encodeURIComponent(ticket)}`,
+    ).pipe(Scope.provide(scope));
+
+    const [reader, writer] = [
+      yield* socket.reader.pipe(Scope.provide(scope)),
+      yield* socket.writer.pipe(Scope.provide(scope)),
+    ];
+
+    yield* reader.pull.pipe(
+      Effect.flatMap((frames) =>
+        Effect.forEach(
+          frames,
+          (f) =>
+            decodeWatchMsg(Predicate.isString(f) ? f : decoder.decode(f)).pipe(
+              Effect.flatMap((m) =>
+                m.type === "watch_ack" ? Deferred.succeed(acked, undefined) : Effect.void,
+              ),
+              Effect.ignore,
+            ),
+          { discard: true },
+        ),
+      ),
+      Effect.forever,
+      Effect.ignore,
+      Effect.ensuring(Deferred.succeed(closed, undefined)),
+      Effect.forkIn(scope),
+    );
+    yield* writer.write(
+      encodeJson({
+        type: "watch",
+        watchId,
+        workspaceRoot: server.project,
+        supportsZstdDictDelta: true,
+      }),
+    );
+    yield* Deferred.await(acked).pipe(Effect.timeoutOption(Duration.seconds(5)));
+  });
+
+  const connect = Effect.fn("connectSession")(function* (cycle: number) {
+    session = yield* server.issueSession;
+
+    const res = yield* http.execute(
+      HttpClientRequest.post(`${server.origin}/api/auth/websocket-ticket/local-mirror`).pipe(
+        HttpClientRequest.setHeader("Authorization", `Bearer ${session.token}`),
+        HttpClientRequest.bodyText("{}", "application/json"),
+      ),
+    );
+
+    if (res.status !== 200)
+      return yield* new MetricsError({ message: `ticket mint failed (HTTP ${res.status})` });
+    ticket = (yield* decodeTicket(yield* res.text)).ticket;
+    yield* openWatch(`soak-watch-${cycle}`);
+  });
+
+  yield* connect(0);
+  yield* Effect.addFinalizer(() =>
+    closeSocket.pipe(
+      Effect.andThen(
+        Effect.suspend(() => (session ? server.revokeSession(session.sessionId) : Effect.void)),
+      ),
+      Effect.ignore,
+    ),
+  );
+
+  const step = Effect.fn("serverMetrics.localMirrorSoakStep")(function* (turn: number) {
+    if (!session) yield* connect(turn);
+
+    const authed = (req: HttpClientRequest.HttpClientRequest) =>
+      http.execute(HttpClientRequest.setHeader(req, LOCAL_MIRROR_TICKET_HEADER, ticket));
+
+    const putRes = yield* authed(
+      HttpClientRequest.put(
+        `${server.origin}${LOCAL_MIRROR_FILE_ROUTE}?${new URLSearchParams({ workspaceRoot: server.project, relativePath: ".local-mirror-soak-client.txt" })}`,
+      ).pipe(
+        HttpClientRequest.setHeader("If-Match", casSha256),
+        HttpClientRequest.bodyText(`soak turn ${turn} client edit\n`, "application/octet-stream"),
+      ),
+    );
+
+    yield* putRes.text.pipe(Effect.ignore);
+
+    if (putRes.status !== 200)
+      return yield* new MetricsError({ message: `soak PUT failed (HTTP ${putRes.status})` });
+    const nextSha = putRes.headers[LOCAL_MIRROR_SHA256_HEADER.toLowerCase()];
+
+    if (Predicate.isString(nextSha) && nextSha.length === 64) casSha256 = nextSha;
+    yield* fs.writeFileString(
+      path.join(server.project, ".local-mirror-soak-remote.txt"),
+      `soak turn ${turn} remote edit\n`,
+    );
+
+    for (const req of [
+      HttpClientRequest.get(
+        `${server.origin}${LOCAL_MIRROR_PACK_ROUTE}?${new URLSearchParams({ workspaceRoot: server.project, encoding: "zstd", wave: "0", shards: "4" })}`,
+      ),
+      HttpClientRequest.post(`${server.origin}${LOCAL_MIRROR_MANIFEST_ROUTE}`).pipe(
+        HttpClientRequest.bodyText(
+          encodeJson({ workspaceRoot: server.project }),
+          "application/json",
+        ),
+      ),
+    ])
+      yield* authed(req).pipe(
+        Effect.flatMap((r) => r.arrayBuffer),
+        Effect.ignore,
+      );
+
+    if (turn % 2 === 1 && session) {
+      yield* openWatch(`soak-watch-reconnect-${turn}`);
+      const [revoked, closedSignal] = [session, wsClosed];
+      session = null;
+      yield* server.revokeSession(revoked.sessionId);
+
+      if (closedSignal)
+        yield* Deferred.await(closedSignal).pipe(Effect.timeoutOption(Duration.seconds(5)));
+      yield* closeSocket;
+      yield* connect(turn + 1000);
+    } else if (turn > 0) yield* openWatch(`soak-watch-cycle-${turn}`);
+    cycles += 1;
+  });
+
+  return { step, cycles: () => cycles };
+});
 
 const firstWord = Effect.fn("serverMetrics.firstWord")(function* (
   environment: Environment,
@@ -2213,7 +2423,12 @@ const runOnce = Effect.fn("serverMetrics.runOnce")(function* (options: RunOption
 
           let scope = yield* clientScope;
           let client = yield* connect(threads).pipe(Scope.provide(scope));
-          yield* Effect.sleep(Duration.seconds(60));
+          const localMirror = yield* startLocalMirrorSoakDriver(server);
+          yield* Effect.sleep(
+            Duration.seconds(
+              options.profile === PROFILES.quick ? options.profile.settleSeconds : 60,
+            ),
+          );
           // The first snapshot inflates RSS once, so the slopes start after it.
           const snapshots = [yield* server.snapshot];
 
@@ -2222,6 +2437,7 @@ const runOnce = Effect.fn("serverMetrics.runOnce")(function* (options: RunOption
             window: Window;
             rssMB: number;
             processes: number | null;
+            openFds: number | null;
           }> = [];
 
           const start = yield* nowMs;
@@ -2242,9 +2458,17 @@ const runOnce = Effect.fn("serverMetrics.runOnce")(function* (options: RunOption
                     Effect.orElseSucceed(() => null),
                   );
 
-            samples.push({ hours, window, rssMB: window.rssMB - snapshotRssMB, processes });
+            const openFds = yield* openFdsOf(server.pid);
+
+            samples.push({
+              hours,
+              window,
+              rssMB: window.rssMB - snapshotRssMB,
+              processes,
+              openFds,
+            });
             yield* Console.error(
-              `soak ${round(hours * 60)} min: heap ${window.heapAfterGcMB} MB, RSS ${window.rssMB} MB${processes === null ? "" : `, ${processes} child processes`}`,
+              `soak ${round(hours * 60)} min: heap ${window.heapAfterGcMB} MB, RSS ${window.rssMB} MB${processes === null ? "" : `, ${processes} child processes`}${openFds === null ? "" : `, ${openFds} open FDs`}`,
             );
           });
 
@@ -2294,6 +2518,7 @@ const runOnce = Effect.fn("serverMetrics.runOnce")(function* (options: RunOption
             if (threadId === undefined)
               return yield* new MetricsError({ message: "no soak threads" });
             yield* fs.writeFileString(path.join(remotes, `soak-${turn}`), head);
+            yield* localMirror.step(turn);
             const sent = yield* server.threadSend(threadId, `Short reply ${turn}.`);
 
             if (sent.exitCode !== 0) {
@@ -2314,18 +2539,22 @@ const runOnce = Effect.fn("serverMetrics.runOnce")(function* (options: RunOption
           const perHour = (pick: (sample: (typeof samples)[number]) => number) =>
             round(slope(samples.map((sample) => [sample.hours, pick(sample)])));
 
-          measured.soak = samples.some(({ processes }) => processes === null)
-            ? {
-                minutes: options.soakMinutes,
-                heapMBPerHour: perHour(({ window }) => window.heapAfterGcMB),
-                rssMBPerHour: perHour(({ rssMB }) => rssMB),
-              }
-            : {
-                minutes: options.soakMinutes,
-                heapMBPerHour: perHour(({ window }) => window.heapAfterGcMB),
-                rssMBPerHour: perHour(({ rssMB }) => rssMB),
-                childProcessesPerHour: perHour(({ processes }) => processes ?? 0),
-              };
+          const soakMetrics: Mutable<NonNullable<Measured["soak"]>> = {
+            minutes: options.soakMinutes,
+            heapMBPerHour: perHour(({ window }) => window.heapAfterGcMB),
+            rssMBPerHour: perHour(({ rssMB }) => rssMB),
+            localMirrorCycles: localMirror.cycles(),
+          };
+
+          if (!samples.some(({ processes }) => processes === null)) {
+            soakMetrics.childProcessesPerHour = perHour(({ processes }) => processes ?? 0);
+          }
+
+          if (!samples.some(({ openFds }) => openFds === null)) {
+            soakMetrics.openFdsPerHour = perHour(({ openFds }) => openFds ?? 0);
+          }
+
+          measured.soak = soakMetrics;
           snapshots.push(yield* server.snapshot);
           soakHeapGrowth = heapGrowth(snapshots[0]!.byConstructor, snapshots.at(-1)!.byConstructor);
           soakRetainerGrowth = retainerGrowth(snapshots.map((snapshot) => snapshot.retainers));

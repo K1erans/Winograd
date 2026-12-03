@@ -6,7 +6,10 @@ import {
   applyServerProviderDeltas,
   OtlpEndpointCheckInput,
   resolveEnvironmentMachineKind,
+  SERVER_LOCAL_MIRROR_CAPABILITY,
+  ServerConfig,
   ServerConfigProviderStatusDeltasPayload,
+  ServerLocalMirrorCapability,
   ServerObservability,
   ServerProvider,
   serverProviderDeltas,
@@ -171,5 +174,97 @@ describe("OtlpEndpointCheckInput", () => {
     for (const url of ["data:text/plain,ok", "file:///etc/hosts", "collector:4318/v1/traces"]) {
       expect(() => decode({ signal: "traces", url })).toThrow();
     }
+  });
+});
+
+describe("ServerConfig.localMirror", () => {
+  const decodeCapability = Schema.decodeUnknownSync(ServerLocalMirrorCapability);
+  const decodeConfig = Schema.decodeUnknownSync(ServerConfig);
+
+  const baseServerConfig = {
+    environment: {
+      environmentId: "env-1",
+      label: "Box",
+      platform: { os: "linux", arch: "x64" },
+      serverVersion: "1.0.0",
+      capabilities: {},
+    },
+    auth: {
+      policy: "loopback-browser",
+      bootstrapMethods: [],
+      sessionMethods: ["browser-session-cookie"],
+      sessionCookieName: "t3_session",
+    },
+    cwd: "/workspace",
+    keybindingsConfigPath: "/home/user/.t3/keybindings.json",
+    keybindings: [],
+    issues: [],
+    providers: [],
+    availableEditors: [],
+    observability: {
+      logsDirectoryPath: "/tmp/t3/logs",
+      localTracingEnabled: true,
+      otlpTracesEnabled: false,
+      otlpMetricsEnabled: false,
+    },
+    settings: {},
+  };
+
+  it("decodes the advertised capability and omits it cleanly for older servers", () => {
+    const older = decodeConfig(baseServerConfig);
+    expect(older.localMirror).toBeUndefined();
+
+    const modern = decodeConfig({
+      ...baseServerConfig,
+      localMirror: SERVER_LOCAL_MIRROR_CAPABILITY,
+    });
+
+    expect(modern.localMirror).toEqual({
+      protocolVersion: 1,
+      encodings: ["zstd", "gzip"],
+      supportsWarmPacks: true,
+      supportsWorktreeDictDelta: true,
+      defaultBulkFileBytes: 10 * 1024 * 1024,
+      maxSingleFileBytes: 100 * 1024 * 1024,
+      inlineDeltaMaxBytes: 64 * 1024,
+    });
+  });
+
+  it("stays forward-compatible with newer encodings, protocol versions, and extra fields", () => {
+    const parsed = decodeCapability({
+      protocolVersion: 2,
+      encodings: ["zstd", "lz4", "gzip"],
+      supportsWarmPacks: true,
+      supportsWorktreeDictDelta: false,
+      defaultBulkFileBytes: 10 * 1024 * 1024,
+      maxSingleFileBytes: 100 * 1024 * 1024,
+      inlineDeltaMaxBytes: 64 * 1024,
+      futureFlag: true,
+    });
+
+    expect(parsed).toEqual({
+      protocolVersion: 2,
+      encodings: ["zstd", "gzip"],
+      supportsWarmPacks: true,
+      supportsWorktreeDictDelta: false,
+      defaultBulkFileBytes: 10 * 1024 * 1024,
+      maxSingleFileBytes: 100 * 1024 * 1024,
+      inlineDeltaMaxBytes: 64 * 1024,
+    });
+  });
+
+  it("rejects non-positive byte limits and protocol versions", () => {
+    expect(() =>
+      decodeCapability({ ...SERVER_LOCAL_MIRROR_CAPABILITY, protocolVersion: 0 }),
+    ).toThrow();
+    expect(() =>
+      decodeCapability({ ...SERVER_LOCAL_MIRROR_CAPABILITY, defaultBulkFileBytes: 0 }),
+    ).toThrow();
+    expect(() =>
+      decodeCapability({ ...SERVER_LOCAL_MIRROR_CAPABILITY, maxSingleFileBytes: -1 }),
+    ).toThrow();
+    expect(() =>
+      decodeCapability({ ...SERVER_LOCAL_MIRROR_CAPABILITY, inlineDeltaMaxBytes: 0 }),
+    ).toThrow();
   });
 });

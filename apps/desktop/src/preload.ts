@@ -17,6 +17,21 @@ import { contextBridge, ipcRenderer, webFrame, webUtils } from "electron";
 import * as IpcChannels from "./ipc/channels.ts";
 import { mergeLegacyLocalStorage } from "./legacyLocalStorageMerge.ts";
 
+const inv = (ch: string) => (arg?: unknown) => ipcRenderer.invoke(ch, arg);
+const isObj = (v: unknown) => typeof v === "object" && v !== null;
+
+const sub =
+  <T>(ch: string, guard: (v: unknown) => boolean) =>
+  (listener: (v: T) => void) => {
+    const fn = (_e: Electron.IpcRendererEvent, v: unknown) => {
+      if (guard(v))
+        // SAFETY: main process only sends T on channel `ch` and `guard(v)` validated its shape.
+        listener(v as T);
+    };
+
+    return (ipcRenderer.on(ch, fn), () => ipcRenderer.removeListener(ch, fn));
+  };
+
 const SNAP_SHOT_EVENT_TYPES = new Set([
   "requested",
   "started",
@@ -322,6 +337,13 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   openSystemSettings: (pane: string) =>
     ipcRenderer.invoke(IpcChannels.OPEN_SYSTEM_SETTINGS_CHANNEL, pane),
   probeRemoteEditors: () => ipcRenderer.invoke(IpcChannels.PROBE_REMOTE_EDITORS_CHANNEL, undefined),
+  localLauncher: {
+    probeEditors: () => inv(IpcChannels.LOCAL_LAUNCHER_PROBE_EDITORS_CHANNEL)(),
+    openPath: inv(IpcChannels.LOCAL_LAUNCHER_OPEN_PATH_CHANNEL),
+    openProfile: inv(IpcChannels.LOCAL_LAUNCHER_OPEN_PROFILE_CHANNEL),
+    copyPath: inv(IpcChannels.LOCAL_LAUNCHER_COPY_PATH_CHANNEL),
+    openInTerminal: inv(IpcChannels.LOCAL_LAUNCHER_OPEN_TERMINAL_CHANNEL),
+  },
   pasteAsText: () => ipcRenderer.invoke(IpcChannels.PASTE_AS_TEXT_CHANNEL, undefined),
   onMenuAction: (listener) => {
     const wrappedListener = (_event: Electron.IpcRendererEvent, action: unknown) => {
@@ -655,5 +677,41 @@ contextBridge.exposeInMainWorld("desktopBridge", {
       return () =>
         ipcRenderer.removeListener(IpcChannels.PREVIEW_FIND_RESULT_CHANNEL, wrappedListener);
     },
+  },
+  localMirror: {
+    materializeFile: inv(IpcChannels.LOCAL_MIRROR_MATERIALIZE_FILE_CHANNEL),
+    downloadSkippedFile: inv(IpcChannels.LOCAL_MIRROR_DOWNLOAD_SKIPPED_FILE_CHANNEL),
+    closeFile: inv(IpcChannels.LOCAL_MIRROR_CLOSE_FILE_CHANNEL),
+    listStatus: inv(IpcChannels.LOCAL_MIRROR_LIST_STATUS_CHANNEL),
+    openWorkspace: inv(IpcChannels.LOCAL_MIRROR_OPEN_WORKSPACE_CHANNEL),
+    stopMirror: inv(IpcChannels.LOCAL_MIRROR_STOP_MIRROR_CHANNEL),
+    pauseMirror: inv(IpcChannels.LOCAL_MIRROR_PAUSE_MIRROR_CHANNEL),
+    resumeMirror: inv(IpcChannels.LOCAL_MIRROR_RESUME_MIRROR_CHANNEL),
+    getDiagnostics: inv(IpcChannels.LOCAL_MIRROR_GET_DIAGNOSTICS_CHANNEL),
+    getMirrorState: inv(IpcChannels.LOCAL_MIRROR_GET_MIRROR_STATE_CHANNEL),
+    listMirrors: inv(IpcChannels.LOCAL_MIRROR_LIST_MIRRORS_CHANNEL),
+    listConflicts: inv(IpcChannels.LOCAL_MIRROR_LIST_CONFLICTS_CHANNEL),
+    getConflictDiff: inv(IpcChannels.LOCAL_MIRROR_GET_CONFLICT_DIFF_CHANNEL),
+    resolveConflict: inv(IpcChannels.LOCAL_MIRROR_RESOLVE_CONFLICT_CHANNEL),
+    confirmMassDelete: inv(IpcChannels.LOCAL_MIRROR_CONFIRM_MASS_DELETE_CHANNEL),
+    abortMassDelete: inv(IpcChannels.LOCAL_MIRROR_ABORT_MASS_DELETE_CHANNEL),
+    pinMirror: inv(IpcChannels.LOCAL_MIRROR_PIN_MIRROR_CHANNEL),
+    removeMirror: inv(IpcChannels.LOCAL_MIRROR_REMOVE_MIRROR_CHANNEL),
+    clearCache: inv(IpcChannels.LOCAL_MIRROR_CLEAR_CACHE_CHANNEL),
+    getCacheStats: inv(IpcChannels.LOCAL_MIRROR_GET_CACHE_STATS_CHANNEL),
+    purgeEnvironment: inv(IpcChannels.LOCAL_MIRROR_PURGE_ENVIRONMENT_CHANNEL),
+    notifyWorktreeDeleted: inv(IpcChannels.LOCAL_MIRROR_NOTIFY_WORKTREE_DELETED_CHANNEL),
+    onAccessRequest: sub(IpcChannels.LOCAL_MIRROR_ACCESS_REQUEST_CHANNEL, isObj),
+    resolveAccess: inv(IpcChannels.LOCAL_MIRROR_ACCESS_RESOLVE_CHANNEL),
+    notifyRouteChange: inv(IpcChannels.LOCAL_MIRROR_NOTIFY_ROUTE_CHANGE_CHANNEL),
+    onStatusChange: sub(IpcChannels.LOCAL_MIRROR_STATUS_CHANGE_CHANNEL, Array.isArray),
+    onMirrorStateChange: sub(IpcChannels.LOCAL_MIRROR_MIRROR_STATE_CHANGE_CHANNEL, Array.isArray),
+    cancelOpenWorkspace: inv(IpcChannels.LOCAL_MIRROR_CANCEL_OPEN_WORKSPACE_CHANNEL),
+    openWorkspaceNow: inv(IpcChannels.LOCAL_MIRROR_OPEN_WORKSPACE_NOW_CHANNEL),
+    onOpenProgress: sub(IpcChannels.LOCAL_MIRROR_OPEN_PROGRESS_CHANNEL, isObj),
+    prewarmProject: inv(IpcChannels.LOCAL_MIRROR_PREWARM_PROJECT_CHANNEL),
+    prewarmWorktree: inv(IpcChannels.LOCAL_MIRROR_PREWARM_WORKTREE_CHANNEL),
+    cancelPrewarm: inv(IpcChannels.LOCAL_MIRROR_CANCEL_PREWARM_CHANNEL),
+    setPrewarmEnabled: inv(IpcChannels.LOCAL_MIRROR_SET_PREWARM_ENABLED_CHANNEL),
   },
 } satisfies DesktopBridge);

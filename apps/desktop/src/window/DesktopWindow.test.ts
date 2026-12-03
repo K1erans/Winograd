@@ -388,6 +388,8 @@ function layerTest(input: {
 
               return true;
             }),
+          openPath: () => Effect.succeed(""),
+          showItemInFolder: () => Effect.void,
           openSystemSettings: () => Effect.succeed(true),
           copyText: input.onCopyText ?? (() => Effect.void),
         } satisfies ElectronShell.ElectronShell["Service"]),
@@ -510,6 +512,8 @@ const makeSplashScenario = (createOutcomes: readonly (Electron.BrowserWindow | n
           layerElectronMenu,
           Layer.succeed(ElectronShell.ElectronShell, {
             openExternal: () => Effect.succeed(true),
+            openPath: () => Effect.succeed(""),
+            showItemInFolder: () => Effect.void,
             openSystemSettings: () => Effect.succeed(true),
             copyText: () => Effect.void,
           } satisfies ElectronShell.ElectronShell["Service"]),
