@@ -61,6 +61,7 @@ import {
   TerminalSquare,
   Volume2Icon,
   VolumeOffIcon,
+  XIcon,
 } from "lucide-react";
 import {
   type KeyboardEvent as ReactKeyboardEvent,
@@ -125,6 +126,7 @@ import { resolvePullRequestState } from "./pullRequest/pullRequestPresentation";
 import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
 import { observeResize } from "~/lib/observeResize";
 import { surfaceShortcutKey } from "~/lib/surfaceShortcutKey";
+import { ResizableSplit } from "~/components/ui/resizable";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 
 export interface RightPanelTabsHandle {
@@ -188,6 +190,14 @@ export interface RightPanelTabsProps {
   /** Overrides the default reason while side chats are available but cannot start. */
   sideChatDisabledReason?: string | null;
   pullRequestStatusSeeds?: Readonly<Record<string, PullRequestTabStatusSeed>>;
+  /** Absent where a surface cannot open below the active one. */
+  onOpenBelow?: (surface: RightPanelSurface) => void;
+  /** The surface open below the active one and what draws it. */
+  split?: {
+    readonly surface: RightPanelSurface;
+    readonly content: ReactNode;
+    readonly onClose: () => void;
+  } | null;
   children: ReactNode;
 }
 
@@ -247,6 +257,8 @@ type TabContextMenuAction =
   | "copy-path"
   | "duplicate"
   | "toggle-mute"
+  | "open-below"
+  | "close-split"
   | "close"
   | "close-selected"
   | "close-others"
@@ -1556,6 +1568,12 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
       });
     }
 
+    if (props.split?.surface.id === surface.id) {
+      items.push({ id: "close-split", label: gt("Close split") });
+    } else if (props.onOpenBelow && surface.id !== props.activeSurfaceId) {
+      items.push({ id: "open-below", label: gt("Open below") });
+    }
+
     items.push(
       selectedIds.includes(surface.id)
         ? { id: "close-selected", label: gt("Close selected tabs") }
@@ -1615,6 +1633,12 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
         break;
       }
 
+      case "open-below":
+        props.onOpenBelow?.(surface);
+        break;
+      case "close-split":
+        props.split?.onClose();
+        break;
       case "close":
         props.onCloseSurface(surface);
         break;
@@ -2006,6 +2030,35 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
             deviceAvailable={props.deviceAvailable}
             sideChatAvailable={props.sideChatAvailable === true}
             sideChatDisabledReason={props.sideChatDisabledReason ?? null}
+          />
+        ) : props.split ? (
+          <ResizableSplit
+            storageKey="t3code:right-panel-split-ratio"
+            label={gt("Resize split")}
+            top={props.children}
+            bottom={
+              <>
+                <div className="flex h-8 shrink-0 items-center gap-2 border-b ps-3 pe-1 text-xs text-muted-foreground">
+                  <span className="min-w-0 flex-1 truncate">
+                    {surfaceTitle(
+                      props.split.surface,
+                      props.previewSessions,
+                      props.terminalLabelsById,
+                      messages,
+                    )}
+                  </span>
+                  <Button
+                    size="icon-xs"
+                    variant="ghost-muted"
+                    aria-label={gt("Close split")}
+                    onClick={props.split.onClose}
+                  >
+                    <XIcon />
+                  </Button>
+                </div>
+                {props.split.content}
+              </>
+            }
           />
         ) : (
           props.children

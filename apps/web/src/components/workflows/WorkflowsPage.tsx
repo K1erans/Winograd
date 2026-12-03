@@ -3,11 +3,13 @@ import { EnvironmentId, type WorkflowRunSubject } from "@t3tools/contracts";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import { FileCode2Icon } from "lucide-react";
-import { lazy, Suspense, useState, type MouseEvent } from "react";
+import { lazy, Suspense, useState, type CSSProperties, type MouseEvent } from "react";
 
 import { isElectron } from "~/env";
 import { type FileContextMenuAction, useFileContextMenu } from "../../fileContextMenu";
+import { RESIZABLE_WIDTH_PROPERTY, useResizableWidth } from "../../hooks/useResizableWidth";
 import { cn } from "../../lib/utils";
+import { RightPanelResizeHandle } from "../preview/RightPanelResizeHandle";
 import { readLocalApi } from "../../localApi";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
@@ -53,6 +55,15 @@ export function WorkflowsPage() {
   const search = useSearch({ from: "/_chat/workflows" });
   const navigate = useNavigate();
   const gt = useGT();
+
+  const paneWidth = useResizableWidth({
+    storageKey: "t3code:workflow-pane-width",
+    defaultWidth: 560,
+    minWidth: 320,
+    maxWidth: 900,
+    edge: "left",
+  });
+
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const connectedIds = useConnectedEnvironmentIds();
   const { environments } = useEnvironments();
@@ -348,8 +359,15 @@ export function WorkflowsPage() {
         {environmentId === null || !paneOpen ? null : (
           <aside
             aria-label={gt("Beside the run")}
-            className="min-h-0 w-full shrink-0 bg-background md:w-1/2 md:max-w-2xl md:border-s"
+            className="relative min-h-0 w-full shrink-0 bg-background md:w-(--resizable-width) md:border-s"
+            // SAFETY: CSSProperties has no index signature for the custom width property.
+            style={{ [RESIZABLE_WIDTH_PROPERTY]: `${paneWidth.width}px` } as CSSProperties}
           >
+            <RightPanelResizeHandle
+              handlers={paneWidth.handlers}
+              label={gt("Resize side pane")}
+              className="max-md:hidden"
+            />
             <WorkflowPane
               environmentId={environmentId}
               runId={search.run ?? null}

@@ -5,6 +5,7 @@ import {
   useRef,
   useState,
   type ComponentType,
+  type CSSProperties,
   type KeyboardEvent,
   type ReactNode,
 } from "react";
@@ -69,6 +70,8 @@ import {
 } from "./useAvailableSettingsSearchItems";
 import { handleSettingsSectionKeyDown } from "./settingsSectionNavigation";
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
+import { RESIZABLE_WIDTH_PROPERTY, useResizableWidth } from "../../hooks/useResizableWidth";
+import { RightPanelResizeHandle } from "../preview/RightPanelResizeHandle";
 
 const SnapShotIcon = createLucideIcon("snap-shot", [
   [
@@ -151,6 +154,15 @@ export function SettingsSidebarNav({
   const gt = useGT();
   const m = useMessages();
   const navArea = workspaceAreaProps("settings-nav", 0, gt("Settings sections"));
+
+  const navWidth = useResizableWidth({
+    storageKey: "t3code:settings-nav-width",
+    defaultWidth: 240,
+    minWidth: 200,
+    maxWidth: 360,
+    edge: "right",
+  });
+
   const navigate = useNavigate();
   const preloadSection = useSettingsSectionPrefetch();
   const currentHash = useLocation({ select: (location) => location.hash });
@@ -306,11 +318,18 @@ export function SettingsSidebarNav({
       {...navArea}
       role="navigation"
       className={cn(
-        "flex w-60 shrink-0 flex-col bg-sidebar text-sidebar-foreground max-md:w-14",
+        "relative flex w-(--resizable-width) shrink-0 flex-col bg-sidebar text-sidebar-foreground max-md:w-14",
         compactSearchOpen &&
           "max-md:absolute max-md:inset-y-0 max-md:start-0 max-md:z-10 max-md:w-full",
       )}
+      // SAFETY: CSSProperties has no index signature for the custom width property.
+      style={{ [RESIZABLE_WIDTH_PROPERTY]: `${navWidth.width}px` } as CSSProperties}
     >
+      <RightPanelResizeHandle
+        handlers={navWidth.handlers}
+        label={gt("Resize settings navigation")}
+        className="left-full max-md:hidden"
+      />
       {header ? (
         <div
           className={cn(

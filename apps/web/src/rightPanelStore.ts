@@ -130,7 +130,6 @@ export function decodeThreadSurface(
   kind: Schema.Json | undefined,
   threadId: Schema.Json | undefined,
 ): ThreadSurface | null {
-
   if ((kind !== "thread" && kind !== "side-chat") || !Predicate.isString(threadId)) return null;
 
   return threadId === "" ? null : threadSurface(ThreadId.make(threadId));
@@ -163,6 +162,8 @@ export interface ThreadRightPanelState {
   surfaces: RightPanelSurface[];
   dismissedDeviceSurfaceIds?: string[];
   maximized?: true;
+  /** Shown below the active surface while it differs from it and is still open. */
+  splitSurfaceId?: string;
   proactiveDiffTurnId?: RunId;
 }
 
@@ -265,6 +266,8 @@ interface RightPanelStoreState {
   show: (ref: ScopedThreadRef) => void;
   close: (ref: ScopedThreadRef) => void;
   setMaximized: (ref: ScopedThreadRef, maximized: boolean) => void;
+  /** Opens a surface below the active one; null closes the split. */
+  setSplitSurface: (ref: ScopedThreadRef, surfaceId: string | null) => void;
   toggleVisibility: (ref: ScopedThreadRef) => void;
   toggle: (
     ref: ScopedThreadRef,
@@ -662,214 +665,220 @@ export function migratePersistedRightPanelState(persistedState: Schema.Json): Ri
 
   const persistedByThreadKey = persistedState.byThreadKey;
 
-  const byThreadKey =
-    Predicate.isObjectOrArray(persistedByThreadKey)
-      ? Object.fromEntries(
-          // SAFETY: older builds saved this map from ThreadRightPanelState; every field read
-          // below is re-validated before it reaches the store.
-          Object.entries(persistedByThreadKey as Record<string, ThreadRightPanelState>)
-            .filter(([threadKey]) => !isPullRequestsPanelKey(threadKey))
-            .map(([threadKey, threadState]) => {
-              const validThreadState = Predicate.isObjectKeyword(threadState) ? threadState : null;
+  const byThreadKey = Predicate.isObjectOrArray(persistedByThreadKey)
+    ? Object.fromEntries(
+        // SAFETY: older builds saved this map from ThreadRightPanelState; every field read
+        // below is re-validated before it reaches the store.
+        Object.entries(persistedByThreadKey as Record<string, ThreadRightPanelState>)
+          .filter(([threadKey]) => !isPullRequestsPanelKey(threadKey))
+          .map(([threadKey, threadState]) => {
+            const validThreadState = Predicate.isObjectKeyword(threadState) ? threadState : null;
 
-              const surfaces = Array.isArray(validThreadState?.surfaces)
-                ? validThreadState.surfaces.flatMap<RightPanelSurface>((surface) => {
-                    if (!Predicate.isObjectKeyword(surface)) return [];
-                    const kind: string = surface.kind;
+            const surfaces = Array.isArray(validThreadState?.surfaces)
+              ? validThreadState.surfaces.flatMap<RightPanelSurface>((surface) => {
+                  if (!Predicate.isObjectKeyword(surface)) return [];
+                  const kind: string = surface.kind;
 
-                    if (kind === "thread" || kind === "side-chat") {
-                      const decoded = decodeThreadSurface(
-                        kind,
-                        "threadId" in surface ? surface.threadId : undefined,
-                      );
+                  if (kind === "thread" || kind === "side-chat") {
+                    const decoded = decodeThreadSurface(
+                      kind,
+                      "threadId" in surface ? surface.threadId : undefined,
+                    );
 
-                      return decoded === null ? [] : [decoded];
-                    }
+                    return decoded === null ? [] : [decoded];
+                  }
 
-                    // Also drops kinds this build does not know, such as one a newer build saved.
-                    const knownKinds: ReadonlyArray<string> = RIGHT_PANEL_KINDS;
+                  // Also drops kinds this build does not know, such as one a newer build saved.
+                  const knownKinds: ReadonlyArray<string> = RIGHT_PANEL_KINDS;
 
-                    if (!knownKinds.includes(kind)) return [];
+                  if (!knownKinds.includes(kind)) return [];
 
-                    if (surface.kind === "linked-thread") {
-                      const decoded = decodeLinkedThreadSurface(surface);
+                  if (surface.kind === "linked-thread") {
+                    const decoded = decodeLinkedThreadSurface(surface);
 
-                      return decoded === null ? [] : [decoded];
-                    }
+                    return decoded === null ? [] : [decoded];
+                  }
 
+                  if (
+                    (surface.kind === "file" || surface.kind === "files") &&
+                    "folderTrail" in surface &&
+                    !Predicate.isString(surface.folderTrail)
+                  ) {
+                    const { folderTrail: _invalid, ...rest } = surface;
+                    surface = rest;
+                  }
+
+                  if (surface.kind === "file") {
+                    const revealLine =
+                      Predicate.isNumber(surface.revealLine) && Number.isFinite(surface.revealLine)
+                        ? Math.max(1, Math.trunc(surface.revealLine))
+                        : null;
+
+                    const revealRequestId =
+                      Predicate.isNumber(surface.revealRequestId) &&
+                      Number.isSafeInteger(surface.revealRequestId) &&
+                      surface.revealRequestId >= 0
+                        ? surface.revealRequestId
+                        : 0;
+
+                    return [{ ...surface, revealLine, revealRequestId }];
+                  }
+
+                  if (surface.kind === "pull-request") {
                     if (
-                      (surface.kind === "file" || surface.kind === "files") &&
-                      "folderTrail" in surface &&
-                      !Predicate.isString(surface.folderTrail)
-                    ) {
-                      const { folderTrail: _invalid, ...rest } = surface;
-                      surface = rest;
-                    }
-
-                    if (surface.kind === "file") {
-                      const revealLine =
-                        Predicate.isNumber(surface.revealLine) &&
-                        Number.isFinite(surface.revealLine)
-                          ? Math.max(1, Math.trunc(surface.revealLine))
-                          : null;
-
-                      const revealRequestId =
-                        Predicate.isNumber(surface.revealRequestId) &&
-                        Number.isSafeInteger(surface.revealRequestId) &&
-                        surface.revealRequestId >= 0
-                          ? surface.revealRequestId
-                          : 0;
-
-                      return [{ ...surface, revealLine, revealRequestId }];
-                    }
-
-                    if (surface.kind === "pull-request") {
-                      if (
-                        !Predicate.isString(surface.projectId) ||
-                        !Predicate.isString(surface.repository) ||
-                        !Predicate.isNumber(surface.number) ||
-                        !Number.isSafeInteger(surface.number) ||
-                        surface.number < 1
-                      ) {
-                        return [];
-                      }
-
-                      const { environmentId, ...rest } = surface;
-
-                      return [
-                        pullRequestSurface(
-                          Predicate.isString(environmentId)
-                            ? { ...rest, environmentId }
-                            : { ...rest },
-                        ),
-                      ];
-                    }
-
-                    if (surface.kind === "issue") {
-                      if (
-                        !Predicate.isString(surface.projectId) ||
-                        !Predicate.isString(surface.tracker) ||
-                        !Predicate.isString(surface.scope) ||
-                        !Predicate.isString(surface.key)
-                      ) {
-                        return [];
-                      }
-
-                      const { environmentId, ...rest } = surface;
-
-                      return [
-                        issueSurface(
-                          Predicate.isString(environmentId)
-                            ? { ...rest, environmentId }
-                            : { ...rest },
-                        ),
-                      ];
-                    }
-
-                    if (surface.kind !== "terminal") return [surface];
-
-                    if (
-                      !("resourceId" in surface) ||
-                      !Predicate.isString(surface.resourceId) ||
-                      surface.id !== `terminal:${surface.resourceId}`
+                      !Predicate.isString(surface.projectId) ||
+                      !Predicate.isString(surface.repository) ||
+                      !Predicate.isNumber(surface.number) ||
+                      !Number.isSafeInteger(surface.number) ||
+                      surface.number < 1
                     ) {
                       return [];
                     }
 
-                    const terminalIds =
-                      "terminalIds" in surface && Array.isArray(surface.terminalIds)
-                        ? [
-                            ...new Set(
-                              surface.terminalIds.filter((terminalId): terminalId is string =>
-                                Predicate.isString(terminalId),
-                              ),
-                            ),
-                          ]
-                        : [surface.resourceId];
-
-                    const activeTerminalId =
-                      "activeTerminalId" in surface &&
-                      Predicate.isString(surface.activeTerminalId) &&
-                      terminalIds.includes(surface.activeTerminalId)
-                        ? surface.activeTerminalId
-                        : (terminalIds[0] ?? surface.resourceId);
+                    const { environmentId, ...rest } = surface;
 
                     return [
-                      {
-                        ...surface,
-                        terminalIds: terminalIds.length > 0 ? terminalIds : [surface.resourceId],
-                        activeTerminalId,
-                      },
+                      pullRequestSurface(
+                        Predicate.isString(environmentId)
+                          ? { ...rest, environmentId }
+                          : { ...rest },
+                      ),
                     ];
-                  })
-                : [];
+                  }
 
-              const savedActiveSurfaceId = validThreadState?.activeSurfaceId;
+                  if (surface.kind === "issue") {
+                    if (
+                      !Predicate.isString(surface.projectId) ||
+                      !Predicate.isString(surface.tracker) ||
+                      !Predicate.isString(surface.scope) ||
+                      !Predicate.isString(surface.key)
+                    ) {
+                      return [];
+                    }
 
-              const rawActiveSurfaceId =
-                Predicate.isString(savedActiveSurfaceId) &&
-                savedActiveSurfaceId.startsWith("side-chat:")
-                  ? `thread:${savedActiveSurfaceId.slice("side-chat:".length)}`
-                  : savedActiveSurfaceId;
+                    const { environmentId, ...rest } = surface;
 
-              const persistedActiveSurfaceId = surfaces.some(
-                (surface) => surface.id === rawActiveSurfaceId,
-              )
-                ? (rawActiveSurfaceId ?? null)
-                : rawActiveSurfaceId === "pull-request"
-                  ? (surfaces.find((surface) => surface.kind === "pull-request")?.id ?? null)
-                  : null;
+                    return [
+                      issueSurface(
+                        Predicate.isString(environmentId)
+                          ? { ...rest, environmentId }
+                          : { ...rest },
+                      ),
+                    ];
+                  }
 
-              const isOpen =
-                surfaces.length > 0 &&
-                (Predicate.isBoolean(validThreadState?.isOpen)
-                  ? validThreadState.isOpen
-                  : persistedActiveSurfaceId !== null);
+                  if (surface.kind !== "terminal") return [surface];
 
-              const activeSurfaceId =
-                persistedActiveSurfaceId ??
-                (isOpen || rawActiveSurfaceId === "agents" ? (surfaces[0]?.id ?? null) : null);
+                  if (
+                    !("resourceId" in surface) ||
+                    !Predicate.isString(surface.resourceId) ||
+                    surface.id !== `terminal:${surface.resourceId}`
+                  ) {
+                    return [];
+                  }
 
-              const migratedThreadState: ThreadRightPanelState = {
-                isOpen,
-                surfaces,
-                activeSurfaceId,
-              };
+                  const terminalIds =
+                    "terminalIds" in surface && Array.isArray(surface.terminalIds)
+                      ? [
+                          ...new Set(
+                            surface.terminalIds.filter((terminalId): terminalId is string =>
+                              Predicate.isString(terminalId),
+                            ),
+                          ),
+                        ]
+                      : [surface.resourceId];
 
-              if (Predicate.isString(validThreadState?.proactiveDiffTurnId)) {
-                migratedThreadState.proactiveDiffTurnId = RunId.make(
-                  validThreadState.proactiveDiffTurnId,
+                  const activeTerminalId =
+                    "activeTerminalId" in surface &&
+                    Predicate.isString(surface.activeTerminalId) &&
+                    terminalIds.includes(surface.activeTerminalId)
+                      ? surface.activeTerminalId
+                      : (terminalIds[0] ?? surface.resourceId);
+
+                  return [
+                    {
+                      ...surface,
+                      terminalIds: terminalIds.length > 0 ? terminalIds : [surface.resourceId],
+                      activeTerminalId,
+                    },
+                  ];
+                })
+              : [];
+
+            const savedActiveSurfaceId = validThreadState?.activeSurfaceId;
+
+            const rawActiveSurfaceId =
+              Predicate.isString(savedActiveSurfaceId) &&
+              savedActiveSurfaceId.startsWith("side-chat:")
+                ? `thread:${savedActiveSurfaceId.slice("side-chat:".length)}`
+                : savedActiveSurfaceId;
+
+            const persistedActiveSurfaceId = surfaces.some(
+              (surface) => surface.id === rawActiveSurfaceId,
+            )
+              ? (rawActiveSurfaceId ?? null)
+              : rawActiveSurfaceId === "pull-request"
+                ? (surfaces.find((surface) => surface.kind === "pull-request")?.id ?? null)
+                : null;
+
+            const isOpen =
+              surfaces.length > 0 &&
+              (Predicate.isBoolean(validThreadState?.isOpen)
+                ? validThreadState.isOpen
+                : persistedActiveSurfaceId !== null);
+
+            const activeSurfaceId =
+              persistedActiveSurfaceId ??
+              (isOpen || rawActiveSurfaceId === "agents" ? (surfaces[0]?.id ?? null) : null);
+
+            const migratedThreadState: ThreadRightPanelState = {
+              isOpen,
+              surfaces,
+              activeSurfaceId,
+            };
+
+            if (Predicate.isString(validThreadState?.proactiveDiffTurnId)) {
+              migratedThreadState.proactiveDiffTurnId = RunId.make(
+                validThreadState.proactiveDiffTurnId,
+              );
+            }
+
+            if (Array.isArray(validThreadState?.dismissedDeviceSurfaceIds)) {
+              migratedThreadState.dismissedDeviceSurfaceIds =
+                validThreadState.dismissedDeviceSurfaceIds.filter((id): id is string =>
+                  Predicate.isString(id),
                 );
-              }
+            }
 
-              if (Array.isArray(validThreadState?.dismissedDeviceSurfaceIds)) {
-                migratedThreadState.dismissedDeviceSurfaceIds =
-                  validThreadState.dismissedDeviceSurfaceIds.filter((id): id is string =>
-                    Predicate.isString(id),
-                  );
-              }
+            if (validThreadState?.maximized === true) migratedThreadState.maximized = true;
 
-              if (validThreadState?.maximized === true) migratedThreadState.maximized = true;
+            const savedSplitSurfaceId = validThreadState?.splitSurfaceId;
 
-              return [threadKey, migratedThreadState] as const;
-            }),
-        )
-      : {};
+            if (
+              Predicate.isString(savedSplitSurfaceId) &&
+              surfaces.some((surface) => surface.id === savedSplitSurfaceId)
+            ) {
+              migratedThreadState.splitSurfaceId = savedSplitSurfaceId;
+            }
+
+            return [threadKey, migratedThreadState] as const;
+          }),
+      )
+    : {};
 
   const persistedVisibility = persistedState.threadPanelVisibilityByThreadKey;
 
-  const threadPanelVisibilityByThreadKey =
-    Predicate.isObjectOrArray(persistedVisibility)
-      ? Object.fromEntries(
-          Object.entries(persistedVisibility).flatMap(([threadKey, value]) => {
-            if (!Predicate.isObjectOrArray(value) || !("inlineOpen" in value)) return [];
+  const threadPanelVisibilityByThreadKey = Predicate.isObjectOrArray(persistedVisibility)
+    ? Object.fromEntries(
+        Object.entries(persistedVisibility).flatMap(([threadKey, value]) => {
+          if (!Predicate.isObjectOrArray(value) || !("inlineOpen" in value)) return [];
 
-            return value.inlineOpen === false
-              ? [[threadKey, { inlineOpen: false, popoverOpen: false }]]
-              : [];
-          }),
-        )
-      : {};
+          return value.inlineOpen === false
+            ? [[threadKey, { inlineOpen: false, popoverOpen: false }]]
+            : [];
+        }),
+      )
+    : {};
 
   return { byThreadKey, threadPanelVisibilityByThreadKey };
 }
@@ -1529,6 +1538,17 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             return maximized ? { ...rest, maximized: true } : rest;
           }),
         ),
+      setSplitSurface: (ref, surfaceId) =>
+        set((state) =>
+          userAction(state, scopedThreadKey(ref), (current) => {
+            const { splitSurfaceId: _splitSurfaceId, ...rest } = current;
+
+            return surfaceId !== null &&
+              current.surfaces.some((surface) => surface.id === surfaceId)
+              ? { ...rest, isOpen: true, splitSurfaceId: surfaceId }
+              : rest;
+          }),
+        ),
       toggleVisibility: (ref) =>
         set((state) =>
           userAction(state, scopedThreadKey(ref), (current) => ({
@@ -1740,4 +1760,16 @@ export function selectSelectedRightPanelSurface(
   const state = selectThreadRightPanelState(byThreadKey, ref);
 
   return state.surfaces.find((surface) => surface.id === state.activeSurfaceId) ?? null;
+}
+
+/** The surface open below the active one, while it is still open and not itself active. */
+export function selectSplitRightPanelSurface(
+  byThreadKey: Record<string, ThreadRightPanelState>,
+  ref: ScopedThreadRef | null | undefined,
+): RightPanelSurface | null {
+  const state = selectThreadRightPanelState(byThreadKey, ref);
+
+  if (!state.isOpen || state.splitSurfaceId === state.activeSurfaceId) return null;
+
+  return state.surfaces.find((surface) => surface.id === state.splitSurfaceId) ?? null;
 }
