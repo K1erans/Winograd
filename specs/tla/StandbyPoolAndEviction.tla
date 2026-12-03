@@ -102,6 +102,18 @@ ClaimStandby(m) ==
     /\ standby' = EmptyStandby
     /\ UNCHANGED <<evictCandidate, revokedEnvs, evictedProtected>>
 
+\* Sibling clone: the engine's clean check lags queued edits, so s may be dirty. The clone is hash-verified
+\* against s's ancestor; on mismatch m falls back to pack hydration instead of keeping the clone.
+CloneFromSibling(m, s) ==
+    /\ m # s /\ mirror[m].state = "absent" /\ MirrorEnv(m) \notin revokedEnvs
+    /\ mirror[s].state = "active" /\ MirrorEnv(s) = MirrorEnv(m) /\ ~mirror[s].hydratingBackground
+    /\ mirror[s].conflictCount = 0
+    /\ LET cloned == IF mirror[s].dirty \/ mirror[s].unwatchedEdit THEN "dirty_leak" ELSE "base"
+           kept == cloned = "base"
+       IN mirror' = [mirror EXCEPT ![m] = [EmptyMirror EXCEPT !.state = "active",
+              !.hydratingBackground = ~kept, !.leakedFromOtherWt = (kept /\ cloned # "base")]]
+    /\ UNCHANGED <<standby, evictCandidate, revokedEnvs, evictedProtected>>
+
 \* Two-phase Tight/Fast-Sweep eviction: select candidate, then re-verify all flags incl. unwatchedEdit (Audit 4 H5/M3).
 SelectEvictionCandidate(m) ==
     /\ evictCandidate = 0 /\ mirror[m].state = "stopped"
@@ -139,6 +151,7 @@ Next ==
         \/ OpenMirror(m) \/ FinishBackgroundHydration(m) \/ LocalEdit(m) \/ SyncClean(m)
         \/ TogglePin(m) \/ ToggleConflict(m) \/ StopMirror(m) \/ ReopenMirror(m)
         \/ WarmStandbyFromMirror(m) \/ ClaimStandby(m) \/ SelectEvictionCandidate(m)
+        \/ \E s \in Mirrors : CloneFromSibling(m, s)
     \/ ExecuteEviction
     \/ \E e \in Envs : RevokeEnv(e)
 

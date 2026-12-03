@@ -406,6 +406,30 @@ export function createLocalMirrorStandbyPool(
     activeMeta.set(meta.projectId, meta);
   };
 
+  // Audit 3 C1: hash-verify a cloned tree against its source mirror's ancestor so unsynced edits never leak.
+  const scanMatchingAncestor = async (dir: string, ancestor: ReadonlyMap<string, Snap>) => {
+    const verified = await scanAncestor(dir, plat);
+
+    const expFiles = [...ancestor].filter(
+      ([r, e]) => e.kind === "file" && !Filter.isExcludedLocalMirrorPath(r),
+    );
+
+    const matches =
+      [...verified.values()].filter((e) => e.kind === "file").length === expFiles.length &&
+      expFiles.every(([r, exp]) => {
+        const got = verified.get(r);
+
+        return (
+          exp.kind === "file" &&
+          got?.kind === "file" &&
+          got.sha256 === exp.sha256 &&
+          (plat === "win32" || got.executable === exp.executable)
+        );
+      });
+
+    return matches ? verified : null;
+  };
+
   const warmStandby = async (
     projectId: string,
     environmentId: C.EnvironmentId,
@@ -433,28 +457,9 @@ export function createLocalMirrorStandbyPool(
 
       try {
         const cloned = await cloneTree(sourceLocalPath, staging, plat, cloneFile);
-        // Audit 3 C1: hash-verify cloned staging tree against mirror ancestor so unsynced edits never leak.
-        const verified = await scanAncestor(staging, plat);
+        const verified = await scanMatchingAncestor(staging, ancestor);
 
-        const expFiles = [...ancestor].filter(
-          ([r, e]) => e.kind === "file" && !Filter.isExcludedLocalMirrorPath(r),
-        );
-
-        const matches =
-          !disposed &&
-          [...verified.values()].filter((e) => e.kind === "file").length === expFiles.length &&
-          expFiles.every(([r, exp]) => {
-            const got = verified.get(r);
-
-            return (
-              exp.kind === "file" &&
-              got?.kind === "file" &&
-              got.sha256 === exp.sha256 &&
-              (plat === "win32" || got.executable === exp.executable)
-            );
-          });
-
-        if (!matches) return (await S.rmQuiet(staging), false);
+        if (!verified || disposed) return (await S.rmQuiet(staging), false);
         await commitSlot(
           staging,
           {
@@ -538,6 +543,7 @@ export function createLocalMirrorStandbyPool(
     extra?: Opt<{
       targetCommitSha: string;
       cloneFrom: string;
+      cloneAncestor: ReadonlyMap<string, Snap>;
       onBeforeApply: () => void;
       cancelled: () => boolean;
       onPatched: (sha256: string, bytes: Uint8Array) => Promise<void>;
@@ -580,6 +586,9 @@ export function createLocalMirrorStandbyPool(
         : await respPromise;
 
       if (extra?.cancelled?.()) return { ...failOk("cancelled"), cancelled: true as const };
+
+      if (extra?.cloneAncestor && !(await scanMatchingAncestor(workDir, extra.cloneAncestor)))
+        return { ...failOk("Sibling mirror has unsynced edits."), cancelled: false };
       const applied = await applyDeltaStream(workDir, resp, anc, plat, extra?.onPatched);
 
       return extra?.cancelled?.() || !applied.ok
@@ -656,6 +665,7 @@ export function createLocalMirrorStandbyPool(
       const res = await runDelta(wsRoot, base, workDir, anc, fetchDelta, {
         targetCommitSha: extra?.targetCommitSha,
         cloneFrom: sib?.localPath,
+        cloneAncestor: sib?.ancestor,
         onBeforeApply: needBase ? undefined : populateAnc,
         onPatched: extra?.onFileBlobPatched,
       });
@@ -740,6 +750,7 @@ export function createLocalMirrorStandbyPool(
         {
           targetCommitSha: extra?.targetCommitSha,
           cloneFrom: validSlot ? validSlot.slotPath : sib!.localPath,
+          cloneAncestor: sib?.ancestor,
           cancelled,
         },
       );

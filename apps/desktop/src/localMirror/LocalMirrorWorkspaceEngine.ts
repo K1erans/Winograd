@@ -1262,6 +1262,8 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
           rt.enqueue(m, async () => void (await reconcileManifest(m))),
         );
       m.sched?.markActivity();
+      // Background waves carry an older revision; they must not overwrite a newer WS change.
+      void (m.bgHydrating && packHydrator.preempt(m.environmentId, m.root, msg.relativePath));
 
       if (msg.type === "delta")
         return void rt.enqueue(m, async () => {
