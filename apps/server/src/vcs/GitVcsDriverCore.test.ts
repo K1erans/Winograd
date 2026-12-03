@@ -4027,6 +4027,46 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
   });
 
   describe("review diff previews", () => {
+    it.effect("reads a bounded zero-context patch of the requested files, untracked ones too", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        yield* writeTextFile(cwd, "tracked.ts", "a();\nb();\n");
+        yield* git(cwd, ["add", "."]);
+        yield* git(cwd, ["commit", "-m", "tracked"]);
+        yield* writeTextFile(cwd, "tracked.ts", "a();\n// note\nb();\n");
+        yield* writeTextFile(cwd, "untracked.py", "# new\n");
+        yield* writeTextFile(cwd, "skipped.ts", "// not requested\n");
+        const files = [
+          { path: "tracked.ts", previousPath: null },
+          { path: "untracked.py", previousPath: null },
+        ];
+
+        const read = yield* driver.readReviewCodePatch({
+          cwd,
+          mergeBase: "HEAD",
+          files,
+          ignoreWhitespace: false,
+          maxOutputBytes: 1024 * 1024,
+        });
+        assert.isFalse(read.truncated);
+        assert.include(read.patch, "+// note");
+        assert.include(read.patch, "+# new");
+        assert.notInclude(read.patch, "skipped.ts");
+        assert.notInclude(read.patch, "\n a();");
+
+        const cut = yield* driver.readReviewCodePatch({
+          cwd,
+          mergeBase: "HEAD",
+          files,
+          ignoreWhitespace: false,
+          maxOutputBytes: 64,
+        });
+        assert.isTrue(cut.truncated);
+      }),
+    );
+
     it.effect("flags files that .gitattributes marks linguist-generated", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();

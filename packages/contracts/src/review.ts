@@ -1,6 +1,7 @@
 import * as Schema from "effect/Schema";
-import { GitRefName, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { GitRefName, NonNegativeInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { GitCommandError } from "./git.ts";
+import { PullRequestChangeBreakdown } from "./pullRequest.ts";
 import { VcsError } from "./vcs.ts";
 
 // An object id or HEAD, never an option-looking ref, since it is passed to git as a revision.
@@ -130,6 +131,24 @@ export const ReviewDiffPreviewResult = Schema.Struct({
 });
 
 export type ReviewDiffPreviewResult = typeof ReviewDiffPreviewResult.Type;
+
+export const ReviewDiffLineBreakdownInput = Schema.Struct({
+  cwd: TrimmedNonEmptyString,
+  baseRef: Schema.optional(GitRefName),
+  ignoreWhitespace: Schema.optionalKey(Schema.Boolean),
+});
+export type ReviewDiffLineBreakdownInput = typeof ReviewDiffLineBreakdownInput.Type;
+
+/** The branch-range comparison's lines by kind, with comment lines split out of code. */
+export const ReviewDiffLineBreakdownResult = Schema.Struct({
+  // Null when the comparison's file list is incomplete.
+  kinds: PullRequestChangeBreakdown,
+  // Approximate: matched by comment markers per file extension, not parsed.
+  comments: Schema.Struct({ additions: NonNegativeInt, deletions: NonNegativeInt }),
+  // Some code files were too large to read, so the comment count is a lower bound.
+  partial: Schema.Boolean,
+});
+export type ReviewDiffLineBreakdownResult = typeof ReviewDiffLineBreakdownResult.Type;
 
 export const ReviewDiffPreviewError = Schema.Union([VcsError, GitCommandError]);
 

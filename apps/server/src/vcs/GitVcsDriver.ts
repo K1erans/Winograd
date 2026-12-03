@@ -470,6 +470,20 @@ export class GitVcsDriver extends Context.Service<
     readonly getReviewDiffFileContents: (
       input: ReviewDiffFileContentsInput,
     ) => Effect.Effect<ReviewDiffFileContentsResult, GitCommandError>;
+    /**
+     * The `--unified=0` patch of `files` (untracked ones included) between `mergeBase` and the
+     * working tree, cut off near `maxOutputBytes`.
+     */
+    readonly readReviewCodePatch: (input: {
+      readonly cwd: string;
+      readonly mergeBase: string;
+      readonly files: ReadonlyArray<{
+        readonly path: string;
+        readonly previousPath: string | null;
+      }>;
+      readonly ignoreWhitespace: boolean;
+      readonly maxOutputBytes: number;
+    }) => Effect.Effect<{ readonly patch: string; readonly truncated: boolean }, GitCommandError>;
     readonly readConfigValue: (
       cwd: string,
       key: string,

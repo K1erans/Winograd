@@ -6621,6 +6621,66 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     return preview;
   });
 
+  const readReviewCodePatch: GitVcsDriver.GitVcsDriver["Service"]["readReviewCodePatch"] =
+    Effect.fn("GitVcsDriver.readReviewCodePatch")(function* (input) {
+      const repository = yield* resolveReviewRepository(input.cwd, false);
+      if (!repository?.worktreeRoot || input.files.length === 0) {
+        return { patch: "", truncated: false };
+      }
+      const cwd = repository.worktreeRoot;
+      const diffArgs = [
+        ...REVIEW_DIFF_ARGS,
+        "--patch",
+        "--unified=0",
+        ...(input.ignoreWhitespace ? ["--ignore-all-space"] : []),
+      ];
+      // Batches stay below Windows' command-line limit. A rename's old path keeps it a rename.
+      const batches: string[][] = [];
+      let batchLength = Infinity;
+      for (const file of input.files) {
+        const pathspecs = [file.path, ...(file.previousPath ? [file.previousPath] : [])].map(
+          (path) => `:(top,literal)${path}`,
+        );
+        const length = pathspecs.reduce((sum, pathspec) => sum + pathspec.length + 1, 0);
+        if (batchLength + length > 8_000) {
+          batches.push([]);
+          batchLength = 0;
+        }
+        batches.at(-1)!.push(...pathspecs);
+        batchLength += length;
+      }
+      return yield* Effect.gen(function* () {
+        const untracked = yield* prepareUntrackedReviewIndex(cwd, []);
+        const parts: string[] = [];
+        let remaining = input.maxOutputBytes;
+        let truncated = untracked === null || untracked.omitted;
+        for (const batch of batches) {
+          if (remaining <= 0) {
+            truncated = true;
+            break;
+          }
+          const result = yield* executeGit(
+            "GitVcsDriver.readReviewCodePatch",
+            cwd,
+            [...diffArgs, input.mergeBase, "--", ...batch],
+            {
+              maxOutputBytes: remaining,
+              appendTruncationMarker: true,
+              fallbackErrorDetail: "Could not read the review diff.",
+              ...(untracked?.env === undefined ? {} : { env: untracked.env }),
+            },
+          );
+          parts.push(result.stdout);
+          remaining -= result.stdout.length;
+          if (result.stdoutTruncated) {
+            truncated = true;
+            break;
+          }
+        }
+        return { patch: parts.join("\n"), truncated };
+      }).pipe(Effect.scoped);
+    });
+
   const reviewDiffFileError = (
     input: ReviewDiffFileContentsInput,
     detail: string,
@@ -8925,6 +8985,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     readRangeContext,
     getReviewBranchCommits,
     getReviewDiffPreview,
+    readReviewCodePatch,
     getReviewDiffFileContents,
     readConfigValue,
     readBranchBase,

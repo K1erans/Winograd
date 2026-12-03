@@ -12,10 +12,14 @@ import {
   type ReviewBranchCommitsResult,
   type ReviewDiffFileContentsInput,
   type ReviewDiffFileContentsResult,
+  type ReviewDiffLineBreakdownInput,
+  type ReviewDiffLineBreakdownResult,
   type ReviewDiffPreviewError,
   type ReviewDiffPreviewInput,
   type ReviewDiffPreviewResult,
 } from "@t3tools/contracts";
+import { changedFileKind, summarizeChangedFiles } from "@t3tools/shared/changedFileKind";
+import { countPatchCommentLines } from "@t3tools/shared/commentLines";
 
 import * as ServerConfig from "../config.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
@@ -27,7 +31,14 @@ const WORKSPACE_BOUND_SUBJECTS = {
   "ReviewService.getBranchCommits": "commit list",
   "ReviewService.getDiffPreview": "diff preview",
   "ReviewService.getDiffFileContents": "diff file contents",
+  "ReviewService.getDiffLineBreakdown": "line breakdown",
 } as const;
+
+// Comment counting reads diff text. A code file with more changed lines than this is skipped,
+// and the patch read stops near the byte budget; either marks the result partial.
+const COMMENT_FILE_MAX_CHANGED_LINES = 5_000;
+const COMMENT_PATCH_MAX_BYTES = 8 * 1024 * 1024;
+const COMMENT_CACHE_CAPACITY = 16;
 
 export class ReviewService extends Context.Service<
   ReviewService,
@@ -41,6 +52,10 @@ export class ReviewService extends Context.Service<
     readonly getDiffFileContents: (
       input: ReviewDiffFileContentsInput,
     ) => Effect.Effect<ReviewDiffFileContentsResult, ReviewDiffPreviewError>;
+    /** The branch-range comparison's lines by kind, with comment lines counted in code files. */
+    readonly getDiffLineBreakdown: (
+      input: ReviewDiffLineBreakdownInput,
+    ) => Effect.Effect<ReviewDiffLineBreakdownResult, ReviewDiffPreviewError>;
   }
 >()("wino/review/ReviewService") {}
 
@@ -152,10 +167,74 @@ export const make = Effect.gen(function* () {
     return yield* git.getReviewDiffFileContents(input);
   });
 
+  // Keyed by the comparison's diffHash, which hashes per-file line counts, not contents.
+  const commentCounts = new Map<
+    string,
+    Pick<ReviewDiffLineBreakdownResult, "comments" | "partial">
+  >();
+
+  const getDiffLineBreakdown: ReviewService["Service"]["getDiffLineBreakdown"] = Effect.fn(
+    "ReviewService.getDiffLineBreakdown",
+  )(function* (input) {
+    yield* assertWorkspaceBoundCwd("ReviewService.getDiffLineBreakdown", input.cwd);
+    const none = { additions: 0, deletions: 0 };
+
+    const handle = yield* vcsRegistry.detect({ cwd: input.cwd, requestedKind: "auto" });
+    if (!handle) return { kinds: null, comments: none, partial: false };
+    if (handle.kind !== "git") {
+      return yield* new VcsUnsupportedOperationError({
+        operation: "ReviewService.getDiffLineBreakdown",
+        kind: handle.kind,
+        detail: "Line breakdowns require a Git repository.",
+      });
+    }
+
+    const ignoreWhitespace = input.ignoreWhitespace === true;
+    const preview = yield* git.getReviewDiffPreview({
+      cwd: input.cwd,
+      ...(input.baseRef === undefined ? {} : { baseRef: input.baseRef }),
+      ignoreWhitespace,
+      metadataOnly: true,
+      sourceKind: "branch-range",
+    });
+    const source = preview.sources.find((candidate) => candidate.kind === "branch-range");
+    if (!source?.files) return { kinds: null, comments: none, partial: source !== undefined };
+    const kinds = summarizeChangedFiles(source.files);
+
+    const key = [input.cwd, source.mergeBase, ignoreWhitespace, source.diffHash].join("\0");
+    const cached = commentCounts.get(key);
+    if (cached) return { kinds, ...cached };
+
+    const codeFiles = source.files.filter(
+      (file) => changedFileKind(file) === "code" && file.additions + file.deletions > 0,
+    );
+    const readable = codeFiles.filter(
+      (file) => file.additions + file.deletions <= COMMENT_FILE_MAX_CHANGED_LINES,
+    );
+    const read = yield* git.readReviewCodePatch({
+      cwd: input.cwd,
+      mergeBase: source.mergeBase ?? "HEAD",
+      files: readable,
+      ignoreWhitespace,
+      maxOutputBytes: COMMENT_PATCH_MAX_BYTES,
+    });
+    const counts = {
+      comments: countPatchCommentLines(read.patch),
+      partial: read.truncated || readable.length < codeFiles.length,
+    };
+    commentCounts.set(key, counts);
+    if (commentCounts.size > COMMENT_CACHE_CAPACITY) {
+      const oldest = commentCounts.keys().next().value;
+      if (oldest !== undefined) commentCounts.delete(oldest);
+    }
+    return { kinds, ...counts };
+  });
+
   return ReviewService.of({
     getBranchCommits,
     getDiffPreview,
     getDiffFileContents,
+    getDiffLineBreakdown,
   });
 });
 

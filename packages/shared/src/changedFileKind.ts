@@ -3,7 +3,7 @@ import type { PullRequestChangeBreakdown } from "@t3tools/contracts";
 export type ChangedFileKind = keyof NonNullable<PullRequestChangeBreakdown>;
 
 /** The kind a changed file counts under: `generated` (from `.gitattributes`) overrides its path. */
-function changedFileKind(file: { path: string; generated?: boolean }): ChangedFileKind {
+export function changedFileKind(file: { path: string; generated?: boolean }): ChangedFileKind {
   return file.generated ? "generated" : classifyChangedFile(file.path);
 }
 

@@ -1,5 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -26,6 +27,8 @@ function layer(input: {
   readonly trackedFolders?: ReadonlyArray<string>;
   readonly threadWorktrees?: ReadonlyArray<{ worktreePath: string; deleted?: boolean }>;
   readonly gitWorktrees?: ReadonlyArray<string>;
+  /** Detects a Git repository and uses these driver methods. */
+  readonly git?: Partial<GitVcsDriver.GitVcsDriver["Service"]>;
 }) {
   const projectRoots = input.projectRoots ?? [];
 
@@ -95,14 +98,14 @@ function layer(input: {
         detect: (request) =>
           Effect.sync(() => {
             input.detectCalls?.push({ cwd: request.cwd });
-
-            return null;
+            return input.git ? ({ kind: "git" } as VcsDriverRegistry.VcsDriverHandle) : null;
           }),
       }),
     ),
     Layer.provide(
       Layer.mock(GitVcsDriver.GitVcsDriver)({
         listWorktreePaths: () => Effect.succeed([...(input.gitWorktrees ?? [])]),
+        ...input.git,
       }),
     ),
     Layer.provide(
@@ -340,6 +343,80 @@ describe("ReviewService", () => {
       );
 
       assert.strictEqual(result.cwd, checkout);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("counts comment lines in readable code files once per comparison", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const workspaceRoot = yield* fs.makeTempDirectoryScoped({ prefix: "t3-review-workspace-" });
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-review-base-" });
+      const file = (path: string, additions: number, generated?: true) => ({
+        path,
+        previousPath: null,
+        additions,
+        deletions: 0,
+        ...(generated ? { generated } : {}),
+      });
+      const patchReads: Array<ReadonlyArray<string>> = [];
+      const git: Partial<GitVcsDriver.GitVcsDriver["Service"]> = {
+        getReviewDiffPreview: () =>
+          Effect.succeed({
+            cwd: workspaceRoot,
+            generatedAt: DateTime.makeUnsafe(0),
+            sources: [
+              {
+                id: "branch-range",
+                kind: "branch-range",
+                title: "Changes",
+                baseRef: null,
+                headRef: "main",
+                mergeBase: "HEAD",
+                diff: "",
+                diffHash: "hash",
+                truncated: false,
+                files: [
+                  file("src/app.ts", 3),
+                  file("src/huge.ts", 6_000),
+                  file("src/schema.ts", 40, true),
+                  file("README.md", 2),
+                ],
+              },
+            ],
+          }),
+        readReviewCodePatch: (request) =>
+          Effect.sync(() => {
+            patchReads.push(request.files.map((changed) => changed.path));
+            return {
+              truncated: false,
+              patch: [
+                "diff --git a/src/app.ts b/src/app.ts",
+                "--- a/src/app.ts",
+                "+++ b/src/app.ts",
+                "@@ -0,0 +1,3 @@",
+                "+/** Runs the app.",
+                "+ */",
+                "+run();",
+              ].join("\n"),
+            };
+          }),
+      };
+
+      const [first, second] = yield* Effect.gen(function* () {
+        const review = yield* ReviewService.ReviewService;
+        return [
+          yield* review.getDiffLineBreakdown({ cwd: workspaceRoot }),
+          yield* review.getDiffLineBreakdown({ cwd: workspaceRoot }),
+        ] as const;
+      }).pipe(Effect.provide(layer({ workspaceRoot, baseDir, git })));
+
+      assert.deepStrictEqual(first, second);
+      assert.deepStrictEqual(patchReads, [["src/app.ts"]]);
+      assert.deepStrictEqual(first.comments, { additions: 2, deletions: 0 });
+      // The oversized code file was skipped, so the count is a lower bound.
+      assert.isTrue(first.partial);
+      assert.deepStrictEqual(first.kinds?.code, { additions: 6_003, deletions: 0 });
+      assert.deepStrictEqual(first.kinds?.generated, { additions: 40, deletions: 0 });
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 });
