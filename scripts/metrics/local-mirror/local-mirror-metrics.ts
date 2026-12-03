@@ -226,7 +226,13 @@ type EngMod = {
     flushPending(): Promise<void>;
     dispose(): Promise<void>;
   };
-  createLocalMirrorWorkspaceEngine: (o: BaseOpt & { standbyPool: Pool; diagnostics: object }) => {
+  createLocalMirrorWorkspaceEngine: (
+    o: BaseOpt & {
+      standbyPool: Pool;
+      diagnostics: object;
+      onMirrorStateChange?: (mirrors: readonly C.DesktopLocalMirrorWorkspaceStatus[]) => void;
+    },
+  ) => {
     openWorkspace(i: Record<string, string>): Promise<OkRes>;
     stopMirror(i: {
       environmentId: C.EnvironmentId;
@@ -504,6 +510,17 @@ async function measureRustWarmScan(checkout: string, root: string, iters: number
   });
 
   if (!child.pid) throw new Error("Failed to spawn native/local-mirror-fs");
+
+  let stderrTail = "";
+  child.stderr.on(
+    "data",
+    (c: Buffer) => void (stderrTail = (stderrTail + c.toString("utf8")).slice(-4000)),
+  );
+
+  const exited = new Promise<string>((resolve) =>
+    child.once("exit", (code, signal) => resolve(`code=${String(code)} signal=${String(signal)}`)),
+  );
+
   const rl = NodeReadline.createInterface({ input: child.stdout, crlfDelay: Infinity });
   const iter = rl[Symbol.asyncIterator]();
 
@@ -511,7 +528,7 @@ async function measureRustWarmScan(checkout: string, root: string, iters: number
     for (;;) {
       const { value, done } = await iter.next();
 
-      if (done) throw new Error("Rust helper closed unexpectedly");
+      if (done) throw new Error(`Rust helper closed unexpectedly (${await exited})\n${stderrTail}`);
       const m = decScan(JSON.parse(value));
 
       if (Option.isSome(m) && m.value.type === want) return m.value;
@@ -693,8 +710,12 @@ async function runOnce(
       const pool = eng.createLocalMirrorStandbyPool({ cacheRoot });
       const base = { cacheRoot, ...transport, requestAccess };
 
+      const stLog: string[] = [];
+
       const ws = eng.createLocalMirrorWorkspaceEngine({
         ...base,
+        onMirrorStateChange: (mirrors) =>
+          void stLog.push(`${nowMs().toFixed(1)} ${JSON.stringify(mirrors)}`),
         standbyPool: pool,
         diagnostics: eng.createLocalMirrorDiagnostics(),
       });
@@ -781,7 +802,15 @@ async function runOnce(
         await sf.flushPending();
         c.wave1WireBytes = 0;
         const [coldWave01Ms, coldRes] = await open(fx.primaryRoot, "monorepo", undefined, true);
+        const stMark = stLog.length;
+
         const [warmMirrorOpenMs, warmRes] = await open(fx.primaryRoot, "monorepo");
+
+        // An unexplained 21 s warm open was seen once; dump the state transitions if it recurs.
+        if (warmMirrorOpenMs > 1000)
+          process.stderr.write(
+            `\nslow warm open ${kind} ${warmMirrorOpenMs}ms\n${stLog.slice(Math.max(0, stMark - 8)).join("\n")}\n`,
+          );
 
         if (warmRes.hydrationSource !== "warm") throw new Error("Warm mirror open failed");
         c.worktreeDeltaWireBytes = 0;
