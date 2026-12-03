@@ -4,68 +4,24 @@ import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
-import {
-  EnvironmentId,
-  LocalMirrorWorktreeDeltaMetaSchema,
-  type LocalMirrorSkippedLargeFile,
-  type LocalMirrorWorktreeDeltaBaseEntry,
-  type LocalMirrorWorktreeDeltaMeta,
-  type LocalMirrorWorktreeDeltaRequest,
-} from "@t3tools/contracts";
+import { EnvironmentId, LocalMirrorWorktreeDeltaMetaSchema } from "@t3tools/contracts";
+import type * as C from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import {
-  createWorktreeDeltaFrameDecoder,
-  decodeWorktreeDeltaFramePayload,
-  decodeWorktreeDeltaRecords,
-  decompressZstd,
-  decompressZstdWithDictionary,
-  LOCAL_MIRROR_DELTA_OP,
-  LOCAL_MIRROR_WORKTREE_DELTA_FRAME_KIND,
-  type LocalMirrorWorktreeDeltaRecord,
-} from "@t3tools/shared/localMirrorDictDelta";
-import {
-  isExcludedLocalMirrorDirectory,
-  isExcludedLocalMirrorPath,
-} from "@t3tools/shared/localMirrorFilter";
+import * as Dict from "@t3tools/shared/localMirrorDictDelta";
+import { isExcludedLocalMirrorPath } from "@t3tools/shared/localMirrorFilter";
 import { errnoCode, toReadableSlug } from "@t3tools/shared/localMirrorPath";
 import type { LocalMirrorEntrySnapshot } from "@t3tools/shared/localMirrorReconcile";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type * as Types from "effect/Types";
-
 import { resolveWorkspaceMirrorChildPath } from "./LocalMirrorCacheLayout.ts";
+import * as S from "./localMirrorShared.ts";
 
-const DEFAULT_MAX_STANDBY_PROJECTS = 2;
-const DEFAULT_MAX_NON_COW_STANDBY_BYTES = 512 * 1024 * 1024;
-const CLONE_CONCURRENCY = 16;
-const PATCH_CONCURRENCY = 16;
-
+const CONCURRENCY = 16;
 const textDecoder = new TextDecoder();
+export const STANDBY_META_DIR_NAME = ".standby-meta";
 
-const decodeDeltaMeta = Schema.decodeUnknownOption(
-  Schema.fromJsonString(LocalMirrorWorktreeDeltaMetaSchema),
-);
-
-const PersistedStandbyEntrySchema = Schema.Union([
-  Schema.Struct({
-    kind: Schema.Literal("file"),
-    sha256: Schema.String,
-    executable: Schema.Boolean,
-    sizeBytes: Schema.Number,
-    mtimeMs: Schema.Number,
-  }),
-  Schema.Struct({
-    kind: Schema.Literal("dir"),
-    mtimeMs: Schema.optionalKey(Schema.Number),
-  }),
-  Schema.Struct({
-    kind: Schema.Literal("symlink"),
-    target: Schema.String,
-    mtimeMs: Schema.optionalKey(Schema.Number),
-  }),
-]);
-
-const PersistedStandbyMetadataSchema = Schema.Struct({
+const StandbyMetaSchema = Schema.Struct({
   version: Schema.Literal(1),
   projectId: Schema.String,
   environmentId: EnvironmentId,
@@ -75,333 +31,104 @@ const PersistedStandbyMetadataSchema = Schema.Struct({
   cowUsed: Schema.Boolean,
   estimatedBytes: Schema.Number,
   createdAtMs: Schema.Number,
-  entries: Schema.Record(Schema.String, PersistedStandbyEntrySchema),
+  entries: Schema.Record(Schema.String, S.LocalMirrorEntrySchema),
 });
 
-type PersistedStandbyMetadata = typeof PersistedStandbyMetadataSchema.Type;
+type StandbyMeta = typeof StandbyMetaSchema.Type;
 
-const decodeStandbyMetadata = Schema.decodeUnknownOption(
-  Schema.fromJsonString(PersistedStandbyMetadataSchema),
+const decodeDeltaMeta = Schema.decodeUnknownOption(
+  Schema.fromJsonString(LocalMirrorWorktreeDeltaMetaSchema),
 );
 
-const PersistedAncestorEntriesOnlySchema = Schema.Struct({
-  entries: Schema.Record(Schema.String, PersistedStandbyEntrySchema),
-});
-
-const decodeAncestorEntriesOnly = Schema.decodeUnknownOption(
-  Schema.fromJsonString(PersistedAncestorEntriesOnlySchema),
-);
-
-export const STANDBY_META_DIR_NAME = ".standby-meta";
-
-export interface LocalMirrorStandbyPoolOptions {
-  readonly cacheRoot: string;
-  readonly platform?: NodeJS.Platform;
-  readonly maxStandbyProjects?: number;
-  readonly maxNonCowStandbyBytes?: number;
-  readonly nowFn?: () => number;
-  readonly probeCowSupport?: (stageDir: string) => Promise<boolean>;
-  readonly cloneFileFn?: (srcPath: string, dstPath: string) => Promise<void>;
-}
-
-export interface WarmStandbyInput {
-  readonly projectId: string;
-  readonly environmentId: EnvironmentId;
-  readonly sourceWorkspaceRoot: string;
-  readonly sourceLocalPath: string;
-  readonly baseCommitSha?: string;
-  readonly baseManifestRev?: number;
-  readonly ancestor: ReadonlyMap<string, LocalMirrorEntrySnapshot>;
-}
+const decodeStandbyMeta = Schema.decodeUnknownOption(Schema.fromJsonString(StandbyMetaSchema));
 
 export interface StandbySiblingSource {
   readonly workspaceRoot: string;
   readonly localPath: string;
-  readonly baseCommitSha?: string;
-  readonly baseManifestRev?: number;
+  readonly baseCommitSha?: string | undefined;
+  readonly baseManifestRev?: number | undefined;
   readonly ancestor: ReadonlyMap<string, LocalMirrorEntrySnapshot>;
 }
 
-export interface HydrateWorktreeInput {
+interface WarmStandbyInput {
   readonly projectId: string;
   readonly environmentId: EnvironmentId;
-  readonly workspaceRoot: string;
-  readonly targetLocalPath: string;
-  readonly ancestor: Map<string, LocalMirrorEntrySnapshot>;
-  readonly targetCommitSha?: string;
-  readonly fallbackSibling?: StandbySiblingSource;
-  readonly fetchDelta: (request: LocalMirrorWorktreeDeltaRequest) => Promise<Response | null>;
-  readonly onFileBlobPatched?: (sha256: string, bytes: Uint8Array) => Promise<void>;
+  readonly sourceWorkspaceRoot: string;
+  readonly sourceLocalPath: string;
+  readonly baseCommitSha?: string | undefined;
+  readonly baseManifestRev?: number | undefined;
+  readonly ancestor: ReadonlyMap<string, LocalMirrorEntrySnapshot>;
 }
 
-export type HydrateWorktreeResult =
-  | {
-      readonly ok: true;
-      readonly hydrationSource: "standby-hit" | "standby-miss-cow";
-      readonly appliedDeltas: number;
-      readonly skippedLargeFiles: number;
-      readonly skippedLargeFileEntries: readonly LocalMirrorSkippedLargeFile[];
-      readonly targetCommitSha?: string;
-      readonly targetManifestRev?: number;
-    }
-  | {
-      readonly ok: false;
-      readonly reason: string;
-    };
+export const resolveStandbySlotName = (projectId: string) =>
+  `.standby-${toReadableSlug(projectId, "proj", 32)}-${S.shortHash4(projectId)}`;
 
-export interface PrewarmWorktreeDeltaInput {
-  readonly projectId: string;
-  readonly environmentId: EnvironmentId;
-  readonly workspaceRoot: string;
-  readonly targetCommitSha?: string;
-  readonly fallbackSibling?: StandbySiblingSource;
-  readonly signal?: AbortSignal;
-  readonly fetchDelta: (
-    request: LocalMirrorWorktreeDeltaRequest,
-    signal?: AbortSignal,
-  ) => Promise<Response | null>;
-}
+export const resolveStandbySlotPath = (cacheRoot: string, projectId: string) =>
+  NodePath.join(cacheRoot, ".meta", resolveStandbySlotName(projectId));
 
-export type PrewarmWorktreeDeltaResult =
-  | { readonly status: "warmed"; readonly appliedDeltas: number }
-  | { readonly status: "already-warm" }
-  | { readonly status: "skipped-no-standby" }
-  | { readonly status: "cancelled" }
-  | { readonly status: "failed"; readonly reason: string };
-
-interface ProjectActivity {
-  openCount: number;
-  lastActivityAt: number;
-}
-
-function shortHash4(value: string): string {
-  return NodeCrypto.createHash("sha256").update(value).digest("hex").slice(0, 4);
-}
-
-function sha256Hex(bytes: Uint8Array): string {
-  return NodeCrypto.createHash("sha256").update(bytes).digest("hex");
-}
-
-/** Matches `LocalMirrorCacheManager`'s `.meta/.standby-<slug>-<hash4>` naming convention. */
-export function resolveStandbySlotName(projectId: string): string {
-  return `.standby-${toReadableSlug(projectId, "proj", 32)}-${shortHash4(projectId)}`;
-}
-
-export function resolveStandbySlotPath(cacheRoot: string, projectId: string): string {
-  return NodePath.join(cacheRoot, ".meta", resolveStandbySlotName(projectId));
-}
-
-export function resolveStandbyMetadataPath(cacheRoot: string, projectId: string): string {
-  return NodePath.join(
+export const resolveStandbyMetadataPath = (cacheRoot: string, projectId: string) =>
+  NodePath.join(
     cacheRoot,
     ".meta",
     STANDBY_META_DIR_NAME,
     `${resolveStandbySlotName(projectId)}.json`,
   );
-}
 
-async function pathExists(filePath: string): Promise<boolean> {
-  try {
-    await NodeFSP.lstat(filePath);
-
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-async function defaultProbeCowSupport(stageDir: string): Promise<boolean> {
-  await NodeFSP.mkdir(stageDir, { recursive: true, mode: 0o700 });
-  const token = NodeCrypto.randomUUID();
-  const src = NodePath.join(stageDir, `.cow-probe-src-${token}`);
-  const dst = NodePath.join(stageDir, `.cow-probe-dst-${token}`);
-
-  try {
-    await NodeFSP.writeFile(src, "x", { mode: 0o600 });
-    await NodeFSP.copyFile(src, dst, NodeFS.constants.COPYFILE_FICLONE_FORCE);
-
-    return true;
-  } catch {
-    return false;
-  } finally {
-    await Promise.all([
-      NodeFSP.unlink(src).catch(() => undefined),
-      NodeFSP.unlink(dst).catch(() => undefined),
-    ]);
-  }
-}
-
-async function defaultCloneFileCow(srcPath: string, dstPath: string): Promise<void> {
-  await NodeFSP.copyFile(srcPath, dstPath, NodeFS.constants.COPYFILE_FICLONE);
-}
-
-async function runConcurrent<T>(
-  items: readonly T[],
-  concurrency: number,
-  fn: (item: T) => Promise<void>,
-): Promise<void> {
-  let cursor = 0;
-  const workerCount = Math.min(concurrency, items.length);
-
-  await Promise.all(
-    Array.from({ length: workerCount }, async () => {
-      while (cursor < items.length) {
-        const idx = cursor++;
-        await fn(items[idx]!);
-      }
-    }),
+async function cloneDirectoryTreeCoW(
+  srcDir: string,
+  dstDir: string,
+  platform: NodeJS.Platform,
+  cloneFileFn: (src: string, dst: string) => Promise<void>,
+) {
+  await S.mkdirp(dstDir);
+  const { dirs, files } = await S.walkCleanTree(srcDir);
+  await S.runConcurrent(dirs, CONCURRENCY, (d) =>
+    S.mkdirp(NodePath.join(dstDir, d.rel)).then(() => undefined),
   );
-}
-
-async function cloneDirectoryTreeCoW(input: {
-  readonly srcDir: string;
-  readonly dstDir: string;
-  readonly platform: NodeJS.Platform;
-  readonly cloneFileFn: (src: string, dst: string) => Promise<void>;
-}): Promise<{ readonly fileCount: number; readonly estimatedBytes: number }> {
-  await NodeFSP.mkdir(input.dstDir, { recursive: true, mode: 0o700 });
-
-  const dirsToCreate: string[] = [];
-
-  const filesToClone: Array<{
-    readonly src: string;
-    readonly dst: string;
-    readonly mode: number;
-    readonly sizeBytes: number;
-  }> = [];
-
-  const stack: Array<{ readonly src: string; readonly dst: string; readonly rel: string }> = [
-    { src: input.srcDir, dst: input.dstDir, rel: "" },
-  ];
-
-  while (stack.length > 0) {
-    const current = stack.pop()!;
-    let dirents;
-
-    try {
-      dirents = await NodeFSP.readdir(current.src, { withFileTypes: true });
-    } catch {
-      continue;
-    }
-
-    for (const dirent of dirents) {
-      if (dirent.isSymbolicLink()) continue;
-
-      const name = dirent.name.normalize("NFC");
-      const rel = current.rel.length === 0 ? name : `${current.rel}/${name}`;
-      const srcChild = NodePath.join(current.src, dirent.name);
-      const dstChild = NodePath.join(current.dst, dirent.name);
-
-      if (dirent.isDirectory()) {
-        if (isExcludedLocalMirrorDirectory(rel)) continue;
-        dirsToCreate.push(dstChild);
-        stack.push({ src: srcChild, dst: dstChild, rel });
-        continue;
-      }
-
-      if (!dirent.isFile() || isExcludedLocalMirrorPath(rel)) continue;
-
-      const st = await NodeFSP.lstat(srcChild).catch(() => null);
-
-      if (st === null || !st.isFile()) continue;
-
-      filesToClone.push({
-        src: srcChild,
-        dst: dstChild,
-        mode: st.mode,
-        sizeBytes: st.size,
-      });
-    }
-  }
-
-  await runConcurrent(dirsToCreate, CLONE_CONCURRENCY, (dir) =>
-    NodeFSP.mkdir(dir, { recursive: true, mode: 0o700 }).then(() => undefined),
-  );
-
   let estimatedBytes = 0;
 
-  await runConcurrent(filesToClone, CLONE_CONCURRENCY, async (file) => {
-    await input.cloneFileFn(file.src, file.dst);
+  await S.runConcurrent(files, CONCURRENCY, async (f) => {
+    const st = await NodeFSP.lstat(f.abs).catch(() => null);
 
-    if (input.platform !== "win32" && (file.mode & 0o111) !== 0) {
-      await NodeFSP.chmod(file.dst, 0o755).catch(() => undefined);
-    }
+    if (!st?.isFile()) return;
+    const dst = NodePath.join(dstDir, f.rel);
+    await cloneFileFn(f.abs, dst);
 
-    estimatedBytes += file.sizeBytes;
+    if (platform !== "win32" && (st.mode & 0o111) !== 0)
+      await NodeFSP.chmod(dst, 0o755).catch(() => undefined);
+    estimatedBytes += st.size;
   });
 
-  return { fileCount: filesToClone.length, estimatedBytes };
+  return { fileCount: files.length, estimatedBytes };
 }
 
-async function scanDirectoryAncestor(
-  rootDir: string,
-  platform: NodeJS.Platform,
-): Promise<Map<string, LocalMirrorEntrySnapshot>> {
+async function scanDirectoryAncestor(rootDir: string, platform: NodeJS.Platform) {
   const entries = new Map<string, LocalMirrorEntrySnapshot>();
-  const stack: Array<{ readonly abs: string; readonly rel: string }> = [{ abs: rootDir, rel: "" }];
+  const { dirs, files } = await S.walkCleanTree(rootDir);
 
-  while (stack.length > 0) {
-    const current = stack.pop()!;
-    let dirents;
+  for (const d of dirs) {
+    const st = await NodeFSP.lstat(d.abs).catch(() => null);
 
-    try {
-      dirents = await NodeFSP.readdir(current.abs, { withFileTypes: true });
-    } catch {
-      continue;
-    }
+    if (st?.isDirectory()) entries.set(d.rel, { kind: "dir", mtimeMs: st.mtimeMs });
+  }
 
-    for (const dirent of dirents) {
-      if (dirent.isSymbolicLink()) continue;
+  await S.runConcurrent(files, CONCURRENCY, async (f) => {
+    const [st, bytes] = await Promise.all([
+      NodeFSP.lstat(f.abs).catch(() => null),
+      NodeFSP.readFile(f.abs).catch(() => null),
+    ]);
 
-      const name = dirent.name.normalize("NFC");
-      const rel = current.rel.length === 0 ? name : `${current.rel}/${name}`;
-      const abs = NodePath.join(current.abs, dirent.name);
-
-      if (dirent.isDirectory()) {
-        if (isExcludedLocalMirrorDirectory(rel)) continue;
-
-        const st = await NodeFSP.lstat(abs).catch(() => null);
-
-        if (st?.isDirectory()) {
-          entries.set(rel, { kind: "dir", mtimeMs: st.mtimeMs });
-          stack.push({ abs, rel });
-        }
-
-        continue;
-      }
-
-      if (!dirent.isFile() || isExcludedLocalMirrorPath(rel)) continue;
-
-      const [st, bytes] = await Promise.all([
-        NodeFSP.lstat(abs).catch(() => null),
-        NodeFSP.readFile(abs).catch(() => null),
-      ]);
-
-      if (st === null || bytes === null || !st.isFile()) continue;
-
-      entries.set(rel, {
+    if (st?.isFile() && bytes)
+      entries.set(f.rel, {
         kind: "file",
-        sha256: sha256Hex(bytes),
-        executable: platform === "win32" ? false : (st.mode & 0o111) !== 0,
+        sha256: S.sha256Hex(bytes),
+        executable: platform !== "win32" && (st.mode & 0o111) !== 0,
         sizeBytes: bytes.byteLength,
         mtimeMs: st.mtimeMs,
       });
-    }
-  }
+  });
 
   return entries;
-}
-
-function estimateAncestorBytes(ancestor: ReadonlyMap<string, LocalMirrorEntrySnapshot>): number {
-  let total = 0;
-
-  for (const entry of ancestor.values()) {
-    if (entry.kind === "file") {
-      total += Math.max(0, entry.sizeBytes);
-    }
-  }
-
-  return total;
 }
 
 export async function writeRecycledStandbySlotMetadata(input: {
@@ -410,1162 +137,691 @@ export async function writeRecycledStandbySlotMetadata(input: {
   readonly environmentId: EnvironmentId;
   readonly sourceWorkspaceRoot: string;
   readonly slotPath: string;
-  readonly ancestorMetaPath?: string;
+  readonly ancestorMetaPath?: string | undefined;
   readonly estimatedBytes: number;
   readonly createdAtMs: number;
   readonly platform: NodeJS.Platform;
-}): Promise<void> {
-  let entriesObj: Record<string, LocalMirrorEntrySnapshot> | null = null;
+}) {
+  const ancFile = input.ancestorMetaPath
+    ? input.ancestorMetaPath.endsWith(".json")
+      ? input.ancestorMetaPath
+      : NodePath.join(input.ancestorMetaPath, "ancestors.json")
+    : null;
 
-  if (input.ancestorMetaPath !== undefined) {
-    const candidateFiles = input.ancestorMetaPath.endsWith(".json")
-      ? [input.ancestorMetaPath]
-      : [NodePath.join(input.ancestorMetaPath, "ancestors.json")];
-
-    for (const candidate of candidateFiles) {
-      const raw = await NodeFSP.readFile(candidate, "utf8").catch(() => null);
-
-      if (raw === null) continue;
-      const decoded = decodeAncestorEntriesOnly(raw);
-
-      if (Option.isSome(decoded)) {
-        entriesObj = { ...decoded.value.entries };
-        break;
-      }
-    }
-  }
-
-  if (entriesObj === null) {
-    const scanned = await scanDirectoryAncestor(input.slotPath, input.platform);
-    entriesObj = {};
-
-    for (const [key, value] of scanned.entries()) {
-      entriesObj[key] = value;
-    }
-  }
-
-  const standbyMetaDir = NodePath.join(input.cacheRoot, ".meta", STANDBY_META_DIR_NAME);
-  await NodeFSP.mkdir(standbyMetaDir, { recursive: true, mode: 0o700 });
-
-  const meta: PersistedStandbyMetadata = {
-    version: 1,
-    projectId: input.projectId,
-    environmentId: input.environmentId,
-    sourceWorkspaceRoot: input.sourceWorkspaceRoot,
-    cowUsed: true,
-    estimatedBytes: Math.max(0, Math.floor(input.estimatedBytes)),
-    createdAtMs: input.createdAtMs,
-    entries: entriesObj,
-  };
-
-  const metaPath = resolveStandbyMetadataPath(input.cacheRoot, input.projectId);
-  const tmpMeta = NodePath.join(standbyMetaDir, `.wino-stage-${NodeCrypto.randomUUID()}`);
-  await NodeFSP.writeFile(tmpMeta, JSON.stringify(meta), { encoding: "utf8", mode: 0o600 });
-  await NodeFSP.rename(tmpMeta, metaPath);
+  const loaded = ancFile ? await S.readJson(ancFile, S.decodeAncestorEntriesJson) : null;
+  await S.writeJsonAtomic(
+    resolveStandbyMetadataPath(input.cacheRoot, input.projectId),
+    NodePath.join(input.cacheRoot, ".meta", STANDBY_META_DIR_NAME),
+    {
+      version: 1,
+      projectId: input.projectId,
+      environmentId: input.environmentId,
+      sourceWorkspaceRoot: input.sourceWorkspaceRoot,
+      cowUsed: true,
+      estimatedBytes: Math.max(0, Math.floor(input.estimatedBytes)),
+      createdAtMs: input.createdAtMs,
+      entries: loaded
+        ? { ...loaded.entries }
+        : Object.fromEntries(await scanDirectoryAncestor(input.slotPath, input.platform)),
+    },
+    input.platform,
+  );
 }
 
-function buildBaseEntriesFromAncestor(
-  ancestor: ReadonlyMap<string, LocalMirrorEntrySnapshot>,
-): readonly LocalMirrorWorktreeDeltaBaseEntry[] {
-  const result: LocalMirrorWorktreeDeltaBaseEntry[] = [];
-
-  for (const [relativePath, entry] of ancestor.entries()) {
-    if (entry.kind === "file") {
-      result.push({
-        relativePath,
-        sha256: entry.sha256,
-        executable: entry.executable,
-      });
-    }
-  }
-
-  return result;
-}
-
-async function decodeDeltaResponse(response: Response): Promise<
-  | {
-      readonly ok: true;
-      readonly meta: LocalMirrorWorktreeDeltaMeta;
-      readonly records: readonly LocalMirrorWorktreeDeltaRecord[];
-    }
-  | { readonly ok: false; readonly reason: string }
-> {
-  const decoder = createWorktreeDeltaFrameDecoder();
-  let meta: LocalMirrorWorktreeDeltaMeta | null = null;
-  const records: LocalMirrorWorktreeDeltaRecord[] = [];
+async function applyDeltaStream(
+  workDir: string,
+  response: Response | null,
+  ancestor: Map<string, LocalMirrorEntrySnapshot>,
+  platform: NodeJS.Platform,
+  onFileBlobPatched?: (sha256: string, bytes: Uint8Array) => Promise<void>,
+) {
+  if (!response?.ok)
+    return {
+      ok: false as const,
+      reason: response
+        ? `Worktree delta endpoint returned HTTP ${response.status}.`
+        : "No authenticated connection available for worktree delta.",
+    };
+  const decoder = Dict.createWorktreeDeltaFrameDecoder();
+  const records: Dict.LocalMirrorWorktreeDeltaRecord[] = [];
+  let meta: C.LocalMirrorWorktreeDeltaMeta | null = null;
   let sawDone = false;
+  const getMeta = (): C.LocalMirrorWorktreeDeltaMeta | null => meta;
 
-  const consumeChunk = (chunk: Uint8Array) => {
-    const frames = decoder.push(chunk);
+  const push = (chunk: Uint8Array) => {
+    for (const f of decoder.push(chunk)) {
+      if (f.kind === Dict.LOCAL_MIRROR_WORKTREE_DELTA_FRAME_KIND.DONE) sawDone = true;
+      else {
+        const payload = Dict.decodeWorktreeDeltaFramePayload(f.encoding, f.payload);
 
-    for (const frame of frames) {
-      if (frame.kind === LOCAL_MIRROR_WORKTREE_DELTA_FRAME_KIND.META) {
-        const raw = decodeWorktreeDeltaFramePayload(frame.encoding, frame.payload);
-        const parsed = decodeDeltaMeta(textDecoder.decode(raw));
+        if (f.kind === Dict.LOCAL_MIRROR_WORKTREE_DELTA_FRAME_KIND.META) {
+          const p = decodeDeltaMeta(textDecoder.decode(payload));
 
-        if (Option.isSome(parsed)) {
-          meta = parsed.value;
-        }
-      } else if (frame.kind === LOCAL_MIRROR_WORKTREE_DELTA_FRAME_KIND.RECORDS) {
-        const raw = decodeWorktreeDeltaFramePayload(frame.encoding, frame.payload);
-        records.push(...decodeWorktreeDeltaRecords(raw));
-      } else if (frame.kind === LOCAL_MIRROR_WORKTREE_DELTA_FRAME_KIND.DONE) {
-        sawDone = true;
+          if (Option.isSome(p)) meta = p.value;
+        } else if (f.kind === Dict.LOCAL_MIRROR_WORKTREE_DELTA_FRAME_KIND.RECORDS)
+          records.push(...Dict.decodeWorktreeDeltaRecords(payload));
       }
     }
   };
 
   try {
-    if (response.body !== null) {
-      const reader = response.body.getReader();
+    await S.readResponseChunks(response, push);
+    const parsedMeta = getMeta();
 
-      while (true) {
-        const { done, value } = await reader.read();
+    if (decoder.pendingBytes() !== 0 || !sawDone || !parsedMeta)
+      return { ok: false as const, reason: "Incomplete or malformed worktree delta stream." };
+    const dirs = new Set<string>(parsedMeta.dirs);
 
-        if (done) break;
+    for (const r of records) {
+      const i = r.op !== Dict.LOCAL_MIRROR_DELTA_OP.DELETE ? r.relativePath.lastIndexOf("/") : -1;
 
-        if (value && value.byteLength > 0) {
-          consumeChunk(value);
-        }
-      }
-    } else {
-      const bytes = new Uint8Array(await response.arrayBuffer());
-      consumeChunk(bytes);
-    }
-  } catch (error) {
-    return {
-      ok: false,
-      reason: error instanceof Error ? error.message : "Failed to decode worktree delta stream.",
-    };
-  }
-
-  if (decoder.pendingBytes() !== 0 || !sawDone || meta === null) {
-    return { ok: false, reason: "Incomplete or malformed worktree delta stream." };
-  }
-
-  return { ok: true, meta, records };
-}
-
-async function applyDeltaRecordsToWorkDir(input: {
-  readonly workDir: string;
-  readonly meta: LocalMirrorWorktreeDeltaMeta;
-  readonly records: readonly LocalMirrorWorktreeDeltaRecord[];
-  readonly ancestor: Map<string, LocalMirrorEntrySnapshot>;
-  readonly platform: NodeJS.Platform;
-  readonly onFileBlobPatched?: (sha256: string, bytes: Uint8Array) => Promise<void>;
-}): Promise<{ readonly ok: true } | { readonly ok: false; readonly reason: string }> {
-  const dirsToEnsure = new Set<string>(input.meta.dirs);
-
-  for (const record of input.records) {
-    if (record.op === LOCAL_MIRROR_DELTA_OP.DELETE) continue;
-
-    const idx = record.relativePath.lastIndexOf("/");
-
-    if (idx > 0) {
-      dirsToEnsure.add(record.relativePath.slice(0, idx));
-    }
-  }
-
-  const dirResults = await Promise.all(
-    [...dirsToEnsure].map(async (dirRel): Promise<string | null> => {
-      const child = resolveWorkspaceMirrorChildPath(input.workDir, dirRel);
-
-      if (!child.ok) {
-        return `Unsafe directory path in worktree delta: ${dirRel}`;
-      }
-
-      await NodeFSP.mkdir(child.localPath, { recursive: true, mode: 0o700 });
-      input.ancestor.set(child.normalizedRelativePath, { kind: "dir", mtimeMs: Date.now() });
-
-      return null;
-    }),
-  );
-
-  const dirError = dirResults.find((err) => err !== null);
-
-  if (dirError !== undefined && dirError !== null) {
-    return { ok: false, reason: dirError };
-  }
-
-  let firstError: string | null = null;
-
-  await runConcurrent(input.records, PATCH_CONCURRENCY, async (record) => {
-    if (firstError !== null) return;
-
-    const child = resolveWorkspaceMirrorChildPath(input.workDir, record.relativePath);
-
-    if (!child.ok) {
-      firstError = `Unsafe file path in worktree delta: ${record.relativePath}`;
-
-      return;
+      if (i > 0) dirs.add(r.relativePath.slice(0, i));
     }
 
-    if (record.op === LOCAL_MIRROR_DELTA_OP.DELETE) {
-      await NodeFSP.unlink(child.localPath).catch(() => undefined);
-      input.ancestor.delete(child.normalizedRelativePath);
+    for (const d of dirs) {
+      const c = resolveWorkspaceMirrorChildPath(workDir, d);
 
-      return;
+      if (!c.ok) throw new Error(`Unsafe directory path in worktree delta: ${d}`);
+      await S.assertSafeLocalChildPath(workDir, c.localPath);
+      await S.mkdirp(c.localPath);
+      ancestor.set(c.normalizedRelativePath, { kind: "dir", mtimeMs: Date.now() });
     }
 
-    if (record.op === LOCAL_MIRROR_DELTA_OP.CHMOD) {
-      if (input.platform !== "win32") {
-        await NodeFSP.chmod(child.localPath, record.executable ? 0o755 : 0o644).catch(
-          () => undefined,
-        );
-      }
+    await S.runConcurrent(records, CONCURRENCY, async (r) => {
+      const c = resolveWorkspaceMirrorChildPath(workDir, r.relativePath);
 
-      const existing = input.ancestor.get(child.normalizedRelativePath);
+      if (!c.ok) throw new Error(`Unsafe file path in worktree delta: ${r.relativePath}`);
+      await S.assertSafeLocalChildPath(workDir, c.localPath);
 
-      if (existing?.kind === "file") {
-        input.ancestor.set(child.normalizedRelativePath, {
-          ...existing,
-          executable: record.executable,
-        });
-      }
-
-      return;
-    }
-
-    let nextBytes: Uint8Array;
-
-    try {
-      if (record.op === LOCAL_MIRROR_DELTA_OP.FULL_RAW) {
-        nextBytes = record.payload;
-      } else if (record.op === LOCAL_MIRROR_DELTA_OP.FULL_ZSTD) {
-        nextBytes = await decompressZstd(record.payload);
-      } else if (record.op === LOCAL_MIRROR_DELTA_OP.DICT_DELTA_ZSTD) {
-        const baseBytes = await NodeFSP.readFile(child.localPath).catch(() => null);
-
-        if (baseBytes === null) {
-          firstError = `Missing base file for dictionary delta: ${record.relativePath}`;
-
-          return;
-        }
-
-        if (record.baseSha256 !== undefined && sha256Hex(baseBytes) !== record.baseSha256) {
-          firstError = `Base blob mismatch for dictionary delta: ${record.relativePath}`;
-
-          return;
-        }
-
-        nextBytes = await decompressZstdWithDictionary(record.payload, baseBytes);
-      } else {
-        firstError = `Unsupported delta op for ${record.relativePath}`;
+      if (r.op === Dict.LOCAL_MIRROR_DELTA_OP.DELETE) {
+        await NodeFSP.unlink(c.localPath).catch(() => undefined);
+        ancestor.delete(c.normalizedRelativePath);
 
         return;
       }
-    } catch (error) {
-      firstError =
-        error instanceof Error
-          ? `Delta decompression failed for ${record.relativePath}: ${error.message}`
-          : `Delta decompression failed for ${record.relativePath}`;
 
-      return;
-    }
+      if (r.op === Dict.LOCAL_MIRROR_DELTA_OP.CHMOD) {
+        if (platform !== "win32")
+          await NodeFSP.chmod(c.localPath, r.executable ? 0o755 : 0o644).catch(() => undefined);
+        const cur = ancestor.get(c.normalizedRelativePath);
 
-    const actualSha = sha256Hex(nextBytes);
+        if (cur?.kind === "file")
+          ancestor.set(c.normalizedRelativePath, { ...cur, executable: r.executable });
 
-    if (actualSha !== record.sha256) {
-      firstError = `Patched sha256 mismatch for ${record.relativePath}`;
-
-      return;
-    }
-
-    // Unlink before writing so CoW-cloned files always get a fresh inode without mutating shared extents.
-    const fileMode = input.platform !== "win32" && record.executable ? 0o755 : 0o644;
-    let mtimeMs: number;
-
-    if (nextBytes.byteLength <= 64 * 1024) {
-      try {
-        NodeFS.unlinkSync(child.localPath);
-      } catch {
-        // File may not exist yet for newly added worktree files.
+        return;
       }
 
-      NodeFS.writeFileSync(child.localPath, nextBytes, { mode: fileMode });
-      mtimeMs = NodeFS.lstatSync(child.localPath).mtimeMs;
-    } else {
-      await NodeFSP.unlink(child.localPath).catch(() => undefined);
-      await NodeFSP.writeFile(child.localPath, nextBytes, { mode: fileMode });
-      mtimeMs = (await NodeFSP.lstat(child.localPath)).mtimeMs;
-    }
+      let nextBytes: Uint8Array;
 
-    input.ancestor.set(child.normalizedRelativePath, {
-      kind: "file",
-      sha256: actualSha,
-      executable: record.executable,
-      sizeBytes: nextBytes.byteLength,
-      mtimeMs,
+      if (r.op === Dict.LOCAL_MIRROR_DELTA_OP.FULL_RAW) nextBytes = r.payload;
+      else if (r.op === Dict.LOCAL_MIRROR_DELTA_OP.FULL_ZSTD)
+        nextBytes = await Dict.decompressZstd(r.payload);
+      else if (r.op === Dict.LOCAL_MIRROR_DELTA_OP.DICT_DELTA_ZSTD) {
+        const base = await NodeFSP.readFile(c.localPath).catch(() => null);
+
+        if (!base || (r.baseSha256 && S.sha256Hex(base) !== r.baseSha256))
+          throw new Error(
+            `Base blob missing or mismatched for dictionary delta: ${r.relativePath}`,
+          );
+        nextBytes = await Dict.decompressZstdWithDictionary(r.payload, base);
+      } else throw new Error(`Unsupported delta op for ${r.relativePath}`);
+
+      const sha = S.sha256Hex(nextBytes);
+
+      if (sha !== r.sha256) throw new Error(`Patched sha256 mismatch for ${r.relativePath}`);
+
+      // Unlink before writing so CoW-cloned files get a fresh inode without mutating shared extents.
+      await NodeFSP.unlink(c.localPath).catch(() => undefined);
+      await NodeFSP.writeFile(c.localPath, nextBytes, {
+        mode: platform !== "win32" && r.executable ? 0o755 : 0o644,
+      });
+      ancestor.set(c.normalizedRelativePath, {
+        kind: "file",
+        sha256: sha,
+        executable: r.executable,
+        sizeBytes: nextBytes.byteLength,
+        mtimeMs: (await NodeFSP.lstat(c.localPath)).mtimeMs,
+      });
+      void onFileBlobPatched?.(sha, nextBytes).catch(() => undefined);
     });
 
-    if (input.onFileBlobPatched !== undefined) {
-      void input.onFileBlobPatched(actualSha, nextBytes).catch(() => undefined);
-    }
-  });
-
-  if (firstError !== null) {
-    return { ok: false, reason: firstError };
+    return { ok: true as const, meta: parsedMeta, records };
+  } catch (e) {
+    return {
+      ok: false as const,
+      reason: e instanceof Error ? e.message : "Failed to apply worktree delta.",
+    };
   }
-
-  return { ok: true };
 }
 
-export function createLocalMirrorStandbyPool(options: LocalMirrorStandbyPoolOptions) {
+export function createLocalMirrorStandbyPool(options: {
+  readonly cacheRoot: string;
+  readonly platform?: NodeJS.Platform | undefined;
+  readonly maxStandbyProjects?: number | undefined;
+  readonly maxNonCowStandbyBytes?: number | undefined;
+  readonly nowFn?: (() => number) | undefined;
+  readonly probeCowSupport?: ((stageDir: string) => Promise<boolean>) | undefined;
+  readonly cloneFileFn?: ((srcPath: string, dstPath: string) => Promise<void>) | undefined;
+}) {
   const platform = options.platform ?? HostProcess.Platform.defaultValue();
+  const maxProjects = Math.max(1, Math.floor(options.maxStandbyProjects ?? 2));
 
-  const maxStandbyProjects = Math.max(
-    1,
-    Math.floor(options.maxStandbyProjects ?? DEFAULT_MAX_STANDBY_PROJECTS),
-  );
-
-  const maxNonCowStandbyBytes = Math.max(
+  const maxNonCowBytes = Math.max(
     0,
-    Math.floor(options.maxNonCowStandbyBytes ?? DEFAULT_MAX_NON_COW_STANDBY_BYTES),
+    Math.floor(options.maxNonCowStandbyBytes ?? 512 * 1024 * 1024),
   );
 
   const nowFn = options.nowFn ?? (() => Date.now());
-  const probeCowSupportFn = options.probeCowSupport ?? defaultProbeCowSupport;
-  const cloneFileFn = options.cloneFileFn ?? defaultCloneFileCow;
+
+  const cloneFileFn =
+    options.cloneFileFn ??
+    ((a: string, b: string) => NodeFSP.copyFile(a, b, NodeFS.constants.COPYFILE_FICLONE));
 
   const metaDir = NodePath.join(options.cacheRoot, ".meta");
   const stageDir = NodePath.join(metaDir, "stage");
   const standbyMetaDir = NodePath.join(metaDir, STANDBY_META_DIR_NAME);
-
-  const projectActivity = new Map<string, ProjectActivity>();
-  const activeStandbyMeta = new Map<string, PersistedStandbyMetadata>();
-  const inFlightWarms = new Map<string, Promise<boolean>>();
-  const pendingReplenishments = new Set<Promise<void>>();
-  let cowSupportPromise: Promise<boolean> | null = null;
+  const activity = new Map<string, { openCount: number; lastActivityAt: number }>();
+  const activeMeta = new Map<string, StandbyMeta>();
+  const inFlight = new Map<string, Promise<boolean>>();
+  const replenishments = new Set<Promise<void>>();
+  let cowPromise: Promise<boolean> | null = null;
   let disposed = false;
 
-  const metaFilePathForProject = (projectId: string): string =>
-    NodePath.join(standbyMetaDir, `${resolveStandbySlotName(projectId)}.json`);
+  const metaPathOf = (id: string) => resolveStandbyMetadataPath(options.cacheRoot, id);
+  const slotPathOf = (id: string) => resolveStandbySlotPath(options.cacheRoot, id);
 
-  const detectCowSupport = (): Promise<boolean> => {
-    if (cowSupportPromise === null) {
-      cowSupportPromise = probeCowSupportFn(stageDir).catch(() => false);
-    }
+  const detectCow = () =>
+    (cowPromise ??= (
+      options.probeCowSupport
+        ? options.probeCowSupport(stageDir)
+        : (async () => {
+            await S.mkdirp(stageDir);
+            const id = NodeCrypto.randomUUID();
 
-    return cowSupportPromise;
-  };
+            const [src, dst] = [
+              NodePath.join(stageDir, `.cow-src-${id}`),
+              NodePath.join(stageDir, `.cow-dst-${id}`),
+            ];
 
-  const recordProjectActivity = (projectId: string): void => {
-    const existing = projectActivity.get(projectId);
-    const now = nowFn();
+            try {
+              await NodeFSP.writeFile(src, "x", { mode: 0o600 });
+              await NodeFSP.copyFile(src, dst, NodeFS.constants.COPYFILE_FICLONE_FORCE);
 
-    if (existing !== undefined) {
-      existing.openCount += 1;
-      existing.lastActivityAt = now;
-    } else {
-      projectActivity.set(projectId, { openCount: 1, lastActivityAt: now });
-    }
-  };
+              return true;
+            } catch {
+              return false;
+            } finally {
+              await Promise.all([S.rmQuiet(src), S.rmQuiet(dst)]);
+            }
+          })()
+    ).catch(() => false));
 
-  const activityScore = (projectId: string): number => {
-    const act = projectActivity.get(projectId);
+  const recordProjectActivity = (id: string) =>
+    void activity.set(id, {
+      openCount: (activity.get(id)?.openCount ?? 0) + 1,
+      lastActivityAt: nowFn(),
+    });
 
-    if (act === undefined) return 0;
-
-    return act.openCount * 1_000_000_000 + act.lastActivityAt;
-  };
-
-  const loadSlotMetadata = async (projectId: string): Promise<PersistedStandbyMetadata | null> => {
-    const cached = activeStandbyMeta.get(projectId);
-
-    if (cached !== undefined) return cached;
-
-    const raw = await NodeFSP.readFile(metaFilePathForProject(projectId), "utf8").catch(() => null);
-
-    if (raw === null) return null;
-
-    const decoded = decodeStandbyMetadata(raw);
-
-    if (Option.isNone(decoded)) return null;
-
-    activeStandbyMeta.set(projectId, decoded.value);
-
-    return decoded.value;
-  };
-
-  const removeStandbySlot = async (projectId: string): Promise<void> => {
-    activeStandbyMeta.delete(projectId);
-    const slotPath = resolveStandbySlotPath(options.cacheRoot, projectId);
-    const metaPath = metaFilePathForProject(projectId);
-
-    await Promise.all([
-      NodeFSP.rm(slotPath, { recursive: true, force: true }).catch(() => undefined),
-      NodeFSP.rm(metaPath, { force: true }).catch(() => undefined),
-    ]);
-  };
-
-  const listActiveStandbyProjectIds = async (): Promise<string[]> => {
-    const ids = new Set<string>();
-
-    const diskMetaFiles = await NodeFSP.readdir(standbyMetaDir, { withFileTypes: true }).catch(
-      () => [],
-    );
-
-    for (const file of diskMetaFiles) {
-      if (!file.isFile() || !file.name.endsWith(".json")) continue;
-
-      const raw = await NodeFSP.readFile(NodePath.join(standbyMetaDir, file.name), "utf8").catch(
-        () => null,
-      );
-
-      if (raw === null) continue;
-      const decoded = decodeStandbyMetadata(raw);
-
-      if (Option.isSome(decoded) && !activeStandbyMeta.has(decoded.value.projectId)) {
-        activeStandbyMeta.set(decoded.value.projectId, decoded.value);
-      }
-    }
-
-    for (const projectId of activeStandbyMeta.keys()) {
-      if (await pathExists(resolveStandbySlotPath(options.cacheRoot, projectId))) {
-        ids.add(projectId);
-      } else {
-        activeStandbyMeta.delete(projectId);
-      }
-    }
-
-    return [...ids];
-  };
-
-  const currentNonCowStandbyBytes = (): number => {
+  const withinNonCowBudget = (id: string, nextBytes: number) => {
     let total = 0;
 
-    for (const meta of activeStandbyMeta.values()) {
-      if (!meta.cowUsed) {
-        total += meta.estimatedBytes;
-      }
-    }
+    for (const m of activeMeta.values()) if (!m.cowUsed) total += m.estimatedBytes;
+    const prev = activeMeta.get(id);
 
-    return total;
+    return total - (prev?.cowUsed ? 0 : (prev?.estimatedBytes ?? 0)) + nextBytes <= maxNonCowBytes;
   };
 
-  const enforceStandbyCap = async (incomingProjectId: string): Promise<void> => {
-    const existingIds = (await listActiveStandbyProjectIds()).filter(
-      (id) => id !== incomingProjectId,
-    );
-
-    if (existingIds.length < maxStandbyProjects) return;
-
-    existingIds.sort((a, b) => activityScore(a) - activityScore(b));
-
-    while (existingIds.length >= maxStandbyProjects) {
-      const victim = existingIds.shift();
-
-      if (victim === undefined) break;
-      await removeStandbySlot(victim);
-    }
+  const removeSlot = async (id: string) => {
+    activeMeta.delete(id);
+    await Promise.all([S.rmQuiet(slotPathOf(id)), S.rmQuiet(metaPathOf(id))]);
   };
 
-  const hasStandby = async (projectId: string): Promise<boolean> =>
-    pathExists(resolveStandbySlotPath(options.cacheRoot, projectId));
+  const enforceCap = async (incomingId: string) => {
+    for (const f of await S.readDirs(standbyMetaDir)) {
+      if (!f.isFile() || !f.name.endsWith(".json")) continue;
+      const loaded = await S.readJson(NodePath.join(standbyMetaDir, f.name), decodeStandbyMeta);
+
+      if (loaded && !activeMeta.has(loaded.projectId)) activeMeta.set(loaded.projectId, loaded);
+    }
+
+    const existing: string[] = [];
+
+    for (const id of activeMeta.keys()) {
+      if (!(await S.pathExists(slotPathOf(id)))) activeMeta.delete(id);
+      else if (id !== incomingId) existing.push(id);
+    }
+
+    const score = (id: string) => {
+      const a = activity.get(id);
+
+      return a ? a.openCount * 1_000_000_000 + a.lastActivityAt : 0;
+    };
+
+    existing.sort((a, b) => score(a) - score(b));
+
+    while (existing.length >= maxProjects) await removeSlot(existing.shift()!);
+  };
+
+  const replaceAtomically = async (stagePath: string, destPath: string) => {
+    if (await S.pathExists(destPath)) {
+      const trash = NodePath.join(metaDir, `.trash-${NodeCrypto.randomUUID()}`);
+      await NodeFSP.rename(destPath, trash).catch(() => S.rmQuiet(destPath));
+      await S.rmQuiet(trash);
+    }
+
+    await NodeFSP.rename(stagePath, destPath);
+  };
+
+  const saveMeta = async (
+    base: Omit<StandbyMeta, "version" | "baseCommitSha" | "baseManifestRev">,
+    sha?: string,
+    rev?: number,
+  ) => {
+    const meta: Types.Mutable<StandbyMeta> = { version: 1, ...base };
+    S.setIf(meta, "baseCommitSha", sha);
+    S.setIf(meta, "baseManifestRev", rev);
+    await S.writeJsonAtomic(metaPathOf(meta.projectId), standbyMetaDir, meta, platform);
+    activeMeta.set(meta.projectId, meta);
+  };
 
   const warmStandby = async (input: WarmStandbyInput): Promise<boolean> => {
     if (disposed) return false;
+    const active = inFlight.get(input.projectId);
 
-    const existingPromise = inFlightWarms.get(input.projectId);
+    if (active) return active;
 
-    if (existingPromise !== undefined) return existingPromise;
-
-    const run = (async (): Promise<boolean> => {
+    const run = (async () => {
       recordProjectActivity(input.projectId);
 
-      if (!(await pathExists(input.sourceLocalPath))) {
+      if (!(await S.pathExists(input.sourceLocalPath))) return false;
+      const cowUsed = await detectCow();
+
+      if (!cowUsed && !withinNonCowBudget(input.projectId, S.estimateAncestorBytes(input.ancestor)))
         return false;
-      }
-
-      const cowSupported = await detectCowSupport();
-      const estimatedSourceBytes = estimateAncestorBytes(input.ancestor);
-
-      if (!cowSupported) {
-        const existingForProject = activeStandbyMeta.get(input.projectId);
-
-        const existingBytesForProject = existingForProject?.cowUsed
-          ? 0
-          : (existingForProject?.estimatedBytes ?? 0);
-
-        const projectedBytes =
-          currentNonCowStandbyBytes() - existingBytesForProject + estimatedSourceBytes;
-
-        if (projectedBytes > maxNonCowStandbyBytes) {
-          return false;
-        }
-      }
-
-      await enforceStandbyCap(input.projectId);
-
-      await NodeFSP.mkdir(metaDir, { recursive: true, mode: 0o700 });
-      await NodeFSP.mkdir(standbyMetaDir, { recursive: true, mode: 0o700 });
-
-      const slotPath = resolveStandbySlotPath(options.cacheRoot, input.projectId);
-
-      const stagingSlotDir = NodePath.join(metaDir, `.stage-standby-${NodeCrypto.randomUUID()}`);
+      await enforceCap(input.projectId);
+      await S.mkdirp(standbyMetaDir);
+      const staging = NodePath.join(metaDir, `.stage-standby-${NodeCrypto.randomUUID()}`);
 
       try {
-        const cloned = await cloneDirectoryTreeCoW({
-          srcDir: input.sourceLocalPath,
-          dstDir: stagingSlotDir,
+        const cloned = await cloneDirectoryTreeCoW(
+          input.sourceLocalPath,
+          staging,
           platform,
           cloneFileFn,
-        });
+        );
 
-        if (disposed) {
-          await NodeFSP.rm(stagingSlotDir, { recursive: true, force: true }).catch(() => undefined);
+        // Audit 3 C1: hash-verify cloned staging tree against mirror ancestor so unsynced edits never leak.
+        const verified = await scanDirectoryAncestor(staging, platform);
+        let expCount = 0;
+        let matches = !disposed;
+
+        for (const [rel, exp] of input.ancestor) {
+          if (exp.kind !== "file" || isExcludedLocalMirrorPath(rel)) continue;
+          expCount += 1;
+          const got = verified.get(rel);
+
+          if (
+            got?.kind !== "file" ||
+            got.sha256 !== exp.sha256 ||
+            (platform !== "win32" && got.executable !== exp.executable)
+          ) {
+            matches = false;
+            break;
+          }
+        }
+
+        if (
+          !matches ||
+          [...verified.values()].filter((e) => e.kind === "file").length !== expCount
+        ) {
+          await S.rmQuiet(staging);
 
           return false;
         }
 
-        // Replace any stale standby slot atomically via temp trash + rename.
-        if (await pathExists(slotPath)) {
-          const oldTrash = NodePath.join(metaDir, `.trash-${NodeCrypto.randomUUID()}`);
-          await NodeFSP.rename(slotPath, oldTrash).catch(() =>
-            NodeFSP.rm(slotPath, { recursive: true, force: true }).catch(() => undefined),
-          );
-          await NodeFSP.rm(oldTrash, { recursive: true, force: true }).catch(() => undefined);
-        }
-
-        await NodeFSP.rename(stagingSlotDir, slotPath);
-
-        const entriesObj: Record<string, LocalMirrorEntrySnapshot> = {};
-
-        for (const [key, value] of input.ancestor.entries()) {
-          entriesObj[key] = value;
-        }
-
-        const meta: Types.Mutable<PersistedStandbyMetadata> = {
-          version: 1,
-          projectId: input.projectId,
-          environmentId: input.environmentId,
-          sourceWorkspaceRoot: input.sourceWorkspaceRoot,
-          cowUsed: cowSupported,
-          estimatedBytes: cloned.estimatedBytes,
-          createdAtMs: nowFn(),
-          entries: entriesObj,
-        };
-
-        if (input.baseCommitSha !== undefined) {
-          meta.baseCommitSha = input.baseCommitSha;
-        }
-
-        if (input.baseManifestRev !== undefined) {
-          meta.baseManifestRev = input.baseManifestRev;
-        }
-
-        const metaPath = metaFilePathForProject(input.projectId);
-        const tmpMeta = NodePath.join(standbyMetaDir, `.wino-stage-${NodeCrypto.randomUUID()}`);
-        await NodeFSP.writeFile(tmpMeta, JSON.stringify(meta), { encoding: "utf8", mode: 0o600 });
-        await NodeFSP.rename(tmpMeta, metaPath);
-        activeStandbyMeta.set(input.projectId, meta);
+        await replaceAtomically(staging, slotPathOf(input.projectId));
+        await saveMeta(
+          {
+            projectId: input.projectId,
+            environmentId: input.environmentId,
+            sourceWorkspaceRoot: input.sourceWorkspaceRoot,
+            cowUsed,
+            estimatedBytes: cloned.estimatedBytes,
+            createdAtMs: nowFn(),
+            entries: Object.fromEntries(verified),
+          },
+          input.baseCommitSha,
+          input.baseManifestRev,
+        );
 
         return true;
       } catch {
-        await NodeFSP.rm(stagingSlotDir, { recursive: true, force: true }).catch(() => undefined);
+        await S.rmQuiet(staging);
 
         return false;
       }
     })();
 
-    inFlightWarms.set(input.projectId, run);
+    inFlight.set(input.projectId, run);
 
     try {
       return await run;
     } finally {
-      if (inFlightWarms.get(input.projectId) === run) {
-        inFlightWarms.delete(input.projectId);
-      }
+      if (inFlight.get(input.projectId) === run) inFlight.delete(input.projectId);
     }
   };
 
-  const scheduleReplenish = (input: WarmStandbyInput): void => {
+  const scheduleReplenish = (input: WarmStandbyInput) => {
     if (disposed) return;
 
-    // Defer standby cloning past the current launch turn so CoW/copy I/O never competes with editor open.
-    const promise = new Promise<void>((resolve) => {
-      setTimeout(() => {
-        if (disposed) {
-          resolve();
+    const p = new Promise<void>((r) =>
+      setTimeout(
+        () =>
+          void (
+            disposed
+              ? Promise.resolve()
+              : warmStandby({ ...input, ancestor: new Map(input.ancestor) })
+          ).finally(r),
+        25,
+      ),
+    );
 
-          return;
-        }
-
-        void warmStandby({ ...input, ancestor: new Map(input.ancestor) })
-          .then(() => resolve())
-          .catch(() => resolve());
-      }, 25);
-    });
-
-    pendingReplenishments.add(promise);
-    void promise.finally(() => {
-      pendingReplenishments.delete(promise);
-    });
+    replenishments.add(p);
+    void p.finally(() => replenishments.delete(p));
   };
 
-  const claimStandby = async (
-    projectId: string,
-    environmentId: EnvironmentId,
-    targetAncestor?: Map<string, LocalMirrorEntrySnapshot>,
-  ): Promise<{
-    readonly workDir: string;
-    readonly sourceWorkspaceRoot?: string;
-    readonly baseCommitSha?: string;
-    readonly baseManifestRev?: number;
-    readonly ancestor: Map<string, LocalMirrorEntrySnapshot>;
-    readonly populateAncestor: () => void;
-  } | null> => {
-    const slotPath = resolveStandbySlotPath(options.cacheRoot, projectId);
+  const inspectValidSlot = async (id: string, envId: EnvironmentId) => {
+    const slotPath = slotPathOf(id);
 
-    if (!(await pathExists(slotPath))) return null;
+    if (!(await S.pathExists(slotPath))) return null;
+    const meta = activeMeta.get(id) ?? (await S.readJson(metaPathOf(id), decodeStandbyMeta));
 
-    const meta = await loadSlotMetadata(projectId);
+    // Audit 4 H6: reject & trash standby slot with missing/corrupt metadata (never allow cross-env claim).
+    if (!meta) {
+      await removeSlot(id);
 
-    if (meta !== null && meta.environmentId !== environmentId) {
       return null;
     }
 
-    await NodeFSP.mkdir(metaDir, { recursive: true, mode: 0o700 });
-    const workDir = NodePath.join(metaDir, `.stage-wt-${NodeCrypto.randomUUID()}`);
+    activeMeta.set(id, meta);
 
-    try {
-      await NodeFSP.rename(slotPath, workDir);
-    } catch (error) {
-      if (error instanceof Error && errnoCode(error) === "ENOENT") return null;
-      throw error;
-    }
-
-    activeStandbyMeta.delete(projectId);
-    void NodeFSP.rm(metaFilePathForProject(projectId), { force: true }).catch(() => undefined);
-
-    let ancestor: Map<string, LocalMirrorEntrySnapshot>;
-    let populated = false;
-    let populateAncestor: () => void;
-
-    if (meta !== null) {
-      ancestor = targetAncestor ?? new Map<string, LocalMirrorEntrySnapshot>();
-      populateAncestor = () => {
-        if (populated) return;
-        populated = true;
-        ancestor.clear();
-
-        for (const [key, value] of Object.entries(meta.entries)) {
-          ancestor.set(key, value);
-        }
-      };
-    } else {
-      // Recycled slot from LocalMirrorCacheManager without metadata -> scan once to build baseEntries.
-      ancestor = await scanDirectoryAncestor(workDir, platform);
-      populated = true;
-      populateAncestor = () => undefined;
-    }
-
-    const claimed: Types.Mutable<{
-      workDir: string;
-      sourceWorkspaceRoot?: string;
-      baseCommitSha?: string;
-      baseManifestRev?: number;
-      ancestor: Map<string, LocalMirrorEntrySnapshot>;
-      populateAncestor: () => void;
-    }> = {
-      workDir,
-      ancestor,
-      populateAncestor,
-    };
-
-    if (meta?.sourceWorkspaceRoot !== undefined) {
-      claimed.sourceWorkspaceRoot = meta.sourceWorkspaceRoot;
-    }
-
-    if (meta?.baseCommitSha !== undefined) {
-      claimed.baseCommitSha = meta.baseCommitSha;
-    }
-
-    if (meta?.baseManifestRev !== undefined) {
-      claimed.baseManifestRev = meta.baseManifestRev;
-    }
-
-    return claimed;
+    return meta.environmentId === envId ? { slotPath, meta } : null;
   };
 
-  const hydrateWorktree = async (input: HydrateWorktreeInput): Promise<HydrateWorktreeResult> => {
-    recordProjectActivity(input.projectId);
-    const claimed = await claimStandby(input.projectId, input.environmentId, input.ancestor);
+  const awaitPendingReplenishments = async () => {
+    while (replenishments.size || inFlight.size)
+      await Promise.all([...replenishments, ...inFlight.values()]);
+  };
 
-    let workDir: string;
-    let baseAncestor: Map<string, LocalMirrorEntrySnapshot>;
-    let hydrationSource: "standby-hit" | "standby-miss-cow";
-    let deltaResponse: Response | null;
+  const runDelta = async (opts: {
+    readonly workspaceRoot: string;
+    readonly base: {
+      readonly workspaceRoot?: string | undefined;
+      readonly baseCommitSha?: string | undefined;
+      readonly baseManifestRev?: number | undefined;
+    };
+    readonly targetCommitSha?: string | undefined;
+    readonly workDir: string;
+    readonly cloneFrom?: string | undefined;
+    readonly ancestor: Map<string, LocalMirrorEntrySnapshot>;
+    readonly cancelled?: () => boolean;
+    readonly fetchDelta: (req: C.LocalMirrorWorktreeDeltaRequest) => Promise<Response | null>;
+    readonly onFileBlobPatched?: ((sha256: string, bytes: Uint8Array) => Promise<void>) | undefined;
+  }) => {
+    // Audit 3 M9: always include baseEntries so uncommitted/gitignored base state never leaks across worktrees.
+    const req: Types.Mutable<C.LocalMirrorWorktreeDeltaRequest> = {
+      workspaceRoot: opts.workspaceRoot,
+      baseEntries: [...opts.ancestor].flatMap(([relativePath, e]) =>
+        e.kind === "file" ? [{ relativePath, sha256: e.sha256, executable: e.executable }] : [],
+      ),
+    };
 
-    if (claimed !== null) {
-      hydrationSource = "standby-hit";
-      workDir = claimed.workDir;
-      baseAncestor = claimed.ancestor;
+    S.setIf(req, "baseWorkspaceRoot", opts.base.workspaceRoot);
+    S.setIf(req, "baseCommitSha", opts.base.baseCommitSha);
+    S.setIf(req, "baseManifestRev", opts.base.baseManifestRev);
+    S.setIf(req, "targetCommitSha", opts.targetCommitSha);
 
-      const deltaReq: Types.Mutable<LocalMirrorWorktreeDeltaRequest> = {
-        workspaceRoot: input.workspaceRoot,
+    try {
+      let clonedBytes = 0;
+      const respPromise = opts.fetchDelta(req);
+
+      const resp = opts.cloneFrom
+        ? (
+            await Promise.all([
+              cloneDirectoryTreeCoW(opts.cloneFrom, opts.workDir, platform, cloneFileFn).then(
+                (c) => void (clonedBytes = c.estimatedBytes),
+              ),
+              respPromise,
+            ])
+          )[1]
+        : await respPromise;
+
+      if (opts.cancelled?.())
+        return { ok: false as const, cancelled: true as const, reason: "cancelled" };
+
+      const applied = await applyDeltaStream(
+        opts.workDir,
+        resp,
+        opts.ancestor,
+        platform,
+        opts.onFileBlobPatched,
+      );
+
+      if (opts.cancelled?.() || !applied.ok)
+        return {
+          ok: false as const,
+          cancelled: Boolean(opts.cancelled?.()),
+          reason: applied.ok ? "cancelled" : applied.reason,
+        };
+
+      return { ok: true as const, meta: applied.meta, records: applied.records, clonedBytes };
+    } catch (e) {
+      return {
+        ok: false as const,
+        cancelled: Boolean(opts.cancelled?.() || (e instanceof Error && e.name === "AbortError")),
+        reason: e instanceof Error ? e.message : "Worktree delta pipeline failed.",
       };
+    }
+  };
 
-      // When baseCommitSha is known, the server computes git diff --raw <baseCommitSha> in <5 ms;
-      // omit the 10k-entry baseEntries manifest to avoid multi-megabyte JSON round-trips.
-      if (claimed.baseCommitSha === undefined) {
-        claimed.populateAncestor();
-        deltaReq.baseEntries = buildBaseEntriesFromAncestor(baseAncestor);
+  const resolveSibling = async (fallback?: StandbySiblingSource) =>
+    fallback && (await S.pathExists(fallback.localPath)) ? fallback : null;
+
+  const stageDirName = (prefix: string) =>
+    NodePath.join(metaDir, `.stage-${prefix}-${NodeCrypto.randomUUID()}`);
+
+  const baseFrom = (meta: StandbyMeta | null, sib: StandbySiblingSource | null) =>
+    meta ? { workspaceRoot: meta.sourceWorkspaceRoot, ...meta } : sib!;
+
+  return {
+    hasStandby: (id: string) => S.pathExists(slotPathOf(id)),
+    warmStandby,
+    scheduleReplenish,
+    hydrateWorktree: async (input: {
+      readonly projectId: string;
+      readonly environmentId: EnvironmentId;
+      readonly workspaceRoot: string;
+      readonly targetLocalPath: string;
+      readonly ancestor: Map<string, LocalMirrorEntrySnapshot>;
+      readonly targetCommitSha?: string | undefined;
+      readonly fallbackSibling?: StandbySiblingSource | undefined;
+      readonly fetchDelta: (request: C.LocalMirrorWorktreeDeltaRequest) => Promise<Response | null>;
+      readonly onFileBlobPatched?:
+        | ((sha256: string, bytes: Uint8Array) => Promise<void>)
+        | undefined;
+    }) => {
+      recordProjectActivity(input.projectId);
+      const validSlot = await inspectValidSlot(input.projectId, input.environmentId);
+      await S.mkdirp(metaDir);
+      let claimed: { workDir: string; meta: StandbyMeta } | null = null;
+
+      if (validSlot) {
+        const workDir = stageDirName("wt");
+
+        try {
+          await NodeFSP.rename(validSlot.slotPath, workDir);
+          activeMeta.delete(input.projectId);
+          void S.rmQuiet(metaPathOf(input.projectId));
+          claimed = { workDir, meta: validSlot.meta };
+        } catch (e) {
+          if (!(e instanceof Error) || errnoCode(e) !== "ENOENT") throw e;
+        }
       }
 
-      if (claimed.sourceWorkspaceRoot !== undefined) {
-        deltaReq.baseWorkspaceRoot = claimed.sourceWorkspaceRoot;
-      }
+      const sib = !claimed ? await resolveSibling(input.fallbackSibling) : null;
 
-      if (claimed.baseCommitSha !== undefined) {
-        deltaReq.baseCommitSha = claimed.baseCommitSha;
-      }
+      if (!claimed && !sib)
+        return {
+          ok: false as const,
+          reason: "No standby slot or sibling project mirror available.",
+        };
+      const workDir = claimed ? claimed.workDir : stageDirName("wt");
+      const baseAnc = new Map(claimed ? Object.entries(claimed.meta.entries) : sib!.ancestor);
 
-      if (claimed.baseManifestRev !== undefined) {
-        deltaReq.baseManifestRev = claimed.baseManifestRev;
-      }
-
-      if (input.targetCommitSha !== undefined) {
-        deltaReq.targetCommitSha = input.targetCommitSha;
-      }
-
-      // Kick off the HTTP delta request BEFORE populating the 10k-entry ancestor map so both overlap.
-      const deltaFetchPromise = input.fetchDelta(deltaReq);
-      claimed.populateAncestor();
-      deltaResponse = await deltaFetchPromise;
-    } else if (
-      input.fallbackSibling !== undefined &&
-      (await pathExists(input.fallbackSibling.localPath))
-    ) {
-      hydrationSource = "standby-miss-cow";
-      await NodeFSP.mkdir(metaDir, { recursive: true, mode: 0o700 });
-      workDir = NodePath.join(metaDir, `.stage-wt-${NodeCrypto.randomUUID()}`);
-      baseAncestor = new Map(input.fallbackSibling.ancestor);
-
-      const deltaReq: Types.Mutable<LocalMirrorWorktreeDeltaRequest> = {
+      const res = await runDelta({
         workspaceRoot: input.workspaceRoot,
-        baseWorkspaceRoot: input.fallbackSibling.workspaceRoot,
-      };
+        base: baseFrom(claimed?.meta ?? null, sib),
+        targetCommitSha: input.targetCommitSha,
+        workDir,
+        cloneFrom: sib?.localPath,
+        ancestor: baseAnc,
+        fetchDelta: input.fetchDelta,
+        onFileBlobPatched: input.onFileBlobPatched,
+      });
 
-      if (input.fallbackSibling.baseCommitSha === undefined) {
-        deltaReq.baseEntries = buildBaseEntriesFromAncestor(baseAncestor);
+      if (!res.ok) {
+        await S.rmQuiet(workDir);
+
+        return { ok: false as const, reason: res.reason };
       }
 
-      if (input.fallbackSibling.baseCommitSha !== undefined) {
-        deltaReq.baseCommitSha = input.fallbackSibling.baseCommitSha;
-      }
-
-      if (input.fallbackSibling.baseManifestRev !== undefined) {
-        deltaReq.baseManifestRev = input.fallbackSibling.baseManifestRev;
-      }
-
-      if (input.targetCommitSha !== undefined) {
-        deltaReq.targetCommitSha = input.targetCommitSha;
-      }
-
-      // Standby miss: overlap local COPYFILE_FICLONE cloning in parallel with 1-RTT /worktree-delta fetch!
       try {
-        [, deltaResponse] = await Promise.all([
-          cloneDirectoryTreeCoW({
-            srcDir: input.fallbackSibling.localPath,
-            dstDir: workDir,
-            platform,
-            cloneFileFn,
-          }),
-          input.fetchDelta(deltaReq),
-        ]);
-      } catch (error) {
-        await NodeFSP.rm(workDir, { recursive: true, force: true }).catch(() => undefined);
+        await S.mkdirp(NodePath.dirname(input.targetLocalPath));
+        await replaceAtomically(workDir, input.targetLocalPath);
+      } catch (e) {
+        await S.rmQuiet(workDir);
 
         return {
-          ok: false,
-          reason: error instanceof Error ? error.message : "Failed to clone sibling worktree.",
+          ok: false as const,
+          reason: e instanceof Error ? e.message : "Failed to promote patched worktree.",
         };
       }
-    } else {
-      return { ok: false, reason: "No standby slot or sibling project mirror available." };
-    }
 
-    if (deltaResponse === null || !deltaResponse.ok) {
-      await NodeFSP.rm(workDir, { recursive: true, force: true }).catch(() => undefined);
-
-      return {
-        ok: false,
-        reason:
-          deltaResponse === null
-            ? "No authenticated connection available for worktree delta."
-            : `Worktree delta endpoint returned HTTP ${deltaResponse.status}.`,
-      };
-    }
-
-    const decoded = await decodeDeltaResponse(deltaResponse);
-
-    if (!decoded.ok) {
-      await NodeFSP.rm(workDir, { recursive: true, force: true }).catch(() => undefined);
-
-      return decoded;
-    }
-
-    const patchInput: Types.Mutable<Parameters<typeof applyDeltaRecordsToWorkDir>[0]> = {
-      workDir,
-      meta: decoded.meta,
-      records: decoded.records,
-      ancestor: baseAncestor,
-      platform,
-    };
-
-    if (input.onFileBlobPatched !== undefined) {
-      patchInput.onFileBlobPatched = input.onFileBlobPatched;
-    }
-
-    const patched = await applyDeltaRecordsToWorkDir(patchInput);
-
-    if (!patched.ok) {
-      await NodeFSP.rm(workDir, { recursive: true, force: true }).catch(() => undefined);
-
-      return patched;
-    }
-
-    try {
-      await NodeFSP.mkdir(NodePath.dirname(input.targetLocalPath), {
-        recursive: true,
-        mode: 0o700,
-      });
-
-      if (await pathExists(input.targetLocalPath)) {
-        const trashOld = NodePath.join(metaDir, `.trash-${NodeCrypto.randomUUID()}`);
-        await NodeFSP.rename(input.targetLocalPath, trashOld).catch(() =>
-          NodeFSP.rm(input.targetLocalPath, { recursive: true, force: true }).catch(
-            () => undefined,
-          ),
-        );
-        await NodeFSP.rm(trashOld, { recursive: true, force: true }).catch(() => undefined);
-      }
-
-      // Single atomic rename exposes the fully patched worktree instantaneously!
-      await NodeFSP.rename(workDir, input.targetLocalPath);
-    } catch (error) {
-      await NodeFSP.rm(workDir, { recursive: true, force: true }).catch(() => undefined);
-
-      return {
-        ok: false,
-        reason: error instanceof Error ? error.message : "Failed to promote patched worktree.",
-      };
-    }
-
-    if (baseAncestor !== input.ancestor) {
       input.ancestor.clear();
 
-      for (const [key, value] of baseAncestor.entries()) {
-        input.ancestor.set(key, value);
-      }
-    }
-
-    // Asynchronously replenish the standby slot from the freshly materialized worktree!
-    // scheduleReplenish snapshots the ancestor map after the 25 ms launch turn.
-    const replenishInput: Types.Mutable<WarmStandbyInput> = {
-      projectId: input.projectId,
-      environmentId: input.environmentId,
-      sourceWorkspaceRoot: input.workspaceRoot,
-      sourceLocalPath: input.targetLocalPath,
-      ancestor: input.ancestor,
-    };
-
-    if (decoded.meta.targetCommitSha !== undefined) {
-      replenishInput.baseCommitSha = decoded.meta.targetCommitSha;
-    }
-
-    if (decoded.meta.targetManifestRev !== undefined) {
-      replenishInput.baseManifestRev = decoded.meta.targetManifestRev;
-    }
-
-    scheduleReplenish(replenishInput);
-
-    const result: Types.Mutable<Extract<HydrateWorktreeResult, { readonly ok: true }>> = {
-      ok: true,
-      hydrationSource,
-      appliedDeltas: decoded.records.length,
-      skippedLargeFiles: decoded.meta.skippedLargeFiles.length,
-      skippedLargeFileEntries: decoded.meta.skippedLargeFiles,
-    };
-
-    if (decoded.meta.targetCommitSha !== undefined) {
-      result.targetCommitSha = decoded.meta.targetCommitSha;
-    }
-
-    if (decoded.meta.targetManifestRev !== undefined) {
-      result.targetManifestRev = decoded.meta.targetManifestRev;
-    }
-
-    return result;
-  };
-
-  const prewarmWorktreeDelta = async (
-    input: PrewarmWorktreeDeltaInput,
-  ): Promise<PrewarmWorktreeDeltaResult> => {
-    if (disposed || input.signal?.aborted) {
-      return { status: "cancelled" };
-    }
-
-    const slotPath = resolveStandbySlotPath(options.cacheRoot, input.projectId);
-    const slotExists = await pathExists(slotPath);
-    const slotMeta = slotExists ? await loadSlotMetadata(input.projectId) : null;
-
-    if (
-      slotExists &&
-      slotMeta !== null &&
-      slotMeta.environmentId === input.environmentId &&
-      slotMeta.sourceWorkspaceRoot === input.workspaceRoot &&
-      (input.targetCommitSha === undefined || slotMeta.baseCommitSha === input.targetCommitSha)
-    ) {
-      return { status: "already-warm" };
-    }
-
-    let baseDir: string;
-    let baseAncestor: Map<string, LocalMirrorEntrySnapshot>;
-    let baseWorkspaceRoot: string | undefined;
-    let baseCommitSha: string | undefined;
-    let baseManifestRev: number | undefined;
-
-    if (slotExists && (slotMeta === null || slotMeta.environmentId === input.environmentId)) {
-      baseDir = slotPath;
-
-      if (slotMeta !== null) {
-        baseAncestor = new Map<string, LocalMirrorEntrySnapshot>();
-
-        for (const [key, value] of Object.entries(slotMeta.entries)) {
-          baseAncestor.set(key, value);
-        }
-
-        baseWorkspaceRoot = slotMeta.sourceWorkspaceRoot;
-        baseCommitSha = slotMeta.baseCommitSha;
-        baseManifestRev = slotMeta.baseManifestRev;
-      } else {
-        baseAncestor = await scanDirectoryAncestor(slotPath, platform);
-      }
-    } else if (
-      input.fallbackSibling !== undefined &&
-      (await pathExists(input.fallbackSibling.localPath))
-    ) {
-      baseDir = input.fallbackSibling.localPath;
-      baseAncestor = new Map(input.fallbackSibling.ancestor);
-      baseWorkspaceRoot = input.fallbackSibling.workspaceRoot;
-      baseCommitSha = input.fallbackSibling.baseCommitSha;
-      baseManifestRev = input.fallbackSibling.baseManifestRev;
-    } else {
-      return { status: "skipped-no-standby" };
-    }
-
-    if (disposed || input.signal?.aborted) {
-      return { status: "cancelled" };
-    }
-
-    const cowSupported = await detectCowSupport();
-
-    if (!cowSupported) {
-      const existingForProject = activeStandbyMeta.get(input.projectId);
-
-      const existingBytesForProject = existingForProject?.cowUsed
-        ? 0
-        : (existingForProject?.estimatedBytes ?? 0);
-
-      const projectedBytes =
-        currentNonCowStandbyBytes() - existingBytesForProject + estimateAncestorBytes(baseAncestor);
-
-      if (projectedBytes > maxNonCowStandbyBytes) {
-        return { status: "skipped-no-standby" };
-      }
-    }
-
-    const deltaReq: Types.Mutable<LocalMirrorWorktreeDeltaRequest> = {
-      workspaceRoot: input.workspaceRoot,
-      baseEntries: buildBaseEntriesFromAncestor(baseAncestor),
-    };
-
-    if (baseWorkspaceRoot !== undefined) {
-      deltaReq.baseWorkspaceRoot = baseWorkspaceRoot;
-    }
-
-    if (baseCommitSha !== undefined) {
-      deltaReq.baseCommitSha = baseCommitSha;
-    }
-
-    if (baseManifestRev !== undefined) {
-      deltaReq.baseManifestRev = baseManifestRev;
-    }
-
-    if (input.targetCommitSha !== undefined) {
-      deltaReq.targetCommitSha = input.targetCommitSha;
-    }
-
-    let deltaResponse: Response | null;
-
-    try {
-      deltaResponse = await input.fetchDelta(deltaReq, input.signal);
-    } catch (error) {
-      if (
-        disposed ||
-        input.signal?.aborted ||
-        (error instanceof Error && error.name === "AbortError")
-      ) {
-        return { status: "cancelled" };
-      }
-
-      return {
-        status: "failed",
-        reason: error instanceof Error ? error.message : "Failed to fetch worktree delta.",
-      };
-    }
-
-    if (disposed || input.signal?.aborted) {
-      return { status: "cancelled" };
-    }
-
-    if (deltaResponse === null || !deltaResponse.ok) {
-      return {
-        status: "failed",
-        reason:
-          deltaResponse === null
-            ? "No authenticated connection available for worktree delta."
-            : `Worktree delta endpoint returned HTTP ${deltaResponse.status}.`,
-      };
-    }
-
-    const decoded = await decodeDeltaResponse(deltaResponse);
-
-    if (disposed || input.signal?.aborted) {
-      return { status: "cancelled" };
-    }
-
-    if (!decoded.ok) {
-      return { status: "failed", reason: decoded.reason };
-    }
-
-    await enforceStandbyCap(input.projectId);
-    await NodeFSP.mkdir(metaDir, { recursive: true, mode: 0o700 });
-    await NodeFSP.mkdir(standbyMetaDir, { recursive: true, mode: 0o700 });
-
-    const stagingSlotDir = NodePath.join(
-      metaDir,
-      `.stage-prewarm-standby-${NodeCrypto.randomUUID()}`,
-    );
-
-    try {
-      const cloned = await cloneDirectoryTreeCoW({
-        srcDir: baseDir,
-        dstDir: stagingSlotDir,
-        platform,
-        cloneFileFn,
-      });
-
-      if (disposed || input.signal?.aborted) {
-        await NodeFSP.rm(stagingSlotDir, { recursive: true, force: true }).catch(() => undefined);
-
-        return { status: "cancelled" };
-      }
-
-      const patched = await applyDeltaRecordsToWorkDir({
-        workDir: stagingSlotDir,
-        meta: decoded.meta,
-        records: decoded.records,
-        ancestor: baseAncestor,
-        platform,
-      });
-
-      if (disposed || input.signal?.aborted) {
-        await NodeFSP.rm(stagingSlotDir, { recursive: true, force: true }).catch(() => undefined);
-
-        return { status: "cancelled" };
-      }
-
-      if (!patched.ok) {
-        await NodeFSP.rm(stagingSlotDir, { recursive: true, force: true }).catch(() => undefined);
-
-        return { status: "failed", reason: patched.reason };
-      }
-
-      if (await pathExists(slotPath)) {
-        const oldTrash = NodePath.join(metaDir, `.trash-${NodeCrypto.randomUUID()}`);
-        await NodeFSP.rename(slotPath, oldTrash).catch(() =>
-          NodeFSP.rm(slotPath, { recursive: true, force: true }).catch(() => undefined),
-        );
-        await NodeFSP.rm(oldTrash, { recursive: true, force: true }).catch(() => undefined);
-      }
-
-      await NodeFSP.rename(stagingSlotDir, slotPath);
-
-      const entriesObj: Record<string, LocalMirrorEntrySnapshot> = {};
-
-      for (const [key, value] of baseAncestor.entries()) {
-        entriesObj[key] = value;
-      }
-
-      const meta: Types.Mutable<PersistedStandbyMetadata> = {
-        version: 1,
+      for (const [k, v] of baseAnc) input.ancestor.set(k, v);
+      scheduleReplenish({
         projectId: input.projectId,
         environmentId: input.environmentId,
         sourceWorkspaceRoot: input.workspaceRoot,
-        cowUsed: cowSupported,
-        estimatedBytes: Math.max(cloned.estimatedBytes, estimateAncestorBytes(baseAncestor)),
-        createdAtMs: nowFn(),
-        entries: entriesObj,
-      };
-
-      const nextCommitSha = decoded.meta.targetCommitSha ?? input.targetCommitSha;
-
-      if (nextCommitSha !== undefined) {
-        meta.baseCommitSha = nextCommitSha;
-      }
-
-      if (decoded.meta.targetManifestRev !== undefined) {
-        meta.baseManifestRev = decoded.meta.targetManifestRev;
-      }
-
-      const metaPath = metaFilePathForProject(input.projectId);
-      const tmpMeta = NodePath.join(standbyMetaDir, `.wino-stage-${NodeCrypto.randomUUID()}`);
-      await NodeFSP.writeFile(tmpMeta, JSON.stringify(meta), { encoding: "utf8", mode: 0o600 });
-      await NodeFSP.rename(tmpMeta, metaPath);
-      activeStandbyMeta.set(input.projectId, meta);
-      recordProjectActivity(input.projectId);
-
-      return { status: "warmed", appliedDeltas: decoded.records.length };
-    } catch (error) {
-      await NodeFSP.rm(stagingSlotDir, { recursive: true, force: true }).catch(() => undefined);
-
-      if (
-        disposed ||
-        input.signal?.aborted ||
-        (error instanceof Error && error.name === "AbortError")
-      ) {
-        return { status: "cancelled" };
-      }
+        sourceLocalPath: input.targetLocalPath,
+        ancestor: input.ancestor,
+        baseCommitSha: res.meta.targetCommitSha,
+        baseManifestRev: res.meta.targetManifestRev,
+      });
 
       return {
-        status: "failed",
-        reason: error instanceof Error ? error.message : "Failed to pre-warm worktree delta.",
+        ok: true as const,
+        hydrationSource: claimed ? ("standby-hit" as const) : ("standby-miss-cow" as const),
+        appliedDeltas: res.records.length,
+        skippedLargeFiles: res.meta.skippedLargeFiles.length,
+        skippedLargeFileEntries: res.meta.skippedLargeFiles,
+        targetCommitSha: res.meta.targetCommitSha,
+        targetManifestRev: res.meta.targetManifestRev,
       };
-    }
-  };
+    },
+    prewarmWorktreeDelta: async (input: {
+      readonly projectId: string;
+      readonly environmentId: EnvironmentId;
+      readonly workspaceRoot: string;
+      readonly targetCommitSha?: string | undefined;
+      readonly fallbackSibling?: StandbySiblingSource | undefined;
+      readonly signal?: AbortSignal | undefined;
+      readonly fetchDelta: (
+        request: C.LocalMirrorWorktreeDeltaRequest,
+        signal?: AbortSignal,
+      ) => Promise<Response | null>;
+    }): Promise<
+      | { readonly status: "warmed"; readonly appliedDeltas: number }
+      | { readonly status: "already-warm" | "skipped-no-standby" | "cancelled" }
+      | { readonly status: "failed"; readonly reason: string }
+    > => {
+      const cancelled = () => disposed || input.signal?.aborted === true;
 
-  const awaitPendingReplenishments = async (): Promise<void> => {
-    while (pendingReplenishments.size > 0 || inFlightWarms.size > 0) {
-      await Promise.all([...pendingReplenishments, ...inFlightWarms.values()]);
-    }
-  };
+      if (cancelled()) return { status: "cancelled" };
+      const validSlot = await inspectValidSlot(input.projectId, input.environmentId);
 
-  const dispose = async (): Promise<void> => {
-    disposed = true;
-    await awaitPendingReplenishments().catch(() => undefined);
-  };
+      if (
+        validSlot &&
+        validSlot.meta.sourceWorkspaceRoot === input.workspaceRoot &&
+        (input.targetCommitSha === undefined ||
+          validSlot.meta.baseCommitSha === input.targetCommitSha)
+      )
+        return { status: "already-warm" };
+      const sib = !validSlot ? await resolveSibling(input.fallbackSibling) : null;
 
-  return {
-    hasStandby,
-    warmStandby,
-    scheduleReplenish,
-    hydrateWorktree,
-    prewarmWorktreeDelta,
+      if (!validSlot && !sib) return { status: "skipped-no-standby" };
+      const baseAnc = new Map(validSlot ? Object.entries(validSlot.meta.entries) : sib!.ancestor);
+      const cowUsed = await detectCow();
+
+      if (
+        cancelled() ||
+        (!cowUsed && !withinNonCowBudget(input.projectId, S.estimateAncestorBytes(baseAnc)))
+      )
+        return { status: cancelled() ? "cancelled" : "skipped-no-standby" };
+      await enforceCap(input.projectId);
+      await S.mkdirp(standbyMetaDir);
+      const staging = stageDirName("prewarm-standby");
+
+      const res = await runDelta({
+        workspaceRoot: input.workspaceRoot,
+        base: baseFrom(validSlot?.meta ?? null, sib),
+        targetCommitSha: input.targetCommitSha,
+        workDir: staging,
+        cloneFrom: validSlot ? validSlot.slotPath : sib!.localPath,
+        ancestor: baseAnc,
+        cancelled,
+        fetchDelta: (r) => input.fetchDelta(r, input.signal),
+      });
+
+      if (!res.ok) {
+        await S.rmQuiet(staging);
+
+        return res.cancelled ? { status: "cancelled" } : { status: "failed", reason: res.reason };
+      }
+
+      try {
+        await replaceAtomically(staging, slotPathOf(input.projectId));
+        await saveMeta(
+          {
+            projectId: input.projectId,
+            environmentId: input.environmentId,
+            sourceWorkspaceRoot: input.workspaceRoot,
+            cowUsed,
+            estimatedBytes: Math.max(res.clonedBytes, S.estimateAncestorBytes(baseAnc)),
+            createdAtMs: nowFn(),
+            entries: Object.fromEntries(baseAnc),
+          },
+          res.meta.targetCommitSha ?? input.targetCommitSha,
+          res.meta.targetManifestRev,
+        );
+        recordProjectActivity(input.projectId);
+
+        return { status: "warmed", appliedDeltas: res.records.length };
+      } catch (e) {
+        await S.rmQuiet(staging);
+
+        return {
+          status: "failed",
+          reason: e instanceof Error ? e.message : "Failed to promote pre-warmed standby.",
+        };
+      }
+    },
     recordProjectActivity,
     awaitPendingReplenishments,
-    dispose,
+    dispose: async () => {
+      disposed = true;
+      await awaitPendingReplenishments().catch(() => undefined);
+    },
   };
 }

@@ -1,21 +1,10 @@
 export const LOCAL_MIRROR_DEFAULT_MAX_CACHE_BYTES = 5 * 1024 * 1024 * 1024;
-const LOCAL_MIRROR_MAX_FREE_DISK_RATIO = 0.1;
-
-export const LOCAL_MIRROR_SINGLE_FILE_TTL_MS = 2 * 60 * 60 * 1000;
-export const LOCAL_MIRROR_LOW_FREQ_MIRROR_TTL_MS = 24 * 60 * 60 * 1000;
-export const LOCAL_MIRROR_FREQUENT_MIRROR_TTL_MS = 7 * 24 * 60 * 60 * 1000;
-const LOCAL_MIRROR_FREQUENT_OPEN_THRESHOLD = 3;
-const LOCAL_MIRROR_SCORE_HALF_LIFE_MS = 24 * 60 * 60 * 1000;
+const SINGLE_FILE_TTL_MS = 2 * 60 * 60 * 1000;
+const LOW_FREQ_MIRROR_TTL_MS = 24 * 60 * 60 * 1000;
+const FREQUENT_MIRROR_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const SCORE_HALF_LIFE_MS = 24 * 60 * 60 * 1000;
 
 export type LocalMirrorCacheEntryKind = "mirror" | "single-file";
-
-export type LocalMirrorEvictionReason =
-  | "remote-deleted"
-  | "quit-sweep"
-  | "ttl-expired"
-  | "cap-exceeded";
-
-export type LocalMirrorProtectionReason = "pinned" | "active" | "dirty" | "conflicted";
 
 export type LocalMirrorEvictionTrigger = "periodic" | "quit";
 
@@ -33,230 +22,129 @@ export interface LocalMirrorEvictionCandidate {
   readonly remoteDeleted?: boolean | undefined;
 }
 
-export interface LocalMirrorEvictionTtls {
-  readonly singleFileMs?: number;
-  readonly lowFreqMirrorMs?: number;
-  readonly frequentMirrorMs?: number;
-  readonly frequentOpenThreshold?: number;
-  readonly scoreHalfLifeMs?: number;
-}
-
-export interface PlanLocalMirrorEvictionInput<
-  T extends LocalMirrorEvictionCandidate = LocalMirrorEvictionCandidate,
-> {
-  readonly entries: readonly T[];
-  readonly nowMs: number;
-  readonly configuredCapBytes: number;
-  readonly freeDiskBytes?: number;
-  readonly trigger?: LocalMirrorEvictionTrigger;
-  readonly sweepSingleFilesOnQuit?: boolean;
-  readonly autoEvict?: boolean;
-  readonly ttls?: LocalMirrorEvictionTtls;
-}
-
-export interface PlannedLocalMirrorEviction<
-  T extends LocalMirrorEvictionCandidate = LocalMirrorEvictionCandidate,
-> {
-  readonly entry: T;
-  readonly reason: LocalMirrorEvictionReason;
-  readonly score: number;
-}
-
-export interface ProtectedLocalMirrorEntry<
-  T extends LocalMirrorEvictionCandidate = LocalMirrorEvictionCandidate,
-> {
-  readonly entry: T;
-  readonly reasons: readonly LocalMirrorProtectionReason[];
-}
-
-export interface LocalMirrorEvictionPlan<
-  T extends LocalMirrorEvictionCandidate = LocalMirrorEvictionCandidate,
-> {
-  readonly effectiveCapBytes: number;
-  readonly totalBytesBefore: number;
-  readonly projectedBytesAfter: number;
-  readonly evictions: readonly PlannedLocalMirrorEviction<T>[];
-  readonly retained: readonly T[];
-  readonly protected: readonly ProtectedLocalMirrorEntry<T>[];
-}
-
-export function computeEffectiveCacheCapBytes(
+export const computeEffectiveCacheCapBytes = (
   configuredCapBytes: number,
   freeDiskBytes?: number,
-): number {
-  const sanitizedConfigured =
+) => {
+  const cfg =
     Number.isFinite(configuredCapBytes) && configuredCapBytes > 0
       ? Math.floor(configuredCapBytes)
       : 0;
 
-  if (freeDiskBytes === undefined || !Number.isFinite(freeDiskBytes)) {
-    return sanitizedConfigured;
-  }
+  return freeDiskBytes === undefined || !Number.isFinite(freeDiskBytes)
+    ? cfg
+    : Math.min(cfg, freeDiskBytes > 0 ? Math.floor(freeDiskBytes * 0.1) : 0);
+};
 
-  const freeLimit =
-    freeDiskBytes > 0 ? Math.floor(freeDiskBytes * LOCAL_MIRROR_MAX_FREE_DISK_RATIO) : 0;
+const idleMs = (e: LocalMirrorEvictionCandidate, now: number) =>
+  Math.max(0, now - Math.max(e.lastActivityAt, e.lastOpenedAt));
 
-  return Math.min(sanitizedConfigured, freeLimit);
-}
-
-function getEntryIdleMs(entry: LocalMirrorEvictionCandidate, nowMs: number): number {
-  const lastTouch = Math.max(entry.lastActivityAt, entry.lastOpenedAt);
-
-  return Math.max(0, nowMs - lastTouch);
-}
-
-export function computeDecayedFrequencyScore(
-  entry: LocalMirrorEvictionCandidate,
-  nowMs: number,
-  halfLifeMs = LOCAL_MIRROR_SCORE_HALF_LIFE_MS,
-): number {
-  const safeHalfLife = halfLifeMs > 0 ? halfLifeMs : LOCAL_MIRROR_SCORE_HALF_LIFE_MS;
-  const idleMs = getEntryIdleMs(entry, nowMs);
-  const frequency = Math.max(1, entry.openCount);
-  const decay = Math.pow(0.5, idleMs / safeHalfLife);
-
-  return frequency * decay;
-}
-
-function getLocalMirrorProtectionReasons(
-  entry: LocalMirrorEvictionCandidate,
-  options?: { readonly trigger?: LocalMirrorEvictionTrigger },
-): readonly LocalMirrorProtectionReason[] {
-  const reasons: LocalMirrorProtectionReason[] = [];
-
-  if (entry.pinned) reasons.push("pinned");
-
-  // Clean Desktop quit tears down single-file watchers, so `active` only protects mirrors or non-quit sweeps.
-  const ignoreActiveForQuitSingleFile = options?.trigger === "quit" && entry.kind === "single-file";
-
-  if (entry.active && !ignoreActiveForQuitSingleFile) reasons.push("active");
-
-  if (entry.dirty) reasons.push("dirty");
-
-  if (entry.conflictCount > 0) reasons.push("conflicted");
-
-  return reasons;
-}
-
-function ttlForEntry(entry: LocalMirrorEvictionCandidate, ttls?: LocalMirrorEvictionTtls): number {
-  if (entry.kind === "single-file") {
-    return ttls?.singleFileMs ?? LOCAL_MIRROR_SINGLE_FILE_TTL_MS;
-  }
-
-  const frequentThreshold = ttls?.frequentOpenThreshold ?? LOCAL_MIRROR_FREQUENT_OPEN_THRESHOLD;
-
-  return entry.openCount >= frequentThreshold
-    ? (ttls?.frequentMirrorMs ?? LOCAL_MIRROR_FREQUENT_MIRROR_TTL_MS)
-    : (ttls?.lowFreqMirrorMs ?? LOCAL_MIRROR_LOW_FREQ_MIRROR_TTL_MS);
-}
-
-export function planLocalMirrorEviction<T extends LocalMirrorEvictionCandidate>(
-  input: PlanLocalMirrorEvictionInput<T>,
-): LocalMirrorEvictionPlan<T> {
-  const trigger = input.trigger ?? "periodic";
-  const sweepSingleFilesOnQuit = input.sweepSingleFilesOnQuit ?? true;
-  const autoEvict = input.autoEvict ?? true;
-  const halfLifeMs = input.ttls?.scoreHalfLifeMs ?? LOCAL_MIRROR_SCORE_HALF_LIFE_MS;
+export function planLocalMirrorEviction<T extends LocalMirrorEvictionCandidate>(input: {
+  readonly entries: readonly T[];
+  readonly nowMs: number;
+  readonly configuredCapBytes: number;
+  readonly freeDiskBytes?: number | undefined;
+  readonly trigger?: LocalMirrorEvictionTrigger | undefined;
+  readonly sweepSingleFilesOnQuit?: boolean | undefined;
+  readonly autoEvict?: boolean | undefined;
+}) {
+  const [trigger, sweepQuit, autoEvict] = [
+    input.trigger ?? "periodic",
+    input.sweepSingleFilesOnQuit ?? true,
+    input.autoEvict ?? true,
+  ];
 
   const effectiveCapBytes = computeEffectiveCacheCapBytes(
     input.configuredCapBytes,
     input.freeDiskBytes,
   );
 
-  let totalBytesBefore = 0;
-  const evictions: PlannedLocalMirrorEviction<T>[] = [];
-  const protectedEntries: ProtectedLocalMirrorEntry<T>[] = [];
+  const evictions: Array<{
+    readonly entry: T;
+    readonly reason: "remote-deleted" | "quit-sweep" | "ttl-expired" | "cap-exceeded";
+    readonly score: number;
+  }> = [];
+
+  const protectedEntries: Array<{
+    readonly entry: T;
+    readonly reasons: readonly ("pinned" | "active" | "dirty" | "conflicted")[];
+  }> = [];
+
   const candidates: Array<{ readonly entry: T; readonly score: number }> = [];
 
   for (const entry of input.entries) {
-    totalBytesBefore += Math.max(0, entry.sizeBytes);
+    const reasons: ("pinned" | "active" | "dirty" | "conflicted")[] = [];
 
-    const reasons = getLocalMirrorProtectionReasons(entry, { trigger });
+    if (entry.pinned) reasons.push("pinned");
 
-    if (reasons.length > 0) {
+    if (entry.active && !(trigger === "quit" && entry.kind === "single-file"))
+      reasons.push("active");
+
+    if (entry.dirty) reasons.push("dirty");
+
+    if (entry.conflictCount > 0) reasons.push("conflicted");
+
+    if (reasons.length) {
       protectedEntries.push({ entry, reasons });
       continue;
     }
 
-    const score = computeDecayedFrequencyScore(entry, input.nowMs, halfLifeMs);
+    const score =
+      Math.max(1, entry.openCount) * 0.5 ** (idleMs(entry, input.nowMs) / SCORE_HALF_LIFE_MS);
 
-    if (entry.remoteDeleted === true) {
-      evictions.push({ entry, reason: "remote-deleted", score });
-      continue;
-    }
-
-    if (trigger === "quit" && sweepSingleFilesOnQuit && entry.kind === "single-file") {
+    if (entry.remoteDeleted) evictions.push({ entry, reason: "remote-deleted", score });
+    else if (trigger === "quit" && sweepQuit && entry.kind === "single-file")
       evictions.push({ entry, reason: "quit-sweep", score });
-      continue;
-    }
-
-    candidates.push({ entry, score });
+    else candidates.push({ entry, score });
   }
 
-  let surviving: Array<{ readonly entry: T; readonly score: number }> = [];
+  let surviving = candidates;
+  const protectedBytes = protectedEntries.reduce((s, p) => s + Math.max(0, p.entry.sizeBytes), 0);
 
   if (autoEvict) {
-    for (const candidate of candidates) {
-      const idleMs = getEntryIdleMs(candidate.entry, input.nowMs);
-      const ttlMs = ttlForEntry(candidate.entry, input.ttls);
+    surviving = [];
 
-      if (idleMs >= ttlMs) {
-        evictions.push({ entry: candidate.entry, reason: "ttl-expired", score: candidate.score });
-      } else {
-        surviving.push(candidate);
-      }
+    for (const c of candidates) {
+      const ttl =
+        c.entry.kind === "single-file"
+          ? SINGLE_FILE_TTL_MS
+          : c.entry.openCount >= 3
+            ? FREQUENT_MIRROR_TTL_MS
+            : LOW_FREQ_MIRROR_TTL_MS;
+
+      if (idleMs(c.entry, input.nowMs) >= ttl)
+        evictions.push({ entry: c.entry, reason: "ttl-expired", score: c.score });
+      else surviving.push(c);
     }
 
-    let remainingBytes =
-      protectedEntries.reduce((sum, item) => sum + Math.max(0, item.entry.sizeBytes), 0) +
-      surviving.reduce((sum, item) => sum + Math.max(0, item.entry.sizeBytes), 0);
+    let rem = protectedBytes + surviving.reduce((s, c) => s + Math.max(0, c.entry.sizeBytes), 0);
 
-    if (remainingBytes > effectiveCapBytes) {
-      const ranked = [...surviving].sort((a, b) => {
-        if (a.score !== b.score) return a.score - b.score;
+    if (rem > effectiveCapBytes) {
+      const evicted = new Set<string>();
 
-        const aTouch = Math.max(a.entry.lastActivityAt, a.entry.lastOpenedAt);
-        const bTouch = Math.max(b.entry.lastActivityAt, b.entry.lastOpenedAt);
-
-        if (aTouch !== bTouch) return aTouch - bTouch;
-
-        if (a.entry.sizeBytes !== b.entry.sizeBytes) return b.entry.sizeBytes - a.entry.sizeBytes;
-
-        return a.entry.key.localeCompare(b.entry.key);
-      });
-
-      const evictedKeys = new Set<string>();
-
-      for (const candidate of ranked) {
-        if (remainingBytes <= effectiveCapBytes) break;
-
-        evictions.push({
-          entry: candidate.entry,
-          reason: "cap-exceeded",
-          score: candidate.score,
-        });
-        evictedKeys.add(candidate.entry.key);
-        remainingBytes -= Math.max(0, candidate.entry.sizeBytes);
+      for (const c of [...surviving].sort(
+        (a, b) =>
+          a.score - b.score ||
+          Math.max(a.entry.lastActivityAt, a.entry.lastOpenedAt) -
+            Math.max(b.entry.lastActivityAt, b.entry.lastOpenedAt) ||
+          b.entry.sizeBytes - a.entry.sizeBytes ||
+          a.entry.key.localeCompare(b.entry.key),
+      )) {
+        if (rem <= effectiveCapBytes) break;
+        evictions.push({ entry: c.entry, reason: "cap-exceeded", score: c.score });
+        evicted.add(c.entry.key);
+        rem -= Math.max(0, c.entry.sizeBytes);
       }
 
-      surviving = surviving.filter((candidate) => !evictedKeys.has(candidate.entry.key));
+      surviving = surviving.filter((c) => !evicted.has(c.entry.key));
     }
-  } else {
-    surviving = candidates;
   }
-
-  const retained = surviving.map((candidate) => candidate.entry);
-
-  const projectedBytesAfter =
-    protectedEntries.reduce((sum, item) => sum + Math.max(0, item.entry.sizeBytes), 0) +
-    retained.reduce((sum, entry) => sum + Math.max(0, entry.sizeBytes), 0);
 
   return {
     effectiveCapBytes,
-    totalBytesBefore,
-    projectedBytesAfter,
+    projectedBytesAfter:
+      protectedBytes + surviving.reduce((s, c) => s + Math.max(0, c.entry.sizeBytes), 0),
     evictions,
-    retained,
     protected: protectedEntries,
   };
 }

@@ -3,280 +3,35 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
-import {
-  DEFAULT_LOCAL_MIRROR_FILTER_OVERRIDES,
-  LOCAL_MIRROR_DEFAULT_BULK_FILE_BYTES,
-  LOCAL_MIRROR_DELTA_ENCODING_HEADER,
-  LOCAL_MIRROR_EXECUTABLE_HEADER,
-  LOCAL_MIRROR_FILE_ROUTE,
-  LOCAL_MIRROR_IF_MATCH_NONE,
-  LOCAL_MIRROR_MANIFEST_ROUTE,
-  LOCAL_MIRROR_OPS_ROUTE,
-  LOCAL_MIRROR_PACK_CACHE_HEADER,
-  LOCAL_MIRROR_SAFETY_VALVE_MAX_BYTES,
-  LOCAL_MIRROR_SAFETY_VALVE_MAX_FILES,
-  LOCAL_MIRROR_SHA256_HEADER,
-  LOCAL_MIRROR_WORKTREE_DELTA_ROUTE,
-  LOCAL_MIRROR_ZSTD_DICT_ENCODING,
-  LocalMirrorConflictResponseSchema,
-  LocalMirrorManifestResponseSchema,
-  LocalMirrorWatchServerMessageSchema,
-  type DesktopLocalMirrorAccessCredentials,
-  type DesktopLocalMirrorCircuitBreaker,
-  type DesktopLocalMirrorCircuitBreakerActionInput,
-  type DesktopLocalMirrorCircuitBreakerActionResult,
-  type DesktopLocalMirrorConflictDiffInput,
-  type DesktopLocalMirrorConflictDiffResult,
-  type DesktopLocalMirrorDownloadSkippedFileInput,
-  type DesktopLocalMirrorFileSyncState,
-  type DesktopLocalMirrorGetMirrorStateInput,
-  type DesktopLocalMirrorListConflictsInput,
-  type DesktopLocalMirrorMaterializeFileInput,
-  type DesktopLocalMirrorMaterializeFileResult,
-  type DesktopLocalMirrorOpenProgress,
-  type DesktopLocalMirrorOpenWorkspaceInput,
-  type DesktopLocalMirrorOpenWorkspaceResult,
-  type DesktopLocalMirrorPauseMirrorInput,
-  type DesktopLocalMirrorResolveConflictInput,
-  type DesktopLocalMirrorResolveConflictResult,
-  type DesktopLocalMirrorResumeMirrorInput,
-  type DesktopLocalMirrorRouteUpdateInput,
-  type DesktopLocalMirrorStopMirrorInput,
-  type DesktopLocalMirrorWorkspaceConflict,
-  type DesktopLocalMirrorWorkspaceStatus,
-  type EnvironmentId,
-  type LocalMirrorFilterOverrides,
-  type LocalMirrorManifestRequest,
-  type LocalMirrorOpsRequest,
-  type LocalMirrorSafetyValveSummary,
-  type LocalMirrorSkippedLargeFile,
-  type LocalMirrorSkippedSymlink,
-  type LocalMirrorSkippedSymlinkReason,
-  type LocalMirrorWatchServerMessage,
-} from "@t3tools/contracts";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import {
-  decompressZstd,
-  decompressZstdWithDictionary,
-  encodeSingleFileDictDelta,
-} from "@t3tools/shared/localMirrorDictDelta";
-import {
-  isExcludedLocalMirrorDirectory,
-  isExcludedLocalMirrorPath,
-  normalizeLocalMirrorFilterOverrides,
-} from "@t3tools/shared/localMirrorFilter";
+import * as C from "@t3tools/contracts";
+import { compressZstdWithDictionary } from "@t3tools/shared/localMirrorDictDelta";
+import * as Filter from "@t3tools/shared/localMirrorFilter";
+import * as FsT from "@t3tools/shared/localMirrorFsTranslation";
+import * as Native from "@t3tools/shared/localMirrorNativeHelper";
 import { errnoCode, isIgnoredLocalMirrorFileName } from "@t3tools/shared/localMirrorPath";
-import {
-  canonicalizeLocalMirrorPath,
-  detectNfcCollisions,
-  findCaseCollidingSibling,
-  findDiskCaseCollidingSibling,
-  isSymlinkUnsupportedError,
-  modeForExecutableBit,
-  probeFsCapabilities,
-  renameCaseOnlyTwoStep,
-  renameWithRetry,
-  resolveLocalExecutableBit,
-  validatePortableSymlinkTarget,
-  type LocalMirrorFsCapabilities,
-  type LocalMirrorNfcCollision,
-  type RenameWithRetryOptions,
-} from "@t3tools/shared/localMirrorFsTranslation";
-import type { LocalMirrorEditorLaunchTarget } from "@t3tools/shared/localMirrorLaunchGate";
-import {
-  reconcileThreeWayEntry,
-  reconcileWorkspaceTrees,
-  type LocalMirrorEntrySnapshot,
-  type LocalMirrorFileSnapshot,
-  type ThreeWayConflictReason,
-} from "@t3tools/shared/localMirrorReconcile";
-import {
-  evaluateMassDeletionCircuitBreaker,
-  formatUnifiedConflictDiff,
-  isBinaryContent,
-  normalizeConflictResolution,
-  type LocalMirrorCircuitBreakerTrigger,
-} from "@t3tools/shared/localMirrorSafety";
-import {
-  createNativeOrFallbackTreeScanner,
-  createNativeOrFallbackWorkspaceWatcher,
-} from "@t3tools/shared/localMirrorNativeHelper";
-import {
-  createWorkspaceSafetyScanScheduler,
-  type TreeScanner,
-  type TreeScanOptions,
-  type TreeScanStatCacheEntry,
-  type WorkspaceSafetyScanScheduler,
-  type WorkspaceSafetyScanSchedulerOptions,
-  type WorkspaceWatchEvent,
-  type WorkspaceWatchHandle,
-  type WorkspaceWatcher,
-} from "@t3tools/shared/localMirrorWatcher";
+import * as Rec from "@t3tools/shared/localMirrorReconcile";
+import * as Safety from "@t3tools/shared/localMirrorSafety";
+import * as Watch from "@t3tools/shared/localMirrorWatcher";
 import * as Option from "effect/Option";
-import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import type * as Types from "effect/Types";
-
-import {
-  ensureLocalMirrorCacheDirectories,
-  resolveWorkspaceMirrorCachePaths,
-  resolveWorkspaceMirrorChildPath,
-  resolveWorkspaceMirrorKey,
-} from "./LocalMirrorCacheLayout.ts";
-import {
-  createLocalMirrorConnectionManager,
-  type LocalMirrorAuthedFetchResult,
-  type LocalMirrorRouteDecision,
-} from "./LocalMirrorConnectionManager.ts";
+import * as Layout from "./LocalMirrorCacheLayout.ts";
 import type { LocalMirrorDiagnostics } from "./LocalMirrorDiagnostics.ts";
 import { createLocalMirrorPackHydrator } from "./LocalMirrorPackHydrator.ts";
-import type { LocalMirrorWebSocketLike } from "./LocalMirrorSingleFileEngine.ts";
+import * as S from "./localMirrorShared.ts";
 import {
   createLocalMirrorStandbyPool,
-  type LocalMirrorStandbyPoolOptions,
   type StandbySiblingSource,
-  type WarmStandbyInput,
 } from "./LocalMirrorStandbyPool.ts";
 
-const SYMLINKS_UNSUPPORTED_NOTICE =
+const NO_ACCESS = "No authenticated connection is available for this environment.";
+
+const SYMLINKS_NOTICE =
   "Symlinks were skipped because this filesystem does not permit unprivileged symlink creation (enable Windows Developer Mode to sync symlinks).";
 
-const MAX_ANCESTOR_BLOB_CACHE_BYTES = 1024 * 1024;
-const MIN_DICT_DELTA_PUT_BYTES = 128;
-const CIRCUIT_BREAKER_SAMPLE_PATHS_LIMIT = 10;
+const decodeManifest = Schema.decodeUnknownOption(C.LocalMirrorManifestResponseSchema);
 
-const decodeServerMessage = Schema.decodeUnknownOption(
-  Schema.fromJsonString(LocalMirrorWatchServerMessageSchema),
-);
-
-const decodeConflictResponse = Schema.decodeUnknownOption(LocalMirrorConflictResponseSchema);
-const decodeManifestResponse = Schema.decodeUnknownOption(LocalMirrorManifestResponseSchema);
-
-export interface LocalMirrorWorkspaceAccessRequest {
-  readonly environmentId: EnvironmentId;
-  readonly method: "GET" | "PUT" | "POST" | "DELETE" | "WS";
-  readonly path: string;
-  readonly forceRefresh?: boolean;
-}
-
-export interface LocalMirrorWorkspaceEngineOptions {
-  readonly cacheRoot: string;
-  readonly requestAccess: (
-    request: LocalMirrorWorkspaceAccessRequest,
-  ) => Promise<DesktopLocalMirrorAccessCredentials | null>;
-  readonly watcher?: WorkspaceWatcher;
-  readonly treeScanner?: TreeScanner;
-  readonly fetchFn?: (input: string | URL, init?: RequestInit) => Promise<Response>;
-  readonly createWebSocket?: (url: string) => LocalMirrorWebSocketLike;
-  readonly onMirrorStateChange?: (mirrors: readonly DesktopLocalMirrorWorkspaceStatus[]) => void;
-  readonly onOpenProgress?: (progress: DesktopLocalMirrorOpenProgress) => void;
-  readonly onSessionRevoked?: (environmentId: EnvironmentId) => void;
-  readonly diagnostics?: LocalMirrorDiagnostics;
-  readonly platform?: NodeJS.Platform;
-  readonly fsCapabilities?: LocalMirrorFsCapabilities;
-  readonly renameOptions?: RenameWithRetryOptions;
-  readonly now?: () => number;
-  readonly scheduleSafetyScanTimer?: (callback: () => void, delayMs: number) => () => void;
-  readonly probeCowSupport?: (stageDir: string) => Promise<boolean>;
-  readonly cloneFileFn?: (srcPath: string, dstPath: string) => Promise<void>;
-  readonly maxStandbyProjects?: number;
-  readonly maxNonCowStandbyBytes?: number;
-  readonly standbyPool?: ReturnType<typeof createLocalMirrorStandbyPool>;
-}
-
-interface PersistedWorkspaceAncestorDb {
-  readonly version: 1;
-  readonly environmentId: EnvironmentId;
-  readonly workspaceRoot: string;
-  readonly entries: Record<string, LocalMirrorEntrySnapshot>;
-}
-
-interface PersistedConflictMetadata {
-  readonly relativePath: string;
-  readonly reason: ThreeWayConflictReason;
-  readonly ancestor: LocalMirrorEntrySnapshot | null;
-  readonly remote: LocalMirrorEntrySnapshot | null;
-  readonly collidingPaths?: readonly string[];
-  readonly detectedAtMs?: number;
-}
-
-interface ActiveWorkspaceMirror {
-  readonly mirrorKey: string;
-  readonly watchId: string;
-  readonly environmentId: EnvironmentId;
-  readonly workspaceRoot: string;
-  projectId?: string;
-  commitSha?: string;
-  manifestRev?: number;
-  readonly localPath: string;
-  readonly ancestorDbPath: string;
-  readonly ancestorBlobsDirPath: string;
-  readonly conflictDirPath: string;
-  readonly stagingDirPath: string;
-  readonly ancestor: Map<string, LocalMirrorEntrySnapshot>;
-  readonly conflicts: Map<string, DesktopLocalMirrorWorkspaceConflict>;
-  readonly skippedSymlinks: Map<string, LocalMirrorSkippedSymlink>;
-  readonly notices: Set<string>;
-  readonly dirWatchers: Map<string, WorkspaceWatchHandle>;
-  readonly statCache: Map<string, TreeScanStatCacheEntry>;
-  safetyScanScheduler?: WorkspaceSafetyScanScheduler;
-  totalFiles?: number;
-  paused: boolean;
-  readonly skippedLargeFileEntries: Map<string, LocalMirrorSkippedLargeFile>;
-  filterOverrides: LocalMirrorFilterOverrides;
-  hasExplicitFilterOverrides: boolean;
-  readOnly: boolean;
-  pendingLocalChanges: number;
-  circuitBreaker: DesktopLocalMirrorCircuitBreaker | null;
-  state: DesktopLocalMirrorFileSyncState;
-  lastError?: string;
-  queue: Promise<void>;
-  localSyncQueued: boolean;
-  pendingLocalPaths: Set<string> | "full";
-  hydratingBackground: boolean;
-}
-
-interface EnvironmentWatchSocket {
-  ws: LocalMirrorWebSocketLike | null;
-  connecting: Promise<LocalMirrorWebSocketLike | null> | null;
-  readonly subscriptions: Map<string, ActiveWorkspaceMirror>;
-}
-
-function sha256Hex(bytes: Uint8Array): string {
-  return NodeCrypto.createHash("sha256").update(bytes).digest("hex");
-}
-
-const PersistedAncestorEntrySchema = Schema.Union([
-  Schema.Struct({
-    kind: Schema.Literal("file"),
-    sha256: Schema.String,
-    executable: Schema.Boolean,
-    sizeBytes: Schema.Number,
-    mtimeMs: Schema.Number,
-  }),
-  Schema.Struct({
-    kind: Schema.Literal("dir"),
-    mtimeMs: Schema.optionalKey(Schema.Number),
-  }),
-  Schema.Struct({
-    kind: Schema.Literal("symlink"),
-    target: Schema.String,
-    mtimeMs: Schema.optionalKey(Schema.Number),
-  }),
-]);
-
-const PersistedWorkspaceAncestorDbSchema = Schema.Struct({
-  version: Schema.Literal(1),
-  environmentId: Schema.String,
-  workspaceRoot: Schema.String,
-  entries: Schema.Record(Schema.String, PersistedAncestorEntrySchema),
-});
-
-const decodePersistedAncestorDb = Schema.decodeUnknownOption(
-  Schema.fromJsonString(PersistedWorkspaceAncestorDbSchema),
-);
-
-const PersistedConflictMetadataSchema = Schema.Struct({
+const ConflictMetaSchema = Schema.Struct({
   relativePath: Schema.String,
   reason: Schema.Literals([
     "divergent-edit",
@@ -286,4626 +41,2263 @@ const PersistedConflictMetadataSchema = Schema.Struct({
     "case-conflict",
     "nfc-collision",
   ]),
-  ancestor: Schema.NullOr(PersistedAncestorEntrySchema),
-  remote: Schema.NullOr(PersistedAncestorEntrySchema),
+  ancestor: Schema.NullOr(S.LocalMirrorEntrySchema),
+  remote: Schema.NullOr(S.LocalMirrorEntrySchema),
   collidingPaths: Schema.optionalKey(Schema.Array(Schema.String)),
   detectedAtMs: Schema.optional(Schema.Number),
 });
 
-const decodePersistedConflictMetadata = Schema.decodeUnknownOption(
-  Schema.fromJsonString(PersistedConflictMetadataSchema),
-);
+const decodeConflictMeta = Schema.decodeUnknownOption(Schema.fromJsonString(ConflictMetaSchema));
 
-async function cacheAncestorBlob(input: {
-  readonly blobsDirPath: string;
+export interface LocalMirrorWorkspaceEngineOptions extends S.MirrorEngineBaseOptions {
+  readonly watcher?: Watch.WorkspaceWatcher | undefined;
+  readonly treeScanner?: Watch.TreeScanner | undefined;
+  readonly onMirrorStateChange?:
+    | ((mirrors: readonly C.DesktopLocalMirrorWorkspaceStatus[]) => void)
+    | undefined;
+  readonly onOpenProgress?: ((progress: C.DesktopLocalMirrorOpenProgress) => void) | undefined;
+  readonly diagnostics?: LocalMirrorDiagnostics | undefined;
+  readonly wsReconnectBaseDelayMs?: number | undefined;
+  readonly standbyPool?: ReturnType<typeof createLocalMirrorStandbyPool> | undefined;
+}
+
+interface ActiveMirror {
+  readonly mirrorKey: string;
+  readonly watchId: string;
+  readonly environmentId: C.EnvironmentId;
+  readonly workspaceRoot: string;
+  projectId?: string;
+  commitSha?: string;
+  manifestRev?: number;
+  readonly localPath: string;
+  readonly ancestorDbPath: string;
+  readonly ancestorBlobsDirPath: string;
+  readonly conflictDirPath: string;
   readonly stagingDirPath: string;
-  readonly sha256: string;
-  readonly bytes: Uint8Array;
-  readonly platform: NodeJS.Platform;
-  readonly renameOptions?: RenameWithRetryOptions | undefined;
-}): Promise<void> {
-  if (input.bytes.byteLength > MAX_ANCESTOR_BLOB_CACHE_BYTES) return;
-
-  if (!/^[0-9a-f]{64}$/.test(input.sha256)) return;
-
-  const blobPath = NodePath.join(input.blobsDirPath, input.sha256);
-
-  try {
-    await NodeFSP.access(blobPath);
-
-    return;
-  } catch {
-    // Cache miss; write atomically below.
-  }
-
-  await atomicWriteBytes({
-    targetPath: blobPath,
-    stagingDirPath: input.stagingDirPath,
-    bytes: input.bytes,
-    supportsExecBit: false,
-    platform: input.platform,
-    renameOptions: input.renameOptions,
-  }).catch(() => undefined);
+  readonly ancestor: Map<string, Rec.LocalMirrorEntrySnapshot>;
+  readonly conflicts: Map<string, C.DesktopLocalMirrorWorkspaceConflict>;
+  readonly skippedSymlinks: Map<string, C.LocalMirrorSkippedSymlink>;
+  readonly notices: Set<string>;
+  readonly dirWatchers: Map<string, Watch.WorkspaceWatchHandle>;
+  readonly statCache: Map<string, Watch.TreeScanStatCacheEntry>;
+  safetyScanScheduler?: Watch.WorkspaceSafetyScanScheduler;
+  totalFiles?: number;
+  paused: boolean;
+  stopped: boolean;
+  readonly skippedLarge: Map<string, C.LocalMirrorSkippedLargeFile>;
+  filterOverrides: C.LocalMirrorFilterOverrides;
+  hasExplicitFilterOverrides: boolean;
+  readOnly: boolean;
+  pendingLocalChanges: number;
+  circuitBreaker: C.DesktopLocalMirrorCircuitBreaker | null;
+  breakerDeletedPaths: ReadonlySet<string> | null;
+  state: C.DesktopLocalMirrorFileSyncState;
+  lastError?: string | undefined;
+  queue: Promise<void>;
+  localSyncQueued: boolean;
+  hydratingBackground: boolean;
 }
 
-async function readOptionalBytes(filePath: string): Promise<Uint8Array | null> {
-  try {
-    return new Uint8Array(await NodeFSP.readFile(filePath));
-  } catch (error) {
-    if (error instanceof Error && errnoCode(error) === "ENOENT") return null;
+type RemoteFileOk = Extract<S.FetchedRemoteFileResult, { readonly ok: true }>;
 
-    return null;
-  }
-}
+type ChildOk = Extract<Layout.WorkspaceMirrorChildPathResult, { readonly ok: true }>;
 
-function toCircuitBreakerStatus(
-  trigger: LocalMirrorCircuitBreakerTrigger,
-): DesktopLocalMirrorCircuitBreaker {
-  return {
-    kind: trigger.kind,
-    direction: trigger.direction,
-    ancestorFileCount: trigger.ancestorFileCount,
-    deletedFileCount: trigger.deletedFileCount,
-    remainingFileCount: trigger.remainingFileCount,
-    ratio: trigger.ratio,
-    sampleDeletedPaths: trigger.deletedPaths.slice(0, CIRCUIT_BREAKER_SAMPLE_PATHS_LIMIT),
-    triggeredAtMs: Date.now(),
-  };
-}
+const REMOTE_MUT = new Set([
+  "create-remote-dir",
+  "rename-remote",
+  "push-file",
+  "push-symlink",
+  "delete-remote-file",
+  "delete-remote-symlink",
+  "delete-remote-dir",
+]);
 
-function formatCircuitBreakerError(trigger: LocalMirrorCircuitBreakerTrigger): string {
-  if (trigger.kind === "root-emptied") {
-    return trigger.direction === "local-to-remote"
-      ? `Sync halted: Local Mirror root became empty (0 of ${trigger.ancestorFileCount} files).`
-      : `Sync halted: Remote workspace became empty (0 of ${trigger.ancestorFileCount} files).`;
-  }
+const REMOTE_DEL = new Set(["delete-remote-file", "delete-remote-symlink", "delete-remote-dir"]);
 
-  const pct = Math.round(trigger.ratio * 100);
+const toFileSnap = (r: RemoteFileOk): Rec.LocalMirrorFileSnapshot => ({
+  kind: "file",
+  sha256: r.sha256,
+  executable: r.executable,
+  sizeBytes: r.bytes.byteLength,
+  mtimeMs: r.mtimeMs,
+});
 
-  return `Sync paused: ${trigger.deletedFileCount} of ${trigger.ancestorFileCount} files (${pct}%) were deleted locally.`;
-}
+export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEngineOptions) {
+  const rt = S.createMirrorRuntime(options);
+  const ownedWatcher = options.watcher ? null : Native.createNativeOrFallbackWorkspaceWatcher();
+  const watcher = ownedWatcher ?? options.watcher!;
+  const ownedScanner = options.treeScanner ? null : Native.createNativeOrFallbackTreeScanner();
+  const treeScanner = ownedScanner ?? options.treeScanner!;
+  const mirrors = new Map<string, ActiveMirror>();
+  let [disposed, cacheDirsEnsured] = [false, false];
 
-function buildFileApiPath(workspaceRoot: string, relativePath: string): string {
-  const params = new URLSearchParams({ workspaceRoot, relativePath });
+  const isLive = (m: ActiveMirror) => !disposed && !m.stopped && mirrors.has(m.mirrorKey);
 
-  return `${LOCAL_MIRROR_FILE_ROUTE}?${params.toString()}`;
-}
+  const getMirror = (envId: C.EnvironmentId, root: string) =>
+    mirrors.get(Layout.resolveWorkspaceMirrorKey(envId, root));
 
-function isRemoteMutationOpKind(kind: string): boolean {
-  return (
-    kind === "create-remote-dir" ||
-    kind === "rename-remote" ||
-    kind === "push-file" ||
-    kind === "push-symlink" ||
-    kind === "delete-remote-file" ||
-    kind === "delete-remote-symlink" ||
-    kind === "delete-remote-dir"
-  );
-}
+  const child = (m: ActiveMirror, rel: string) =>
+    Layout.resolveWorkspaceMirrorChildPath(m.localPath, rel);
 
-function wrapNativeWebSocket(url: string): LocalMirrorWebSocketLike {
-  const nativeWs = new globalThis.WebSocket(url);
-
-  return {
-    get readyState() {
-      return nativeWs.readyState;
-    },
-    addEventListener(type, listener) {
-      nativeWs.addEventListener(type, (event) => {
-        if ("data" in event) {
-          const data = event.data;
-          listener(Predicate.isString(data) ? { data } : {});
-
-          return;
-        }
-
-        listener({});
-      });
-    },
-    send(data) {
-      nativeWs.send(data);
-    },
-    close() {
-      nativeWs.close();
-    },
-  };
-}
-
-async function atomicWriteBytes(input: {
-  readonly targetPath: string;
-  readonly stagingDirPath: string;
-  readonly bytes: Uint8Array;
-  readonly executable?: boolean;
-  readonly supportsExecBit: boolean;
-  readonly platform: NodeJS.Platform;
-  readonly renameOptions?: RenameWithRetryOptions | undefined;
-}): Promise<{ readonly mtimeMs: number }> {
-  await NodeFSP.mkdir(NodePath.dirname(input.targetPath), { recursive: true, mode: 0o700 });
-  await NodeFSP.mkdir(input.stagingDirPath, { recursive: true, mode: 0o700 });
-
-  const stagePath = NodePath.join(input.stagingDirPath, `.wino-stage-${NodeCrypto.randomUUID()}`);
-
-  const retryOptions: RenameWithRetryOptions = {
-    ...input.renameOptions,
-    platform: input.platform,
-  };
-
-  try {
-    await NodeFSP.writeFile(stagePath, input.bytes, { mode: 0o600 });
-
-    if (input.supportsExecBit && input.executable !== undefined) {
-      await NodeFSP.chmod(stagePath, modeForExecutableBit(input.executable));
+  const clearSyncedIfClean = (m: ActiveMirror) => {
+    if (!m.conflicts.size && !m.circuitBreaker) {
+      m.state = "synced";
+      delete m.lastError;
     }
+  };
 
-    try {
-      await renameWithRetry(stagePath, input.targetPath, retryOptions);
-    } catch (error) {
-      if (!(error instanceof Error) || errnoCode(error) !== "EXDEV") throw error;
+  const clearBreaker = (m: ActiveMirror, next: C.DesktopLocalMirrorFileSyncState) => {
+    [m.circuitBreaker, m.breakerDeletedPaths, m.state] = [null, null, next];
+    delete m.lastError;
+  };
 
-      const sameDirStage = NodePath.join(
-        NodePath.dirname(input.targetPath),
-        `.wino-stage-${NodeCrypto.randomUUID()}`,
-      );
+  const scanLocal = async (m: ActiveMirror) => {
+    const supportsExec = (await rt.ensureCaps()).supportsExecBit;
+    const tree = new Map<string, Rec.LocalMirrorEntrySnapshot>();
+    const rawPaths: string[] = [];
+    const skippedSymlinks: C.LocalMirrorSkippedSymlink[] = [];
+    const failedPrefixes = new Set<string>();
+    let incomplete = false;
 
-      try {
-        await NodeFSP.writeFile(sameDirStage, input.bytes, { mode: 0o600 });
-
-        if (input.supportsExecBit && input.executable !== undefined) {
-          await NodeFSP.chmod(sameDirStage, modeForExecutableBit(input.executable));
-        }
-
-        await renameWithRetry(sameDirStage, input.targetPath, retryOptions);
-      } catch (innerError) {
-        await NodeFSP.unlink(sameDirStage).catch(() => undefined);
-        throw innerError;
-      } finally {
-        await NodeFSP.unlink(stagePath).catch(() => undefined);
+    const markIo = (p: string, e: Error | null) => {
+      if (!e || errnoCode(e) !== "ENOENT") {
+        incomplete = true;
+        failedPrefixes.add(p);
       }
-    }
-
-    const stat = await NodeFSP.lstat(input.targetPath);
-
-    return { mtimeMs: stat.mtimeMs };
-  } catch (error) {
-    await NodeFSP.unlink(stagePath).catch(() => undefined);
-    throw error;
-  }
-}
-
-async function persistAncestorDb(
-  mirror: ActiveWorkspaceMirror,
-  supportsExecBit: boolean,
-  platform: NodeJS.Platform,
-  renameOptions?: RenameWithRetryOptions,
-): Promise<void> {
-  const entries: Record<string, LocalMirrorEntrySnapshot> = {};
-
-  for (const [key, value] of mirror.ancestor.entries()) {
-    entries[key] = value;
-  }
-
-  const db: PersistedWorkspaceAncestorDb = {
-    version: 1,
-    environmentId: mirror.environmentId,
-    workspaceRoot: mirror.workspaceRoot,
-    entries,
-  };
-
-  await atomicWriteBytes({
-    targetPath: mirror.ancestorDbPath,
-    stagingDirPath: mirror.stagingDirPath,
-    bytes: new TextEncoder().encode(JSON.stringify(db)),
-    supportsExecBit,
-    platform,
-    renameOptions,
-  });
-}
-
-async function loadPersistedAncestorDb(
-  ancestorDbPath: string,
-): Promise<Map<string, LocalMirrorEntrySnapshot> | null> {
-  try {
-    const raw = await NodeFSP.readFile(ancestorDbPath, "utf8");
-    const parsed = decodePersistedAncestorDb(raw);
-
-    if (Option.isNone(parsed)) return null;
-
-    const map = new Map<string, LocalMirrorEntrySnapshot>();
-
-    for (const [key, value] of Object.entries(parsed.value.entries)) {
-      map.set(canonicalizeLocalMirrorPath(key), value);
-    }
-
-    return map;
-  } catch {
-    return null;
-  }
-}
-
-async function readLocalFileSnapshot(
-  localPath: string,
-  supportsExecBit: boolean,
-  ancestorExecutable: boolean,
-): Promise<{ readonly bytes: Uint8Array; readonly snapshot: LocalMirrorFileSnapshot } | null> {
-  try {
-    const [stat, bytes] = await Promise.all([
-      NodeFSP.lstat(localPath),
-      NodeFSP.readFile(localPath),
-    ]);
-
-    if (!stat.isFile()) return null;
-
-    return {
-      bytes,
-      snapshot: {
-        kind: "file",
-        sha256: sha256Hex(bytes),
-        executable: resolveLocalExecutableBit({
-          mode: stat.mode,
-          supportsExecBit,
-          ancestorExecutable,
-        }),
-        sizeBytes: bytes.byteLength,
-        mtimeMs: stat.mtimeMs,
-      },
     };
-  } catch (error) {
-    if (error instanceof Error && errnoCode(error) === "ENOENT") return null;
-    throw error;
-  }
-}
 
-async function scanLocalMirrorTree(
-  mirrorLocalPath: string,
-  ancestor: ReadonlyMap<string, LocalMirrorEntrySnapshot>,
-  supportsExecBit: boolean,
-  filterOverrides?: LocalMirrorFilterOverrides,
-  treeScanner?: TreeScanner,
-  statCache?: Map<string, TreeScanStatCacheEntry>,
-): Promise<{
-  readonly tree: Map<string, LocalMirrorEntrySnapshot>;
-  readonly nfcCollisions: readonly LocalMirrorNfcCollision[];
-  readonly skippedSymlinks: readonly LocalMirrorSkippedSymlink[];
-}> {
-  const tree = new Map<string, LocalMirrorEntrySnapshot>();
-  const rawDiskPaths: string[] = [];
-  const skippedSymlinks: LocalMirrorSkippedSymlink[] = [];
+    const scan = await treeScanner
+      .scanTree(
+        m.localPath,
+        m.filterOverrides.includeGlobs.length
+          ? {
+              maxFileBytes: Number.MAX_SAFE_INTEGER,
+              computeSha256: true,
+              statCache: m.statCache,
+              ignoreDirs: [],
+            }
+          : { maxFileBytes: Number.MAX_SAFE_INTEGER, computeSha256: true, statCache: m.statCache },
+      )
+      .catch((e) => (markIo("", e instanceof Error ? e : null), null));
 
-  // Use the Rust native (or pure-TS fallback) TreeScanner seam for parallel stat-cached file/symlink scanning & SHA-256.
-  const scanOptions: Types.Mutable<TreeScanOptions> = {
-    maxFileBytes: Number.MAX_SAFE_INTEGER,
-    computeSha256: true,
-  };
+    if (scan) {
+      const seen = new Set<string>();
 
-  if (statCache !== undefined) {
-    scanOptions.statCache = statCache;
-  }
+      for (const e of [...scan.entries].sort((a, b) =>
+        a.relativePath.localeCompare(b.relativePath),
+      )) {
+        const raw = e.relativePath.replace(/\\/g, "/");
+        const rel = FsT.canonicalizeLocalMirrorPath(raw);
 
-  if (filterOverrides !== undefined && filterOverrides.includeGlobs.length > 0) {
-    scanOptions.ignoreDirs = [];
-  }
-
-  const scanResult =
-    treeScanner !== undefined
-      ? await treeScanner.scanTree(mirrorLocalPath, scanOptions).catch(() => null)
-      : null;
-
-  if (scanResult !== null) {
-    const sortedEntries = [...scanResult.entries].sort((a, b) =>
-      a.relativePath.localeCompare(b.relativePath),
-    );
-
-    const seenCacheKeys = new Set<string>();
-
-    for (const entry of sortedEntries) {
-      const rawRel = entry.relativePath.replace(/\\/g, "/");
-      const rel = canonicalizeLocalMirrorPath(rawRel);
-
-      if (entry.kind === "symlink") {
-        if (isExcludedLocalMirrorPath(rel, filterOverrides)) continue;
-        rawDiskPaths.push(rawRel);
+        if (Filter.isExcludedLocalMirrorPath(rel, m.filterOverrides)) continue;
+        rawPaths.push(raw);
 
         if (tree.has(rel)) continue;
 
-        if (entry.symlinkTarget === undefined) continue;
+        if (e.kind === "symlink") {
+          if (e.symlinkTarget !== undefined) {
+            const v = FsT.validatePortableSymlinkTarget({
+              linkRelativePath: rel,
+              rawTarget: e.symlinkTarget,
+            });
 
-        const validated = validatePortableSymlinkTarget({
-          linkRelativePath: rel,
-          rawTarget: entry.symlinkTarget,
-        });
+            if (!v.ok) skippedSymlinks.push({ relativePath: rel, reason: v.reason });
+            else tree.set(rel, { kind: "symlink", target: v.portableTarget, mtimeMs: e.mtimeMs });
+          }
 
-        if (!validated.ok) {
-          skippedSymlinks.push({ relativePath: rel, reason: validated.reason });
           continue;
         }
 
-        tree.set(rel, {
-          kind: "symlink",
-          target: validated.portableTarget,
-          mtimeMs: entry.mtimeMs,
-        });
-        continue;
-      }
+        const anc = m.ancestor.get(rel);
+        const ancExec = anc?.kind === "file" ? anc.executable : false;
 
-      if (isExcludedLocalMirrorPath(rel, filterOverrides)) continue;
-      rawDiskPaths.push(rawRel);
+        const loaded =
+          e.sha256 !== undefined
+            ? {
+                sha256: e.sha256,
+                sizeBytes: e.sizeBytes,
+                mtimeMs: e.mtimeMs,
+                executable: supportsExec ? e.executable : ancExec,
+              }
+            : await S.readLocalFile(
+                NodePath.join(m.localPath, ...raw.split("/")),
+                supportsExec,
+                ancExec,
+              )
+                .then((r) => r?.snapshot ?? null)
+                .catch((err) => (markIo(rel, err instanceof Error ? err : null), null));
 
-      if (tree.has(rel)) continue;
-
-      const ancEntry = ancestor.get(rel);
-      const ancExec = ancEntry?.kind === "file" ? ancEntry.executable : false;
-
-      let sha256 = entry.sha256;
-      let sizeBytes = entry.sizeBytes;
-      let mtimeMs = entry.mtimeMs;
-      let executable = supportsExecBit ? entry.executable : ancExec;
-
-      if (sha256 === undefined) {
-        const abs = NodePath.join(mirrorLocalPath, ...rawRel.split("/"));
-        const loaded = await readLocalFileSnapshot(abs, supportsExecBit, ancExec).catch(() => null);
-
-        if (loaded === null) continue;
-        sha256 = loaded.snapshot.sha256;
-        sizeBytes = loaded.snapshot.sizeBytes;
-        mtimeMs = loaded.snapshot.mtimeMs;
-        executable = loaded.snapshot.executable;
-      }
-
-      tree.set(rel, {
-        kind: "file",
-        sha256,
-        executable,
-        sizeBytes,
-        mtimeMs,
-      });
-
-      if (statCache !== undefined) {
-        seenCacheKeys.add(rawRel);
-        statCache.set(rawRel, {
-          sizeBytes,
-          mtimeMs,
-          ino: entry.ino,
-          sha256,
+        if (!loaded) continue;
+        tree.set(rel, { kind: "file", ...loaded });
+        seen.add(raw);
+        m.statCache.set(raw, {
+          sizeBytes: loaded.sizeBytes,
+          mtimeMs: loaded.mtimeMs,
+          ino: e.ino,
+          sha256: loaded.sha256,
         });
       }
+
+      for (const k of m.statCache.keys()) if (!seen.has(k)) m.statCache.delete(k);
     }
 
-    if (statCache !== undefined) {
-      for (const cachedKey of statCache.keys()) {
-        if (!seenCacheKeys.has(cachedKey)) {
-          statCache.delete(cachedKey);
-        }
+    for (const d of (
+      await S.walkCleanTree(m.localPath, m.filterOverrides, { onIoError: markIo, rawPaths })
+    ).dirs)
+      if (!tree.has(d.rel)) {
+        const st = await NodeFSP.lstat(d.abs).catch(
+          (e) => (markIo(d.rel, e instanceof Error ? e : null), null),
+        );
+
+        if (st?.isDirectory()) tree.set(d.rel, { kind: "dir", mtimeMs: st.mtimeMs });
       }
-    }
-
-    // Lightweight directory-only walk (zero file opens/hashes) to retain empty dirs and detect dir NFC collisions.
-    const dirStack: Array<{
-      readonly absDir: string;
-      readonly relDir: string;
-      readonly rawDir: string;
-    }> = [{ absDir: mirrorLocalPath, relDir: "", rawDir: "" }];
-
-    while (dirStack.length > 0) {
-      const current = dirStack.pop()!;
-      let dirents;
-
-      try {
-        dirents = await NodeFSP.readdir(current.absDir, { withFileTypes: true });
-      } catch {
-        continue;
-      }
-
-      dirents.sort((a, b) => a.name.localeCompare(b.name));
-
-      for (const dirent of dirents) {
-        if (!dirent.isDirectory() || dirent.isSymbolicLink()) continue;
-
-        const name = canonicalizeLocalMirrorPath(dirent.name);
-        const rel = current.relDir.length === 0 ? name : `${current.relDir}/${name}`;
-
-        const rawRel =
-          current.rawDir.length === 0 ? dirent.name : `${current.rawDir}/${dirent.name}`;
-
-        if (isExcludedLocalMirrorDirectory(rel, filterOverrides)) continue;
-
-        rawDiskPaths.push(rawRel);
-
-        if (tree.has(rel)) continue;
-
-        const abs = NodePath.join(current.absDir, dirent.name);
-        const dirStat = await NodeFSP.lstat(abs).catch(() => null);
-
-        if (dirStat === null || !dirStat.isDirectory()) continue;
-
-        tree.set(rel, { kind: "dir", mtimeMs: dirStat.mtimeMs });
-        dirStack.push({ absDir: abs, relDir: rel, rawDir: rawRel });
-      }
-    }
 
     return {
       tree,
-      nfcCollisions: detectNfcCollisions(rawDiskPaths),
+      nfcCollisions: FsT.detectNfcCollisions(rawPaths),
       skippedSymlinks,
+      incomplete,
+      failedPrefixes,
     };
-  }
-
-  const stack: Array<{
-    readonly absDir: string;
-    readonly relDir: string;
-    readonly rawDir: string;
-  }> = [{ absDir: mirrorLocalPath, relDir: "", rawDir: "" }];
-
-  while (stack.length > 0) {
-    const current = stack.pop()!;
-    let dirents;
-
-    try {
-      dirents = await NodeFSP.readdir(current.absDir, { withFileTypes: true });
-    } catch {
-      continue;
-    }
-
-    dirents.sort((a, b) => a.name.localeCompare(b.name));
-
-    for (const dirent of dirents) {
-      const name = canonicalizeLocalMirrorPath(dirent.name);
-      const rel = current.relDir.length === 0 ? name : `${current.relDir}/${name}`;
-      const rawRel = current.rawDir.length === 0 ? dirent.name : `${current.rawDir}/${dirent.name}`;
-      const abs = NodePath.join(current.absDir, dirent.name);
-
-      if (dirent.isSymbolicLink()) {
-        if (isExcludedLocalMirrorPath(rel, filterOverrides)) continue;
-
-        rawDiskPaths.push(rawRel);
-
-        if (tree.has(rel)) continue;
-
-        let rawTarget: string;
-        let linkStat;
-
-        try {
-          [rawTarget, linkStat] = await Promise.all([NodeFSP.readlink(abs), NodeFSP.lstat(abs)]);
-        } catch {
-          continue;
-        }
-
-        if (!linkStat.isSymbolicLink()) continue;
-
-        const validated = validatePortableSymlinkTarget({
-          linkRelativePath: rel,
-          rawTarget,
-        });
-
-        if (!validated.ok) {
-          skippedSymlinks.push({ relativePath: rel, reason: validated.reason });
-          continue;
-        }
-
-        tree.set(rel, {
-          kind: "symlink",
-          target: validated.portableTarget,
-          mtimeMs: linkStat.mtimeMs,
-        });
-        continue;
-      }
-
-      if (dirent.isDirectory()) {
-        if (isExcludedLocalMirrorDirectory(rel, filterOverrides)) continue;
-
-        rawDiskPaths.push(rawRel);
-
-        if (tree.has(rel)) continue;
-
-        let dirStat;
-
-        try {
-          dirStat = await NodeFSP.lstat(abs);
-        } catch {
-          continue;
-        }
-
-        if (!dirStat.isDirectory()) continue;
-
-        tree.set(rel, { kind: "dir", mtimeMs: dirStat.mtimeMs });
-        stack.push({ absDir: abs, relDir: rel, rawDir: rawRel });
-        continue;
-      }
-
-      if (!dirent.isFile() || isExcludedLocalMirrorPath(rel, filterOverrides)) continue;
-
-      rawDiskPaths.push(rawRel);
-
-      if (tree.has(rel)) continue;
-
-      const ancEntry = ancestor.get(rel);
-      const ancExec = ancEntry?.kind === "file" ? ancEntry.executable : false;
-      const loaded = await readLocalFileSnapshot(abs, supportsExecBit, ancExec).catch(() => null);
-
-      if (loaded !== null) {
-        tree.set(rel, loaded.snapshot);
-      }
-    }
-  }
-
-  return {
-    tree,
-    nfcCollisions: detectNfcCollisions(rawDiskPaths),
-    skippedSymlinks,
   };
-}
 
-export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEngineOptions) {
-  const platform = options.platform ?? HostProcess.Platform.defaultValue();
+  const runQueued = async <T>(m: ActiveMirror, fallback: T, fn: () => Promise<T>) => {
+    let out = fallback;
+    await rt.enqueue(m, async () => void (out = await fn()));
 
-  const ownedWatcher =
-    options.watcher === undefined ? createNativeOrFallbackWorkspaceWatcher() : null;
+    return out;
+  };
 
-  const watcher: WorkspaceWatcher =
-    ownedWatcher ?? options.watcher ?? createNativeOrFallbackWorkspaceWatcher();
+  const syncReadOnly = (envId: C.EnvironmentId) => {
+    const ro = rt.conn.isReadOnly(envId);
 
-  const ownedTreeScanner =
-    options.treeScanner === undefined ? createNativeOrFallbackTreeScanner() : null;
+    for (const m of mirrors.values()) if (m.environmentId === envId) m.readOnly = ro;
+  };
 
-  const treeScanner: TreeScanner =
-    ownedTreeScanner ?? options.treeScanner ?? createNativeOrFallbackTreeScanner();
+  const sortedByRel = <T extends { readonly relativePath: string }>(map: Map<string, T>) =>
+    map.size
+      ? [...map.values()].sort((a, b) => a.relativePath.localeCompare(b.relativePath))
+      : undefined;
 
-  const fetchFn = options.fetchFn ?? ((input, init) => globalThis.fetch(input, init));
-  const createWebSocket = options.createWebSocket ?? wrapNativeWebSocket;
-  const renameOptions = options.renameOptions;
-  const now = options.now ?? (() => Date.now());
+  const toStatus = (m: ActiveMirror): C.DesktopLocalMirrorWorkspaceStatus => {
+    const out: Types.Mutable<C.DesktopLocalMirrorWorkspaceStatus> = {
+      environmentId: m.environmentId,
+      workspaceRoot: m.workspaceRoot,
+      localPath: m.localPath,
+      state: m.state,
+      syncedFiles: [...m.ancestor.values()].filter((e) => e.kind === "file").length,
+      skippedLargeFiles: m.skippedLarge.size,
+      conflicts: [...m.conflicts.values()],
+      readOnly: m.readOnly,
+    };
 
-  let cachedCapabilities: LocalMirrorFsCapabilities | null = options.fsCapabilities ?? null;
+    S.setIf(out, "skippedLargeFileEntries", sortedByRel(m.skippedLarge));
+    S.setIf(out, "skippedSymlinks", sortedByRel(m.skippedSymlinks));
+    S.setIf(out, "notices", m.notices.size ? [...m.notices] : undefined);
+    S.setIf(out, "pendingLocalChanges", m.pendingLocalChanges || undefined);
+    S.setIf(out, "circuitBreaker", m.circuitBreaker ?? undefined);
+    S.setIf(out, "lastError", m.lastError);
 
-  const getFsCapabilities = async (): Promise<LocalMirrorFsCapabilities> => {
-    if (cachedCapabilities !== null) return cachedCapabilities;
+    return out;
+  };
 
-    try {
-      cachedCapabilities = await probeFsCapabilities(options.cacheRoot, { platform });
-    } catch {
-      cachedCapabilities = {
-        dev: 0,
-        caseSensitive: platform === "linux",
-        supportsSymlinks: platform !== "win32",
-        supportsExecBit: platform !== "win32",
-        supportsClone: false,
+  const listMirrors = () => [...mirrors.values()].map(toStatus);
+  const emitState = () => options.onMirrorStateChange?.(listMirrors());
+
+  const readFile = async (
+    localPath: string,
+    anc: Rec.LocalMirrorEntrySnapshot | null | undefined,
+  ) =>
+    S.readLocalFile(
+      localPath,
+      (await rt.ensureCaps()).supportsExecBit,
+      anc?.kind === "file" ? anc.executable : false,
+    ).catch(() => null);
+
+  const cacheBlob = async (m: ActiveMirror, sha: string, bytes: Uint8Array) => {
+    if (bytes.byteLength > 1024 * 1024) return;
+    await S.mkdirp(m.ancestorBlobsDirPath);
+    const dst = NodePath.join(m.ancestorBlobsDirPath, sha);
+
+    if (!(await S.pathExists(dst)))
+      await rt.writeAtom(m.stagingDirPath, dst, bytes).catch(() => undefined);
+  };
+
+  const persistDb = async (m: ActiveMirror) => {
+    if (!m.stopped)
+      await rt.writeJson(m.ancestorDbPath, m.stagingDirPath, {
+        version: 1,
+        environmentId: m.environmentId,
+        workspaceRoot: m.workspaceRoot,
+        entries: Object.fromEntries(m.ancestor),
+      });
+  };
+
+  const writeLocalFile = async (m: ActiveMirror, c: ChildOk, r: RemoteFileOk) => {
+    const w = await rt.writeAtom(
+      m.stagingDirPath,
+      c.localPath,
+      r.bytes,
+      r.executable,
+      (await rt.ensureCaps()).supportsExecBit,
+      m.localPath,
+    );
+
+    m.ancestor.set(c.normalizedRelativePath, { ...toFileSnap(r), mtimeMs: w.mtimeMs });
+  };
+
+  const writeAndCache = async (m: ActiveMirror, c: ChildOk, r: RemoteFileOk) => {
+    await writeLocalFile(m, c, r);
+    await cacheBlob(m, r.sha256, r.bytes);
+  };
+
+  const scanAndPlan = async (
+    m: ActiveMirror,
+    remote: ReadonlyMap<string, Rec.LocalMirrorEntrySnapshot>,
+  ) => {
+    const s = await scanLocal(m);
+
+    for (const l of s.skippedSymlinks) recordSkipLink(m, l.relativePath, l.reason);
+
+    for (const c of s.nfcCollisions)
+      await hold(m, c.canonicalPath, "nfc-collision", null, undefined, c.collidingDiskPaths);
+
+    const raw = Rec.reconcileWorkspaceTrees({
+      ancestor: m.ancestor,
+      local: s.tree,
+      remote,
+      heldPaths: new Set(m.conflicts.keys()),
+    });
+
+    const ops = !s.incomplete
+      ? raw
+      : raw.filter(
+          (op) =>
+            !(
+              REMOTE_DEL.has(op.kind) &&
+              "relativePath" in op &&
+              (s.failedPrefixes.has("") ||
+                [...s.failedPrefixes].some(
+                  (p) => op.relativePath === p || op.relativePath.startsWith(`${p}/`),
+                ))
+            ),
+        );
+
+    const trigger =
+      s.incomplete && s.failedPrefixes.has("")
+        ? null
+        : Safety.evaluateMassDeletionCircuitBreaker({
+            ancestor: m.ancestor,
+            local: s.tree,
+            remote,
+            ops,
+          });
+
+    return { tree: s.tree, ops, trigger };
+  };
+
+  const countPending = async (m: ActiveMirror) =>
+    Rec.reconcileWorkspaceTrees({
+      ancestor: m.ancestor,
+      local: (await scanLocal(m)).tree,
+      remote: m.ancestor,
+      heldPaths: new Set(m.conflicts.keys()),
+    }).filter((o) => REMOTE_MUT.has(o.kind)).length;
+
+  const markDisconnected = (m: ActiveMirror) =>
+    rt.enqueue(m, async () => {
+      m.state = "disconnected";
+      m.pendingLocalChanges = await countPending(m);
+      emitState();
+    });
+
+  const authedFetch = async (i: Parameters<typeof rt.conn.authedFetch>[0]) => {
+    const r = await rt.conn.authedFetch(i);
+    syncReadOnly(i.environmentId);
+
+    return r.ok ? r.response : null;
+  };
+
+  const postJson = (
+    envId: C.EnvironmentId,
+    path: string,
+    body: C.LocalMirrorOpsRequest | C.LocalMirrorWorktreeDeltaRequest,
+  ) =>
+    authedFetch({
+      environmentId: envId,
+      method: "POST",
+      path,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+
+  const fetchFile = async (m: ActiveMirror, rel: string) =>
+    S.fetchRemoteFileBytes(
+      await authedFetch({
+        environmentId: m.environmentId,
+        method: "GET",
+        path: S.buildFileApiPath(m.workspaceRoot, rel),
+      }),
+      rel,
+    );
+
+  const loadManifest = async (m: ActiveMirror, summaryOnly?: boolean) => {
+    const body: Types.Mutable<C.LocalMirrorManifestRequest> = { workspaceRoot: m.workspaceRoot };
+    S.setIf(body, "summaryOnly", summaryOnly || undefined);
+    S.setIf(body, "filterOverrides", m.hasExplicitFilterOverrides ? m.filterOverrides : undefined);
+
+    const res = await rt.conn.authedFetch({
+      environmentId: m.environmentId,
+      method: "POST",
+      path: C.LOCAL_MIRROR_MANIFEST_ROUTE,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+
+    syncReadOnly(m.environmentId);
+
+    if (!res.ok)
+      return {
+        ok: false as const,
+        disconnected: res.reason === "offline" || res.reason === "network-error",
+        status: 0,
+        message: res.message,
       };
-    }
 
-    return cachedCapabilities;
+    const dec = res.response.ok
+      ? decodeManifest(await res.response.json().catch(() => null))
+      : Option.none();
+
+    return Option.isSome(dec)
+      ? { ok: true as const, manifest: dec.value, readOnly: res.readOnly }
+      : {
+          ok: false as const,
+          disconnected: false,
+          status: res.response.status,
+          message: res.response.ok
+            ? "Invalid manifest response from remote server."
+            : `Manifest request failed (HTTP ${res.response.status}).`,
+        };
   };
 
-  const connectionManagerOptions: Types.Mutable<
-    Parameters<typeof createLocalMirrorConnectionManager>[0]
-  > = {
-    requestAccess: options.requestAccess,
-    fetchFn,
-  };
+  const packHydrator = createLocalMirrorPackHydrator({
+    authedFetch,
+    platform: rt.platform,
+    nowMs: rt.now,
+    onOpenProgress: options.onOpenProgress,
+    diagnostics: options.diagnostics,
+  });
 
-  if (options.now !== undefined) {
-    connectionManagerOptions.now = options.now;
-  }
+  const ownsStandby = !options.standbyPool;
 
-  const connectionManager = createLocalMirrorConnectionManager(connectionManagerOptions);
-
-  const mirrors = new Map<string, ActiveWorkspaceMirror>();
-  const envSockets = new Map<EnvironmentId, EnvironmentWatchSocket>();
-  const pendingWork = new Set<Promise<void>>();
-  let disposed = false;
-
-  const trackPromise = (promise: Promise<void>) => {
-    pendingWork.add(promise);
-    void promise.finally(() => {
-      pendingWork.delete(promise);
+  const standbyPool =
+    options.standbyPool ??
+    createLocalMirrorStandbyPool({
+      cacheRoot: options.cacheRoot,
+      platform: rt.platform,
+      nowFn: rt.now,
     });
 
-    return promise;
-  };
-
-  const toWorkspaceStatus = (mirror: ActiveWorkspaceMirror): DesktopLocalMirrorWorkspaceStatus => {
-    let syncedFiles = 0;
-
-    for (const entry of mirror.ancestor.values()) {
-      if (entry.kind === "file") syncedFiles += 1;
-    }
-
-    const skippedEntries = [...mirror.skippedLargeFileEntries.values()].sort((a, b) =>
-      a.relativePath.localeCompare(b.relativePath),
-    );
-
-    const state: DesktopLocalMirrorFileSyncState =
-      mirror.circuitBreaker !== null
-        ? "halted"
-        : mirror.paused
-          ? "paused"
-          : mirror.state === "disconnected"
-            ? "disconnected"
-            : mirror.conflicts.size > 0
-              ? "conflict"
-              : mirror.state;
-
-    const status: Types.Mutable<DesktopLocalMirrorWorkspaceStatus> = {
-      environmentId: mirror.environmentId,
-      workspaceRoot: mirror.workspaceRoot,
-      localPath: mirror.localPath,
-      state,
-      syncedFiles,
-      skippedLargeFiles: skippedEntries.length,
-      skippedLargeFileEntries: skippedEntries,
-      conflicts: [...mirror.conflicts.values()],
-      readOnly: mirror.readOnly,
-      pendingLocalChanges: mirror.pendingLocalChanges,
-      circuitBreaker: mirror.circuitBreaker,
-    };
-
-    if (mirror.totalFiles !== undefined) {
-      status.totalFiles = mirror.totalFiles;
-    }
-
-    if (mirror.skippedSymlinks.size > 0) {
-      status.skippedSymlinks = [...mirror.skippedSymlinks.values()].sort((a, b) =>
-        a.relativePath.localeCompare(b.relativePath),
-      );
-    }
-
-    if (mirror.notices.size > 0) {
-      status.notices = [...mirror.notices];
-    }
-
-    if (mirror.lastError !== undefined) {
-      status.lastError = mirror.lastError;
-    }
-
-    return status;
-  };
-
-  const listMirrors = (): readonly DesktopLocalMirrorWorkspaceStatus[] =>
-    [...mirrors.values()].map(toWorkspaceStatus);
-
-  const emitMirrorState = () => {
-    options.onMirrorStateChange?.(listMirrors());
-  };
-
-  const enqueueMirrorWork = (mirror: ActiveWorkspaceMirror, task: () => Promise<void>) => {
-    const next = mirror.queue.then(task, task).catch(() => undefined);
-    mirror.queue = next;
-    trackPromise(next);
-
-    return next;
-  };
-
-  const syncReadOnlyForEnvironment = (environmentId: EnvironmentId) => {
-    const readOnly = connectionManager.isReadOnly(environmentId);
-
-    for (const mirror of mirrors.values()) {
-      if (mirror.environmentId === environmentId) {
-        mirror.readOnly = readOnly;
-      }
-    }
-  };
-
-  const computePendingLocalChanges = async (mirror: ActiveWorkspaceMirror): Promise<number> => {
-    const caps = await getFsCapabilities();
-
-    const scannedLocal = await scanLocalMirrorTree(
-      mirror.localPath,
-      mirror.ancestor,
-      caps.supportsExecBit,
-      mirror.filterOverrides,
-      treeScanner,
-      mirror.statCache,
-    );
-
-    const ops = reconcileWorkspaceTrees({
-      ancestor: mirror.ancestor,
-      local: scannedLocal.tree,
-      remote: mirror.ancestor,
-    });
-
-    return ops.filter((op) => isRemoteMutationOpKind(op.kind)).length;
-  };
-
-  const authedFetchResult = async (input: {
-    readonly environmentId: EnvironmentId;
-    readonly method: "GET" | "PUT" | "POST" | "DELETE";
-    readonly path: string;
-    readonly headers?: Record<string, string>;
-    readonly body?: BodyInit | Uint8Array;
-    readonly signal?: AbortSignal;
-  }): Promise<LocalMirrorAuthedFetchResult> => {
-    const startedAt = now();
-    const result = await connectionManager.authedFetch(input);
-
-    if (result.ok) {
-      options.diagnostics?.recordRtt(Math.max(0, now() - startedAt));
-    }
-
-    syncReadOnlyForEnvironment(input.environmentId);
-
-    return result;
-  };
-
-  const authedFetch = async (input: {
-    readonly environmentId: EnvironmentId;
-    readonly method: "GET" | "PUT" | "POST" | "DELETE";
-    readonly path: string;
-    readonly headers?: Record<string, string>;
-    readonly body?: BodyInit | Uint8Array;
-    readonly signal?: AbortSignal;
-  }): Promise<Response | null> => {
-    const result = await authedFetchResult(input);
-
-    return result.ok ? result.response : null;
-  };
-
-  const hydratorOptions: Types.Mutable<Parameters<typeof createLocalMirrorPackHydrator>[0]> = {
-    authedFetch: (req) => authedFetch(req),
-    platform,
-    nowMs: now,
-  };
-
-  if (options.onOpenProgress !== undefined) {
-    hydratorOptions.onOpenProgress = options.onOpenProgress;
-  }
-
-  const packHydrator = createLocalMirrorPackHydrator(hydratorOptions);
-
-  const standbyPoolOptions: Types.Mutable<LocalMirrorStandbyPoolOptions> = {
-    cacheRoot: options.cacheRoot,
-    platform,
-  };
-
-  if (options.now !== undefined) standbyPoolOptions.nowFn = options.now;
-
-  if (options.probeCowSupport !== undefined) {
-    standbyPoolOptions.probeCowSupport = options.probeCowSupport;
-  }
-
-  if (options.cloneFileFn !== undefined) standbyPoolOptions.cloneFileFn = options.cloneFileFn;
-
-  if (options.maxStandbyProjects !== undefined) {
-    standbyPoolOptions.maxStandbyProjects = options.maxStandbyProjects;
-  }
-
-  if (options.maxNonCowStandbyBytes !== undefined) {
-    standbyPoolOptions.maxNonCowStandbyBytes = options.maxNonCowStandbyBytes;
-  }
-
-  const ownsStandbyPool = options.standbyPool === undefined;
-  const standbyPool = options.standbyPool ?? createLocalMirrorStandbyPool(standbyPoolOptions);
-
-  const hasActiveMirror = (environmentId: EnvironmentId, workspaceRoot: string): boolean => {
-    const mirrorKey = resolveWorkspaceMirrorKey(environmentId, workspaceRoot);
-
-    return mirrors.has(mirrorKey);
-  };
-
-  const findCleanSiblingForProject = (
-    environmentId: EnvironmentId,
+  const findCleanSibling = (
+    envId: C.EnvironmentId,
     projectId: string,
-    excludeMirrorKey?: string,
+    excludeKey?: string,
   ): StandbySiblingSource | undefined => {
-    for (const candidate of mirrors.values()) {
+    let best: StandbySiblingSource | undefined;
+
+    for (const m of mirrors.values())
       if (
-        (excludeMirrorKey !== undefined && candidate.mirrorKey === excludeMirrorKey) ||
-        candidate.environmentId !== environmentId ||
-        candidate.projectId !== projectId ||
-        candidate.state !== "synced" ||
-        candidate.conflicts.size > 0 ||
-        candidate.pendingLocalChanges > 0 ||
-        candidate.circuitBreaker !== null
-      ) {
-        continue;
-      }
+        m.environmentId === envId &&
+        m.projectId === projectId &&
+        m.mirrorKey !== excludeKey &&
+        !m.stopped &&
+        m.state === "synced" &&
+        !m.pendingLocalChanges &&
+        !m.conflicts.size &&
+        !m.circuitBreaker &&
+        (!best || m.ancestor.size > best.ancestor.size)
+      )
+        best = {
+          workspaceRoot: m.workspaceRoot,
+          localPath: m.localPath,
+          ancestor: m.ancestor,
+          baseCommitSha: m.commitSha,
+          baseManifestRev: m.manifestRev,
+        };
 
-      const sibling: Types.Mutable<StandbySiblingSource> = {
-        workspaceRoot: candidate.workspaceRoot,
-        localPath: candidate.localPath,
-        ancestor: candidate.ancestor,
-      };
-
-      if (candidate.commitSha !== undefined) {
-        sibling.baseCommitSha = candidate.commitSha;
-      }
-
-      if (candidate.manifestRev !== undefined) {
-        sibling.baseManifestRev = candidate.manifestRev;
-      }
-
-      return sibling;
-    }
-
-    return undefined;
+    return best;
   };
 
-  const uploadFileWithOptionalDictDelta = async (input: {
-    readonly mirror: ActiveWorkspaceMirror;
-    readonly relativePath: string;
-    readonly expectedSha256: string;
-    readonly executable: boolean;
-    readonly bytes: Uint8Array;
-  }): Promise<Response | null> => {
-    const apiPath = buildFileApiPath(input.mirror.workspaceRoot, input.relativePath);
+  const uploadFile = async (
+    m: ActiveMirror,
+    rel: string,
+    expectedSha: string,
+    exec: boolean,
+    bytes: Uint8Array,
+    allowDict = true,
+  ) => {
+    const path = S.buildFileApiPath(m.workspaceRoot, rel);
 
-    const baseHeaders = {
-      "If-Match": input.expectedSha256,
-      [LOCAL_MIRROR_EXECUTABLE_HEADER]: input.executable ? "1" : "0",
+    const headers = {
+      "If-Match": expectedSha,
+      [C.LOCAL_MIRROR_EXECUTABLE_HEADER]: exec ? "1" : "0",
       "Content-Type": "application/octet-stream",
     };
 
-    if (
-      input.expectedSha256 !== LOCAL_MIRROR_IF_MATCH_NONE &&
-      input.bytes.byteLength >= MIN_DICT_DELTA_PUT_BYTES &&
-      /^[0-9a-f]{64}$/.test(input.expectedSha256)
-    ) {
-      const ancestorBytes = await readOptionalBytes(
-        NodePath.join(input.mirror.ancestorBlobsDirPath, input.expectedSha256),
-      );
+    if (allowDict && expectedSha !== C.LOCAL_MIRROR_IF_MATCH_NONE && bytes.byteLength >= 128) {
+      const dict = await S.readOptionalBytes(NodePath.join(m.ancestorBlobsDirPath, expectedSha));
 
-      if (ancestorBytes !== null) {
-        const encoded = await encodeSingleFileDictDelta({
-          baseBytes: ancestorBytes,
-          nextBytes: input.bytes,
-        }).catch(() => null);
+      const comp = dict?.byteLength
+        ? await compressZstdWithDictionary(bytes, dict).catch(() => null)
+        : null;
 
-        if (encoded !== null && encoded.encoding === LOCAL_MIRROR_ZSTD_DICT_ENCODING) {
-          const deltaResp = await authedFetch({
-            environmentId: input.mirror.environmentId,
-            method: "PUT",
-            path: apiPath,
-            headers: {
-              ...baseHeaders,
-              [LOCAL_MIRROR_DELTA_ENCODING_HEADER]: LOCAL_MIRROR_ZSTD_DICT_ENCODING,
-            },
-            body: encoded.payload,
-          });
+      if (comp && comp.byteLength < bytes.byteLength) {
+        const r = await authedFetch({
+          environmentId: m.environmentId,
+          method: "PUT",
+          path,
+          headers: {
+            ...headers,
+            [C.LOCAL_MIRROR_DELTA_ENCODING_HEADER]: C.LOCAL_MIRROR_ZSTD_DICT_ENCODING,
+          },
+          body: comp,
+        });
 
-          if (deltaResp === null || (deltaResp.status !== 400 && deltaResp.status !== 415)) {
-            return deltaResp;
-          }
-        }
+        if (!r || r.status !== 415) return r;
       }
     }
 
     return authedFetch({
-      environmentId: input.mirror.environmentId,
+      environmentId: m.environmentId,
       method: "PUT",
-      path: apiPath,
-      headers: baseHeaders,
-      body: input.bytes,
+      path,
+      headers,
+      body: bytes,
     });
   };
 
-  const decodeIncomingWsDeltaBytes = async (
-    mirror: ActiveWorkspaceMirror,
-    message: Extract<LocalMirrorWatchServerMessage, { readonly type: "delta" }>,
-  ): Promise<Uint8Array | null> => {
-    const rawPayload = new Uint8Array(Buffer.from(message.contentBase64, "base64"));
+  const clearConflict = async (m: ActiveMirror, rel: string) => {
+    const c = m.conflicts.get(rel);
 
-    if (message.encoding === "raw") {
-      return rawPayload;
-    }
-
-    if (message.encoding === "zstd") {
-      return decompressZstd(rawPayload).catch(() => null);
-    }
-
-    if (message.encoding === "zstd-dict" && message.baseSha256 !== undefined) {
-      let dictBytes = await readOptionalBytes(
-        NodePath.join(mirror.ancestorBlobsDirPath, message.baseSha256),
-      );
-
-      if (dictBytes === null) {
-        const child = resolveWorkspaceMirrorChildPath(mirror.localPath, message.relativePath);
-
-        if (child.ok) {
-          const localBytes = await readOptionalBytes(child.localPath);
-
-          if (localBytes !== null && sha256Hex(localBytes) === message.baseSha256) {
-            dictBytes = localBytes;
-          }
-        }
-      }
-
-      if (dictBytes === null) return null;
-
-      const restored = await decompressZstdWithDictionary(rawPayload, dictBytes).catch(() => null);
-
-      if (restored === null || sha256Hex(restored) !== message.sha256) {
-        return null;
-      }
-
-      return restored;
-    }
-
-    return null;
+    if (!c) return;
+    m.conflicts.delete(rel);
+    await S.rmQuiet(c.conflictDirPath);
   };
 
-  const fetchRemoteFile = async (
-    environmentId: EnvironmentId,
-    workspaceRoot: string,
-    relativePath: string,
-  ): Promise<
-    | {
-        readonly ok: true;
-        readonly bytes: Uint8Array;
-        readonly sha256: string;
-        readonly executable: boolean;
-        readonly mtimeMs: number;
-      }
-    | {
-        readonly ok: false;
-        readonly code:
-          | "no-access"
-          | "not-found"
-          | "too-large"
-          | "blocked"
-          | "unauthorized"
-          | "sync-failed";
-        readonly message: string;
-      }
-  > => {
-    const response = await authedFetch({
-      environmentId,
-      method: "GET",
-      path: buildFileApiPath(workspaceRoot, relativePath),
-    });
-
-    if (response === null) {
-      return {
-        ok: false,
-        code: "no-access",
-        message: "No authenticated connection is available for this environment.",
-      };
-    }
-
-    if (response.status === 401 || response.status === 403) {
-      return {
-        ok: false,
-        code: response.status === 401 ? "unauthorized" : "blocked",
-        message: `Remote server denied access (${response.status}).`,
-      };
-    }
-
-    if (response.status === 404) {
-      return { ok: false, code: "not-found", message: `Remote file not found: ${relativePath}` };
-    }
-
-    if (response.status === 413) {
-      return { ok: false, code: "too-large", message: "Remote file exceeds single-file limit." };
-    }
-
-    if (!response.ok) {
-      return {
-        ok: false,
-        code: "sync-failed",
-        message: `Remote server returned HTTP ${response.status}.`,
-      };
-    }
-
-    const bytes = new Uint8Array(await response.arrayBuffer());
-    const computedSha = sha256Hex(bytes);
-    const headerSha = response.headers.get(LOCAL_MIRROR_SHA256_HEADER)?.trim();
-
-    const sha256 =
-      headerSha && /^[0-9a-f]{64}$/.test(headerSha) && headerSha === computedSha
-        ? headerSha
-        : computedSha;
-
-    return {
-      ok: true,
-      bytes,
-      sha256,
-      executable: response.headers.get(LOCAL_MIRROR_EXECUTABLE_HEADER) === "1",
-      mtimeMs: Date.now(),
-    };
-  };
-
-  const clearPathConflict = async (mirror: ActiveWorkspaceMirror, relativePath: string) => {
-    const existing = mirror.conflicts.get(relativePath);
-
-    if (existing === undefined) return;
-
-    mirror.conflicts.delete(relativePath);
-    await NodeFSP.rm(existing.conflictDirPath, { recursive: true, force: true }).catch(
-      () => undefined,
-    );
-  };
-
-  const holdPathConflict = async (
-    mirror: ActiveWorkspaceMirror,
-    input: {
-      readonly relativePath: string;
-      readonly reason: ThreeWayConflictReason;
-      readonly remoteBytes?: Uint8Array;
-      readonly remoteEntry?: LocalMirrorEntrySnapshot | null;
-      readonly collidingPaths?: readonly string[];
-    },
+  const hold = async (
+    m: ActiveMirror,
+    rel: string,
+    reason: Rec.ThreeWayConflictReason,
+    remoteEntry: Rec.LocalMirrorEntrySnapshot | null = null,
+    remoteBytes?: Uint8Array,
+    collidingPaths?: readonly string[],
   ) => {
-    const child = resolveWorkspaceMirrorChildPath(mirror.localPath, input.relativePath);
+    const c = child(m, rel);
 
-    if (!child.ok) return;
+    if (!c.ok) return;
 
-    const caps = await getFsCapabilities();
+    const dir = NodePath.join(
+      m.conflictDirPath,
+      S.sha256Hex(c.normalizedRelativePath).slice(0, 16),
+    );
 
-    const pathHash = NodeCrypto.createHash("sha256")
-      .update(child.normalizedRelativePath)
-      .digest("hex")
-      .slice(0, 16);
+    await S.mkdirp(dir);
+    const remoteBlob = NodePath.join(dir, "remote.blob");
 
-    const entryConflictDir = NodePath.join(mirror.conflictDirPath, pathHash);
+    // Audit 3 M3: always rewrite or unlink remote.blob so stale blobs from prior holds never remain.
+    if (remoteBytes) await rt.writeAtom(m.stagingDirPath, remoteBlob, remoteBytes);
+    else await NodeFSP.unlink(remoteBlob).catch(() => undefined);
+    const anc = m.ancestor.get(c.normalizedRelativePath) ?? null;
 
-    await NodeFSP.mkdir(entryConflictDir, { recursive: true, mode: 0o700 });
+    if (anc?.kind === "file") {
+      const cached = await S.readOptionalBytes(NodePath.join(m.ancestorBlobsDirPath, anc.sha256));
 
-    const remoteBlobPath = NodePath.join(entryConflictDir, "remote.blob");
-
-    if (input.remoteBytes !== undefined) {
-      await atomicWriteBytes({
-        targetPath: remoteBlobPath,
-        stagingDirPath: mirror.stagingDirPath,
-        bytes: input.remoteBytes,
-        supportsExecBit: caps.supportsExecBit,
-        platform,
-        renameOptions,
-      });
-    } else if (input.remoteEntry === null) {
-      await NodeFSP.unlink(remoteBlobPath).catch(() => undefined);
-    }
-
-    const ancestorEntry = mirror.ancestor.get(child.normalizedRelativePath) ?? null;
-
-    if (ancestorEntry?.kind === "file") {
-      const cachedAncestor = await readOptionalBytes(
-        NodePath.join(mirror.ancestorBlobsDirPath, ancestorEntry.sha256),
-      );
-
-      if (cachedAncestor !== null) {
-        await atomicWriteBytes({
-          targetPath: NodePath.join(entryConflictDir, "ancestor.blob"),
-          stagingDirPath: mirror.stagingDirPath,
-          bytes: cachedAncestor,
-          supportsExecBit: false,
-          platform,
-          renameOptions,
-        });
-      }
+      if (cached) await rt.writeAtom(m.stagingDirPath, NodePath.join(dir, "ancestor.blob"), cached);
     }
 
     const detectedAtMs = Date.now();
 
-    const conflictRecord: Types.Mutable<PersistedConflictMetadata> = {
-      relativePath: child.normalizedRelativePath,
-      reason: input.reason,
-      ancestor: ancestorEntry,
-      remote: input.remoteEntry ?? null,
+    const metaPayload: Types.Mutable<typeof ConflictMetaSchema.Type> = {
+      relativePath: c.normalizedRelativePath,
+      reason,
+      ancestor: anc,
+      remote: remoteEntry,
       detectedAtMs,
     };
 
-    if (input.collidingPaths !== undefined) {
-      conflictRecord.collidingPaths = input.collidingPaths;
-    }
-
-    await atomicWriteBytes({
-      targetPath: NodePath.join(entryConflictDir, "conflict.json"),
-      stagingDirPath: mirror.stagingDirPath,
-      bytes: new TextEncoder().encode(JSON.stringify(conflictRecord)),
-      supportsExecBit: caps.supportsExecBit,
-      platform,
-      renameOptions,
-    });
-
-    const conflict: Types.Mutable<DesktopLocalMirrorWorkspaceConflict> = {
-      relativePath: child.normalizedRelativePath,
-      reason: input.reason,
-      localPath: child.localPath,
-      conflictDirPath: entryConflictDir,
+    const conflictRec: Types.Mutable<C.DesktopLocalMirrorWorkspaceConflict> = {
+      relativePath: c.normalizedRelativePath,
+      reason,
+      localPath: c.localPath,
+      conflictDirPath: dir,
       detectedAtMs,
     };
 
-    if (input.collidingPaths !== undefined) {
-      conflict.collidingPaths = [...input.collidingPaths];
-    }
-
-    mirror.conflicts.set(child.normalizedRelativePath, conflict);
-    mirror.state = "conflict";
-    options.diagnostics?.record({
-      kind: "conflict-held",
-      reason: conflict.reason,
-      conflictCount: mirror.conflicts.size,
-    });
-    emitMirrorState();
+    S.setIf(metaPayload, "collidingPaths", collidingPaths);
+    S.setIf(conflictRec, "collidingPaths", collidingPaths ? [...collidingPaths] : undefined);
+    await rt.writeJson(NodePath.join(dir, "conflict.json"), m.stagingDirPath, metaPayload);
+    m.conflicts.set(c.normalizedRelativePath, conflictRec);
+    m.state = "conflict";
+    options.diagnostics?.record({ kind: "conflict-held", reason, conflictCount: m.conflicts.size });
+    emitState();
   };
 
-  const recordSkippedSymlink = (
-    mirror: ActiveWorkspaceMirror,
-    relativePath: string,
-    reason: LocalMirrorSkippedSymlinkReason,
+  const fetchAndHold = async (
+    m: ActiveMirror,
+    rel: string,
+    reason: Rec.ThreeWayConflictReason,
+    missingReason?: Rec.ThreeWayConflictReason,
   ) => {
-    const canonical = canonicalizeLocalMirrorPath(relativePath);
-    mirror.skippedSymlinks.set(canonical, { relativePath: canonical, reason });
+    const f = await fetchFile(m, rel);
+    await hold(
+      m,
+      rel,
+      !f.ok && f.code === "not-found" && missingReason ? missingReason : reason,
+      f.ok ? toFileSnap(f) : null,
+      f.ok ? f.bytes : undefined,
+    );
+  };
 
-    if (reason === "symlinks_unsupported") {
-      mirror.notices.add(SYMLINKS_UNSUPPORTED_NOTICE);
+  const recordSkipLink = (
+    m: ActiveMirror,
+    rel: string,
+    reason: C.LocalMirrorSkippedSymlinkReason,
+  ) => {
+    const k = FsT.canonicalizeLocalMirrorPath(rel);
+    m.skippedSymlinks.set(k, { relativePath: k, reason });
+
+    if (reason === "symlinks_unsupported") m.notices.add(SYMLINKS_NOTICE);
+
+    return false as const;
+  };
+
+  const applySkippedLarge = (
+    m: ActiveMirror,
+    list: readonly C.LocalMirrorSkippedLargeFile[],
+    keepRemote?: Map<string, Rec.LocalMirrorEntrySnapshot>,
+  ) => {
+    m.skippedLarge.clear();
+
+    for (const s of list) {
+      const k = FsT.canonicalizeLocalMirrorPath(s.relativePath);
+      const anc = m.ancestor.get(k);
+
+      if (keepRemote && anc?.kind === "file") keepRemote.set(k, anc);
+      else if (!m.ancestor.has(k)) m.skippedLarge.set(k, { ...s, relativePath: k });
     }
   };
 
-  const findIncomingCaseCollision = async (
-    mirror: ActiveWorkspaceMirror,
-    normalizedRelativePath: string,
-    caps: LocalMirrorFsCapabilities,
-  ): Promise<string | null> => {
-    if (caps.caseSensitive) return null;
+  const checkCaseCollision = async (
+    m: ActiveMirror,
+    rel: string,
+    remoteEntry: Rec.LocalMirrorEntrySnapshot,
+    bytes?: Uint8Array,
+  ) => {
+    const col = (await rt.ensureCaps()).caseSensitive
+      ? null
+      : (FsT.findCaseCollidingSibling(rel, m.ancestor.keys()) ??
+        (await FsT.findDiskCaseCollidingSibling(m.localPath, rel)));
 
-    const fromAncestor = findCaseCollidingSibling(normalizedRelativePath, mirror.ancestor.keys());
+    if (col === null) return false;
+    await hold(m, rel, "case-conflict", remoteEntry, bytes, [col, rel].sort());
 
-    if (fromAncestor !== null) return fromAncestor;
-
-    return findDiskCaseCollidingSibling(mirror.localPath, normalizedRelativePath);
+    return true;
   };
 
-  const applyIncomingSymlink = async (
-    mirror: ActiveWorkspaceMirror,
-    relativePath: string,
-    rawTarget: string,
-    caps: LocalMirrorFsCapabilities,
-  ): Promise<boolean> => {
-    if (isExcludedLocalMirrorPath(relativePath)) return false;
+  // Audit 3 H1: re-verify local disk state immediately before destructive/overwriting local mutation.
+  const verifyLocal = async (localPath: string, expected: Rec.LocalMirrorEntrySnapshot | null) => {
+    try {
+      const st = await NodeFSP.lstat(localPath).catch((e) =>
+        e instanceof Error && errnoCode(e) === "ENOENT" ? null : Promise.reject(e),
+      );
 
-    const child = resolveWorkspaceMirrorChildPath(mirror.localPath, relativePath);
+      const cur: Rec.LocalMirrorEntrySnapshot | null = !st
+        ? null
+        : st.isDirectory()
+          ? { kind: "dir", mtimeMs: st.mtimeMs }
+          : st.isSymbolicLink()
+            ? { kind: "symlink", target: await NodeFSP.readlink(localPath), mtimeMs: st.mtimeMs }
+            : st.isFile()
+              ? ((await readFile(localPath, expected))?.snapshot ?? null)
+              : null;
 
-    if (!child.ok) return false;
+      return Rec.localMirrorEntriesEqual(cur, expected);
+    } catch {
+      return false;
+    }
+  };
 
-    const validated = validatePortableSymlinkTarget({
-      linkRelativePath: child.normalizedRelativePath,
+  const safeDeleteLocal = async (m: ActiveMirror, c: ChildOk, isDir: boolean) => {
+    try {
+      await S.assertSafeLocalChildPath(m.localPath, c.localPath);
+
+      if (await S.removeEntryIfPresent(c.localPath, isDir)) {
+        m.ancestor.delete(c.normalizedRelativePath);
+
+        return true;
+      }
+    } catch {}
+
+    return false;
+  };
+
+  const deleteVerifiedLocal = async (
+    m: ActiveMirror,
+    c: ChildOk,
+    anc: Rec.LocalMirrorEntrySnapshot | null,
+  ) =>
+    (await verifyLocal(c.localPath, anc))
+      ? safeDeleteLocal(m, c, false)
+      : (await hold(m, c.normalizedRelativePath, "modify-delete-local"), false);
+
+  const pullVerifiedLocal = async (
+    m: ActiveMirror,
+    c: ChildOk,
+    anc: Rec.LocalMirrorEntrySnapshot | null,
+    f: RemoteFileOk,
+    remoteEntry: Rec.LocalMirrorEntrySnapshot = toFileSnap(f),
+  ) => {
+    if (await checkCaseCollision(m, c.normalizedRelativePath, remoteEntry, f.bytes)) return false;
+
+    if (!(await verifyLocal(c.localPath, anc))) {
+      await hold(m, c.normalizedRelativePath, "divergent-edit", toFileSnap(f), f.bytes);
+
+      return false;
+    }
+
+    return writeLocalFile(m, c, f).then(
+      () => true,
+      () => false,
+    );
+  };
+
+  const ensureLocalDir = async (m: ActiveMirror, rel: string) => {
+    const c = child(m, rel);
+
+    if (
+      !c.ok ||
+      (await checkCaseCollision(m, c.normalizedRelativePath, { kind: "dir", mtimeMs: Date.now() }))
+    )
+      return false;
+
+    try {
+      await S.assertSafeLocalChildPath(m.localPath, c.localPath);
+      await S.mkdirp(c.localPath);
+      m.ancestor.set(c.normalizedRelativePath, { kind: "dir", mtimeMs: Date.now() });
+      attachWatcher(m, c.localPath);
+
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  const applyIncomingSymlink = async (m: ActiveMirror, rel: string, rawTarget: string) => {
+    if (Filter.isExcludedLocalMirrorPath(rel, m.filterOverrides)) return false;
+    const c = child(m, rel);
+
+    if (!c.ok) return false;
+
+    const v = FsT.validatePortableSymlinkTarget({
+      linkRelativePath: c.normalizedRelativePath,
       rawTarget,
     });
 
-    if (!validated.ok) {
-      recordSkippedSymlink(mirror, child.normalizedRelativePath, validated.reason);
+    if (!v.ok) return recordSkipLink(m, c.normalizedRelativePath, v.reason);
 
+    if (
+      await checkCaseCollision(m, c.normalizedRelativePath, {
+        kind: "symlink",
+        target: v.portableTarget,
+        mtimeMs: Date.now(),
+      })
+    )
       return false;
+
+    if (!(await rt.ensureCaps()).supportsSymlinks)
+      return recordSkipLink(m, c.normalizedRelativePath, "symlinks_unsupported");
+
+    try {
+      await S.assertSafeLocalChildPath(m.localPath, c.localPath);
+      await S.mkdirp(NodePath.dirname(c.localPath));
+
+      if (!(await S.assertSafeIncomingSymlinkTarget(m.localPath, c.localPath, v.portableTarget)))
+        return recordSkipLink(m, c.normalizedRelativePath, "escapes_root");
+    } catch {
+      return recordSkipLink(m, c.normalizedRelativePath, "escapes_root");
     }
 
-    const colliding = await findIncomingCaseCollision(mirror, child.normalizedRelativePath, caps);
-
-    if (colliding !== null) {
-      await holdPathConflict(mirror, {
-        relativePath: child.normalizedRelativePath,
-        reason: "case-conflict",
-        collidingPaths: [colliding, child.normalizedRelativePath].sort(),
-        remoteEntry: { kind: "symlink", target: validated.portableTarget, mtimeMs: Date.now() },
-      });
-
-      return false;
-    }
-
-    if (!caps.supportsSymlinks) {
-      recordSkippedSymlink(mirror, child.normalizedRelativePath, "symlinks_unsupported");
-
-      return false;
-    }
-
-    await NodeFSP.mkdir(NodePath.dirname(child.localPath), { recursive: true, mode: 0o700 });
-
-    const stageLink = NodePath.join(
-      NodePath.dirname(child.localPath),
+    const stage = NodePath.join(
+      NodePath.dirname(c.localPath),
       `.wino-stage-${NodeCrypto.randomUUID()}`,
     );
 
     try {
-      await NodeFSP.symlink(validated.portableTarget, stageLink);
-      await renameWithRetry(stageLink, child.localPath, { ...renameOptions, platform });
-    } catch (error) {
-      await NodeFSP.unlink(stageLink).catch(() => undefined);
+      await NodeFSP.symlink(v.portableTarget, stage);
+      await FsT.renameWithRetry(stage, c.localPath, {
+        ...options.renameOptions,
+        platform: rt.platform,
+      });
+    } catch (e) {
+      await NodeFSP.unlink(stage).catch(() => undefined);
 
-      if (error instanceof Error && isSymlinkUnsupportedError(error)) {
-        recordSkippedSymlink(mirror, child.normalizedRelativePath, "symlinks_unsupported");
-
-        return false;
-      }
-
-      throw error;
+      if (e instanceof Error && FsT.isSymlinkUnsupportedError(e))
+        return recordSkipLink(m, c.normalizedRelativePath, "symlinks_unsupported");
+      throw e;
     }
 
-    const stat = await NodeFSP.lstat(child.localPath);
-    mirror.skippedSymlinks.delete(child.normalizedRelativePath);
-    mirror.ancestor.set(child.normalizedRelativePath, {
+    m.skippedSymlinks.delete(c.normalizedRelativePath);
+    m.ancestor.set(c.normalizedRelativePath, {
       kind: "symlink",
-      target: validated.portableTarget,
-      mtimeMs: stat.mtimeMs,
+      target: v.portableTarget,
+      mtimeMs: (await NodeFSP.lstat(c.localPath)).mtimeMs,
     });
 
     return true;
   };
 
-  const applyLocalScanDiagnostics = async (
-    mirror: ActiveWorkspaceMirror,
-    scanned: {
-      readonly nfcCollisions: readonly LocalMirrorNfcCollision[];
-      readonly skippedSymlinks: readonly LocalMirrorSkippedSymlink[];
-    },
-  ) => {
-    for (const skipped of scanned.skippedSymlinks) {
-      recordSkippedSymlink(mirror, skipped.relativePath, skipped.reason);
-    }
-
-    for (const collision of scanned.nfcCollisions) {
-      await holdPathConflict(mirror, {
-        relativePath: collision.canonicalPath,
-        reason: "nfc-collision",
-        collidingPaths: collision.collidingDiskPaths,
-      });
-    }
+  const closeWatchers = async (m: ActiveMirror) => {
+    for (const h of m.dirWatchers.values()) await Promise.resolve(h.close()).catch(() => undefined);
+    m.dirWatchers.clear();
   };
 
-  const sendRemoteOp = async (
-    environmentId: EnvironmentId,
-    op: LocalMirrorOpsRequest,
-  ): Promise<{ readonly status: number; readonly response: Response } | null> => {
-    const response = await authedFetch({
-      environmentId,
-      method: "POST",
-      path: LOCAL_MIRROR_OPS_ROUTE,
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(op),
-    });
+  const attachWatcher = (m: ActiveMirror, dir: string) => {
+    if (m.stopped || m.dirWatchers.has(dir)) return;
 
-    if (response === null) return null;
-
-    return { status: response.status, response };
-  };
-
-  const scheduleLocalSync = (mirror: ActiveWorkspaceMirror, relativePath?: string) => {
-    if (relativePath === undefined) {
-      mirror.pendingLocalPaths = "full";
-    } else if (mirror.pendingLocalPaths !== "full") {
-      mirror.pendingLocalPaths.add(relativePath);
-    }
-
-    if (mirror.localSyncQueued) return;
-    mirror.localSyncQueued = true;
-    enqueueMirrorWork(mirror, () => syncLocalChangesToRemote(mirror));
-  };
-
-  const attachLocalDirWatcher = (mirror: ActiveWorkspaceMirror, dirPath: string) => {
-    if (mirror.dirWatchers.has(dirPath)) return;
-
-    const handle = watcher.watchDirectory(dirPath, (event: WorkspaceWatchEvent) => {
-      if (disposed || !mirrors.has(mirror.mirrorKey)) return;
-
-      // Background pack waves update mirror.ancestor directly and sync watchers on completion.
-      if (mirror.hydratingBackground) return;
-
-      if (event.kind === "change") {
-        if (isIgnoredLocalMirrorFileName(event.fileName)) return;
-
-        const candidateAbs = NodePath.join(dirPath, event.fileName);
-        const rel = canonicalizeLocalMirrorPath(NodePath.relative(mirror.localPath, candidateAbs));
-
-        if (rel.length === 0 || rel.startsWith("../") || rel === "..") return;
-
-        if (isExcludedLocalMirrorPath(rel, mirror.filterOverrides)) return;
-
-        mirror.safetyScanScheduler?.markActivity();
-        scheduleLocalSync(mirror, rel);
-
-        return;
+    const scheduleLocal = () => {
+      if (!m.localSyncQueued) {
+        m.localSyncQueued = true;
+        rt.enqueue(m, () => syncLocalToRemote(m));
       }
-
-      options.diagnostics?.recordWatcherOverflow(event.reason);
-
-      if (mirror.safetyScanScheduler !== undefined) {
-        void trackPromise(mirror.safetyScanScheduler.triggerReconcile("overflow"));
-      } else {
-        scheduleLocalSync(mirror);
-      }
-    });
-
-    mirror.dirWatchers.set(dirPath, handle);
-  };
-
-  const syncLocalDirWatchers = async (mirror: ActiveWorkspaceMirror) => {
-    attachLocalDirWatcher(mirror, mirror.localPath);
-
-    const activeDirs = new Set<string>([mirror.localPath]);
-
-    const stack: Array<{ readonly abs: string; readonly rel: string }> = [
-      { abs: mirror.localPath, rel: "" },
-    ];
-
-    while (stack.length > 0) {
-      const current = stack.pop()!;
-      let dirents;
-
-      try {
-        dirents = await NodeFSP.readdir(current.abs, { withFileTypes: true });
-      } catch {
-        continue;
-      }
-
-      for (const dirent of dirents) {
-        if (!dirent.isDirectory() || dirent.isSymbolicLink()) continue;
-
-        const name = dirent.name.normalize("NFC");
-        const rel = current.rel.length === 0 ? name : `${current.rel}/${name}`;
-
-        if (isExcludedLocalMirrorDirectory(rel, mirror.filterOverrides)) continue;
-
-        const abs = NodePath.join(current.abs, dirent.name);
-        activeDirs.add(abs);
-        attachLocalDirWatcher(mirror, abs);
-        stack.push({ abs, rel });
-      }
-    }
-
-    for (const [watchedDir, handle] of mirror.dirWatchers.entries()) {
-      if (!activeDirs.has(watchedDir)) {
-        mirror.dirWatchers.delete(watchedDir);
-        await Promise.resolve(handle.close()).catch(() => undefined);
-      }
-    }
-  };
-
-  const reconcileWithRemoteManifest = async (
-    mirror: ActiveWorkspaceMirror,
-    reconcileOptions?: { readonly allowConfirmedCircuitBreaker?: boolean },
-  ): Promise<boolean> => {
-    if (disposed || !mirrors.has(mirror.mirrorKey)) return false;
-
-    if (mirror.circuitBreaker !== null && reconcileOptions?.allowConfirmedCircuitBreaker !== true) {
-      return false;
-    }
-
-    const fetchResult = await authedFetchResult({
-      environmentId: mirror.environmentId,
-      method: "POST",
-      path: LOCAL_MIRROR_MANIFEST_ROUTE,
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ workspaceRoot: mirror.workspaceRoot }),
-    });
-
-    if (!fetchResult.ok) {
-      mirror.pendingLocalChanges = await computePendingLocalChanges(mirror);
-
-      if (fetchResult.reason === "offline" || fetchResult.reason === "network-error") {
-        mirror.state = "disconnected";
-        mirror.lastError = "Disconnected while reconciling Local Mirror.";
-      } else {
-        mirror.state = "error";
-        mirror.lastError = fetchResult.message;
-      }
-
-      emitMirrorState();
-
-      return false;
-    }
-
-    const response = fetchResult.response;
-    mirror.readOnly = fetchResult.readOnly;
-
-    if (!response.ok) {
-      mirror.state = "error";
-      mirror.lastError = `Manifest reconciliation failed (HTTP ${response.status}).`;
-      emitMirrorState();
-
-      return false;
-    }
-
-    const decoded = decodeManifestResponse(await response.json());
-
-    if (Option.isNone(decoded)) {
-      mirror.state = "error";
-      mirror.lastError = "Invalid manifest response from remote server.";
-      emitMirrorState();
-
-      return false;
-    }
-
-    const manifest = decoded.value;
-    const caps = await getFsCapabilities();
-    mirror.totalFiles = manifest.totalFiles;
-    mirror.safetyScanScheduler?.updateFileCount(manifest.totalFiles);
-
-    if (manifest.appliedFilter !== undefined) {
-      mirror.filterOverrides = normalizeLocalMirrorFilterOverrides(manifest.appliedFilter);
-    }
-
-    if (manifest.skippedSymlinks !== undefined) {
-      for (const skipped of manifest.skippedSymlinks) {
-        recordSkippedSymlink(mirror, skipped.relativePath, skipped.reason);
-      }
-    }
-
-    const remoteTree = new Map<string, LocalMirrorEntrySnapshot>();
-
-    for (const entry of manifest.entries) {
-      const canonicalRel = canonicalizeLocalMirrorPath(entry.relativePath);
-
-      if (isExcludedLocalMirrorPath(canonicalRel, mirror.filterOverrides)) continue;
-
-      if (entry.kind === "dir") {
-        remoteTree.set(canonicalRel, { kind: "dir", mtimeMs: entry.mtimeMs });
-      } else if (entry.kind === "symlink") {
-        const validated = validatePortableSymlinkTarget({
-          linkRelativePath: canonicalRel,
-          rawTarget: entry.target,
-        });
-
-        if (!validated.ok) {
-          recordSkippedSymlink(mirror, canonicalRel, validated.reason);
-          continue;
-        }
-
-        remoteTree.set(canonicalRel, {
-          kind: "symlink",
-          target: validated.portableTarget,
-          mtimeMs: entry.mtimeMs,
-        });
-      } else {
-        remoteTree.set(canonicalRel, {
-          kind: "file",
-          sha256: entry.sha256,
-          executable: entry.executable,
-          sizeBytes: entry.sizeBytes,
-          mtimeMs: entry.mtimeMs,
-        });
-      }
-    }
-
-    // Track pending >10MB skipped files, while preserving any that the user explicitly downloaded.
-    mirror.skippedLargeFileEntries.clear();
-
-    for (const skipped of manifest.skippedLargeFiles) {
-      const canonicalRel = canonicalizeLocalMirrorPath(skipped.relativePath);
-      const existingAncestor = mirror.ancestor.get(canonicalRel);
-
-      if (existingAncestor?.kind === "file") {
-        remoteTree.set(canonicalRel, existingAncestor);
-      } else {
-        mirror.skippedLargeFileEntries.set(canonicalRel, {
-          ...skipped,
-          relativePath: canonicalRel,
-        });
-      }
-    }
-
-    const scannedLocal = await scanLocalMirrorTree(
-      mirror.localPath,
-      mirror.ancestor,
-      caps.supportsExecBit,
-      mirror.filterOverrides,
-      treeScanner,
-      mirror.statCache,
-    );
-
-    await applyLocalScanDiagnostics(mirror, scannedLocal);
-
-    const ops = reconcileWorkspaceTrees({
-      ancestor: mirror.ancestor,
-      local: scannedLocal.tree,
-      remote: remoteTree,
-      heldPaths: new Set(mirror.conflicts.keys()),
-    });
-
-    const handleWriteScopeDenied = async (resp: Response | null): Promise<boolean> => {
-      if (resp === null || resp.status !== 403) return false;
-
-      if (await connectionManager.inspectForbiddenScopeNarrowing(resp)) {
-        connectionManager.markReadOnly(mirror.environmentId);
-        syncReadOnlyForEnvironment(mirror.environmentId);
-
-        return true;
-      }
-
-      return false;
     };
 
-    const breakerTrigger = evaluateMassDeletionCircuitBreaker({
-      ancestor: mirror.ancestor,
-      local: scannedLocal.tree,
-      remote: remoteTree,
-      ops,
-    });
+    m.dirWatchers.set(
+      dir,
+      watcher.watchDirectory(dir, (ev: Watch.WorkspaceWatchEvent) => {
+        if (!isLive(m) || m.hydratingBackground) return;
 
-    if (
-      breakerTrigger !== null &&
-      reconcileOptions?.allowConfirmedCircuitBreaker !== true &&
-      !(mirror.readOnly && breakerTrigger.direction === "local-to-remote")
-    ) {
-      mirror.circuitBreaker = toCircuitBreakerStatus(breakerTrigger);
-      mirror.state = "halted";
-      mirror.lastError = formatCircuitBreakerError(breakerTrigger);
-      emitMirrorState();
+        if (ev.kind === "change") {
+          if (isIgnoredLocalMirrorFileName(ev.fileName)) return;
 
-      return false;
-    }
-
-    for (const op of ops) {
-      if (mirror.readOnly && isRemoteMutationOpKind(op.kind)) {
-        continue;
-      }
-
-      if (op.kind === "create-local-dir") {
-        const child = resolveWorkspaceMirrorChildPath(mirror.localPath, op.relativePath);
-
-        if (!child.ok) continue;
-
-        const colliding = await findIncomingCaseCollision(
-          mirror,
-          child.normalizedRelativePath,
-          caps,
-        );
-
-        if (colliding !== null) {
-          await holdPathConflict(mirror, {
-            relativePath: child.normalizedRelativePath,
-            reason: "case-conflict",
-            collidingPaths: [colliding, child.normalizedRelativePath].sort(),
-            remoteEntry: { kind: "dir", mtimeMs: Date.now() },
-          });
-          continue;
-        }
-
-        await NodeFSP.mkdir(child.localPath, { recursive: true, mode: 0o700 });
-        mirror.ancestor.set(child.normalizedRelativePath, { kind: "dir", mtimeMs: Date.now() });
-        attachLocalDirWatcher(mirror, child.localPath);
-      } else if (op.kind === "create-remote-dir") {
-        const res = await sendRemoteOp(mirror.environmentId, {
-          op: "mkdir",
-          workspaceRoot: mirror.workspaceRoot,
-          relativePath: op.relativePath,
-        });
-
-        if (res && res.status === 200) {
-          mirror.ancestor.set(op.relativePath, { kind: "dir", mtimeMs: Date.now() });
-        } else if (res) {
-          await handleWriteScopeDenied(res.response);
-        }
-      } else if (op.kind === "rename-local") {
-        const fromChild = resolveWorkspaceMirrorChildPath(mirror.localPath, op.fromRelativePath);
-        const toChild = resolveWorkspaceMirrorChildPath(mirror.localPath, op.toRelativePath);
-
-        if (!fromChild.ok || !toChild.ok) continue;
-
-        await NodeFSP.mkdir(NodePath.dirname(toChild.localPath), { recursive: true, mode: 0o700 });
-        await renameCaseOnlyTwoStep(fromChild.localPath, toChild.localPath, {
-          ...renameOptions,
-          platform,
-        });
-        mirror.ancestor.delete(fromChild.normalizedRelativePath);
-        mirror.ancestor.set(toChild.normalizedRelativePath, op.remote);
-        mirror.conflicts.delete(fromChild.normalizedRelativePath);
-        mirror.conflicts.delete(toChild.normalizedRelativePath);
-      } else if (op.kind === "rename-remote") {
-        const res = await sendRemoteOp(mirror.environmentId, {
-          op: "rename",
-          workspaceRoot: mirror.workspaceRoot,
-          fromRelativePath: op.fromRelativePath,
-          toRelativePath: op.toRelativePath,
-          expectedFromSha256: op.expectedFromSha256,
-        });
-
-        if (res && res.status === 200) {
-          mirror.ancestor.delete(op.fromRelativePath);
-          mirror.ancestor.set(op.toRelativePath, op.local);
-        } else if (res) {
-          await handleWriteScopeDenied(res.response);
-        }
-      } else if (op.kind === "pull-file") {
-        if (mirror.conflicts.has(op.relativePath)) continue;
-
-        const child = resolveWorkspaceMirrorChildPath(mirror.localPath, op.relativePath);
-
-        if (!child.ok) continue;
-
-        const colliding = await findIncomingCaseCollision(
-          mirror,
-          child.normalizedRelativePath,
-          caps,
-        );
-
-        const fetched = await fetchRemoteFile(
-          mirror.environmentId,
-          mirror.workspaceRoot,
-          child.normalizedRelativePath,
-        );
-
-        if (!fetched.ok) continue;
-
-        if (colliding !== null) {
-          await holdPathConflict(mirror, {
-            relativePath: child.normalizedRelativePath,
-            reason: "case-conflict",
-            collidingPaths: [colliding, child.normalizedRelativePath].sort(),
-            remoteBytes: fetched.bytes,
-            remoteEntry: op.remote,
-          });
-          continue;
-        }
-
-        const written = await atomicWriteBytes({
-          targetPath: child.localPath,
-          stagingDirPath: mirror.stagingDirPath,
-          bytes: fetched.bytes,
-          executable: fetched.executable,
-          supportsExecBit: caps.supportsExecBit,
-          platform,
-          renameOptions,
-        });
-
-        mirror.ancestor.set(child.normalizedRelativePath, {
-          kind: "file",
-          sha256: fetched.sha256,
-          executable: fetched.executable,
-          sizeBytes: fetched.bytes.byteLength,
-          mtimeMs: written.mtimeMs,
-        });
-        await cacheAncestorBlob({
-          blobsDirPath: mirror.ancestorBlobsDirPath,
-          stagingDirPath: mirror.stagingDirPath,
-          sha256: fetched.sha256,
-          bytes: fetched.bytes,
-          platform,
-          renameOptions,
-        });
-      } else if (op.kind === "pull-symlink") {
-        if (mirror.conflicts.has(op.relativePath)) continue;
-
-        await applyIncomingSymlink(mirror, op.relativePath, op.remote.target, caps);
-      } else if (op.kind === "push-file") {
-        if (mirror.conflicts.has(op.relativePath)) continue;
-
-        const child = resolveWorkspaceMirrorChildPath(mirror.localPath, op.relativePath);
-
-        if (!child.ok) continue;
-
-        const loaded = await readLocalFileSnapshot(
-          child.localPath,
-          caps.supportsExecBit,
-          op.local.executable,
-        ).catch(() => null);
-
-        if (loaded === null) continue;
-
-        const putResp = await uploadFileWithOptionalDictDelta({
-          mirror,
-          relativePath: child.normalizedRelativePath,
-          expectedSha256: op.expectedSha256,
-          executable: loaded.snapshot.executable,
-          bytes: loaded.bytes,
-        });
-
-        if (putResp && putResp.ok) {
-          mirror.ancestor.set(child.normalizedRelativePath, loaded.snapshot);
-          await cacheAncestorBlob({
-            blobsDirPath: mirror.ancestorBlobsDirPath,
-            stagingDirPath: mirror.stagingDirPath,
-            sha256: loaded.snapshot.sha256,
-            bytes: loaded.bytes,
-            platform,
-          });
-        } else if (putResp && (await handleWriteScopeDenied(putResp))) {
-          continue;
-        } else if (putResp && putResp.status === 409) {
-          const fetched = await fetchRemoteFile(
-            mirror.environmentId,
-            mirror.workspaceRoot,
-            child.normalizedRelativePath,
+          const rel = FsT.canonicalizeLocalMirrorPath(
+            NodePath.relative(m.localPath, NodePath.join(dir, ev.fileName)),
           );
 
           if (
-            fetched.ok &&
-            fetched.sha256 === loaded.snapshot.sha256 &&
-            fetched.executable === loaded.snapshot.executable
-          ) {
-            mirror.ancestor.set(child.normalizedRelativePath, loaded.snapshot);
-            await cacheAncestorBlob({
-              blobsDirPath: mirror.ancestorBlobsDirPath,
-              stagingDirPath: mirror.stagingDirPath,
-              sha256: loaded.snapshot.sha256,
-              bytes: loaded.bytes,
-              platform,
-            });
-          } else {
-            const conflictInput: Types.Mutable<Parameters<typeof holdPathConflict>[1]> = {
-              relativePath: child.normalizedRelativePath,
-              reason:
-                !fetched.ok && fetched.code === "not-found"
-                  ? "modify-delete-local"
-                  : "divergent-edit",
-              remoteEntry: fetched.ok
-                ? {
-                    kind: "file",
-                    sha256: fetched.sha256,
-                    executable: fetched.executable,
-                    sizeBytes: fetched.bytes.byteLength,
-                    mtimeMs: fetched.mtimeMs,
-                  }
-                : null,
-            };
-
-            if (fetched.ok) {
-              conflictInput.remoteBytes = fetched.bytes;
-            }
-
-            await holdPathConflict(mirror, conflictInput);
-          }
-        }
-      } else if (op.kind === "push-symlink") {
-        if (mirror.conflicts.has(op.relativePath)) continue;
-
-        const res = await sendRemoteOp(mirror.environmentId, {
-          op: "symlink",
-          workspaceRoot: mirror.workspaceRoot,
-          relativePath: op.relativePath,
-          target: op.local.target,
-        });
-
-        if (res && res.status === 200) {
-          mirror.ancestor.set(op.relativePath, op.local);
-        } else if (res) {
-          await handleWriteScopeDenied(res.response);
-        }
-      } else if (op.kind === "advance-ancestor") {
-        if (op.entry === null) {
-          mirror.ancestor.delete(op.relativePath);
+            !rel ||
+            rel === ".." ||
+            rel.startsWith("../") ||
+            Filter.isExcludedLocalMirrorPath(rel, m.filterOverrides)
+          )
+            return;
+          m.safetyScanScheduler?.markActivity();
+          scheduleLocal();
         } else {
-          mirror.ancestor.set(op.relativePath, op.entry);
+          options.diagnostics?.recordWatcherOverflow(ev.reason);
+
+          if (m.safetyScanScheduler)
+            void rt.track(m.safetyScanScheduler.triggerReconcile("overflow"));
+          else scheduleLocal();
         }
+      }),
+    );
+  };
 
-        await clearPathConflict(mirror, op.relativePath);
-      } else if (op.kind === "delete-local-file" || op.kind === "delete-local-symlink") {
-        if (mirror.conflicts.has(op.relativePath)) continue;
+  const syncWatchers = async (m: ActiveMirror) => {
+    if (!isLive(m)) return;
+    attachWatcher(m, m.localPath);
+    const active = new Set([m.localPath]);
 
-        const child = resolveWorkspaceMirrorChildPath(mirror.localPath, op.relativePath);
+    for (const d of (await S.walkCleanTree(m.localPath, m.filterOverrides)).dirs) {
+      active.add(d.abs);
+      attachWatcher(m, d.abs);
+    }
 
-        if (!child.ok) continue;
+    for (const [d, h] of m.dirWatchers)
+      if (!active.has(d)) {
+        m.dirWatchers.delete(d);
+        await Promise.resolve(h.close()).catch(() => undefined);
+      }
+  };
 
-        await NodeFSP.unlink(child.localPath).catch(() => undefined);
-        mirror.ancestor.delete(child.normalizedRelativePath);
-      } else if (op.kind === "delete-remote-file") {
-        if (mirror.conflicts.has(op.relativePath)) continue;
+  const commitMirror = async (m: ActiveMirror, watch = false) => {
+    await persistDb(m);
 
-        const delResp = await authedFetch({
-          environmentId: mirror.environmentId,
-          method: "DELETE",
-          path: buildFileApiPath(mirror.workspaceRoot, op.relativePath),
-          headers: { "If-Match": op.expectedSha256 },
-        });
+    if (watch) await syncWatchers(m);
+    emitState();
+  };
 
-        if (delResp && (delResp.ok || delResp.status === 404)) {
-          mirror.ancestor.delete(op.relativePath);
-        } else if (delResp && (await handleWriteScopeDenied(delResp))) {
+  const haltOnBreaker = (m: ActiveMirror, t: Safety.LocalMirrorCircuitBreakerTrigger) => {
+    m.circuitBreaker = {
+      ...t,
+      sampleDeletedPaths: t.deletedPaths.slice(0, 10),
+      triggeredAtMs: Date.now(),
+    };
+    m.breakerDeletedPaths = new Set(t.deletedPaths);
+    m.state = "halted";
+    m.lastError =
+      t.kind === "root-emptied"
+        ? `Sync halted: ${t.direction === "local-to-remote" ? "Local Mirror root" : "Remote workspace"} became empty (0 of ${t.ancestorFileCount} files).`
+        : `Sync paused: ${t.deletedFileCount} of ${t.ancestorFileCount} files (${Math.round(t.ratio * 100)}%) were deleted locally.`;
+    emitState();
+  };
+
+  const execRemoteOp = async (
+    m: ActiveMirror,
+    op: Rec.WorkspaceReconcileOp,
+    mode: "reconcile" | "local-sync",
+  ): Promise<"ok" | "mutated" | "disconnected" | "read-only" | "needs-reconcile"> => {
+    const denied = async (resp: Response) => {
+      if (resp.status !== 403 || !(await rt.conn.inspectForbiddenScopeNarrowing(resp)))
+        return false;
+      rt.conn.markReadOnly(m.environmentId);
+      syncReadOnly(m.environmentId);
+
+      return true;
+    };
+
+    const commitPush = async (
+      rel: string,
+      snap: Rec.LocalMirrorFileSnapshot,
+      bytes: Uint8Array,
+    ) => {
+      m.ancestor.set(rel, snap);
+      await cacheBlob(m, snap.sha256, bytes);
+
+      return "mutated" as const;
+    };
+
+    if (op.kind === "push-file") {
+      if (m.conflicts.has(op.relativePath)) return "ok";
+      const c = child(m, op.relativePath);
+      const loaded = c.ok ? await readFile(c.localPath, op.local) : null;
+
+      if (!c.ok || !loaded) return "ok";
+
+      const put = await uploadFile(
+        m,
+        c.normalizedRelativePath,
+        op.expectedSha256,
+        loaded.snapshot.executable,
+        loaded.bytes,
+      );
+
+      if (!put) return "disconnected";
+
+      if (put.ok) return commitPush(c.normalizedRelativePath, loaded.snapshot, loaded.bytes);
+
+      if (await denied(put)) return "read-only";
+
+      if (put.status === 409) {
+        if (mode === "local-sync") return "needs-reconcile";
+        const f = await fetchFile(m, c.normalizedRelativePath);
+
+        if (
+          f.ok &&
+          f.sha256 === loaded.snapshot.sha256 &&
+          f.executable === loaded.snapshot.executable
+        )
+          return commitPush(c.normalizedRelativePath, loaded.snapshot, loaded.bytes);
+        await hold(
+          m,
+          c.normalizedRelativePath,
+          !f.ok && f.code === "not-found" ? "modify-delete-local" : "divergent-edit",
+          f.ok ? toFileSnap(f) : null,
+          f.ok ? f.bytes : undefined,
+        );
+      }
+
+      return "ok";
+    }
+
+    if (op.kind === "delete-remote-file" || op.kind === "delete-remote-symlink") {
+      if (m.conflicts.has(op.relativePath)) return "ok";
+
+      const del = await authedFetch({
+        environmentId: m.environmentId,
+        method: "DELETE",
+        path: S.buildFileApiPath(m.workspaceRoot, op.relativePath),
+        headers: {
+          "If-Match":
+            op.kind === "delete-remote-file" ? op.expectedSha256 : C.LOCAL_MIRROR_IF_MATCH_NONE,
+        },
+      });
+
+      if (!del) return "disconnected";
+
+      if (del.ok || del.status === 404) return (m.ancestor.delete(op.relativePath), "mutated");
+
+      if (await denied(del)) return "read-only";
+
+      if (op.kind === "delete-remote-file" && del.status === 409) {
+        if (mode === "local-sync") return "needs-reconcile";
+
+        // Audit 3 M3: fetch remote bytes + metadata on DELETE 409 so conflict diff has accurate remote state.
+        await fetchAndHold(m, op.relativePath, "modify-delete-remote");
+      }
+
+      return "ok";
+    }
+
+    if (
+      (op.kind === "push-symlink" && m.conflicts.has(op.relativePath)) ||
+      (op.kind === "rename-remote" &&
+        (m.conflicts.has(op.fromRelativePath) || m.conflicts.has(op.toRelativePath)))
+    )
+      return "ok";
+
+    let body: C.LocalMirrorOpsRequest;
+
+    if (op.kind === "create-remote-dir")
+      body = { op: "mkdir", workspaceRoot: m.workspaceRoot, relativePath: op.relativePath };
+    else if (op.kind === "delete-remote-dir")
+      body = { op: "rmdir", workspaceRoot: m.workspaceRoot, relativePath: op.relativePath };
+    else if (op.kind === "push-symlink")
+      body = {
+        op: "symlink",
+        workspaceRoot: m.workspaceRoot,
+        relativePath: op.relativePath,
+        target: op.local.target,
+      };
+    else if (op.kind === "rename-remote")
+      body = {
+        op: "rename",
+        workspaceRoot: m.workspaceRoot,
+        fromRelativePath: op.fromRelativePath,
+        toRelativePath: op.toRelativePath,
+        expectedFromSha256: op.expectedFromSha256,
+      };
+    else return "ok";
+
+    const res = await postJson(m.environmentId, C.LOCAL_MIRROR_OPS_ROUTE, body);
+
+    if (!res) return "disconnected";
+
+    if (res.status === 200) {
+      if (op.kind === "delete-remote-dir") m.ancestor.delete(op.relativePath);
+      else if (op.kind === "rename-remote") {
+        m.ancestor.delete(op.fromRelativePath);
+        m.ancestor.set(op.toRelativePath, op.local);
+      } else
+        m.ancestor.set(
+          op.relativePath,
+          op.kind === "create-remote-dir" ? { kind: "dir", mtimeMs: Date.now() } : op.local,
+        );
+
+      return "mutated";
+    }
+
+    if (await denied(res)) return "read-only";
+
+    return op.kind === "rename-remote" && res.status === 409 && mode === "local-sync"
+      ? "needs-reconcile"
+      : "ok";
+  };
+
+  const reconcileManifest = async (
+    m: ActiveMirror,
+    confirmed?: {
+      readonly kind: C.DesktopLocalMirrorCircuitBreakerKind;
+      readonly direction: C.DesktopLocalMirrorCircuitBreakerDirection;
+      readonly deletedPaths: ReadonlySet<string>;
+    },
+  ): Promise<boolean> => {
+    if (!isLive(m) || (m.circuitBreaker && !confirmed)) return false;
+
+    if (m.hydratingBackground) return true;
+    const loaded = await loadManifest(m);
+
+    if (!loaded.ok) {
+      if (loaded.disconnected) m.pendingLocalChanges = await countPending(m);
+      [m.state, m.lastError] = [
+        loaded.disconnected ? "disconnected" : "error",
+        loaded.disconnected ? "Disconnected while reconciling Local Mirror." : loaded.message,
+      ];
+      emitState();
+
+      return false;
+    }
+
+    const { manifest } = loaded;
+    [m.readOnly, m.totalFiles] = [loaded.readOnly, manifest.totalFiles];
+    m.safetyScanScheduler?.updateFileCount(manifest.totalFiles);
+
+    if (manifest.appliedFilter && !m.hasExplicitFilterOverrides)
+      m.filterOverrides = Filter.normalizeLocalMirrorFilterOverrides(manifest.appliedFilter);
+
+    for (const s of manifest.skippedSymlinks ?? []) recordSkipLink(m, s.relativePath, s.reason);
+    const remoteTree = new Map<string, Rec.LocalMirrorEntrySnapshot>();
+
+    for (const e of manifest.entries) {
+      const rel = FsT.canonicalizeLocalMirrorPath(e.relativePath);
+
+      if (Filter.isExcludedLocalMirrorPath(rel, m.filterOverrides)) continue;
+
+      if (e.kind === "symlink") {
+        const v = FsT.validatePortableSymlinkTarget({ linkRelativePath: rel, rawTarget: e.target });
+
+        if (!v.ok) recordSkipLink(m, rel, v.reason);
+        else remoteTree.set(rel, { kind: "symlink", target: v.portableTarget, mtimeMs: e.mtimeMs });
+      } else remoteTree.set(rel, e);
+    }
+
+    applySkippedLarge(m, manifest.skippedLargeFiles, remoteTree);
+    const { ops, trigger } = await scanAndPlan(m, remoteTree);
+
+    const isConfirmed =
+      confirmed &&
+      trigger &&
+      confirmed.kind === trigger.kind &&
+      confirmed.direction === trigger.direction &&
+      trigger.deletedPaths.every((p) => confirmed.deletedPaths.has(p));
+
+    if (trigger && !isConfirmed && !(m.readOnly && trigger.direction === "local-to-remote")) {
+      haltOnBreaker(m, trigger);
+
+      return false;
+    }
+
+    for (const op of ops) {
+      if (m.stopped) return false;
+
+      if (REMOTE_MUT.has(op.kind)) {
+        if (!m.readOnly) await execRemoteOp(m, op, "reconcile");
+      } else if (op.kind === "create-local-dir") await ensureLocalDir(m, op.relativePath);
+      else if (op.kind === "rename-local") {
+        const [f, t] = [child(m, op.fromRelativePath), child(m, op.toRelativePath)];
+
+        if (!f.ok || !t.ok) continue;
+
+        if (
+          !(await verifyLocal(f.localPath, m.ancestor.get(f.normalizedRelativePath) ?? null)) ||
+          !(await verifyLocal(t.localPath, m.ancestor.get(t.normalizedRelativePath) ?? null))
+        ) {
+          await hold(m, f.normalizedRelativePath, "divergent-edit", op.remote);
           continue;
-        } else if (delResp && delResp.status === 409) {
-          await holdPathConflict(mirror, {
-            relativePath: op.relativePath,
-            reason: "modify-delete-remote",
+        }
+
+        try {
+          await S.assertSafeLocalChildPath(m.localPath, f.localPath);
+          await S.assertSafeLocalChildPath(m.localPath, t.localPath);
+          await S.mkdirp(NodePath.dirname(t.localPath));
+          await FsT.renameCaseOnlyTwoStep(f.localPath, t.localPath, {
+            ...options.renameOptions,
+            platform: rt.platform,
           });
-        }
-      } else if (op.kind === "delete-remote-symlink") {
-        if (mirror.conflicts.has(op.relativePath)) continue;
+          m.ancestor.delete(f.normalizedRelativePath);
+          m.ancestor.set(t.normalizedRelativePath, op.remote);
+          m.conflicts.delete(f.normalizedRelativePath);
+          m.conflicts.delete(t.normalizedRelativePath);
+        } catch {}
+      } else if (op.kind === "pull-file") {
+        if (m.conflicts.has(op.relativePath)) continue;
+        const c = child(m, op.relativePath);
+        const f = c.ok ? await fetchFile(m, c.normalizedRelativePath) : null;
 
-        const delResp = await authedFetch({
-          environmentId: mirror.environmentId,
-          method: "DELETE",
-          path: buildFileApiPath(mirror.workspaceRoot, op.relativePath),
-          headers: { "If-Match": LOCAL_MIRROR_IF_MATCH_NONE },
-        });
+        if (
+          c.ok &&
+          f?.ok &&
+          (await pullVerifiedLocal(
+            m,
+            c,
+            m.ancestor.get(c.normalizedRelativePath) ?? null,
+            f,
+            op.remote,
+          ))
+        )
+          await cacheBlob(m, f.sha256, f.bytes);
+      } else if (op.kind === "pull-symlink") {
+        if (!m.conflicts.has(op.relativePath))
+          await applyIncomingSymlink(m, op.relativePath, op.remote.target);
+      } else if (op.kind === "advance-ancestor") {
+        if (op.entry === null) m.ancestor.delete(op.relativePath);
+        else m.ancestor.set(op.relativePath, op.entry);
+        await clearConflict(m, op.relativePath);
+      } else if (op.kind === "delete-local-file" || op.kind === "delete-local-symlink") {
+        if (m.conflicts.has(op.relativePath)) continue;
+        const c = child(m, op.relativePath);
 
-        if (delResp && (delResp.ok || delResp.status === 404)) {
-          mirror.ancestor.delete(op.relativePath);
-        } else if (delResp) {
-          await handleWriteScopeDenied(delResp);
-        }
+        if (c.ok) await deleteVerifiedLocal(m, c, m.ancestor.get(c.normalizedRelativePath) ?? null);
       } else if (op.kind === "delete-local-dir") {
-        const child = resolveWorkspaceMirrorChildPath(mirror.localPath, op.relativePath);
+        const c = child(m, op.relativePath);
 
-        if (!child.ok) continue;
-
-        await NodeFSP.rmdir(child.localPath).catch(() => undefined);
-        mirror.ancestor.delete(child.normalizedRelativePath);
-      } else if (op.kind === "delete-remote-dir") {
-        const res = await sendRemoteOp(mirror.environmentId, {
-          op: "rmdir",
-          workspaceRoot: mirror.workspaceRoot,
-          relativePath: op.relativePath,
-        });
-
-        if (res && res.status === 200) {
-          mirror.ancestor.delete(op.relativePath);
-        } else if (res) {
-          await handleWriteScopeDenied(res.response);
-        }
+        if (c.ok) await safeDeleteLocal(m, c, true);
       } else if (op.kind === "conflict") {
-        const fetched =
-          op.remote?.kind === "file"
-            ? await fetchRemoteFile(mirror.environmentId, mirror.workspaceRoot, op.relativePath)
-            : null;
-
-        const conflictInput: Types.Mutable<Parameters<typeof holdPathConflict>[1]> = {
-          relativePath: op.relativePath,
-          reason: op.reason,
-          remoteEntry: op.remote,
-        };
-
-        if (fetched?.ok) {
-          conflictInput.remoteBytes = fetched.bytes;
-        }
-
-        await holdPathConflict(mirror, conflictInput);
+        const f = op.remote?.kind === "file" ? await fetchFile(m, op.relativePath) : null;
+        await hold(m, op.relativePath, op.reason, op.remote, f?.ok ? f.bytes : undefined);
       }
     }
 
-    await syncLocalDirWatchers(mirror);
-    await persistAncestorDb(mirror, caps.supportsExecBit, platform, renameOptions);
-    mirror.pendingLocalChanges = await computePendingLocalChanges(mirror);
+    await syncWatchers(m);
+    await persistDb(m);
+    m.pendingLocalChanges = await countPending(m);
+    m.state = m.conflicts.size === 0 ? "synced" : "conflict";
 
-    if (mirror.conflicts.size === 0) {
-      mirror.state = "synced";
-      delete mirror.lastError;
-    } else {
-      mirror.state = "conflict";
-    }
+    if (m.state === "synced") delete m.lastError;
+    emitState();
 
-    emitMirrorState();
+    // Audit 3 M1: re-establish WS watch after successful reconcile if disconnected.
+    if (!m.paused && !m.stopped && !watchSockets.isConnected(m.environmentId))
+      void rt.track(watchSockets.subscribe(m.environmentId, m.watchId, m).catch(() => undefined));
 
     return true;
   };
 
-  const syncLocalChangesToRemote = async (
-    mirror: ActiveWorkspaceMirror,
-    syncOptions?: { readonly allowConfirmedCircuitBreaker?: boolean },
-  ) => {
-    mirror.localSyncQueued = false;
-    const queuedPaths = mirror.pendingLocalPaths;
-    mirror.pendingLocalPaths = new Set();
+  const syncLocalToRemote = async (m: ActiveMirror) => {
+    m.localSyncQueued = false;
 
-    if (disposed || !mirrors.has(mirror.mirrorKey) || mirror.paused) return;
+    if (!isLive(m) || m.paused || m.circuitBreaker) return;
+    await syncWatchers(m);
+    const { ops, trigger } = await scanAndPlan(m, m.ancestor);
 
-    if (mirror.circuitBreaker !== null && syncOptions?.allowConfirmedCircuitBreaker !== true) {
-      return;
-    }
-
-    const caps = await getFsCapabilities();
-
-    // Fast path for targeted single/few-file watcher events: stat only the changed path(s)
-    // instead of scanning the entire 10k-file workspace tree on every save or incoming echo.
-    if (
-      queuedPaths !== "full" &&
-      queuedPaths.size > 0 &&
-      queuedPaths.size <= 32 &&
-      syncOptions?.allowConfirmedCircuitBreaker !== true &&
-      !mirror.readOnly &&
-      !connectionManager.isReadOnly(mirror.environmentId) &&
-      mirror.state !== "disconnected" &&
-      !connectionManager.isOffline(mirror.environmentId)
-    ) {
-      let fallbackToFullScan = false;
-
-      const modifiedFiles: Array<{
-        readonly relativePath: string;
-        readonly expectedSha256: string;
-        readonly snapshot: LocalMirrorFileSnapshot;
-        readonly bytes: Uint8Array;
-      }> = [];
-
-      for (const rel of queuedPaths) {
-        if (mirror.conflicts.has(rel)) continue;
-
-        // Non-ASCII paths may have NFD/NFC sibling collisions on disk; run full scan to detect them.
-        if (/[^\x00-\x7f]/.test(rel)) {
-          fallbackToFullScan = true;
-          break;
-        }
-
-        const child = resolveWorkspaceMirrorChildPath(mirror.localPath, rel);
-
-        if (!child.ok) continue;
-
-        const stat = await NodeFSP.lstat(child.localPath).catch(() => null);
-        const existingAncestor = mirror.ancestor.get(child.normalizedRelativePath);
-
-        if (stat === null) {
-          // Ephemeral temp files from atomic editor saves (tmp -> rename) never existed in ancestor; skip them.
-          if (existingAncestor === undefined) continue;
-
-          fallbackToFullScan = true;
-          break;
-        }
-
-        if (!stat.isFile()) {
-          // Directories or symlinks use the full reconciler & circuit breaker.
-          fallbackToFullScan = true;
-          break;
-        }
-
-        if (existingAncestor !== undefined && existingAncestor.kind !== "file") {
-          fallbackToFullScan = true;
-          break;
-        }
-
-        const inheritedExec =
-          existingAncestor?.kind === "file" ? existingAncestor.executable : false;
-
-        if (
-          existingAncestor?.kind === "file" &&
-          existingAncestor.sizeBytes === stat.size &&
-          Math.abs(existingAncestor.mtimeMs - stat.mtimeMs) < 1 &&
-          resolveLocalExecutableBit({
-            mode: stat.mode,
-            supportsExecBit: caps.supportsExecBit,
-            ancestorExecutable: inheritedExec,
-          }) === existingAncestor.executable
-        ) {
-          continue;
-        }
-
-        const loaded = await readLocalFileSnapshot(
-          child.localPath,
-          caps.supportsExecBit,
-          inheritedExec,
-        ).catch(() => null);
-
-        if (loaded === null) {
-          // Ephemeral temp files from atomic editor saves can disappear between lstat and read; skip them.
-          if (existingAncestor === undefined) continue;
-
-          fallbackToFullScan = true;
-          break;
-        }
-
-        if (
-          existingAncestor?.kind === "file" &&
-          existingAncestor.sha256 === loaded.snapshot.sha256 &&
-          existingAncestor.executable === loaded.snapshot.executable
-        ) {
-          mirror.ancestor.set(child.normalizedRelativePath, loaded.snapshot);
-          continue;
-        }
-
-        modifiedFiles.push({
-          relativePath: child.normalizedRelativePath,
-          expectedSha256:
-            existingAncestor?.kind === "file"
-              ? existingAncestor.sha256
-              : LOCAL_MIRROR_IF_MATCH_NONE,
-          snapshot: loaded.snapshot,
-          bytes: loaded.bytes,
-        });
-      }
-
-      if (!fallbackToFullScan) {
-        if (modifiedFiles.length === 0) {
-          options.diagnostics?.recordEchoAbsorbed();
-
-          if (mirror.pendingLocalChanges !== 0) {
-            mirror.pendingLocalChanges = 0;
-            emitMirrorState();
-          }
-
-          return;
-        }
-
-        let needsFullReconcile = false;
-        let mutatedAncestor = false;
-
-        for (const item of modifiedFiles) {
-          const putResp = await uploadFileWithOptionalDictDelta({
-            mirror,
-            relativePath: item.relativePath,
-            expectedSha256: item.expectedSha256,
-            executable: item.snapshot.executable,
-            bytes: item.bytes,
-          });
-
-          if (putResp === null) {
-            mirror.state = "disconnected";
-            mirror.pendingLocalChanges = modifiedFiles.length;
-            emitMirrorState();
-
-            return;
-          }
-
-          if (putResp.ok) {
-            mirror.ancestor.set(item.relativePath, item.snapshot);
-            await cacheAncestorBlob({
-              blobsDirPath: mirror.ancestorBlobsDirPath,
-              stagingDirPath: mirror.stagingDirPath,
-              sha256: item.snapshot.sha256,
-              bytes: item.bytes,
-              platform,
-            });
-            mutatedAncestor = true;
-          } else if (
-            putResp.status === 403 &&
-            (await connectionManager.inspectForbiddenScopeNarrowing(putResp))
-          ) {
-            connectionManager.markReadOnly(mirror.environmentId);
-            syncReadOnlyForEnvironment(mirror.environmentId);
-            mirror.pendingLocalChanges = modifiedFiles.length;
-            emitMirrorState();
-
-            return;
-          } else if (putResp.status === 409) {
-            needsFullReconcile = true;
-          }
-        }
-
-        if (mutatedAncestor) {
-          void trackPromise(
-            persistAncestorDb(mirror, caps.supportsExecBit, platform, renameOptions).catch(
-              () => undefined,
-            ),
-          );
-        }
-
-        if (needsFullReconcile) {
-          await reconcileWithRemoteManifest(mirror);
-        } else {
-          mirror.pendingLocalChanges = 0;
-
-          if (mirror.conflicts.size === 0 && mirror.circuitBreaker === null) {
-            mirror.state = "synced";
-          }
-
-          emitMirrorState();
-        }
-
-        return;
-      }
-    }
-
-    await syncLocalDirWatchers(mirror);
-
-    const scannedLocal = await scanLocalMirrorTree(
-      mirror.localPath,
-      mirror.ancestor,
-      caps.supportsExecBit,
-      mirror.filterOverrides,
-      treeScanner,
-      mirror.statCache,
-    );
-
-    await applyLocalScanDiagnostics(mirror, scannedLocal);
-
-    const ops = reconcileWorkspaceTrees({
-      ancestor: mirror.ancestor,
-      local: scannedLocal.tree,
-      remote: mirror.ancestor,
-      heldPaths: new Set(mirror.conflicts.keys()),
-    });
-
-    const pendingCount = ops.filter((op) => isRemoteMutationOpKind(op.kind)).length;
-
-    if (ops.length === 0) {
+    if (!ops.length) {
       options.diagnostics?.recordEchoAbsorbed();
 
-      if (mirror.pendingLocalChanges !== 0) {
-        mirror.pendingLocalChanges = 0;
-        emitMirrorState();
+      if (m.pendingLocalChanges) {
+        m.pendingLocalChanges = 0;
+        emitState();
       }
 
       return;
     }
 
-    mirror.pendingLocalChanges = pendingCount;
+    m.pendingLocalChanges = ops.filter((o) => REMOTE_MUT.has(o.kind)).length;
 
-    if (mirror.readOnly || connectionManager.isReadOnly(mirror.environmentId)) {
-      mirror.readOnly = true;
-      emitMirrorState();
+    if (m.readOnly || rt.conn.isReadOnly(m.environmentId))
+      return void ((m.readOnly = true), emitState());
 
-      return;
-    }
+    if (m.state === "disconnected" || rt.conn.isOffline(m.environmentId))
+      return void ((m.state = "disconnected"), emitState());
 
-    if (mirror.state === "disconnected" || connectionManager.isOffline(mirror.environmentId)) {
-      mirror.state = "disconnected";
-      emitMirrorState();
-
-      return;
-    }
-
-    const handleWriteScopeDenied = async (resp: Response): Promise<boolean> => {
-      if (resp.status !== 403) return false;
-
-      if (await connectionManager.inspectForbiddenScopeNarrowing(resp)) {
-        connectionManager.markReadOnly(mirror.environmentId);
-        syncReadOnlyForEnvironment(mirror.environmentId);
-        mirror.pendingLocalChanges = await computePendingLocalChanges(mirror);
-
-        if (mirror.conflicts.size === 0) {
-          mirror.state = "synced";
-          delete mirror.lastError;
-        }
-
-        emitMirrorState();
-
-        return true;
-      }
-
-      return false;
-    };
-
-    const breakerTrigger = evaluateMassDeletionCircuitBreaker({
-      ancestor: mirror.ancestor,
-      local: scannedLocal.tree,
-      remote: mirror.ancestor,
-      ops,
-    });
-
-    if (breakerTrigger !== null && syncOptions?.allowConfirmedCircuitBreaker !== true) {
-      mirror.circuitBreaker = toCircuitBreakerStatus(breakerTrigger);
-      mirror.state = "halted";
-      mirror.lastError = formatCircuitBreakerError(breakerTrigger);
-      emitMirrorState();
-
-      return;
-    }
-
-    let needsFullReconcile = false;
-    let mutatedAncestor = false;
+    if (trigger) return haltOnBreaker(m, trigger);
+    let [needsReconcile, mutated] = [false, false];
 
     for (const op of ops) {
-      if (op.kind === "create-remote-dir") {
-        const res = await sendRemoteOp(mirror.environmentId, {
-          op: "mkdir",
-          workspaceRoot: mirror.workspaceRoot,
-          relativePath: op.relativePath,
-        });
+      if (m.stopped) return;
+      const step = await execRemoteOp(m, op, "local-sync");
 
-        if (res === null) {
-          mirror.state = "disconnected";
-          mirror.pendingLocalChanges = await computePendingLocalChanges(mirror);
-          emitMirrorState();
+      if (step === "disconnected" || step === "read-only") {
+        if (step === "disconnected") m.state = "disconnected";
+        else if (!m.conflicts.size && !m.circuitBreaker)
+          [m.state, m.lastError] = ["synced", undefined];
+        m.pendingLocalChanges = await countPending(m);
 
-          return;
-        }
-
-        if (res.status === 200) {
-          mirror.ancestor.set(op.relativePath, { kind: "dir", mtimeMs: Date.now() });
-          mutatedAncestor = true;
-        } else if (await handleWriteScopeDenied(res.response)) {
-          return;
-        }
-      } else if (op.kind === "rename-remote") {
-        if (mirror.conflicts.has(op.fromRelativePath) || mirror.conflicts.has(op.toRelativePath)) {
-          continue;
-        }
-
-        const res = await sendRemoteOp(mirror.environmentId, {
-          op: "rename",
-          workspaceRoot: mirror.workspaceRoot,
-          fromRelativePath: op.fromRelativePath,
-          toRelativePath: op.toRelativePath,
-          expectedFromSha256: op.expectedFromSha256,
-        });
-
-        if (res === null) {
-          mirror.state = "disconnected";
-          mirror.pendingLocalChanges = await computePendingLocalChanges(mirror);
-          emitMirrorState();
-
-          return;
-        }
-
-        if (res.status === 200) {
-          mirror.ancestor.delete(op.fromRelativePath);
-          mirror.ancestor.set(op.toRelativePath, op.local);
-          mutatedAncestor = true;
-        } else if (await handleWriteScopeDenied(res.response)) {
-          return;
-        } else if (res.status === 409) {
-          needsFullReconcile = true;
-        }
-      } else if (op.kind === "push-file") {
-        if (mirror.conflicts.has(op.relativePath)) continue;
-
-        const child = resolveWorkspaceMirrorChildPath(mirror.localPath, op.relativePath);
-
-        if (!child.ok) continue;
-
-        const loaded = await readLocalFileSnapshot(
-          child.localPath,
-          caps.supportsExecBit,
-          op.local.executable,
-        ).catch(() => null);
-
-        if (loaded === null) continue;
-
-        const putResp = await uploadFileWithOptionalDictDelta({
-          mirror,
-          relativePath: child.normalizedRelativePath,
-          expectedSha256: op.expectedSha256,
-          executable: loaded.snapshot.executable,
-          bytes: loaded.bytes,
-        });
-
-        if (putResp === null) {
-          mirror.state = "disconnected";
-          mirror.pendingLocalChanges = await computePendingLocalChanges(mirror);
-          emitMirrorState();
-
-          return;
-        }
-
-        if (putResp.ok) {
-          mirror.ancestor.set(child.normalizedRelativePath, loaded.snapshot);
-          await cacheAncestorBlob({
-            blobsDirPath: mirror.ancestorBlobsDirPath,
-            stagingDirPath: mirror.stagingDirPath,
-            sha256: loaded.snapshot.sha256,
-            bytes: loaded.bytes,
-            platform,
-          });
-          mutatedAncestor = true;
-        } else if (await handleWriteScopeDenied(putResp)) {
-          return;
-        } else if (putResp.status === 409) {
-          needsFullReconcile = true;
-        }
-      } else if (op.kind === "push-symlink") {
-        if (mirror.conflicts.has(op.relativePath)) continue;
-
-        const res = await sendRemoteOp(mirror.environmentId, {
-          op: "symlink",
-          workspaceRoot: mirror.workspaceRoot,
-          relativePath: op.relativePath,
-          target: op.local.target,
-        });
-
-        if (res === null) {
-          mirror.state = "disconnected";
-          emitMirrorState();
-
-          return;
-        }
-
-        if (res.status === 200) {
-          mirror.ancestor.set(op.relativePath, op.local);
-          mutatedAncestor = true;
-        }
-      } else if (op.kind === "delete-remote-file") {
-        if (mirror.conflicts.has(op.relativePath)) continue;
-
-        const delResp = await authedFetch({
-          environmentId: mirror.environmentId,
-          method: "DELETE",
-          path: buildFileApiPath(mirror.workspaceRoot, op.relativePath),
-          headers: { "If-Match": op.expectedSha256 },
-        });
-
-        if (delResp === null) {
-          mirror.state = "disconnected";
-          mirror.pendingLocalChanges = await computePendingLocalChanges(mirror);
-          emitMirrorState();
-
-          return;
-        }
-
-        if (delResp.ok || delResp.status === 404) {
-          mirror.ancestor.delete(op.relativePath);
-          mutatedAncestor = true;
-        } else if (await handleWriteScopeDenied(delResp)) {
-          return;
-        } else if (delResp.status === 409) {
-          needsFullReconcile = true;
-        }
-      } else if (op.kind === "delete-remote-symlink") {
-        if (mirror.conflicts.has(op.relativePath)) continue;
-
-        const delResp = await authedFetch({
-          environmentId: mirror.environmentId,
-          method: "DELETE",
-          path: buildFileApiPath(mirror.workspaceRoot, op.relativePath),
-          headers: { "If-Match": LOCAL_MIRROR_IF_MATCH_NONE },
-        });
-
-        if (delResp === null) {
-          mirror.state = "disconnected";
-          emitMirrorState();
-
-          return;
-        }
-
-        if (delResp.ok || delResp.status === 404) {
-          mirror.ancestor.delete(op.relativePath);
-          mutatedAncestor = true;
-        }
-      } else if (op.kind === "delete-remote-dir") {
-        const res = await sendRemoteOp(mirror.environmentId, {
-          op: "rmdir",
-          workspaceRoot: mirror.workspaceRoot,
-          relativePath: op.relativePath,
-        });
-
-        if (res === null) {
-          mirror.state = "disconnected";
-          mirror.pendingLocalChanges = await computePendingLocalChanges(mirror);
-          emitMirrorState();
-
-          return;
-        }
-
-        if (res.status === 200) {
-          mirror.ancestor.delete(op.relativePath);
-          mutatedAncestor = true;
-        } else if (await handleWriteScopeDenied(res.response)) {
-          return;
-        }
+        return emitState();
       }
+
+      if (step === "mutated") mutated = true;
+      else if (step === "needs-reconcile") needsReconcile = true;
     }
 
-    if (mutatedAncestor) {
-      await persistAncestorDb(mirror, caps.supportsExecBit, platform, renameOptions);
-      mirror.pendingLocalChanges = await computePendingLocalChanges(mirror);
-      emitMirrorState();
+    if (mutated) {
+      await persistDb(m);
+      m.pendingLocalChanges = await countPending(m);
+      clearSyncedIfClean(m);
+      emitState();
     }
 
-    if (needsFullReconcile) {
-      await reconcileWithRemoteManifest(mirror);
-    }
+    if (needsReconcile) await reconcileManifest(m);
   };
 
-  const applyIncomingRemoteFile = async (
-    mirror: ActiveWorkspaceMirror,
-    relativePath: string,
-    remote: {
-      readonly bytes: Uint8Array;
-      readonly sha256: string;
-      readonly executable: boolean;
-      readonly mtimeMs: number;
-    },
-  ) => {
-    if (isExcludedLocalMirrorPath(relativePath, mirror.filterOverrides)) return;
+  const applyIncomingFile = async (m: ActiveMirror, rel: string, remote: RemoteFileOk) => {
+    if (m.stopped || Filter.isExcludedLocalMirrorPath(rel, m.filterOverrides)) return;
+    const c = child(m, rel);
 
-    const child = resolveWorkspaceMirrorChildPath(mirror.localPath, relativePath);
+    if (!c.ok) return;
+    const anc = m.ancestor.get(c.normalizedRelativePath) ?? null;
+    const local = await readFile(c.localPath, anc);
+    const snap = toFileSnap(remote);
 
-    if (!child.ok) return;
-
-    const caps = await getFsCapabilities();
-    const ancEntry = mirror.ancestor.get(child.normalizedRelativePath) ?? null;
-    const ancExec = ancEntry?.kind === "file" ? ancEntry.executable : false;
-
-    const localLoaded = await readLocalFileSnapshot(
-      child.localPath,
-      caps.supportsExecBit,
-      ancExec,
-    ).catch(() => null);
-
-    const remoteSnap: LocalMirrorFileSnapshot = {
-      kind: "file",
-      sha256: remote.sha256,
-      executable: remote.executable,
-      sizeBytes: remote.bytes.byteLength,
-      mtimeMs: remote.mtimeMs,
-    };
-
-    const action = reconcileThreeWayEntry({
-      ancestor: ancEntry,
-      local: localLoaded?.snapshot ?? null,
-      remote: remoteSnap,
+    const act = Rec.reconcileThreeWayEntry({
+      ancestor: anc,
+      local: local?.snapshot ?? null,
+      remote: snap,
     });
 
-    if (action.kind === "noop") return;
-
-    if (action.kind === "advance-ancestor") {
-      mirror.ancestor.set(child.normalizedRelativePath, remoteSnap);
-      await clearPathConflict(mirror, child.normalizedRelativePath);
-      await cacheAncestorBlob({
-        blobsDirPath: mirror.ancestorBlobsDirPath,
-        stagingDirPath: mirror.stagingDirPath,
-        sha256: remote.sha256,
-        bytes: remote.bytes,
-        platform,
-        renameOptions,
-      });
-      await persistAncestorDb(mirror, caps.supportsExecBit, platform, renameOptions);
-
-      if (mirror.conflicts.size === 0 && mirror.circuitBreaker === null) {
-        mirror.state = "synced";
-        delete mirror.lastError;
-      }
-
-      emitMirrorState();
-
-      return;
-    }
-
-    if (action.kind === "conflict") {
-      await holdPathConflict(mirror, {
-        relativePath: child.normalizedRelativePath,
-        reason: action.reason,
-        remoteBytes: remote.bytes,
-        remoteEntry: remoteSnap,
-      });
-
-      return;
-    }
-
-    if (action.kind === "pull-file") {
-      if (mirror.conflicts.has(child.normalizedRelativePath)) return;
-
-      const colliding = await findIncomingCaseCollision(mirror, child.normalizedRelativePath, caps);
-
-      if (colliding !== null) {
-        await holdPathConflict(mirror, {
-          relativePath: child.normalizedRelativePath,
-          reason: "case-conflict",
-          collidingPaths: [colliding, child.normalizedRelativePath].sort(),
-          remoteBytes: remote.bytes,
-          remoteEntry: remoteSnap,
-        });
-
-        return;
-      }
-
-      const written = await atomicWriteBytes({
-        targetPath: child.localPath,
-        stagingDirPath: mirror.stagingDirPath,
-        bytes: remote.bytes,
-        executable: remote.executable,
-        supportsExecBit: caps.supportsExecBit,
-        platform,
-        renameOptions,
-      });
-
-      mirror.ancestor.set(child.normalizedRelativePath, {
-        ...remoteSnap,
-        mtimeMs: written.mtimeMs,
-      });
-      void trackPromise(
-        cacheAncestorBlob({
-          blobsDirPath: mirror.ancestorBlobsDirPath,
-          stagingDirPath: mirror.stagingDirPath,
-          sha256: remote.sha256,
-          bytes: remote.bytes,
-          platform,
-          renameOptions,
-        })
-          .then(() => persistAncestorDb(mirror, caps.supportsExecBit, platform, renameOptions))
+    if (act.kind === "advance-ancestor") {
+      m.ancestor.set(c.normalizedRelativePath, snap);
+      await clearConflict(m, c.normalizedRelativePath);
+      await cacheBlob(m, remote.sha256, remote.bytes);
+      clearSyncedIfClean(m);
+      await commitMirror(m);
+    } else if (act.kind === "conflict")
+      await hold(m, c.normalizedRelativePath, act.reason, snap, remote.bytes);
+    else if (
+      act.kind === "pull-file" &&
+      !m.conflicts.has(c.normalizedRelativePath) &&
+      (await pullVerifiedLocal(m, c, anc, remote, snap))
+    ) {
+      void rt.track(
+        cacheBlob(m, remote.sha256, remote.bytes)
+          .then(() => persistDb(m))
           .catch(() => undefined),
       );
 
-      if (!mirror.dirWatchers.has(NodePath.dirname(child.localPath))) {
-        await syncLocalDirWatchers(mirror);
-      }
-
-      emitMirrorState();
+      if (!m.dirWatchers.has(NodePath.dirname(c.localPath))) await syncWatchers(m);
+      emitState();
     }
   };
 
-  const handleWatchMessage = (
-    envSocket: EnvironmentWatchSocket,
-    message: LocalMirrorWatchServerMessage,
-  ) => {
-    if (
-      message.type === "pong" ||
-      message.type === "subscribed" ||
-      message.type === "unsubscribed"
-    ) {
-      return;
-    }
+  const watchSockets = S.createEnvWatchSocketManager<ActiveMirror>({
+    createWebSocket: options.createWebSocket ?? S.wrapNativeWebSocket,
+    resolveWsUrl: (envId, o) => rt.conn.resolveWebSocketUrl(envId, o),
+    buildSubscribe: (m) =>
+      JSON.stringify({
+        type: "subscribe",
+        watchId: m.watchId,
+        workspaceRoot: m.workspaceRoot,
+        supportsZstdDictDelta: true,
+      }),
+    onConnected: syncReadOnly,
+    onAccessFailed: (envId, reason, message) => {
+      if (reason === "offline") return;
 
-    if (message.type === "error") return;
+      for (const m of mirrors.values())
+        if (m.environmentId === envId) [m.state, m.lastError] = ["error", message];
+      emitState();
+    },
+    onUnexpectedClose: (envId, code) => {
+      rt.conn.markOffline(envId);
 
-    const mirror = envSocket.subscriptions.get(message.watchId);
+      if (code === 4401) {
+        rt.conn.invalidateTicket(envId);
 
-    if (!mirror || mirror.circuitBreaker !== null || mirror.paused) return;
-
-    if (message.type === "rescan_required") {
-      options.diagnostics?.recordWatcherOverflow(message.reason);
-
-      if (mirror.safetyScanScheduler !== undefined) {
-        void trackPromise(mirror.safetyScanScheduler.triggerReconcile("overflow"));
-      } else {
-        enqueueMirrorWork(mirror, async () => {
-          await reconcileWithRemoteManifest(mirror);
-        });
+        return options.onSessionRevoked?.(envId);
       }
 
-      return;
-    }
+      for (const m of mirrors.values()) if (m.environmentId === envId) markDisconnected(m);
+    },
+    onReconnectTick: (envId) => rt.track(reconnectEnvironment(envId, false)),
+    reconnectBaseDelayMs: options.wsReconnectBaseDelayMs,
+    onMessage: (_envId, subs, msg) => {
+      if (msg.type !== "delta" && msg.type !== "invalidate" && msg.type !== "rescan_required")
+        return;
+      const m = subs.get(msg.watchId);
 
-    mirror.safetyScanScheduler?.markActivity();
+      if (!m || m.stopped || m.circuitBreaker || m.paused) return;
 
-    if (message.type === "delta") {
-      enqueueMirrorWork(mirror, async () => {
-        const decodedBytes = await decodeIncomingWsDeltaBytes(mirror, message);
+      if (msg.type === "rescan_required") {
+        options.diagnostics?.recordWatcherOverflow(msg.reason);
 
-        if (decodedBytes !== null) {
-          options.diagnostics?.record({
-            kind: "inline-delta",
-            fileCount: 1,
-            bytesTransferred: decodedBytes.byteLength,
+        if (m.safetyScanScheduler)
+          void rt.track(m.safetyScanScheduler.triggerReconcile("overflow"));
+        else rt.enqueue(m, async () => void (await reconcileManifest(m)));
+
+        return;
+      }
+
+      m.safetyScanScheduler?.markActivity();
+
+      if (msg.type === "delta") {
+        rt.enqueue(m, async () => {
+          const bytes = await S.decodeVerifiedWsDeltaBytes(msg, async (baseSha) => {
+            const cached = await S.readOptionalBytes(
+              NodePath.join(m.ancestorBlobsDirPath, baseSha),
+            );
+
+            if (cached) return cached;
+            const c = child(m, msg.relativePath);
+            const local = c.ok ? await S.readOptionalBytes(c.localPath) : null;
+
+            return local && S.sha256Hex(local) === baseSha ? local : null;
           });
-          await applyIncomingRemoteFile(mirror, message.relativePath, {
-            bytes: decodedBytes,
-            sha256: message.sha256,
-            executable: message.executable,
-            mtimeMs: message.mtimeMs,
-          });
 
-          return;
-        }
+          if (bytes) {
+            options.diagnostics?.record({
+              kind: "inline-delta",
+              fileCount: 1,
+              bytesTransferred: bytes.byteLength,
+            });
 
-        // Dictionary blob missing or corrupt -> fall back to full HTTP file fetch.
-        const fetched = await fetchRemoteFile(
-          mirror.environmentId,
-          mirror.workspaceRoot,
-          message.relativePath,
-        );
+            return applyIncomingFile(m, msg.relativePath, {
+              ok: true,
+              bytes,
+              sha256: msg.sha256,
+              executable: msg.executable,
+              mtimeMs: msg.mtimeMs,
+            });
+          }
 
-        if (fetched.ok) {
-          await applyIncomingRemoteFile(mirror, message.relativePath, fetched);
-        }
-      });
+          const f = await fetchFile(m, msg.relativePath);
 
-      return;
-    }
+          if (f.ok) await applyIncomingFile(m, msg.relativePath, f);
+        });
 
-    if (message.type === "invalidate") {
-      if (isExcludedLocalMirrorPath(message.relativePath, mirror.filterOverrides)) return;
+        return;
+      }
 
-      const child = resolveWorkspaceMirrorChildPath(mirror.localPath, message.relativePath);
+      if (Filter.isExcludedLocalMirrorPath(msg.relativePath, m.filterOverrides)) return;
+      const c = child(m, msg.relativePath);
 
-      if (!child.ok) return;
+      if (!c.ok) return;
+      rt.enqueue(m, async () => {
+        const rel = c.normalizedRelativePath;
 
-      if (message.kind === "deleted") {
-        enqueueMirrorWork(mirror, async () => {
-          const caps = await getFsCapabilities();
-          const hadSkipped = mirror.skippedLargeFileEntries.delete(child.normalizedRelativePath);
-          const ancEntry = mirror.ancestor.get(child.normalizedRelativePath) ?? null;
+        if (msg.kind === "deleted") {
+          const hadSkipped = m.skippedLarge.delete(rel);
+          const anc = m.ancestor.get(rel) ?? null;
 
-          if (ancEntry === null) {
-            if (hadSkipped) emitMirrorState();
+          if (!anc) return void (hadSkipped && emitState());
+
+          if (anc.kind === "dir" || anc.kind === "symlink") {
+            if (await safeDeleteLocal(m, c, anc.kind === "dir")) {
+              m.conflicts.delete(rel);
+              await commitMirror(m, anc.kind === "dir");
+            }
 
             return;
           }
 
-          if (ancEntry.kind === "dir") {
-            await NodeFSP.rmdir(child.localPath).catch(() => undefined);
-            mirror.ancestor.delete(child.normalizedRelativePath);
-            await persistAncestorDb(mirror, caps.supportsExecBit, platform, renameOptions);
-            await syncLocalDirWatchers(mirror);
-            emitMirrorState();
+          const local = await readFile(c.localPath, anc);
 
-            return;
-          }
-
-          if (ancEntry.kind === "symlink") {
-            await NodeFSP.unlink(child.localPath).catch(() => undefined);
-            mirror.ancestor.delete(child.normalizedRelativePath);
-            mirror.conflicts.delete(child.normalizedRelativePath);
-            await persistAncestorDb(mirror, caps.supportsExecBit, platform, renameOptions);
-            emitMirrorState();
-
-            return;
-          }
-
-          const localLoaded = await readLocalFileSnapshot(
-            child.localPath,
-            caps.supportsExecBit,
-            ancEntry.executable,
-          ).catch(() => null);
-
-          const action = reconcileThreeWayEntry({
-            ancestor: ancEntry,
-            local: localLoaded?.snapshot ?? null,
+          const act = Rec.reconcileThreeWayEntry({
+            ancestor: anc,
+            local: local?.snapshot ?? null,
             remote: null,
           });
 
-          if (action.kind === "delete-local-file") {
-            if (mirror.conflicts.has(child.normalizedRelativePath)) return;
-
-            await NodeFSP.unlink(child.localPath).catch(() => undefined);
-            mirror.ancestor.delete(child.normalizedRelativePath);
-            await persistAncestorDb(mirror, caps.supportsExecBit, platform, renameOptions);
-            emitMirrorState();
-          } else if (action.kind === "advance-ancestor") {
-            mirror.ancestor.delete(child.normalizedRelativePath);
-            await clearPathConflict(mirror, child.normalizedRelativePath);
-
-            if (mirror.conflicts.size === 0 && mirror.circuitBreaker === null) {
-              mirror.state = "synced";
-              delete mirror.lastError;
-            }
-
-            await persistAncestorDb(mirror, caps.supportsExecBit, platform, renameOptions);
-            emitMirrorState();
-          } else if (action.kind === "conflict") {
-            await holdPathConflict(mirror, {
-              relativePath: child.normalizedRelativePath,
-              reason: action.reason,
-              remoteEntry: null,
-            });
-          }
-        });
-
-        return;
-      }
-
-      if (message.entryKind === "dir") {
-        enqueueMirrorWork(mirror, async () => {
-          const caps = await getFsCapabilities();
-
-          const colliding = await findIncomingCaseCollision(
-            mirror,
-            child.normalizedRelativePath,
-            caps,
-          );
-
-          if (colliding !== null) {
-            await holdPathConflict(mirror, {
-              relativePath: child.normalizedRelativePath,
-              reason: "case-conflict",
-              collidingPaths: [colliding, child.normalizedRelativePath].sort(),
-              remoteEntry: { kind: "dir", mtimeMs: Date.now() },
-            });
-
-            return;
-          }
-
-          await NodeFSP.mkdir(child.localPath, { recursive: true, mode: 0o700 });
-          mirror.ancestor.set(child.normalizedRelativePath, { kind: "dir", mtimeMs: Date.now() });
-          await persistAncestorDb(mirror, caps.supportsExecBit, platform, renameOptions);
-          attachLocalDirWatcher(mirror, child.localPath);
-          emitMirrorState();
-        });
-
-        return;
-      }
-
-      if (message.entryKind === "symlink" && message.symlinkTarget !== undefined) {
-        const target = message.symlinkTarget;
-
-        enqueueMirrorWork(mirror, async () => {
-          const caps = await getFsCapabilities();
-          await applyIncomingSymlink(mirror, child.normalizedRelativePath, target, caps);
-          await persistAncestorDb(mirror, caps.supportsExecBit, platform, renameOptions);
-          emitMirrorState();
-        });
-
-        return;
-      }
-
-      enqueueMirrorWork(mirror, async () => {
-        // Do not auto-download >10 MB files unless the user already downloaded them into this mirror.
-        if (
-          message.sizeBytes !== undefined &&
-          message.sizeBytes > LOCAL_MIRROR_DEFAULT_BULK_FILE_BYTES &&
-          !mirror.ancestor.has(child.normalizedRelativePath)
+          if (act.kind === "delete-local-file" && !m.conflicts.has(rel)) {
+            if (await deleteVerifiedLocal(m, c, anc)) await commitMirror(m);
+          } else if (act.kind === "advance-ancestor") {
+            m.ancestor.delete(rel);
+            await clearConflict(m, rel);
+            clearSyncedIfClean(m);
+            await commitMirror(m);
+          } else if (act.kind === "conflict") await hold(m, rel, act.reason);
+        } else if (msg.entryKind === "dir") {
+          if (await ensureLocalDir(m, rel)) await commitMirror(m);
+        } else if (msg.entryKind === "symlink" && msg.symlinkTarget !== undefined) {
+          await applyIncomingSymlink(m, rel, msg.symlinkTarget);
+          await commitMirror(m);
+        } else if (
+          msg.sizeBytes !== undefined &&
+          msg.sizeBytes > C.LOCAL_MIRROR_DEFAULT_BULK_FILE_BYTES &&
+          !m.ancestor.has(rel)
         ) {
-          const skippedEntry: Types.Mutable<LocalMirrorSkippedLargeFile> = {
-            relativePath: child.normalizedRelativePath,
-            sizeBytes: message.sizeBytes,
-            mtimeMs: message.mtimeMs ?? Date.now(),
+          const skipped: Types.Mutable<C.LocalMirrorSkippedLargeFile> = {
+            relativePath: rel,
+            sizeBytes: msg.sizeBytes,
+            mtimeMs: msg.mtimeMs ?? Date.now(),
           };
 
-          if (message.sha256 !== undefined) skippedEntry.sha256 = message.sha256;
+          S.setIf(skipped, "sha256", msg.sha256);
+          m.skippedLarge.set(rel, skipped);
+          emitState();
+        } else {
+          const f = await fetchFile(m, rel);
 
-          mirror.skippedLargeFileEntries.set(child.normalizedRelativePath, skippedEntry);
-          emitMirrorState();
-
-          return;
-        }
-
-        const fetched = await fetchRemoteFile(
-          mirror.environmentId,
-          mirror.workspaceRoot,
-          child.normalizedRelativePath,
-        );
-
-        if (!fetched.ok) return;
-
-        mirror.skippedLargeFileEntries.delete(child.normalizedRelativePath);
-        await applyIncomingRemoteFile(mirror, child.normalizedRelativePath, fetched);
-      });
-    }
-  };
-
-  const ensureEnvironmentWatchSocket = async (
-    environmentId: EnvironmentId,
-    wsOptions?: { readonly forceRefresh?: boolean },
-  ): Promise<EnvironmentWatchSocket> => {
-    let envSocket = envSockets.get(environmentId);
-
-    if (!envSocket) {
-      envSocket = { ws: null, connecting: null, subscriptions: new Map() };
-      envSockets.set(environmentId, envSocket);
-    }
-
-    if (envSocket.ws && envSocket.ws.readyState === 1) return envSocket;
-
-    if (envSocket.connecting) {
-      await envSocket.connecting;
-
-      return envSocket;
-    }
-
-    const currentSocket = envSocket;
-
-    currentSocket.connecting = (async () => {
-      const wsAccess = await connectionManager.resolveWebSocketUrl(environmentId, wsOptions);
-
-      if (!wsAccess.ok || disposed) {
-        if (!wsAccess.ok && wsAccess.reason !== "offline") {
-          for (const mirror of mirrors.values()) {
-            if (mirror.environmentId === environmentId) {
-              mirror.state = "error";
-              mirror.lastError = wsAccess.message;
-            }
-          }
-
-          emitMirrorState();
-        }
-
-        return null;
-      }
-
-      syncReadOnlyForEnvironment(environmentId);
-
-      const ws = createWebSocket(wsAccess.wsUrl);
-      let intentionalClose = false;
-      const originalClose = ws.close.bind(ws);
-
-      const trackedWs: LocalMirrorWebSocketLike = {
-        get readyState() {
-          return ws.readyState;
-        },
-        addEventListener: ws.addEventListener.bind(ws),
-        send: ws.send.bind(ws),
-        close() {
-          intentionalClose = true;
-          originalClose();
-        },
-      };
-
-      currentSocket.ws = trackedWs;
-
-      ws.addEventListener("message", (event) => {
-        if (!Predicate.isString(event.data)) return;
-
-        const decoded = decodeServerMessage(event.data);
-
-        if (Option.isSome(decoded)) {
-          handleWatchMessage(currentSocket, decoded.value);
+          if (!f.ok) return;
+          m.skippedLarge.delete(rel);
+          await applyIncomingFile(m, rel, f);
         }
       });
-
-      ws.addEventListener("close", (event) => {
-        if (currentSocket.ws === trackedWs) {
-          currentSocket.ws = null;
-
-          if (!disposed && !intentionalClose) {
-            if (event.code === 4401) {
-              connectionManager.invalidateTicket(environmentId);
-              connectionManager.markOffline(environmentId);
-              options.onSessionRevoked?.(environmentId);
-
-              return;
-            }
-
-            connectionManager.markOffline(environmentId);
-
-            for (const mirror of mirrors.values()) {
-              if (mirror.environmentId === environmentId) {
-                enqueueMirrorWork(mirror, async () => {
-                  mirror.state = "disconnected";
-                  mirror.pendingLocalChanges = await computePendingLocalChanges(mirror);
-                  emitMirrorState();
-                });
-              }
-            }
-          }
-        }
-      });
-
-      await new Promise<void>((resolve) => {
-        if (ws.readyState === 1) {
-          resolve();
-
-          return;
-        }
-
-        ws.addEventListener("open", () => resolve());
-        ws.addEventListener("error", () => resolve());
-        ws.addEventListener("close", () => resolve());
-      });
-
-      if (ws.readyState !== 1) return null;
-
-      for (const mirror of currentSocket.subscriptions.values()) {
-        trackedWs.send(
-          JSON.stringify({
-            type: "subscribe",
-            watchId: mirror.watchId,
-            workspaceRoot: mirror.workspaceRoot,
-            supportsZstdDictDelta: true,
-          }),
-        );
-      }
-
-      return trackedWs;
-    })();
-
-    try {
-      await currentSocket.connecting;
-    } finally {
-      currentSocket.connecting = null;
-    }
-
-    return currentSocket;
-  };
-
-  const subscribeMirrorWatch = async (mirror: ActiveWorkspaceMirror) => {
-    const envSocket = await ensureEnvironmentWatchSocket(mirror.environmentId);
-    envSocket.subscriptions.set(mirror.watchId, mirror);
-
-    if (envSocket.ws && envSocket.ws.readyState === 1) {
-      envSocket.ws.send(
-        JSON.stringify({
-          type: "subscribe",
-          watchId: mirror.watchId,
-          workspaceRoot: mirror.workspaceRoot,
-          supportsZstdDictDelta: true,
-        }),
-      );
-    }
-  };
-
-  const preflightSafetyValve = async (
-    mirror: ActiveWorkspaceMirror,
-  ): Promise<
-    | { readonly ok: true; readonly preflightWarmWave1Shards?: number }
-    | {
-        readonly ok: false;
-        readonly code: "safety-valve-exceeded";
-        readonly message: string;
-        readonly safetyValve: LocalMirrorSafetyValveSummary;
-      }
-    | {
-        readonly ok: false;
-        readonly code: "no-access" | "not-found" | "blocked" | "unauthorized" | "sync-failed";
-        readonly message: string;
-      }
-  > => {
-    const bodyPayload: Types.Mutable<LocalMirrorManifestRequest> = {
-      workspaceRoot: mirror.workspaceRoot,
-      summaryOnly: true,
-    };
-
-    if (mirror.hasExplicitFilterOverrides) {
-      bodyPayload.filterOverrides = mirror.filterOverrides;
-    }
-
-    const response = await authedFetch({
-      environmentId: mirror.environmentId,
-      method: "POST",
-      path: LOCAL_MIRROR_MANIFEST_ROUTE,
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(bodyPayload),
-    });
-
-    if (response === null) {
-      return {
-        ok: false,
-        code: "no-access",
-        message: "No authenticated connection is available for this environment.",
-      };
-    }
-
-    if (response.status === 401 || response.status === 403) {
-      return {
-        ok: false,
-        code: response.status === 401 ? "unauthorized" : "blocked",
-        message: `Remote server denied Local Mirror access (${response.status}).`,
-      };
-    }
-
-    if (response.status === 404) {
-      return { ok: false, code: "not-found", message: "Remote workspace was not found." };
-    }
-
-    if (!response.ok) {
-      return {
-        ok: false,
-        code: "sync-failed",
-        message: `Workspace preflight failed (HTTP ${response.status}).`,
-      };
-    }
-
-    const decoded = decodeManifestResponse(await response.json());
-
-    if (Option.isNone(decoded)) {
-      return { ok: true };
-    }
-
-    const manifest = decoded.value;
-
-    if (manifest.appliedFilter !== undefined) {
-      mirror.filterOverrides = normalizeLocalMirrorFilterOverrides(manifest.appliedFilter);
-    }
-
-    const safetyValve: LocalMirrorSafetyValveSummary = manifest.safetyValve ?? {
-      exceeded:
-        manifest.totalFiles > LOCAL_MIRROR_SAFETY_VALVE_MAX_FILES ||
-        manifest.totalBytes > LOCAL_MIRROR_SAFETY_VALVE_MAX_BYTES,
-      totalFiles: manifest.totalFiles,
-      totalBytes: manifest.totalBytes,
-      maxFiles: LOCAL_MIRROR_SAFETY_VALVE_MAX_FILES,
-      maxBytes: LOCAL_MIRROR_SAFETY_VALVE_MAX_BYTES,
-      topDirectories: [],
-    };
-
-    if (safetyValve.exceeded) {
-      return {
-        ok: false,
-        code: "safety-valve-exceeded",
-        message: `Workspace has ${safetyValve.totalFiles.toLocaleString()} files (${Math.round(safetyValve.totalBytes / (1024 * 1024))} MB), exceeding the Local Mirror safety limit.`,
-        safetyValve,
-      };
-    }
-
-    const warmHeader = response.headers.get(LOCAL_MIRROR_PACK_CACHE_HEADER);
-    const shardsHeader = response.headers.get("x-t3-local-mirror-wave1-shards");
-
-    const parsedShards =
-      warmHeader === "warm" && shardsHeader !== null && /^\d+$/.test(shardsHeader)
-        ? Number(shardsHeader)
-        : undefined;
-
-    return parsedShards !== undefined && parsedShards >= 1
-      ? { ok: true, preflightWarmWave1Shards: parsedShards }
-      : { ok: true };
-  };
-
-  let cacheDirsEnsured = false;
-
-  const ensureCacheDirsOnce = async (): Promise<void> => {
-    if (cacheDirsEnsured) return;
-    await ensureLocalMirrorCacheDirectories(options.cacheRoot, platform);
-    cacheDirsEnsured = true;
-  };
-
-  const openWorkspace = async (
-    input: DesktopLocalMirrorOpenWorkspaceInput,
-  ): Promise<DesktopLocalMirrorOpenWorkspaceResult> => {
-    await ensureCacheDirsOnce();
-
-    const pathsInput: Types.Mutable<Parameters<typeof resolveWorkspaceMirrorCachePaths>[0]> = {
-      cacheRoot: options.cacheRoot,
-      environmentId: input.environmentId,
-      workspaceRoot: input.workspaceRoot,
-    };
-
-    if (input.environmentLabel !== undefined) pathsInput.environmentLabel = input.environmentLabel;
-
-    if (input.workspaceLabel !== undefined) pathsInput.workspaceLabel = input.workspaceLabel;
-
-    const paths = resolveWorkspaceMirrorCachePaths(pathsInput);
-    const existing = mirrors.get(paths.mirrorKey);
-
-    if (existing !== undefined) {
-      if (input.projectId !== undefined) {
-        existing.projectId = input.projectId;
-        standbyPool.recordProjectActivity(input.projectId);
-      }
-
-      const filtersChanged = input.filterOverrides !== undefined;
-
-      if (filtersChanged) {
-        existing.filterOverrides = normalizeLocalMirrorFilterOverrides(input.filterOverrides);
-        existing.hasExplicitFilterOverrides = true;
-      }
-
-      const envSocket = envSockets.get(existing.environmentId);
-
-      const isLiveSynced =
-        !filtersChanged &&
-        existing.state === "synced" &&
-        !existing.paused &&
-        existing.conflicts.size === 0 &&
-        existing.circuitBreaker === null &&
-        envSocket?.ws?.readyState === 1;
-
-      if (!isLiveSynced) {
-        await enqueueMirrorWork(existing, async () => {
-          await reconcileWithRemoteManifest(existing);
-        });
-      }
-
-      const status = toWorkspaceStatus(existing);
-
-      return {
-        ok: true,
-        localPath: existing.localPath,
-        syncedFiles: status.syncedFiles,
-        skippedLargeFiles: status.skippedLargeFiles,
-        conflictCount: status.conflicts.length,
-        readOnly: existing.readOnly,
-        launchWave: 1,
-        backgroundSyncing: false,
-        hydrationSource: "warm",
-      };
-    }
-
-    const persistedAncestor = await loadPersistedAncestorDb(paths.ancestorDbPath);
-
-    const localDirExists = await NodeFSP.stat(paths.localPath)
-      .then((s) => s.isDirectory())
-      .catch(() => false);
-
-    const mirror: ActiveWorkspaceMirror = {
-      mirrorKey: paths.mirrorKey,
-      watchId: `m-${paths.mirrorKey.slice(0, 12)}`,
-      environmentId: input.environmentId,
-      workspaceRoot: input.workspaceRoot,
-      localPath: paths.localPath,
-      ancestorDbPath: paths.ancestorDbPath,
-      ancestorBlobsDirPath: paths.ancestorBlobsDirPath,
-      conflictDirPath: paths.conflictDirPath,
-      stagingDirPath: paths.stagingDirPath,
-      ancestor: persistedAncestor ?? new Map(),
-      conflicts: new Map(),
-      skippedSymlinks: new Map(),
-      notices: new Set(),
-      dirWatchers: new Map(),
-      statCache: new Map(),
-      paused: false,
-      skippedLargeFileEntries: new Map(),
-      filterOverrides:
-        input.filterOverrides !== undefined
-          ? normalizeLocalMirrorFilterOverrides(input.filterOverrides)
-          : DEFAULT_LOCAL_MIRROR_FILTER_OVERRIDES,
-      hasExplicitFilterOverrides: input.filterOverrides !== undefined,
-      readOnly: connectionManager.isReadOnly(input.environmentId),
-      pendingLocalChanges: 0,
-      circuitBreaker: null,
-      state: "syncing",
-      queue: Promise.resolve(),
-      localSyncQueued: false,
-      pendingLocalPaths: new Set(),
-      hydratingBackground: false,
-    };
-
-    if (input.projectId !== undefined) {
-      mirror.projectId = input.projectId;
-    }
-
-    if (input.baseCommitSha !== undefined) {
-      mirror.commitSha = input.baseCommitSha;
-    }
-
-    const scheduleStandbyWarmForMirror = (targetMirror: ActiveWorkspaceMirror) => {
-      if (targetMirror.projectId === undefined) return;
-
-      const warmInput: Types.Mutable<WarmStandbyInput> = {
-        projectId: targetMirror.projectId,
-        environmentId: targetMirror.environmentId,
-        sourceWorkspaceRoot: targetMirror.workspaceRoot,
-        sourceLocalPath: targetMirror.localPath,
-        ancestor: new Map(targetMirror.ancestor),
-      };
-
-      if (targetMirror.commitSha !== undefined) {
-        warmInput.baseCommitSha = targetMirror.commitSha;
-      }
-
-      if (targetMirror.manifestRev !== undefined) {
-        warmInput.baseManifestRev = targetMirror.manifestRev;
-      }
-
-      standbyPool.scheduleReplenish(warmInput);
-    };
-
-    // Reload any out-of-tree held conflicts from `.meta/conflicts/<mirrorKey>/`.
-    const persistedConflictDirs = await NodeFSP.readdir(paths.conflictDirPath, {
-      withFileTypes: true,
-    }).catch(() => []);
-
-    for (const dirent of persistedConflictDirs) {
-      if (!dirent.isDirectory()) continue;
-
-      const entryConflictDir = NodePath.join(paths.conflictDirPath, dirent.name);
-
-      const metaRaw = await NodeFSP.readFile(
-        NodePath.join(entryConflictDir, "conflict.json"),
-        "utf8",
-      ).catch(() => null);
-
-      if (metaRaw === null) continue;
-
-      const parsed = decodePersistedConflictMetadata(metaRaw);
-
-      if (Option.isNone(parsed)) continue;
-
-      const child = resolveWorkspaceMirrorChildPath(paths.localPath, parsed.value.relativePath);
-
-      if (!child.ok) continue;
-
-      const loadedConflict: Types.Mutable<DesktopLocalMirrorWorkspaceConflict> = {
-        relativePath: child.normalizedRelativePath,
-        reason: parsed.value.reason,
-        localPath: child.localPath,
-        conflictDirPath: entryConflictDir,
-      };
-
-      if (parsed.value.collidingPaths !== undefined) {
-        loadedConflict.collidingPaths = [...parsed.value.collidingPaths];
-      }
-
-      if (parsed.value.detectedAtMs !== undefined) {
-        loadedConflict.detectedAtMs = parsed.value.detectedAtMs;
-      }
-
-      mirror.conflicts.set(child.normalizedRelativePath, loadedConflict);
-    }
-
-    mirrors.set(mirror.mirrorKey, mirror);
-    let launchWave: 0 | 1 = 1;
-    let backgroundSyncing = false;
-    let hydrationSource: "warm" | "pack" | "standby-hit" | "standby-miss-cow" = "pack";
-
-    if (persistedAncestor !== null && localDirExists) {
-      hydrationSource = "warm";
-      const ok = await reconcileWithRemoteManifest(mirror);
-
-      if (!ok) {
-        return {
-          ok: false,
-          code: mirror.state === "disconnected" ? "no-access" : "sync-failed",
-          message: mirror.lastError ?? "Failed to reconcile workspace Local Mirror.",
-        };
-      }
-    } else {
-      const caps = await getFsCapabilities();
-      let hydratedFromStandby = false;
-
-      if (input.projectId !== undefined) {
-        const sibling = findCleanSiblingForProject(
-          input.environmentId,
-          input.projectId,
-          mirror.mirrorKey,
-        );
-
-        const standbyInput: Types.Mutable<Parameters<typeof standbyPool.hydrateWorktree>[0]> = {
-          projectId: input.projectId,
-          environmentId: mirror.environmentId,
-          workspaceRoot: mirror.workspaceRoot,
-          targetLocalPath: mirror.localPath,
-          ancestor: mirror.ancestor,
-          fetchDelta: (deltaReq) =>
-            authedFetch({
-              environmentId: mirror.environmentId,
-              method: "POST",
-              path: LOCAL_MIRROR_WORKTREE_DELTA_ROUTE,
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify(deltaReq),
-            }),
-          onFileBlobPatched: (sha256, bytes) =>
-            cacheAncestorBlob({
-              blobsDirPath: mirror.ancestorBlobsDirPath,
-              stagingDirPath: mirror.stagingDirPath,
-              sha256,
-              bytes,
-              platform,
-              renameOptions,
-            }),
-        };
-
-        if (input.targetCommitSha !== undefined) {
-          standbyInput.targetCommitSha = input.targetCommitSha;
-        }
-
-        if (sibling !== undefined) {
-          standbyInput.fallbackSibling = sibling;
-        }
-
-        const standbyResult = await standbyPool.hydrateWorktree(standbyInput);
-
-        if (standbyResult.ok) {
-          hydratedFromStandby = true;
-          hydrationSource = standbyResult.hydrationSource;
-          mirror.readOnly = connectionManager.isReadOnly(input.environmentId);
-          launchWave = 1;
-          backgroundSyncing = false;
-          mirror.skippedLargeFileEntries.clear();
-
-          for (const skipped of standbyResult.skippedLargeFileEntries) {
-            const canonicalRel = canonicalizeLocalMirrorPath(skipped.relativePath);
-
-            if (!mirror.ancestor.has(canonicalRel)) {
-              mirror.skippedLargeFileEntries.set(canonicalRel, {
-                ...skipped,
-                relativePath: canonicalRel,
-              });
-            }
-          }
-
-          if (standbyResult.targetCommitSha !== undefined) {
-            mirror.commitSha = standbyResult.targetCommitSha;
-          }
-
-          if (standbyResult.targetManifestRev !== undefined) {
-            mirror.manifestRev = standbyResult.targetManifestRev;
-          }
-
-          mirror.state = "synced";
-          // Yield past the launch return so 10k-entry JSON serialization never stalls editor open.
-          void trackPromise(
-            new Promise<void>((resolve) => {
-              setTimeout(() => {
-                void persistAncestorDb(mirror, caps.supportsExecBit, platform, renameOptions)
-                  .catch(() => undefined)
-                  .finally(resolve);
-              }, 0);
-            }),
-          );
-        }
-      }
-
-      if (!hydratedFromStandby) {
-        let preflightWarmWave1Shards: number | undefined;
-
-        if (input.proceedDespiteSafetyValve !== true) {
-          const preflight = await preflightSafetyValve(mirror);
-
-          if (!preflight.ok) {
-            mirrors.delete(mirror.mirrorKey);
-
-            return preflight;
-          }
-
-          preflightWarmWave1Shards = preflight.preflightWarmWave1Shards;
-        }
-
-        const launchTarget: Types.Mutable<LocalMirrorEditorLaunchTarget> = {};
-
-        if (input.editor !== undefined) launchTarget.editor = input.editor;
-
-        if (input.isCustomTerminalProfile !== undefined) {
-          launchTarget.isCustomTerminalProfile = input.isCustomTerminalProfile;
-        }
-
-        if (input.isSingleFile !== undefined) launchTarget.isSingleFile = input.isSingleFile;
-
-        if (input.isTerminal !== undefined) launchTarget.isTerminal = input.isTerminal;
-
-        const hydrateInput: Types.Mutable<Parameters<typeof packHydrator.hydrateWorkspace>[0]> = {
-          openSessionId: input.openSessionId ?? NodeCrypto.randomUUID(),
-          environmentId: mirror.environmentId,
-          workspaceRoot: mirror.workspaceRoot,
-          localPath: mirror.localPath,
-          stagingDirPath: mirror.stagingDirPath,
-          ancestor: mirror.ancestor,
-          target: launchTarget,
-          caseSensitive: caps.caseSensitive,
-          supportsExecBit: caps.supportsExecBit,
-          filterOverrides: mirror.filterOverrides,
-          sendFilterQueryParams: mirror.hasExplicitFilterOverrides,
-          onFileBlobHydrated: (sha256, bytes) =>
-            cacheAncestorBlob({
-              blobsDirPath: mirror.ancestorBlobsDirPath,
-              stagingDirPath: mirror.stagingDirPath,
-              sha256,
-              bytes,
-              platform,
-              renameOptions,
-            }),
-          onAppliedFilter: (filter) => {
-            mirror.filterOverrides = normalizeLocalMirrorFilterOverrides(filter);
-          },
-          onSkippedLargeFileEntries: (entries) => {
-            mirror.skippedLargeFileEntries.clear();
-
-            for (const skipped of entries) {
-              const canonicalRel = canonicalizeLocalMirrorPath(skipped.relativePath);
-
-              if (!mirror.ancestor.has(canonicalRel)) {
-                mirror.skippedLargeFileEntries.set(canonicalRel, {
-                  ...skipped,
-                  relativePath: canonicalRel,
-                });
-              }
-            }
-          },
-          onTotalFiles: (totalFiles) => {
-            mirror.totalFiles = totalFiles;
-          },
-          onWaveTiming: (wave, durationMs, meta) => {
-            options.diagnostics?.recordWaveTiming(wave, durationMs, meta);
-          },
-          onPackComplete: (totalMs, meta) => {
-            options.diagnostics?.recordPackComplete(totalMs, meta);
-          },
-          onSkippedSymlinks: (skipped) => {
-            for (const item of skipped) {
-              recordSkippedSymlink(mirror, item.relativePath, item.reason);
-            }
-          },
-          onSymlinksReady: async (symlinks) => {
-            for (const link of symlinks) {
-              await applyIncomingSymlink(mirror, link.relativePath, link.target, caps);
-            }
-          },
-          onCaseCollision: async (collision) => {
-            if (collision.isDir) {
-              await holdPathConflict(mirror, {
-                relativePath: collision.relativePath,
-                reason: "case-conflict",
-                collidingPaths: [collision.collidingPath, collision.relativePath].sort(),
-                remoteEntry: { kind: "dir", mtimeMs: Date.now() },
-              });
-            } else {
-              const conflictInput: Types.Mutable<Parameters<typeof holdPathConflict>[1]> = {
-                relativePath: collision.relativePath,
-                reason: "case-conflict",
-                collidingPaths: [collision.collidingPath, collision.relativePath].sort(),
-                remoteEntry: {
-                  kind: "file",
-                  sha256: collision.sha256 ?? "",
-                  executable: collision.executable ?? false,
-                  sizeBytes: collision.bytes?.byteLength ?? 0,
-                  mtimeMs: Date.now(),
-                },
-              };
-
-              if (collision.bytes !== undefined) {
-                conflictInput.remoteBytes = collision.bytes;
-              }
-
-              await holdPathConflict(mirror, conflictInput);
-            }
-          },
-          onBackgroundComplete: async () => {
-            mirror.hydratingBackground = false;
-
-            if (disposed || !mirrors.has(mirror.mirrorKey)) return;
-            await persistAncestorDb(mirror, caps.supportsExecBit, platform, renameOptions);
-            await syncLocalDirWatchers(mirror);
-
-            if (
-              mirror.conflicts.size === 0 &&
-              mirror.circuitBreaker === null &&
-              mirror.state !== "disconnected"
-            ) {
-              mirror.state = "synced";
-              scheduleStandbyWarmForMirror(mirror);
-            }
-
-            emitMirrorState();
-          },
-          onBackgroundError: (message) => {
-            mirror.hydratingBackground = false;
-            mirror.lastError = message;
-            emitMirrorState();
-          },
-        };
-
-        if (renameOptions !== undefined) {
-          hydrateInput.renameOptions = renameOptions;
-        }
-
-        if (preflightWarmWave1Shards !== undefined) {
-          hydrateInput.preflightWarmWave1Shards = preflightWarmWave1Shards;
-        }
-
-        const hydrated = await packHydrator.hydrateWorkspace(hydrateInput);
-
-        if (!hydrated.ok) {
-          mirrors.delete(mirror.mirrorKey);
-
-          return hydrated;
-        }
-
-        hydrationSource = "pack";
-        mirror.readOnly = connectionManager.isReadOnly(input.environmentId);
-        launchWave = hydrated.launchWave;
-        backgroundSyncing = hydrated.backgroundSyncing;
-        mirror.hydratingBackground = backgroundSyncing;
-
-        mirror.state =
-          mirror.conflicts.size > 0 ? "conflict" : backgroundSyncing ? "syncing" : "synced";
-
-        void trackPromise(
-          new Promise<void>((resolve) => {
-            setTimeout(() => {
-              void persistAncestorDb(mirror, caps.supportsExecBit, platform, renameOptions)
-                .catch(() => undefined)
-                .finally(resolve);
-            }, 0);
-          }),
-        );
-
-        if (!backgroundSyncing && mirror.conflicts.size === 0) {
-          scheduleStandbyWarmForMirror(mirror);
-        }
-      }
-    }
-
-    // Attach watchers, periodic idle safety-net scan scheduler, & WS watch subscription without blocking launch.
-    const ensureSafetyScanScheduler = (targetMirror: ActiveWorkspaceMirror) => {
-      if (targetMirror.safetyScanScheduler !== undefined || disposed) return;
-
-      const onReconcile = async () => {
-        if (
-          disposed ||
-          targetMirror.paused ||
-          targetMirror.hydratingBackground ||
-          !mirrors.has(targetMirror.mirrorKey)
-        ) {
-          return;
-        }
-
-        await enqueueMirrorWork(targetMirror, async () => {
-          if (targetMirror.paused || !mirrors.has(targetMirror.mirrorKey)) return;
-          await reconcileWithRemoteManifest(targetMirror);
-        });
-      };
-
-      const initialFileCount = targetMirror.totalFiles ?? targetMirror.ancestor.size;
-      const customScheduleTimer = options.scheduleSafetyScanTimer;
-
-      if (customScheduleTimer !== undefined) {
-        const customOptions: WorkspaceSafetyScanSchedulerOptions<() => void> = {
-          initialFileCount,
-          onReconcile,
-          scheduleTimer: (callback, delayMs) => customScheduleTimer(callback, delayMs),
-          clearScheduledTimer: (cancel) => {
-            cancel();
-          },
-        };
-
-        targetMirror.safetyScanScheduler = createWorkspaceSafetyScanScheduler(customOptions);
-      } else {
-        targetMirror.safetyScanScheduler = createWorkspaceSafetyScanScheduler({
-          initialFileCount,
-          onReconcile,
-        });
-      }
-    };
-
-    const finalizeOpen = (async () => {
-      await syncLocalDirWatchers(mirror);
-      await subscribeMirrorWatch(mirror);
-      ensureSafetyScanScheduler(mirror);
-      emitMirrorState();
-    })().catch(() => undefined);
-
-    if (mirror.ancestor.size <= 512) {
-      await finalizeOpen;
-    } else {
-      trackPromise(finalizeOpen);
-    }
-
-    const status = toWorkspaceStatus(mirror);
+    },
+  });
+
+  const openOk = (
+    m: ActiveMirror,
+    launchWave: 0 | 1,
+    backgroundSyncing: boolean,
+    hydrationSource: "warm" | "pack" | "standby-hit" | "standby-miss-cow",
+  ): C.DesktopLocalMirrorOpenWorkspaceResult => {
+    const s = toStatus(m);
 
     return {
       ok: true,
-      localPath: mirror.localPath,
-      syncedFiles: status.syncedFiles,
-      skippedLargeFiles: status.skippedLargeFiles,
-      conflictCount: status.conflicts.length,
-      readOnly: mirror.readOnly,
+      localPath: m.localPath,
+      syncedFiles: s.syncedFiles,
+      skippedLargeFiles: s.skippedLargeFiles,
+      conflictCount: s.conflicts.length,
+      readOnly: m.readOnly,
       launchWave,
       backgroundSyncing,
       hydrationSource,
     };
   };
 
-  /** Reuses an active workspace mirror for non-excluded single-file opens; returns `null` otherwise. */
-  const resolveFileInActiveMirror = async (
-    input: DesktopLocalMirrorMaterializeFileInput,
-  ): Promise<DesktopLocalMirrorMaterializeFileResult | null> => {
-    const mirrorKey = resolveWorkspaceMirrorKey(input.environmentId, input.workspaceRoot);
-    const mirror = mirrors.get(mirrorKey);
-
-    if (mirror === undefined) return null;
-
-    const child = resolveWorkspaceMirrorChildPath(mirror.localPath, input.relativePath);
-
-    if (!child.ok) {
-      return {
-        ok: false,
-        code: "blocked",
-        message: `Blocked remote file path (${child.reason}).`,
-      };
+  const openWorkspace = async (
+    input: C.DesktopLocalMirrorOpenWorkspaceInput,
+  ): Promise<C.DesktopLocalMirrorOpenWorkspaceResult> => {
+    if (!cacheDirsEnsured) {
+      await Layout.ensureLocalMirrorCacheDirectories(options.cacheRoot, rt.platform);
+      cacheDirsEnsured = true;
     }
 
-    if (isExcludedLocalMirrorPath(child.normalizedRelativePath, mirror.filterOverrides)) {
-      return null;
-    }
+    const paths = Layout.resolveWorkspaceMirrorCachePaths({
+      cacheRoot: options.cacheRoot,
+      ...input,
+    });
 
-    const caps = await getFsCapabilities();
-    const ancEntry = mirror.ancestor.get(child.normalizedRelativePath);
-    const ancExec = ancEntry?.kind === "file" ? ancEntry.executable : false;
+    const existing = mirrors.get(paths.mirrorKey);
 
-    const localLoaded = await readLocalFileSnapshot(
-      child.localPath,
-      caps.supportsExecBit,
-      ancExec,
-    ).catch(() => null);
-
-    if (localLoaded !== null) {
-      if (mirror.skippedLargeFileEntries.delete(child.normalizedRelativePath)) {
-        emitMirrorState();
+    if (existing) {
+      if (input.projectId) {
+        existing.projectId = input.projectId;
+        standbyPool.recordProjectActivity(input.projectId);
       }
 
-      return {
-        ok: true,
-        localPath: child.localPath,
-        sha256: localLoaded.snapshot.sha256,
-        executable: localLoaded.snapshot.executable,
-        sizeBytes: localLoaded.snapshot.sizeBytes,
-        reusedWorkspaceMirror: true,
-      };
+      if (input.filterOverrides !== undefined) {
+        existing.filterOverrides = Filter.normalizeLocalMirrorFilterOverrides(
+          input.filterOverrides,
+        );
+        existing.hasExplicitFilterOverrides = true;
+      }
+
+      if (
+        input.filterOverrides !== undefined ||
+        existing.state !== "synced" ||
+        existing.paused ||
+        existing.conflicts.size > 0 ||
+        existing.circuitBreaker ||
+        !watchSockets.isConnected(existing.environmentId)
+      )
+        await rt.enqueue(existing, async () => void (await reconcileManifest(existing)));
+
+      return openOk(existing, 1, false, "warm");
     }
 
-    // File is not yet materialized locally (e.g. Wave 2/3 still streaming or >10 MB skipped file);
-    // preempt background wave streams with a high-priority single-file fetch directly into mirror path.
-    const fetched = await packHydrator.runPriorityFetch(
-      mirror.environmentId,
-      mirror.workspaceRoot,
-      child.normalizedRelativePath,
-      () =>
-        fetchRemoteFile(mirror.environmentId, mirror.workspaceRoot, child.normalizedRelativePath),
-    );
+    const [ancRaw, dirExists] = [
+      await NodeFSP.readFile(paths.ancestorDbPath, "utf8").catch((e) =>
+        e instanceof Error && errnoCode(e) === "ENOENT" ? null : "",
+      ),
+      await NodeFSP.stat(paths.localPath).then(
+        (s) => s.isDirectory(),
+        () => false,
+      ),
+    ];
 
-    if (!fetched.ok) return fetched;
+    const ancDec = ancRaw !== null ? S.decodeAncestorEntriesJson(ancRaw) : Option.none();
 
-    const written = await atomicWriteBytes({
-      targetPath: child.localPath,
-      stagingDirPath: mirror.stagingDirPath,
-      bytes: fetched.bytes,
-      executable: fetched.executable,
-      supportsExecBit: caps.supportsExecBit,
-      platform,
-      renameOptions,
-    });
+    // Audit 3 C2: clear stale persisted ancestor DB when local directory does not exist.
+    if (!dirExists && ancRaw !== null) await S.rmQuiet(paths.ancestorDbPath);
 
-    mirror.ancestor.set(child.normalizedRelativePath, {
-      kind: "file",
-      sha256: fetched.sha256,
-      executable: fetched.executable,
-      sizeBytes: fetched.bytes.byteLength,
-      mtimeMs: written.mtimeMs,
-    });
-    mirror.skippedLargeFileEntries.delete(child.normalizedRelativePath);
-    await cacheAncestorBlob({
-      blobsDirPath: mirror.ancestorBlobsDirPath,
-      stagingDirPath: mirror.stagingDirPath,
-      sha256: fetched.sha256,
-      bytes: fetched.bytes,
-      platform,
-      renameOptions,
-    });
-    await persistAncestorDb(mirror, caps.supportsExecBit, platform, renameOptions);
-    await syncLocalDirWatchers(mirror);
-    emitMirrorState();
-
-    return {
-      ok: true,
-      localPath: child.localPath,
-      sha256: fetched.sha256,
-      executable: fetched.executable,
-      sizeBytes: fetched.bytes.byteLength,
-      reusedWorkspaceMirror: true,
+    const m: ActiveMirror = {
+      ...paths,
+      watchId: `m-${paths.mirrorKey.slice(0, 12)}`,
+      environmentId: input.environmentId,
+      workspaceRoot: input.workspaceRoot,
+      ancestor:
+        dirExists && Option.isSome(ancDec)
+          ? new Map(
+              Object.entries(ancDec.value.entries).map(([k, v]) => [
+                FsT.canonicalizeLocalMirrorPath(k),
+                v,
+              ]),
+            )
+          : new Map(),
+      conflicts: new Map(),
+      skippedSymlinks: new Map(),
+      notices: new Set(),
+      dirWatchers: new Map(),
+      statCache: new Map(),
+      paused: false,
+      stopped: false,
+      skippedLarge: new Map(),
+      filterOverrides: input.filterOverrides
+        ? Filter.normalizeLocalMirrorFilterOverrides(input.filterOverrides)
+        : C.DEFAULT_LOCAL_MIRROR_FILTER_OVERRIDES,
+      hasExplicitFilterOverrides: input.filterOverrides !== undefined,
+      readOnly: rt.conn.isReadOnly(input.environmentId),
+      pendingLocalChanges: 0,
+      circuitBreaker: null,
+      breakerDeletedPaths: null,
+      state: "syncing",
+      queue: Promise.resolve(),
+      localSyncQueued: false,
+      hydratingBackground: false,
     };
-  };
 
-  /**
-   * Downloads a skipped >10 MB file (up to the 100 MB explicit single-file cap) directly into
-   * the active workspace Local Mirror and marks it synced so subsequent reconciles preserve it.
-   */
-  const downloadSkippedFile = async (
-    input: DesktopLocalMirrorDownloadSkippedFileInput,
-  ): Promise<DesktopLocalMirrorMaterializeFileResult> => {
-    const mirrorKey = resolveWorkspaceMirrorKey(input.environmentId, input.workspaceRoot);
-    const mirror = mirrors.get(mirrorKey);
+    S.setIf(m, "projectId", input.projectId);
+    S.setIf(m, "commitSha", input.baseCommitSha);
 
-    if (mirror === undefined) {
-      return {
-        ok: false,
-        code: "not-found",
-        message: "No active Local Mirror exists for this workspace.",
-      };
-    }
-
-    const child = resolveWorkspaceMirrorChildPath(mirror.localPath, input.relativePath);
-
-    if (!child.ok) {
-      return {
-        ok: false,
-        code: "blocked",
-        message: `Blocked remote file path (${child.reason}).`,
-      };
-    }
-
-    const caps = await getFsCapabilities();
-
-    const fetched = await fetchRemoteFile(
-      mirror.environmentId,
-      mirror.workspaceRoot,
-      child.normalizedRelativePath,
-    );
-
-    if (!fetched.ok) return fetched;
-
-    const written = await atomicWriteBytes({
-      targetPath: child.localPath,
-      stagingDirPath: mirror.stagingDirPath,
-      bytes: fetched.bytes,
-      executable: fetched.executable,
-      supportsExecBit: caps.supportsExecBit,
-      platform,
-      renameOptions,
-    });
-
-    mirror.ancestor.set(child.normalizedRelativePath, {
-      kind: "file",
-      sha256: fetched.sha256,
-      executable: fetched.executable,
-      sizeBytes: fetched.bytes.byteLength,
-      mtimeMs: written.mtimeMs,
-    });
-    mirror.skippedLargeFileEntries.delete(child.normalizedRelativePath);
-    await cacheAncestorBlob({
-      blobsDirPath: mirror.ancestorBlobsDirPath,
-      stagingDirPath: mirror.stagingDirPath,
-      sha256: fetched.sha256,
-      bytes: fetched.bytes,
-      platform,
-      renameOptions,
-    });
-    await persistAncestorDb(mirror, caps.supportsExecBit, platform, renameOptions);
-    await syncLocalDirWatchers(mirror);
-    emitMirrorState();
-
-    return {
-      ok: true,
-      localPath: child.localPath,
-      sha256: fetched.sha256,
-      executable: fetched.executable,
-      sizeBytes: fetched.bytes.byteLength,
-      reusedWorkspaceMirror: true,
+    const warmStandby = () => {
+      if (
+        !m.projectId ||
+        m.stopped ||
+        m.pendingLocalChanges > 0 ||
+        m.conflicts.size > 0 ||
+        m.circuitBreaker
+      )
+        return;
+      standbyPool.scheduleReplenish({
+        projectId: m.projectId,
+        environmentId: m.environmentId,
+        sourceWorkspaceRoot: m.workspaceRoot,
+        sourceLocalPath: m.localPath,
+        ancestor: new Map(m.ancestor),
+        baseCommitSha: m.commitSha,
+        baseManifestRev: m.manifestRev,
+      });
     };
-  };
 
-  const stopMirror = async (input: DesktopLocalMirrorStopMirrorInput): Promise<void> => {
-    const mirrorKey = resolveWorkspaceMirrorKey(input.environmentId, input.workspaceRoot);
-    const mirror = mirrors.get(mirrorKey);
+    for (const d of await S.readDirs(paths.conflictDirPath)) {
+      if (!d.isDirectory()) continue;
+      const entryDir = NodePath.join(paths.conflictDirPath, d.name);
+      const meta = await S.readJson(NodePath.join(entryDir, "conflict.json"), decodeConflictMeta);
+      const c = meta ? child(m, meta.relativePath) : null;
 
-    if (mirror === undefined) return;
+      if (meta && c?.ok) {
+        const rec: Types.Mutable<C.DesktopLocalMirrorWorkspaceConflict> = {
+          relativePath: c.normalizedRelativePath,
+          reason: meta.reason,
+          localPath: c.localPath,
+          conflictDirPath: entryDir,
+        };
 
-    mirrors.delete(mirrorKey);
-    mirror.safetyScanScheduler?.dispose();
-
-    for (const handle of mirror.dirWatchers.values()) {
-      await Promise.resolve(handle.close()).catch(() => undefined);
-    }
-
-    mirror.dirWatchers.clear();
-
-    const envSocket = envSockets.get(mirror.environmentId);
-
-    if (envSocket) {
-      envSocket.subscriptions.delete(mirror.watchId);
-
-      if (envSocket.ws && envSocket.ws.readyState === 1) {
-        envSocket.ws.send(JSON.stringify({ type: "unsubscribe", watchId: mirror.watchId }));
-      }
-
-      if (envSocket.subscriptions.size === 0) {
-        envSocket.ws?.close();
-        envSockets.delete(mirror.environmentId);
+        S.setIf(rec, "collidingPaths", meta.collidingPaths ? [...meta.collidingPaths] : undefined);
+        S.setIf(rec, "detectedAtMs", meta.detectedAtMs);
+        m.conflicts.set(c.normalizedRelativePath, rec);
       }
     }
 
-    if (input.removeFiles === true) {
-      await NodeFSP.rm(mirror.localPath, { recursive: true, force: true }).catch(() => undefined);
-      await NodeFSP.rm(NodePath.dirname(mirror.ancestorDbPath), {
-        recursive: true,
-        force: true,
-      }).catch(() => undefined);
-    }
+    mirrors.set(m.mirrorKey, m);
+    let launchWave: 0 | 1 = 1;
+    let backgroundSyncing = false;
+    let source: "warm" | "pack" | "standby-hit" | "standby-miss-cow" = "pack";
 
-    emitMirrorState();
-  };
+    if (dirExists && Option.isSome(ancDec)) {
+      source = "warm";
 
-  const pauseMirror = async (input: DesktopLocalMirrorPauseMirrorInput): Promise<boolean> => {
-    const mirrorKey = resolveWorkspaceMirrorKey(input.environmentId, input.workspaceRoot);
-    const mirror = mirrors.get(mirrorKey);
+      if (!(await reconcileManifest(m)))
+        return S.fail(
+          m.state === "disconnected" ? "no-access" : "sync-failed",
+          m.lastError ?? "Failed to reconcile workspace Local Mirror.",
+        );
+    } else {
+      const caps = await rt.ensureCaps();
 
-    if (mirror === undefined) return false;
+      const sb =
+        input.projectId && !dirExists
+          ? await standbyPool.hydrateWorktree({
+              projectId: input.projectId,
+              environmentId: m.environmentId,
+              workspaceRoot: m.workspaceRoot,
+              targetLocalPath: m.localPath,
+              ancestor: m.ancestor,
+              targetCommitSha: input.targetCommitSha,
+              fallbackSibling: findCleanSibling(input.environmentId, input.projectId, m.mirrorKey),
+              fetchDelta: (r) => postJson(m.environmentId, C.LOCAL_MIRROR_WORKTREE_DELTA_ROUTE, r),
+              onFileBlobPatched: (sha, b) => cacheBlob(m, sha, b),
+            })
+          : null;
 
-    if (mirror.paused) return true;
+      if (sb?.ok) {
+        source = sb.hydrationSource;
+        m.readOnly = rt.conn.isReadOnly(input.environmentId);
+        applySkippedLarge(m, sb.skippedLargeFileEntries);
+        S.setIf(m, "commitSha", sb.targetCommitSha);
+        S.setIf(m, "manifestRev", sb.targetManifestRev);
+        m.state = "synced";
+        void rt.track(persistDb(m).catch(() => undefined));
+      } else {
+        if (!input.proceedDespiteSafetyValve) {
+          const pre = await loadManifest(m, true);
 
-    mirror.paused = true;
-    mirror.state = "paused";
+          if (!pre.ok) {
+            mirrors.delete(m.mirrorKey);
 
-    for (const handle of mirror.dirWatchers.values()) {
-      await Promise.resolve(handle.close()).catch(() => undefined);
-    }
+            return S.mapHttpStatusError(
+              pre.disconnected ? null : pre.status,
+              "Remote workspace was not found.",
+              pre.message,
+            );
+          }
 
-    mirror.dirWatchers.clear();
+          if (pre.manifest.appliedFilter && !m.hasExplicitFilterOverrides)
+            m.filterOverrides = Filter.normalizeLocalMirrorFilterOverrides(
+              pre.manifest.appliedFilter,
+            );
 
-    const envSocket = envSockets.get(mirror.environmentId);
+          const sv: C.LocalMirrorSafetyValveSummary = pre.manifest.safetyValve ?? {
+            exceeded:
+              pre.manifest.totalFiles > C.LOCAL_MIRROR_SAFETY_VALVE_MAX_FILES ||
+              pre.manifest.totalBytes > C.LOCAL_MIRROR_SAFETY_VALVE_MAX_BYTES,
+            totalFiles: pre.manifest.totalFiles,
+            totalBytes: pre.manifest.totalBytes,
+            maxFiles: C.LOCAL_MIRROR_SAFETY_VALVE_MAX_FILES,
+            maxBytes: C.LOCAL_MIRROR_SAFETY_VALVE_MAX_BYTES,
+            topDirectories: [],
+          };
 
-    if (envSocket) {
-      envSocket.subscriptions.delete(mirror.watchId);
+          if (sv.exceeded)
+            return (
+              mirrors.delete(m.mirrorKey),
+              {
+                ok: false,
+                code: "safety-valve-exceeded",
+                message: `Workspace has ${sv.totalFiles.toLocaleString()} files (${Math.round(sv.totalBytes / (1024 * 1024))} MB), exceeding the Local Mirror safety limit.`,
+                safetyValve: sv,
+              }
+            );
+        }
 
-      if (envSocket.ws && envSocket.ws.readyState === 1) {
-        envSocket.ws.send(JSON.stringify({ type: "unsubscribe", watchId: mirror.watchId }));
+        const hydrated = await packHydrator.hydrateWorkspace({
+          openSessionId: input.openSessionId ?? NodeCrypto.randomUUID(),
+          environmentId: m.environmentId,
+          workspaceRoot: m.workspaceRoot,
+          localPath: m.localPath,
+          stagingDirPath: m.stagingDirPath,
+          ancestor: m.ancestor,
+          target: input,
+          caseSensitive: caps.caseSensitive,
+          supportsExecBit: caps.supportsExecBit,
+          filterOverrides: m.filterOverrides,
+          sendFilterQueryParams: m.hasExplicitFilterOverrides,
+          renameOptions: options.renameOptions,
+          preserveExistingDirTo: dirExists
+            ? NodePath.join(
+                options.cacheRoot,
+                ".meta",
+                "recovery",
+                `preserved-${m.mirrorKey.slice(0, 8)}-${rt.now()}`,
+              )
+            : undefined,
+          onFileBlobHydrated: (sha, b) => cacheBlob(m, sha, b),
+          onCaseCollision: (c) =>
+            hold(
+              m,
+              c.relativePath,
+              "case-conflict",
+              c.isDir
+                ? { kind: "dir", mtimeMs: Date.now() }
+                : {
+                    kind: "file",
+                    sha256: c.sha256 ?? "",
+                    executable: c.executable ?? false,
+                    sizeBytes: c.bytes?.byteLength ?? 0,
+                    mtimeMs: Date.now(),
+                  },
+              c.bytes,
+              [c.collidingPath, c.relativePath].sort(),
+            ),
+          onBackgroundComplete: async () => {
+            m.hydratingBackground = false;
+
+            if (!isLive(m)) return;
+            await rt.enqueue(m, async () => {
+              if (!isLive(m)) return;
+              await persistDb(m);
+              await syncWatchers(m);
+
+              // Audit 3 C1: catch up any local edits made during background hydration BEFORE warming standby.
+              await syncLocalToRemote(m);
+
+              if (m.state !== "disconnected" && !m.pendingLocalChanges) {
+                clearSyncedIfClean(m);
+
+                if (m.state === "synced") warmStandby();
+              }
+
+              emitState();
+            });
+          },
+          onBackgroundError: (msg) => {
+            m.hydratingBackground = false;
+            m.lastError = msg;
+            emitState();
+          },
+        });
+
+        if (!hydrated.ok) {
+          mirrors.delete(m.mirrorKey);
+
+          return hydrated;
+        }
+
+        if (hydrated.preservedDir)
+          m.notices.add(
+            `Previous local mirror directory had a missing or corrupt ancestor database and was preserved in ${hydrated.preservedDir}.`,
+          );
+
+        if (hydrated.appliedFilter && !m.hasExplicitFilterOverrides)
+          m.filterOverrides = Filter.normalizeLocalMirrorFilterOverrides(hydrated.appliedFilter);
+        m.totalFiles = hydrated.totalFiles;
+        applySkippedLarge(m, hydrated.skippedLargeFileEntries);
+
+        for (const s of hydrated.skippedSymlinks) recordSkipLink(m, s.relativePath, s.reason);
+
+        for (const l of hydrated.symlinks) await applyIncomingSymlink(m, l.relativePath, l.target);
+        m.readOnly = rt.conn.isReadOnly(input.environmentId);
+        [launchWave, backgroundSyncing, m.hydratingBackground] = [
+          hydrated.launchWave,
+          hydrated.backgroundSyncing,
+          hydrated.backgroundSyncing,
+        ];
+        m.state = m.conflicts.size > 0 ? "conflict" : backgroundSyncing ? "syncing" : "synced";
+        void rt.track(persistDb(m).catch(() => undefined));
+
+        if (!backgroundSyncing && !m.conflicts.size) warmStandby();
       }
     }
 
-    options.diagnostics?.record({ kind: "pause", reason: "user" });
-    emitMirrorState();
+    const finalize = (async () => {
+      await syncWatchers(m);
+      await watchSockets.subscribe(m.environmentId, m.watchId, m);
 
-    return true;
+      if (!m.safetyScanScheduler && isLive(m))
+        m.safetyScanScheduler = Watch.createWorkspaceSafetyScanScheduler({
+          initialFileCount: m.totalFiles ?? m.ancestor.size,
+          onReconcile: async () => {
+            if (!isLive(m) || m.paused || m.hydratingBackground) return;
+            await rt.enqueue(m, async () => {
+              if (isLive(m) && !m.paused) await reconcileManifest(m);
+            });
+          },
+        });
+      emitState();
+    })().catch(() => undefined);
+
+    if (m.ancestor.size <= 512) await finalize;
+    else rt.track(finalize);
+
+    return openOk(m, launchWave, backgroundSyncing, source);
   };
 
-  const resumeMirror = async (input: DesktopLocalMirrorResumeMirrorInput): Promise<boolean> => {
-    const mirrorKey = resolveWorkspaceMirrorKey(input.environmentId, input.workspaceRoot);
-    const mirror = mirrors.get(mirrorKey);
+  // Audit 3 M5: cancel hydrator, mark stopped, drain queue, THEN remove files.
+  const stopMirror = async (input: C.DesktopLocalMirrorStopMirrorInput) => {
+    const key = Layout.resolveWorkspaceMirrorKey(input.environmentId, input.workspaceRoot);
+    const m = mirrors.get(key);
 
-    if (mirror === undefined) return false;
+    if (!m) return;
+    m.stopped = true;
+    packHydrator.cancelWorkspace(m.environmentId, m.workspaceRoot);
+    mirrors.delete(key);
+    m.safetyScanScheduler?.dispose();
+    await closeWatchers(m);
+    watchSockets.unsubscribe(m.environmentId, m.watchId, true);
+    await m.queue.catch(() => undefined);
 
-    if (!mirror.paused) return true;
-
-    mirror.paused = false;
-    mirror.state = "syncing";
-    options.diagnostics?.record({ kind: "resume", reason: "user" });
-    emitMirrorState();
-
-    await enqueueMirrorWork(mirror, async () => {
-      await reconcileWithRemoteManifest(mirror);
-      await syncLocalDirWatchers(mirror);
-      await subscribeMirrorWatch(mirror);
-      emitMirrorState();
-    });
-
-    return true;
-  };
-
-  const getMirrorState = (
-    input: DesktopLocalMirrorGetMirrorStateInput,
-  ): DesktopLocalMirrorWorkspaceStatus | null => {
-    const mirrorKey = resolveWorkspaceMirrorKey(input.environmentId, input.workspaceRoot);
-    const mirror = mirrors.get(mirrorKey);
-
-    return mirror ? toWorkspaceStatus(mirror) : null;
-  };
-
-  const closeEnvironmentWatchSocket = (environmentId: EnvironmentId) => {
-    const envSocket = envSockets.get(environmentId);
-
-    if (envSocket?.ws) {
-      const ws = envSocket.ws;
-      envSocket.ws = null;
-      ws.close();
-    }
+    if (input.removeFiles)
+      await Promise.all([S.rmQuiet(m.localPath), S.rmQuiet(NodePath.dirname(m.ancestorDbPath))]);
+    emitState();
   };
 
   const reconnectEnvironment = async (
-    environmentId: EnvironmentId,
-    reconnectOptions?: {
-      readonly forceRefresh?: boolean;
-      readonly reason?: "sleep_wake";
-    },
+    envId: C.EnvironmentId,
+    sleepWake: boolean,
   ): Promise<boolean> => {
     if (disposed) return false;
+    const list = [...mirrors.values()].filter((m) => m.environmentId === envId && !m.stopped);
 
-    const envMirrors = [...mirrors.values()].filter((m) => m.environmentId === environmentId);
+    if (!list.length) return true;
+    watchSockets.closeEnv(envId);
+    let ok = true;
 
-    if (envMirrors.length === 0) return true;
+    for (const m of list) {
+      if (sleepWake && m.safetyScanScheduler) {
+        await m.safetyScanScheduler.triggerReconcile("sleep_wake");
 
-    closeEnvironmentWatchSocket(environmentId);
-
-    let allOk = true;
-
-    for (const mirror of envMirrors) {
-      if (reconnectOptions?.reason === "sleep_wake" && mirror.safetyScanScheduler !== undefined) {
-        await mirror.safetyScanScheduler.triggerReconcile("sleep_wake");
-
-        if (mirror.state === "disconnected" || mirror.state === "error") {
-          allOk = false;
-        }
-      } else {
-        await enqueueMirrorWork(mirror, async () => {
-          const ok = await reconcileWithRemoteManifest(mirror);
-
-          if (!ok) {
-            allOk = false;
-          }
+        if (m.state === "disconnected" || m.state === "error") ok = false;
+      } else
+        await rt.enqueue(m, async () => {
+          if (!(await reconcileManifest(m))) ok = false;
         });
-      }
     }
 
-    if (allOk) {
-      const envSocket = await ensureEnvironmentWatchSocket(environmentId, reconnectOptions);
+    if (ok)
+      for (const m of list)
+        await watchSockets.subscribe(envId, m.watchId, m, { forceRefresh: true });
 
-      for (const mirror of envMirrors) {
-        envSocket.subscriptions.set(mirror.watchId, mirror);
-      }
-
-      if (envSocket.ws && envSocket.ws.readyState === 1) {
-        for (const mirror of envMirrors) {
-          envSocket.ws.send(
-            JSON.stringify({
-              type: "subscribe",
-              watchId: mirror.watchId,
-              workspaceRoot: mirror.workspaceRoot,
-              supportsZstdDictDelta: true,
-            }),
-          );
-        }
-      }
-    }
-
-    return allOk;
+    return ok;
   };
 
-  const handleRouteChange = async (
-    input: DesktopLocalMirrorRouteUpdateInput,
-  ): Promise<LocalMirrorRouteDecision> => {
-    const decision = connectionManager.applyRouteUpdate(input);
-    syncReadOnlyForEnvironment(input.environmentId);
+  const withBreaker = (
+    i: C.DesktopLocalMirrorCircuitBreakerActionInput,
+    verb: string,
+    fn: (
+      m: ActiveMirror,
+      active: C.DesktopLocalMirrorCircuitBreaker,
+    ) => Promise<C.DesktopLocalMirrorCircuitBreakerActionResult>,
+  ): Promise<C.DesktopLocalMirrorCircuitBreakerActionResult> => {
+    const m = getMirror(i.environmentId, i.workspaceRoot);
 
-    if (!decision.ok) {
-      return decision;
-    }
+    const none = () =>
+      S.fail("not-found" as const, `No active Local Mirror circuit breaker to ${verb}.`);
 
-    const envMirrors = [...mirrors.values()].filter((m) => m.environmentId === input.environmentId);
-
-    if (decision.offline) {
-      closeEnvironmentWatchSocket(input.environmentId);
-
-      for (const mirror of envMirrors) {
-        await enqueueMirrorWork(mirror, async () => {
-          mirror.state = "disconnected";
-          mirror.pendingLocalChanges = await computePendingLocalChanges(mirror);
-          emitMirrorState();
-        });
-      }
-
-      return decision;
-    }
-
-    const needsReconnect =
-      decision.changed ||
-      envMirrors.some(
-        (m) =>
-          m.state === "disconnected" || (input.readOnly === false && m.pendingLocalChanges > 0),
-      );
-
-    if (needsReconnect && envMirrors.length > 0) {
-      await reconnectEnvironment(input.environmentId, { forceRefresh: true });
-    } else if (input.readOnly !== undefined && envMirrors.length > 0) {
-      emitMirrorState();
-    }
-
-    return decision;
-  };
-
-  const handleSystemSuspend = async (): Promise<void> => {
-    const envIds = new Set<EnvironmentId>();
-
-    for (const mirror of mirrors.values()) {
-      envIds.add(mirror.environmentId);
-    }
-
-    for (const environmentId of envIds) {
-      connectionManager.markOffline(environmentId);
-      closeEnvironmentWatchSocket(environmentId);
-    }
-
-    for (const mirror of mirrors.values()) {
-      await enqueueMirrorWork(mirror, async () => {
-        mirror.state = "disconnected";
-        mirror.pendingLocalChanges = await computePendingLocalChanges(mirror);
-        emitMirrorState();
-      });
-    }
-  };
-
-  const handleSystemResume = async (): Promise<void> => {
-    const envIds = new Set<EnvironmentId>();
-
-    for (const mirror of mirrors.values()) {
-      envIds.add(mirror.environmentId);
-    }
-
-    for (const environmentId of envIds) {
-      connectionManager.invalidateTicket(environmentId);
-      await reconnectEnvironment(environmentId, { forceRefresh: true, reason: "sleep_wake" });
-    }
-  };
-
-  const listConflicts = (
-    input: DesktopLocalMirrorListConflictsInput,
-  ): readonly DesktopLocalMirrorWorkspaceConflict[] => {
-    const mirrorKey = resolveWorkspaceMirrorKey(input.environmentId, input.workspaceRoot);
-    const mirror = mirrors.get(mirrorKey);
-
-    return mirror ? [...mirror.conflicts.values()] : [];
-  };
-
-  const getConflictDiff = async (
-    input: DesktopLocalMirrorConflictDiffInput,
-  ): Promise<DesktopLocalMirrorConflictDiffResult> => {
-    const mirrorKey = resolveWorkspaceMirrorKey(input.environmentId, input.workspaceRoot);
-    const mirror = mirrors.get(mirrorKey);
-
-    if (mirror === undefined) {
-      return {
-        ok: false,
-        code: "not-found",
-        message: "No active Local Mirror found for this workspace.",
-      };
-    }
-
-    const child = resolveWorkspaceMirrorChildPath(mirror.localPath, input.relativePath);
-    const rel = child.ok ? child.normalizedRelativePath : input.relativePath;
-    const conflict = mirror.conflicts.get(rel);
-
-    if (conflict === undefined) {
-      return {
-        ok: false,
-        code: "not-found",
-        message: `No held conflict found for '${rel}'.`,
-      };
-    }
-
-    const metaRaw = await NodeFSP.readFile(
-      NodePath.join(conflict.conflictDirPath, "conflict.json"),
-      "utf8",
-    ).catch(() => null);
-
-    const parsedMeta = metaRaw !== null ? decodePersistedConflictMetadata(metaRaw) : Option.none();
-    const meta = Option.isSome(parsedMeta) ? parsedMeta.value : null;
-
-    const localBytes = await readOptionalBytes(conflict.localPath);
-
-    const remoteBytes = await readOptionalBytes(
-      NodePath.join(conflict.conflictDirPath, "remote.blob"),
-    );
-
-    let ancestorBytes = await readOptionalBytes(
-      NodePath.join(conflict.conflictDirPath, "ancestor.blob"),
-    );
-
-    if (ancestorBytes === null) {
-      const ancSnap = mirror.ancestor.get(rel);
-
-      if (ancSnap?.kind === "file") {
-        ancestorBytes = await readOptionalBytes(
-          NodePath.join(mirror.ancestorBlobsDirPath, ancSnap.sha256),
+    return !m?.circuitBreaker
+      ? Promise.resolve(none())
+      : runQueued<C.DesktopLocalMirrorCircuitBreakerActionResult>(
+          m,
+          S.fail("sync-failed", `Mass delete ${verb} did not complete.`),
+          async () => (m.circuitBreaker ? fn(m, m.circuitBreaker) : none()),
         );
-      }
-    }
+  };
 
-    const isBinary =
-      (localBytes !== null && isBinaryContent(localBytes)) ||
-      (remoteBytes !== null && isBinaryContent(remoteBytes)) ||
-      (ancestorBytes !== null && isBinaryContent(ancestorBytes));
-
-    const decoder = new TextDecoder("utf-8", { fatal: false });
-    const localContent = !isBinary && localBytes !== null ? decoder.decode(localBytes) : null;
-    const remoteContent = !isBinary && remoteBytes !== null ? decoder.decode(remoteBytes) : null;
-
-    const ancestorContent =
-      !isBinary && ancestorBytes !== null ? decoder.decode(ancestorBytes) : null;
-
-    const unifiedDiff = isBinary
-      ? null
-      : formatUnifiedConflictDiff({
-          relativePath: rel,
-          remoteText: remoteContent,
-          localText: localContent,
-        });
-
-    const ancEntry = meta?.ancestor ?? mirror.ancestor.get(rel) ?? null;
-    const remEntry = meta?.remote ?? null;
+  const materializeInMirror = async (
+    m: ActiveMirror,
+    c: ChildOk,
+    f: RemoteFileOk,
+  ): Promise<C.DesktopLocalMirrorMaterializeFileResult> => {
+    await writeAndCache(m, c, f);
+    m.skippedLarge.delete(c.normalizedRelativePath);
+    await commitMirror(m, true);
 
     return {
       ok: true,
-      relativePath: rel,
-      reason: conflict.reason,
-      localExists: localBytes !== null,
-      remoteExists: remoteBytes !== null || remEntry !== null,
-      ancestorExists: ancestorBytes !== null || ancEntry !== null,
-      isBinary,
-      localContent,
-      remoteContent,
-      ancestorContent,
-      unifiedDiff,
-      localSha256: localBytes !== null ? sha256Hex(localBytes) : null,
-      remoteSha256:
-        remoteBytes !== null
-          ? sha256Hex(remoteBytes)
-          : remEntry?.kind === "file"
-            ? remEntry.sha256
-            : null,
-      ancestorSha256:
-        ancestorBytes !== null
-          ? sha256Hex(ancestorBytes)
-          : ancEntry?.kind === "file"
-            ? ancEntry.sha256
-            : null,
+      localPath: c.localPath,
+      sha256: f.sha256,
+      executable: f.executable,
+      sizeBytes: f.bytes.byteLength,
+      reusedWorkspaceMirror: true,
     };
   };
 
-  const resolveConflict = async (
-    input: DesktopLocalMirrorResolveConflictInput,
-  ): Promise<DesktopLocalMirrorResolveConflictResult> => {
-    const mirrorKey = resolveWorkspaceMirrorKey(input.environmentId, input.workspaceRoot);
-    const mirror = mirrors.get(mirrorKey);
-
-    if (mirror === undefined) {
-      return {
-        ok: false,
-        code: "not-found",
-        message: "No active Local Mirror found for this workspace.",
-      };
-    }
-
-    let outcome: DesktopLocalMirrorResolveConflictResult = {
-      ok: false,
-      code: "sync-failed",
-      message: "Conflict resolution did not complete.",
-    };
-
-    await enqueueMirrorWork(mirror, async () => {
-      const child = resolveWorkspaceMirrorChildPath(mirror.localPath, input.relativePath);
-      const rel = child.ok ? child.normalizedRelativePath : input.relativePath;
-      const conflict = mirror.conflicts.get(rel);
-
-      if (conflict === undefined || !child.ok) {
-        outcome = {
-          ok: false,
-          code: "not-found",
-          message: `No held conflict found for '${rel}'.`,
-        };
-
-        return;
-      }
-
-      const caps = await getFsCapabilities();
-      const resolvedAction = normalizeConflictResolution(conflict.reason, input.action);
-      const ancEntry = mirror.ancestor.get(rel);
-      const ancExec = ancEntry?.kind === "file" ? ancEntry.executable : false;
-
-      if (resolvedAction === "keep-local") {
-        const localLoaded = await readLocalFileSnapshot(
-          child.localPath,
-          caps.supportsExecBit,
-          ancExec,
-        ).catch(() => null);
-
-        const metaRaw = await NodeFSP.readFile(
-          NodePath.join(conflict.conflictDirPath, "conflict.json"),
-          "utf8",
-        ).catch(() => null);
-
-        const parsedMeta =
-          metaRaw !== null ? decodePersistedConflictMetadata(metaRaw) : Option.none();
-
-        const metaRemote = Option.isSome(parsedMeta) ? parsedMeta.value.remote : null;
-
-        let expectedRemoteSha =
-          metaRemote?.kind === "file" ? metaRemote.sha256 : LOCAL_MIRROR_IF_MATCH_NONE;
-
-        if (localLoaded !== null) {
-          let putResp = await authedFetch({
-            environmentId: mirror.environmentId,
-            method: "PUT",
-            path: buildFileApiPath(mirror.workspaceRoot, rel),
-            headers: {
-              "If-Match": expectedRemoteSha,
-              [LOCAL_MIRROR_EXECUTABLE_HEADER]: localLoaded.snapshot.executable ? "1" : "0",
-              "Content-Type": "application/octet-stream",
-            },
-            body: localLoaded.bytes,
-          });
-
-          if (putResp === null) {
-            outcome = {
-              ok: false,
-              code: "no-access",
-              message: "No authenticated connection is available for this environment.",
-            };
-
-            return;
-          }
-
-          if (putResp.status === 409) {
-            const parsedConflict = decodeConflictResponse(await putResp.json().catch(() => null));
-
-            const retryIfMatch = Option.isSome(parsedConflict)
-              ? (parsedConflict.value.remote?.sha256 ?? LOCAL_MIRROR_IF_MATCH_NONE)
-              : null;
-
-            if (retryIfMatch !== null) {
-              putResp = await authedFetch({
-                environmentId: mirror.environmentId,
-                method: "PUT",
-                path: buildFileApiPath(mirror.workspaceRoot, rel),
-                headers: {
-                  "If-Match": retryIfMatch,
-                  [LOCAL_MIRROR_EXECUTABLE_HEADER]: localLoaded.snapshot.executable ? "1" : "0",
-                  "Content-Type": "application/octet-stream",
-                },
-                body: localLoaded.bytes,
-              });
-            }
-          }
-
-          if (putResp === null) {
-            outcome = {
-              ok: false,
-              code: "no-access",
-              message: "No authenticated connection is available for this environment.",
-            };
-
-            return;
-          }
-
-          if (!putResp.ok) {
-            outcome = {
-              ok: false,
-              code: "sync-failed",
-              message: `Failed to upload local resolution (HTTP ${putResp.status}).`,
-            };
-
-            return;
-          }
-
-          mirror.ancestor.set(rel, localLoaded.snapshot);
-          await cacheAncestorBlob({
-            blobsDirPath: mirror.ancestorBlobsDirPath,
-            stagingDirPath: mirror.stagingDirPath,
-            sha256: localLoaded.snapshot.sha256,
-            bytes: localLoaded.bytes,
-            platform,
-          });
-        } else {
-          // Local file was deleted -> delete remote file to converge.
-          if (expectedRemoteSha === LOCAL_MIRROR_IF_MATCH_NONE) {
-            const fetched = await fetchRemoteFile(mirror.environmentId, mirror.workspaceRoot, rel);
-
-            if (fetched.ok) {
-              expectedRemoteSha = fetched.sha256;
-            }
-          }
-
-          if (expectedRemoteSha !== LOCAL_MIRROR_IF_MATCH_NONE) {
-            let delResp = await authedFetch({
-              environmentId: mirror.environmentId,
-              method: "DELETE",
-              path: buildFileApiPath(mirror.workspaceRoot, rel),
-              headers: { "If-Match": expectedRemoteSha },
-            });
-
-            if (delResp === null) {
-              outcome = {
-                ok: false,
-                code: "no-access",
-                message: "No authenticated connection is available for this environment.",
-              };
-
-              return;
-            }
-
-            if (delResp.status === 409) {
-              const parsedConflict = decodeConflictResponse(await delResp.json().catch(() => null));
-
-              const retrySha = Option.isSome(parsedConflict)
-                ? parsedConflict.value.remote?.sha256
-                : undefined;
-
-              if (retrySha) {
-                delResp = await authedFetch({
-                  environmentId: mirror.environmentId,
-                  method: "DELETE",
-                  path: buildFileApiPath(mirror.workspaceRoot, rel),
-                  headers: { "If-Match": retrySha },
-                });
-              }
-            }
-
-            if (delResp === null) {
-              outcome = {
-                ok: false,
-                code: "no-access",
-                message: "No authenticated connection is available for this environment.",
-              };
-
-              return;
-            }
-
-            if (!delResp.ok && delResp.status !== 404) {
-              outcome = {
-                ok: false,
-                code: "sync-failed",
-                message: `Failed to delete remote file (HTTP ${delResp.status}).`,
-              };
-
-              return;
-            }
-          }
-
-          mirror.ancestor.delete(rel);
-        }
-      } else {
-        // Keep Remote
-        const fetched = await fetchRemoteFile(mirror.environmentId, mirror.workspaceRoot, rel);
-
-        if (fetched.ok) {
-          const written = await atomicWriteBytes({
-            targetPath: child.localPath,
-            stagingDirPath: mirror.stagingDirPath,
-            bytes: fetched.bytes,
-            executable: fetched.executable,
-            supportsExecBit: caps.supportsExecBit,
-            platform,
-            renameOptions,
-          });
-
-          mirror.ancestor.set(rel, {
-            kind: "file",
-            sha256: fetched.sha256,
-            executable: fetched.executable,
-            sizeBytes: fetched.bytes.byteLength,
-            mtimeMs: written.mtimeMs,
-          });
-          await cacheAncestorBlob({
-            blobsDirPath: mirror.ancestorBlobsDirPath,
-            stagingDirPath: mirror.stagingDirPath,
-            sha256: fetched.sha256,
-            bytes: fetched.bytes,
-            platform,
-            renameOptions,
-          });
-        } else if (fetched.code === "not-found") {
-          await NodeFSP.unlink(child.localPath).catch(() => undefined);
-          mirror.ancestor.delete(rel);
-        } else {
-          outcome = {
-            ok: false,
-            code: fetched.code === "no-access" ? "no-access" : "sync-failed",
-            message: fetched.message,
-          };
-
-          return;
-        }
-      }
-
-      await clearPathConflict(mirror, rel);
-
-      if (mirror.conflicts.size === 0 && mirror.circuitBreaker === null) {
-        mirror.state = "synced";
-        delete mirror.lastError;
-      }
-
-      await persistAncestorDb(mirror, caps.supportsExecBit, platform, renameOptions);
-      await syncLocalDirWatchers(mirror);
-      emitMirrorState();
-
-      outcome = { ok: true, relativePath: rel, resolvedAction };
-    });
-
-    return outcome;
-  };
-
-  const confirmMassDelete = async (
-    input: DesktopLocalMirrorCircuitBreakerActionInput,
-  ): Promise<DesktopLocalMirrorCircuitBreakerActionResult> => {
-    const mirrorKey = resolveWorkspaceMirrorKey(input.environmentId, input.workspaceRoot);
-    const mirror = mirrors.get(mirrorKey);
-
-    if (mirror === undefined || mirror.circuitBreaker === null) {
-      return {
-        ok: false,
-        code: "not-found",
-        message: "No active Local Mirror circuit breaker to confirm.",
-      };
-    }
-
-    let outcome: DesktopLocalMirrorCircuitBreakerActionResult = {
-      ok: false,
-      code: "sync-failed",
-      message: "Mass delete confirmation did not complete.",
-    };
-
-    await enqueueMirrorWork(mirror, async () => {
-      if (mirror.circuitBreaker === null) {
-        outcome = {
-          ok: false,
-          code: "not-found",
-          message: "No active Local Mirror circuit breaker to confirm.",
-        };
-
-        return;
-      }
-
-      mirror.circuitBreaker = null;
-      mirror.state = "syncing";
-      delete mirror.lastError;
-      emitMirrorState();
-
-      const ok = await reconcileWithRemoteManifest(mirror, {
-        allowConfirmedCircuitBreaker: true,
-      });
-
-      if (!ok) {
-        outcome = {
-          ok: false,
-          code: toWorkspaceStatus(mirror).state === "disconnected" ? "no-access" : "sync-failed",
-          message: mirror.lastError ?? "Failed to propagate confirmed deletions.",
-        };
-
-        return;
-      }
-
-      outcome = { ok: true };
-    });
-
-    return outcome;
-  };
-
-  const abortMassDelete = async (
-    input: DesktopLocalMirrorCircuitBreakerActionInput,
-  ): Promise<DesktopLocalMirrorCircuitBreakerActionResult> => {
-    const mirrorKey = resolveWorkspaceMirrorKey(input.environmentId, input.workspaceRoot);
-    const mirror = mirrors.get(mirrorKey);
-
-    if (mirror === undefined || mirror.circuitBreaker === null) {
-      return {
-        ok: false,
-        code: "not-found",
-        message: "No active Local Mirror circuit breaker to abort.",
-      };
-    }
-
-    let outcome: DesktopLocalMirrorCircuitBreakerActionResult = {
-      ok: false,
-      code: "sync-failed",
-      message: "Mass delete revert did not complete.",
-    };
-
-    await enqueueMirrorWork(mirror, async () => {
-      const activeBreaker = mirror.circuitBreaker;
-
-      if (activeBreaker === null) {
-        outcome = {
-          ok: false,
-          code: "not-found",
-          message: "No active Local Mirror circuit breaker to abort.",
-        };
-
-        return;
-      }
-
-      const response = await authedFetch({
-        environmentId: mirror.environmentId,
-        method: "POST",
-        path: LOCAL_MIRROR_MANIFEST_ROUTE,
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ workspaceRoot: mirror.workspaceRoot }),
-      });
-
-      if (response === null) {
-        outcome = {
-          ok: false,
-          code: "no-access",
-          message: "No authenticated connection is available for this environment.",
-        };
-
-        return;
-      }
-
-      if (!response.ok) {
-        outcome = {
-          ok: false,
-          code: "sync-failed",
-          message: `Failed to fetch remote manifest (HTTP ${response.status}).`,
-        };
-
-        return;
-      }
-
-      const decoded = decodeManifestResponse(await response.json());
-
-      if (Option.isNone(decoded)) {
-        outcome = {
-          ok: false,
-          code: "sync-failed",
-          message: "Invalid manifest response from remote server.",
-        };
-
-        return;
-      }
-
-      if (activeBreaker.direction === "local-to-remote") {
-        // Restore locally-deleted files from remote so no remote files are wiped.
-        const caps = await getFsCapabilities();
-        const remoteFilePaths = new Set<string>();
-
-        for (const entry of decoded.value.entries) {
-          if (
-            entry.kind === "file" &&
-            !isExcludedLocalMirrorPath(entry.relativePath, mirror.filterOverrides)
-          ) {
-            remoteFilePaths.add(entry.relativePath);
-          }
-        }
-
-        const scannedLocal = await scanLocalMirrorTree(
-          mirror.localPath,
-          mirror.ancestor,
-          caps.supportsExecBit,
-          mirror.filterOverrides,
-          treeScanner,
-          mirror.statCache,
-        );
-
-        for (const [relativePath, ancEntry] of mirror.ancestor.entries()) {
-          if (ancEntry.kind !== "file") continue;
-
-          if (scannedLocal.tree.has(relativePath) || !remoteFilePaths.has(relativePath)) continue;
-
-          const child = resolveWorkspaceMirrorChildPath(mirror.localPath, relativePath);
-
-          if (!child.ok) continue;
-
-          const fetched = await fetchRemoteFile(
-            mirror.environmentId,
-            mirror.workspaceRoot,
-            child.normalizedRelativePath,
-          );
-
-          if (!fetched.ok) continue;
-
-          const written = await atomicWriteBytes({
-            targetPath: child.localPath,
-            stagingDirPath: mirror.stagingDirPath,
-            bytes: fetched.bytes,
-            executable: fetched.executable,
-            supportsExecBit: caps.supportsExecBit,
-            platform,
-            renameOptions,
-          });
-
-          mirror.ancestor.set(child.normalizedRelativePath, {
-            kind: "file",
-            sha256: fetched.sha256,
-            executable: fetched.executable,
-            sizeBytes: fetched.bytes.byteLength,
-            mtimeMs: written.mtimeMs,
-          });
-          await cacheAncestorBlob({
-            blobsDirPath: mirror.ancestorBlobsDirPath,
-            stagingDirPath: mirror.stagingDirPath,
-            sha256: fetched.sha256,
-            bytes: fetched.bytes,
-            platform,
-            renameOptions,
-          });
-        }
-
-        mirror.circuitBreaker = null;
-        delete mirror.lastError;
-        mirror.state = mirror.conflicts.size > 0 ? "conflict" : "synced";
-        await persistAncestorDb(mirror, caps.supportsExecBit, platform, renameOptions);
-        await syncLocalDirWatchers(mirror);
-        emitMirrorState();
-        outcome = { ok: true };
-
-        return;
-      }
-
-      // Remote-to-local root-emptied: if remote recovered, resume sync; otherwise preserve local and stop sync.
-      const remoteFileCount = decoded.value.entries.filter(
-        (entry) => entry.kind === "file" && !isExcludedLocalMirrorPath(entry.relativePath),
-      ).length;
-
-      if (remoteFileCount > 0) {
-        mirror.circuitBreaker = null;
-        delete mirror.lastError;
-        mirror.state = "syncing";
-        await reconcileWithRemoteManifest(mirror);
-        outcome = { ok: true };
-
-        return;
-      }
-
-      await stopMirror({
-        environmentId: mirror.environmentId,
-        workspaceRoot: mirror.workspaceRoot,
-        removeFiles: false,
-      });
-      outcome = { ok: true };
-    });
-
-    return outcome;
-  };
-
-  const cancelOpenWorkspace = (openSessionId: string): void => {
-    packHydrator.cancel(openSessionId);
-  };
-
-  const openWorkspaceNow = (openSessionId: string): void => {
-    packHydrator.openNow(openSessionId);
-  };
-
-  const flushPending = async (): Promise<void> => {
-    await packHydrator.awaitBackgroundWork();
-    await standbyPool.awaitPendingReplenishments();
-
-    while (pendingWork.size > 0) {
-      await Promise.all(pendingWork);
-      await packHydrator.awaitBackgroundWork();
-      await standbyPool.awaitPendingReplenishments();
-    }
-  };
-
-  const dispose = async (): Promise<void> => {
-    disposed = true;
-    packHydrator.cancelAll();
-
-    if (ownsStandbyPool) {
-      await standbyPool.dispose();
-    }
-
-    for (const mirror of mirrors.values()) {
-      mirror.safetyScanScheduler?.dispose();
-
-      for (const handle of mirror.dirWatchers.values()) {
-        await Promise.resolve(handle.close()).catch(() => undefined);
-      }
-
-      mirror.dirWatchers.clear();
-    }
-
-    for (const envSocket of envSockets.values()) {
-      envSocket.ws?.close();
-    }
-
-    envSockets.clear();
-    mirrors.clear();
-
-    if (ownedTreeScanner !== null) {
-      await ownedTreeScanner.dispose().catch(() => undefined);
-    }
-
-    if (ownedWatcher !== null) {
-      await ownedWatcher.dispose().catch(() => undefined);
-    }
-  };
+  const lifecycle = S.createRouteLifecycle({
+    conn: rt.conn,
+    ws: watchSockets,
+    listItems: () => [...mirrors.values()],
+    syncReadOnly,
+    markDisconnected,
+    reconnectEnv: reconnectEnvironment,
+    emit: emitState,
+  });
 
   return {
     openWorkspace,
-    cancelOpenWorkspace,
-    openWorkspaceNow,
-    resolveFileInActiveMirror,
-    downloadSkippedFile,
+    cancelOpenWorkspace: packHydrator.cancel,
+    openWorkspaceNow: packHydrator.openNow,
+    resolveFileInActiveMirror: async (
+      i: C.DesktopLocalMirrorMaterializeFileInput,
+    ): Promise<C.DesktopLocalMirrorMaterializeFileResult | null> => {
+      const m = getMirror(i.environmentId, i.workspaceRoot);
+
+      if (!m) return null;
+      const c = child(m, i.relativePath);
+
+      if (!c.ok) return S.fail("blocked", `Blocked remote file path (${c.reason}).`);
+
+      if (Filter.isExcludedLocalMirrorPath(c.normalizedRelativePath, m.filterOverrides))
+        return null;
+      const local = await readFile(c.localPath, m.ancestor.get(c.normalizedRelativePath));
+
+      if (local) {
+        if (m.skippedLarge.delete(c.normalizedRelativePath)) emitState();
+
+        return { ok: true, localPath: c.localPath, ...local.snapshot, reusedWorkspaceMirror: true };
+      }
+
+      const f = await packHydrator.runPriorityFetch(
+        m.environmentId,
+        m.workspaceRoot,
+        c.normalizedRelativePath,
+        () => fetchFile(m, c.normalizedRelativePath),
+      );
+
+      return f.ok ? materializeInMirror(m, c, f) : f;
+    },
+    downloadSkippedFile: async (
+      i: C.DesktopLocalMirrorDownloadSkippedFileInput,
+    ): Promise<C.DesktopLocalMirrorMaterializeFileResult> => {
+      const m = getMirror(i.environmentId, i.workspaceRoot);
+
+      if (!m) return S.fail("not-found", "No active Local Mirror exists for this workspace.");
+      const c = child(m, i.relativePath);
+
+      if (!c.ok) return S.fail("blocked", `Blocked remote file path (${c.reason}).`);
+      const f = await fetchFile(m, c.normalizedRelativePath);
+
+      return f.ok ? materializeInMirror(m, c, f) : f;
+    },
     stopMirror,
-    pauseMirror,
-    resumeMirror,
-    getMirrorState,
+    pauseMirror: async (i: C.DesktopLocalMirrorPauseMirrorInput) => {
+      const m = getMirror(i.environmentId, i.workspaceRoot);
+
+      if (!m || m.paused) return Boolean(m);
+      [m.paused, m.state] = [true, "paused"];
+      await closeWatchers(m);
+      watchSockets.unsubscribe(m.environmentId, m.watchId, false);
+      options.diagnostics?.record({ kind: "pause", reason: "user" });
+      emitState();
+
+      return true;
+    },
+    resumeMirror: async (i: C.DesktopLocalMirrorResumeMirrorInput) => {
+      const m = getMirror(i.environmentId, i.workspaceRoot);
+
+      if (!m || !m.paused) return Boolean(m);
+      [m.paused, m.state] = [false, "syncing"];
+      options.diagnostics?.record({ kind: "resume", reason: "user" });
+      emitState();
+      await rt.enqueue(m, async () => {
+        await reconcileManifest(m);
+        await syncWatchers(m);
+        await watchSockets.subscribe(m.environmentId, m.watchId, m);
+        emitState();
+      });
+
+      return true;
+    },
+    getMirrorState: (i: C.DesktopLocalMirrorGetMirrorStateInput) => {
+      const m = getMirror(i.environmentId, i.workspaceRoot);
+
+      return m ? toStatus(m) : null;
+    },
     listMirrors,
-    handleRouteChange,
-    handleSystemSuspend,
-    handleSystemResume,
-    listConflicts,
-    getConflictDiff,
-    resolveConflict,
-    confirmMassDelete,
-    abortMassDelete,
+    ...lifecycle,
+    listConflicts: (i: C.DesktopLocalMirrorListConflictsInput) => [
+      ...(getMirror(i.environmentId, i.workspaceRoot)?.conflicts.values() ?? []),
+    ],
+    getConflictDiff: async (
+      i: C.DesktopLocalMirrorConflictDiffInput,
+    ): Promise<C.DesktopLocalMirrorConflictDiffResult> => {
+      const m = getMirror(i.environmentId, i.workspaceRoot);
+
+      if (!m) return S.fail("not-found", "No active Local Mirror found for this workspace.");
+      const c = child(m, i.relativePath);
+      const rel = c.ok ? c.normalizedRelativePath : i.relativePath;
+      const conflict = m.conflicts.get(rel);
+
+      if (!conflict) return S.fail("not-found", `No held conflict found for '${rel}'.`);
+
+      const [meta, localBytes, remoteBytes, ancFile] = await Promise.all([
+        S.readJson(NodePath.join(conflict.conflictDirPath, "conflict.json"), decodeConflictMeta),
+        S.readOptionalBytes(conflict.localPath),
+        S.readOptionalBytes(NodePath.join(conflict.conflictDirPath, "remote.blob")),
+        S.readOptionalBytes(NodePath.join(conflict.conflictDirPath, "ancestor.blob")),
+      ]);
+
+      const a = m.ancestor.get(rel);
+
+      const ancBytes =
+        ancFile ??
+        (a?.kind === "file"
+          ? await S.readOptionalBytes(NodePath.join(m.ancestorBlobsDirPath, a.sha256))
+          : null);
+
+      const isBinary = [localBytes, remoteBytes, ancBytes].some((b) =>
+        Boolean(b && Safety.isBinaryContent(b)),
+      );
+
+      const td = new TextDecoder("utf-8", { fatal: false });
+      const dec = (b: Uint8Array | null) => (!isBinary && b ? td.decode(b) : null);
+
+      const [localContent, remoteContent, ancestorContent] = [
+        dec(localBytes),
+        dec(remoteBytes),
+        dec(ancBytes),
+      ];
+
+      const [ancE, remE] = [meta?.ancestor ?? a ?? null, meta?.remote ?? null];
+
+      const pickSha = (b: Uint8Array | null, e: Rec.LocalMirrorEntrySnapshot | null) =>
+        b ? S.sha256Hex(b) : e?.kind === "file" ? e.sha256 : null;
+
+      return {
+        ok: true,
+        relativePath: rel,
+        reason: conflict.reason,
+        localExists: localBytes !== null,
+        remoteExists: remoteBytes !== null || remE !== null,
+        ancestorExists: ancBytes !== null || ancE !== null,
+        isBinary,
+        localContent,
+        remoteContent,
+        ancestorContent,
+        unifiedDiff: isBinary
+          ? null
+          : Safety.formatUnifiedConflictDiff({
+              relativePath: rel,
+              remoteText: remoteContent,
+              localText: localContent,
+            }),
+        localSha256: pickSha(localBytes, null),
+        remoteSha256: pickSha(remoteBytes, remE),
+        ancestorSha256: pickSha(ancBytes, ancE),
+      };
+    },
+    resolveConflict: async (
+      i: C.DesktopLocalMirrorResolveConflictInput,
+    ): Promise<C.DesktopLocalMirrorResolveConflictResult> => {
+      const m = getMirror(i.environmentId, i.workspaceRoot);
+
+      if (!m) return S.fail("not-found", "No active Local Mirror found for this workspace.");
+
+      return runQueued<C.DesktopLocalMirrorResolveConflictResult>(
+        m,
+        S.fail("sync-failed", "Conflict resolution did not complete."),
+        async () => {
+          const c = child(m, i.relativePath);
+          const rel = c.ok ? c.normalizedRelativePath : i.relativePath;
+          const conflict = m.conflicts.get(rel);
+
+          if (!conflict || !c.ok)
+            return S.fail("not-found", `No held conflict found for '${rel}'.`);
+          const resolvedAction = Safety.normalizeConflictResolution(conflict.reason, i.action);
+
+          if (resolvedAction === "keep-local") {
+            const local = await readFile(c.localPath, m.ancestor.get(rel));
+
+            const meta = await S.readJson(
+              NodePath.join(conflict.conflictDirPath, "conflict.json"),
+              decodeConflictMeta,
+            );
+
+            let expectedSha =
+              meta?.remote?.kind === "file" ? meta.remote.sha256 : C.LOCAL_MIRROR_IF_MATCH_NONE;
+
+            const on409 = async () => {
+              await fetchAndHold(
+                m,
+                rel,
+                local === null ? "modify-delete-remote" : "divergent-edit",
+                "modify-delete-local",
+              );
+
+              return S.fail(
+                "conflict-changed" as const,
+                "Remote file changed again while resolving conflict.",
+              );
+            };
+
+            let resp: Response | null = null;
+
+            if (local)
+              resp = await uploadFile(
+                m,
+                rel,
+                expectedSha,
+                local.snapshot.executable,
+                local.bytes,
+                false,
+              );
+            else {
+              if (expectedSha === C.LOCAL_MIRROR_IF_MATCH_NONE) {
+                const f = await fetchFile(m, rel);
+
+                if (f.ok) expectedSha = f.sha256;
+              }
+
+              if (expectedSha !== C.LOCAL_MIRROR_IF_MATCH_NONE)
+                resp = await authedFetch({
+                  environmentId: m.environmentId,
+                  method: "DELETE",
+                  path: S.buildFileApiPath(m.workspaceRoot, rel),
+                  headers: { "If-Match": expectedSha },
+                });
+            }
+
+            if (local || expectedSha !== C.LOCAL_MIRROR_IF_MATCH_NONE) {
+              if (!resp) return S.fail("no-access", NO_ACCESS);
+
+              // Audit 3 H4: never blindly overwrite newer remote edits on 409; refresh hold and return conflict-changed.
+              if (resp.status === 409) return on409();
+
+              if (!resp.ok && (local || resp.status !== 404))
+                return S.fail(
+                  "sync-failed",
+                  `Failed to ${local ? "upload local resolution" : "delete remote file"} (HTTP ${resp.status}).`,
+                );
+            }
+
+            if (local) {
+              m.ancestor.set(rel, local.snapshot);
+              await cacheBlob(m, local.snapshot.sha256, local.bytes);
+            } else m.ancestor.delete(rel);
+          } else {
+            const f = await fetchFile(m, rel);
+
+            if (f.ok) await writeAndCache(m, c, f);
+            else if (f.code === "not-found") await safeDeleteLocal(m, c, false);
+            else return S.fail(f.code === "no-access" ? "no-access" : "sync-failed", f.message);
+          }
+
+          await clearConflict(m, rel);
+          clearSyncedIfClean(m);
+          await commitMirror(m, true);
+
+          return { ok: true, relativePath: rel, resolvedAction };
+        },
+      );
+    },
+    confirmMassDelete: (i: C.DesktopLocalMirrorCircuitBreakerActionInput) =>
+      withBreaker(i, "confirm", async (m, active) => {
+        const scope = {
+          kind: active.kind,
+          direction: active.direction,
+          deletedPaths: m.breakerDeletedPaths ?? new Set(active.sampleDeletedPaths),
+        };
+
+        clearBreaker(m, "syncing");
+        emitState();
+
+        return (await reconcileManifest(m, scope))
+          ? { ok: true }
+          : S.fail(
+              toStatus(m).state === "disconnected" ? "no-access" : "sync-failed",
+              m.lastError ?? "Failed to propagate confirmed deletions.",
+            );
+      }),
+    abortMassDelete: (i: C.DesktopLocalMirrorCircuitBreakerActionInput) =>
+      withBreaker(i, "abort", async (m, active) => {
+        const loaded = await loadManifest(m);
+
+        if (!loaded.ok)
+          return S.fail(
+            loaded.disconnected ? "no-access" : "sync-failed",
+            loaded.disconnected ? NO_ACCESS : loaded.message,
+          );
+
+        const remoteFiles = new Set(
+          loaded.manifest.entries.flatMap((e) => {
+            if (e.kind !== "file") return [];
+            const p = FsT.canonicalizeLocalMirrorPath(e.relativePath);
+
+            return Filter.isExcludedLocalMirrorPath(p, m.filterOverrides) ? [] : [p];
+          }),
+        );
+
+        if (active.direction === "local-to-remote") {
+          const scanned = await scanLocal(m);
+
+          for (const [rel, anc] of m.ancestor) {
+            if (anc.kind !== "file" || scanned.tree.has(rel) || !remoteFiles.has(rel)) continue;
+            const c = child(m, rel);
+            const f = c.ok ? await fetchFile(m, c.normalizedRelativePath) : null;
+
+            if (c.ok && f?.ok) await writeAndCache(m, c, f);
+          }
+
+          clearBreaker(m, m.conflicts.size > 0 ? "conflict" : "synced");
+          await commitMirror(m, true);
+        } else if (remoteFiles.size > 0) {
+          clearBreaker(m, "syncing");
+          await reconcileManifest(m);
+        } else
+          await stopMirror({
+            environmentId: m.environmentId,
+            workspaceRoot: m.workspaceRoot,
+            removeFiles: false,
+          });
+
+        return { ok: true };
+      }),
     authedFetch,
-    hasActiveMirror,
-    findCleanSiblingForProject,
-    flushPending,
-    dispose,
+    hasActiveMirror: (envId: C.EnvironmentId, root: string) =>
+      mirrors.has(Layout.resolveWorkspaceMirrorKey(envId, root)),
+    findCleanSiblingForProject: findCleanSibling,
+    flushPending: async () => {
+      do {
+        await Promise.all(rt.pendingWork);
+        await packHydrator.awaitBackgroundWork();
+        await standbyPool.awaitPendingReplenishments();
+      } while (rt.pendingWork.size);
+    },
+    dispose: async () => {
+      disposed = true;
+      packHydrator.cancelAll();
+
+      if (ownsStandby) await standbyPool.dispose();
+
+      for (const m of mirrors.values()) {
+        m.stopped = true;
+        m.safetyScanScheduler?.dispose();
+        await closeWatchers(m);
+      }
+
+      watchSockets.dispose();
+      mirrors.clear();
+      await ownedScanner?.dispose().catch(() => undefined);
+      await ownedWatcher?.dispose().catch(() => undefined);
+    },
   };
 }

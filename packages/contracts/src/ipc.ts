@@ -1590,7 +1590,7 @@ export const DesktopLocalMirrorResolveConflictResultSchema = Schema.Union([
   }),
   Schema.Struct({
     ok: Schema.Literal(false),
-    code: Schema.Literals(["not-found", "no-access", "sync-failed"]),
+    code: Schema.Literals(["not-found", "no-access", "sync-failed", "conflict-changed"]),
     message: Schema.String,
   }),
 ]);

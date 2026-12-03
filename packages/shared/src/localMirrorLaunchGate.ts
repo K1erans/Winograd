@@ -1,49 +1,6 @@
-export const LOCAL_MIRROR_SLOW_WAN_THRESHOLD_MS = 600;
+const SLOW_WAN_THRESHOLD_MS = 600;
 
-export type LocalMirrorEditorClass = "lightweight" | "heavy-indexer";
-
-export interface LocalMirrorEditorLaunchTarget {
-  readonly editor?: string;
-  readonly isCustomTerminalProfile?: boolean;
-  readonly isSingleFile?: boolean;
-  readonly isTerminal?: boolean;
-}
-
-export interface LocalMirrorWave1EtaInput {
-  readonly wave1TotalBytes: number;
-  readonly wave1ReceivedBytes: number;
-  readonly elapsedMs: number;
-  readonly observedBytesPerSec?: number;
-}
-
-export interface LocalMirrorLaunchGateInput {
-  readonly target: LocalMirrorEditorLaunchTarget;
-  readonly wave0Complete: boolean;
-  readonly wave1Complete: boolean;
-  readonly wave1EtaMs: number | null;
-  readonly openNowOverride?: boolean;
-  readonly slowWanThresholdMs?: number;
-}
-
-export type LocalMirrorLaunchGateReason =
-  | "wave1-ready"
-  | "slow-wan-lightweight-wave0"
-  | "user-open-now-override"
-  | "waiting-wave0"
-  | "waiting-wave1-fast"
-  | "waiting-wave1-slow-wan";
-
-export interface LocalMirrorLaunchGateDecision {
-  readonly action: "launch" | "wait";
-  readonly launchWave: 0 | 1 | null;
-  readonly editorClass: LocalMirrorEditorClass;
-  readonly isSlowWan: boolean;
-  readonly showProgressUi: boolean;
-  readonly canOpenNow: boolean;
-  readonly reason: LocalMirrorLaunchGateReason;
-}
-
-const LIGHTWEIGHT_EDITOR_NAMES = new Set([
+const LIGHTWEIGHT = new Set([
   "file-manager",
   "finder",
   "explorer",
@@ -60,139 +17,102 @@ const LIGHTWEIGHT_EDITOR_NAMES = new Set([
   "kakoune",
 ]);
 
-const SINGLE_FILE_LIGHTWEIGHT_EDITORS = new Set(["vscode", "vscode-insiders", "vscodium"]);
+const SINGLE_FILE_LIGHT = new Set(["vscode", "vscode-insiders", "vscodium"]);
+
+export interface LocalMirrorEditorLaunchTarget {
+  readonly editor?: string | undefined;
+  readonly isCustomTerminalProfile?: boolean | undefined;
+  readonly isSingleFile?: boolean | undefined;
+  readonly isTerminal?: boolean | undefined;
+}
+
+export interface LocalMirrorLaunchGateDecision {
+  readonly action: "launch" | "wait";
+  readonly launchWave: 0 | 1 | null;
+  readonly editorClass: "lightweight" | "heavy-indexer";
+  readonly isSlowWan: boolean;
+  readonly showProgressUi: boolean;
+  readonly canOpenNow: boolean;
+  readonly reason:
+    | "wave1-ready"
+    | "slow-wan-lightweight-wave0"
+    | "user-open-now-override"
+    | "waiting-wave0"
+    | "waiting-wave1-fast"
+    | "waiting-wave1-slow-wan";
+}
 
 export function classifyLocalMirrorEditorProfile(
-  target: LocalMirrorEditorLaunchTarget,
-): LocalMirrorEditorClass {
-  if (target.isCustomTerminalProfile === true || target.isTerminal === true) {
-    return "lightweight";
-  }
+  t: LocalMirrorEditorLaunchTarget,
+): "lightweight" | "heavy-indexer" {
+  if (t.isCustomTerminalProfile || t.isTerminal) return "lightweight";
+  const name = t.editor?.trim().toLowerCase() ?? "";
 
-  const normalized = target.editor?.trim().toLowerCase() ?? "";
-
-  if (normalized.length === 0) {
-    return "heavy-indexer";
-  }
-
-  if (LIGHTWEIGHT_EDITOR_NAMES.has(normalized)) {
-    return "lightweight";
-  }
-
-  // Match custom profile display names like "Emacs (terminal)" or "Neovim".
-  for (const name of LIGHTWEIGHT_EDITOR_NAMES) {
-    if (name.length >= 4 && normalized.includes(name)) {
-      return "lightweight";
-    }
-  }
-
-  if (target.isSingleFile === true && SINGLE_FILE_LIGHTWEIGHT_EDITORS.has(normalized)) {
-    return "lightweight";
-  }
-
-  return "heavy-indexer";
+  return name &&
+    (LIGHTWEIGHT.has(name) ||
+      [...LIGHTWEIGHT].some((n) => n.length >= 4 && name.includes(n)) ||
+      (t.isSingleFile && SINGLE_FILE_LIGHT.has(name)))
+    ? "lightweight"
+    : "heavy-indexer";
 }
 
-export function estimateWave1EtaMs(input: LocalMirrorWave1EtaInput): number | null {
-  const remainingBytes = Math.max(0, input.wave1TotalBytes - input.wave1ReceivedBytes);
+export function estimateWave1EtaMs(i: {
+  readonly wave1TotalBytes: number;
+  readonly wave1ReceivedBytes: number;
+  readonly elapsedMs: number;
+  readonly observedBytesPerSec?: number | undefined;
+}): number | null {
+  const rem = Math.max(0, i.wave1TotalBytes - i.wave1ReceivedBytes);
 
-  if (remainingBytes === 0) {
-    return 0;
-  }
+  if (rem === 0) return 0;
 
-  let bytesPerSec: number | null = null;
+  const rate =
+    i.wave1ReceivedBytes > 0 && i.elapsedMs > 0
+      ? (i.wave1ReceivedBytes * 1000) / i.elapsedMs
+      : i.observedBytesPerSec && Number.isFinite(i.observedBytesPerSec) && i.observedBytesPerSec > 0
+        ? i.observedBytesPerSec
+        : null;
 
-  if (input.wave1ReceivedBytes > 0 && input.elapsedMs > 0) {
-    bytesPerSec = (input.wave1ReceivedBytes * 1000) / input.elapsedMs;
-  } else if (
-    input.observedBytesPerSec !== undefined &&
-    Number.isFinite(input.observedBytesPerSec) &&
-    input.observedBytesPerSec > 0
-  ) {
-    bytesPerSec = input.observedBytesPerSec;
-  }
-
-  if (bytesPerSec === null || bytesPerSec <= 0) {
-    return null;
-  }
-
-  return Math.max(0, Math.round((remainingBytes / bytesPerSec) * 1000));
+  return rate && rate > 0 ? Math.max(0, Math.round((rem / rate) * 1000)) : null;
 }
 
-export function evaluateLocalMirrorLaunchGate(
-  input: LocalMirrorLaunchGateInput,
-): LocalMirrorLaunchGateDecision {
-  const editorClass = classifyLocalMirrorEditorProfile(input.target);
-  const thresholdMs = input.slowWanThresholdMs ?? LOCAL_MIRROR_SLOW_WAN_THRESHOLD_MS;
-  const isSlowWan = input.wave1EtaMs !== null && input.wave1EtaMs > thresholdMs;
+export function evaluateLocalMirrorLaunchGate(i: {
+  readonly target: LocalMirrorEditorLaunchTarget;
+  readonly wave0Complete: boolean;
+  readonly wave1Complete: boolean;
+  readonly wave1EtaMs: number | null;
+  readonly openNowOverride?: boolean;
+}): LocalMirrorLaunchGateDecision {
+  const editorClass = classifyLocalMirrorEditorProfile(i.target);
+  const isSlowWan = i.wave1EtaMs !== null && i.wave1EtaMs > SLOW_WAN_THRESHOLD_MS;
 
-  if (input.wave0Complete && input.wave1Complete) {
-    return {
-      action: "launch",
-      launchWave: 1,
-      editorClass,
-      isSlowWan,
-      showProgressUi: false,
-      canOpenNow: false,
-      reason: "wave1-ready",
-    };
-  }
-
-  if (!input.wave0Complete) {
-    return {
-      action: "wait",
-      launchWave: null,
-      editorClass,
-      isSlowWan,
-      showProgressUi: isSlowWan && editorClass === "heavy-indexer",
-      canOpenNow: false,
-      reason: "waiting-wave0",
-    };
-  }
-
-  if (input.openNowOverride === true) {
-    return {
-      action: "launch",
-      launchWave: 0,
-      editorClass,
-      isSlowWan,
-      showProgressUi: false,
-      canOpenNow: false,
-      reason: "user-open-now-override",
-    };
-  }
-
-  if (isSlowWan && editorClass === "lightweight") {
-    return {
-      action: "launch",
-      launchWave: 0,
-      editorClass,
-      isSlowWan: true,
-      showProgressUi: false,
-      canOpenNow: false,
-      reason: "slow-wan-lightweight-wave0",
-    };
-  }
-
-  if (isSlowWan && editorClass === "heavy-indexer") {
-    return {
-      action: "wait",
-      launchWave: null,
-      editorClass,
-      isSlowWan: true,
-      showProgressUi: true,
-      canOpenNow: true,
-      reason: "waiting-wave1-slow-wan",
-    };
-  }
-
-  return {
-    action: "wait",
-    launchWave: null,
+  const mk = (
+    action: "launch" | "wait",
+    launchWave: 0 | 1 | null,
+    showProgressUi: boolean,
+    canOpenNow: boolean,
+    reason: LocalMirrorLaunchGateDecision["reason"],
+  ): LocalMirrorLaunchGateDecision => ({
+    action,
+    launchWave,
     editorClass,
-    isSlowWan: false,
-    showProgressUi: false,
-    canOpenNow: true,
-    reason: "waiting-wave1-fast",
-  };
+    isSlowWan,
+    showProgressUi,
+    canOpenNow,
+    reason,
+  });
+
+  if (i.wave0Complete && i.wave1Complete) return mk("launch", 1, false, false, "wave1-ready");
+
+  if (!i.wave0Complete)
+    return mk("wait", null, isSlowWan && editorClass === "heavy-indexer", false, "waiting-wave0");
+
+  if (i.openNowOverride) return mk("launch", 0, false, false, "user-open-now-override");
+
+  if (isSlowWan && editorClass === "lightweight")
+    return mk("launch", 0, false, false, "slow-wan-lightweight-wave0");
+
+  return isSlowWan
+    ? mk("wait", null, true, true, "waiting-wave1-slow-wan")
+    : mk("wait", null, false, true, "waiting-wave1-fast");
 }
