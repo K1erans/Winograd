@@ -17,7 +17,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Predicate from "effect/Predicate";
 import * as Redacted from "effect/Redacted";
-import * as Schema from "effect/Schema";
+import * as S from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServer from "effect/http/HttpServer";
@@ -43,32 +43,39 @@ import * as WatchSvc from "./WorkspaceWatchService.ts";
 const TEST_BOOTSTRAP_TOKEN = "desktop-bootstrap-token-for-local-mirror-tests";
 const CLIENT_META = { label: "Local Mirror Test", deviceType: "desktop" as const, os: "linux" };
 const noopWatcher: WorkspaceWatcher = { watchDirectory: () => ({ close: () => undefined }) };
+const utf8Dec = new TextDecoder();
+const utf8Enc = new TextEncoder();
+const decPackMeta = S.decodeUnknownSync(S.fromJsonString(C.LocalMirrorPackMetaSchema));
+const decDeltaMeta = S.decodeUnknownSync(S.fromJsonString(C.LocalMirrorWorktreeDeltaMetaSchema));
+const decWatchMsg = S.decodeUnknownSync(S.fromJsonString(C.LocalMirrorWatchServerMessageSchema));
+export const decUtf8 = (b?: Uint8Array) => utf8Dec.decode(b);
+export const encUtf8 = (s: string) => utf8Enc.encode(s);
 
-export const decodePackMeta = Schema.decodeUnknownSync(
-  Schema.fromJsonString(C.LocalMirrorPackMetaSchema),
-);
-
-const decodeDeltaMeta = Schema.decodeUnknownSync(
-  Schema.fromJsonString(C.LocalMirrorWorktreeDeltaMetaSchema),
-);
-
-const decodeWatchMsg = Schema.decodeUnknownSync(
-  Schema.fromJsonString(C.LocalMirrorWatchServerMessageSchema),
-);
+export const decMeta = (f: Pack.LocalMirrorPackFrame) =>
+  decPackMeta(decUtf8(Pack.decodePackFramePayload(f.encoding, f.payload)));
 
 export const sha256Hex = (data: Uint8Array | string) =>
   NodeCrypto.createHash("sha256").update(data).digest("hex");
 
+export const tk = (t: string, extra?: Record<string, string>) => ({
+  [C.LOCAL_MIRROR_TICKET_HEADER]: t,
+  ...extra,
+});
+
+export const flipTag = <A, E extends { readonly _tag: string }, R>(eff: Effect.Effect<A, E, R>) =>
+  Effect.flip(eff).pipe(Effect.map((e) => e._tag));
+
 export const httpReq = (url: string, init?: RequestInit) => Effect.promise(() => fetch(url, init));
+
+export const httpBuf = (r: Response) =>
+  Effect.promise(() => r.arrayBuffer()).pipe(Effect.map((b) => new Uint8Array(b)));
+
+export const httpJson = (r: Response) => Effect.promise(() => r.json());
 
 export const postJson = <T>(url: string, ticket: string, body: T, extra?: Record<string, string>) =>
   httpReq(url, {
     method: "POST",
-    headers: {
-      [C.LOCAL_MIRROR_TICKET_HEADER]: ticket,
-      "Content-Type": "application/json",
-      ...extra,
-    },
+    headers: tk(ticket, { "Content-Type": "application/json", ...extra }),
     body: JSON.stringify(body),
   });
 
@@ -92,6 +99,9 @@ export async function writeFiles(
       );
   }
 }
+
+export const wf = (root: string, files: Parameters<typeof writeFiles>[1]) =>
+  Effect.promise(() => writeFiles(root, files));
 
 export function unpackPackFiles(
   frames: readonly Pack.LocalMirrorPackFrame[],
@@ -118,18 +128,10 @@ export function createManualWatcher() {
   const watcher: WorkspaceWatcher = {
     watchDirectory(dir, onEvent) {
       watchCount++;
-      let set = listeners.get(dir);
-
-      if (!set) listeners.set(dir, (set = new Set()));
+      const set = listeners.get(dir) ?? listeners.set(dir, new Set()).get(dir)!;
       set.add(onEvent);
 
-      return {
-        close() {
-          set?.delete(onEvent);
-
-          if (set && !set.size) listeners.delete(dir);
-        },
-      };
+      return { close: () => void (set.delete(onEvent), !set.size && listeners.delete(dir)) };
     },
   };
 
@@ -137,9 +139,7 @@ export function createManualWatcher() {
     watcher,
     listeners,
     getWatchCount: () => watchCount,
-    emit: (dir: string, ev: WorkspaceWatchEvent) => {
-      for (const fn of listeners.get(dir) ?? []) fn(ev);
-    },
+    emit: (dir: string, ev: WorkspaceWatchEvent) => listeners.get(dir)?.forEach((fn) => fn(ev)),
   };
 }
 
@@ -191,33 +191,36 @@ function buildMirrorStack<R, E>(
     Layer.provide(opts?.connectWatchToPackCache ? Layer.mergeAll(deps, watch) : deps),
   );
 
+  const withPack = Layer.mergeAll(deps, packCache);
+
   const fileSvc = FileSvc.layer(
     opts?.maxSingleFileBytes !== undefined
       ? { maxSingleFileBytes: opts.maxSingleFileBytes }
       : undefined,
-  ).pipe(Layer.provide(Layer.mergeAll(deps, packCache)));
+  ).pipe(Layer.provide(withPack));
 
-  const wtDelta = WtDelta.layer.pipe(Layer.provide(Layer.mergeAll(deps, packCache)));
+  const wtDelta = WtDelta.layer.pipe(Layer.provide(withPack));
 
   return Layer.mergeAll(core, internal, fence, watch, packCache, fileSvc, wtDelta);
 }
 
-export function makeMirrorServicesLayer(roots: readonly string[], opts?: MirrorTestLayerOptions) {
-  const core = Layer.mergeAll(
+const makeBaseCore = (roots: readonly string[], prefix: string, opts?: MirrorTestLayerOptions) =>
+  Layer.mergeAll(
     NodeServices.layer,
     PlatformNodeCrypto.layer,
-    ServerConfig.layerTest(
-      roots[0] ?? NodeOS.tmpdir(),
-      opts?.configBaseDir ?? { prefix: "wino-lm-test-" },
-    ).pipe(Layer.provide(NodeServices.layer)),
     makeAllowedWorkspacesLayer(roots),
     opts?.filter ? FilterResolver.layerStatic(opts.filter) : FilterResolver.layerEmpty,
+    ServerConfig.layerTest(roots[0] ?? NodeOS.tmpdir(), opts?.configBaseDir ?? { prefix }).pipe(
+      Layer.provide(NodeServices.layer),
+    ),
   );
 
-  return buildMirrorStack(core, opts);
-}
+export const makeMirrorServicesLayer = (roots: readonly string[], opts?: MirrorTestLayerOptions) =>
+  buildMirrorStack(makeBaseCore(roots, "wino-lm-test-", opts), opts);
 
 export function makeMirrorHttpLayer(roots: readonly string[], opts?: MirrorTestLayerOptions) {
+  const base = makeBaseCore(roots, "wino-lm-http-", opts);
+
   const cfg = Layer.effect(
     ServerConfig.ServerConfig,
     Effect.map(ServerConfig.ServerConfig, (c) => ({
@@ -225,36 +228,25 @@ export function makeMirrorHttpLayer(roots: readonly string[], opts?: MirrorTestL
       mode: "desktop" as const,
       desktopBootstrapToken: TEST_BOOTSTRAP_TOKEN,
     })),
-  ).pipe(
-    Layer.provide(
-      ServerConfig.layerTest(
-        roots[0] ?? NodeOS.tmpdir(),
-        opts?.configBaseDir ?? { prefix: "wino-lm-http-" },
+  ).pipe(Layer.provide(base));
+
+  const core = EnvironmentAuth.layer.pipe(
+    Layer.provideMerge(
+      Layer.mergeAll(
+        ManagedPolicy.layerTest(),
+        SqlitePersistence.layerMemory,
+        ServerSecretStore.layer,
+        ServerEnvironment.layerIdentity,
       ),
     ),
+    Layer.provideMerge(Layer.mergeAll(base, cfg)),
   );
-
-  const core = Layer.empty.pipe(
-    Layer.provideMerge(EnvironmentAuth.layer),
-    Layer.provideMerge(ManagedPolicy.layerTest()),
-    Layer.provideMerge(SqlitePersistence.layerMemory),
-    Layer.provideMerge(ServerSecretStore.layer),
-    Layer.provideMerge(ServerEnvironment.layerIdentity),
-    Layer.provideMerge(cfg),
-    Layer.provideMerge(makeAllowedWorkspacesLayer(roots)),
-    Layer.provideMerge(
-      opts?.filter ? FilterResolver.layerStatic(opts.filter) : FilterResolver.layerEmpty,
-    ),
-    Layer.provideMerge(Layer.mergeAll(NodeServices.layer, PlatformNodeCrypto.layer)),
-  );
-
-  const stack = buildMirrorStack(core, opts);
 
   return HttpRouter.serve(
     LocalMirrorHttp.routeLayer.pipe(Layer.provide(ServerHttp.layerHttpCompression)),
   ).pipe(
     Layer.provideMerge(NodeHttpServer.layer(NodeHttp.createServer, { port: 0, host: "127.0.0.1" })),
-    Layer.provideMerge(stack),
+    Layer.provideMerge(buildMirrorStack(core, opts)),
   );
 }
 
@@ -286,52 +278,54 @@ export const mintTestTicket = Effect.fnUntraced(function* (scopes: ScopeArg) {
   return { session, ticket: Redacted.value(ticket.ticket) };
 });
 
-export async function openWatchWs(url: string) {
-  const ws = new WebSocket(url);
-  const backlog: C.LocalMirrorWatchServerMessage[] = [];
-  const waiters: Array<(msg: C.LocalMirrorWatchServerMessage) => void> = [];
-  let resolveClosed!: (code: number) => void;
+export const openWatchWs = (baseUrl: string, ticket: string) =>
+  Effect.promise(async () => {
+    const ws = new WebSocket(
+      `${baseUrl.replace("http://", "ws://")}${C.LOCAL_MIRROR_WS_ROUTE}?wsTicket=${encodeURIComponent(ticket)}`,
+    );
 
-  const closed = new Promise<number>((r) => {
-    resolveClosed = r;
+    const backlog: C.LocalMirrorWatchServerMessage[] = [];
+    const waiters: Array<(msg: C.LocalMirrorWatchServerMessage) => void> = [];
+    let resolveClosed!: (code: number) => void;
+    const closed = new Promise<number>((r) => (resolveClosed = r));
+    ws.addEventListener("message", (ev) => {
+      const txt = Predicate.isString(ev.data)
+        ? ev.data
+        : decUtf8(
+            ev.data instanceof ArrayBuffer
+              ? new Uint8Array(ev.data)
+              : new Uint8Array(Buffer.from(String(ev.data))),
+          );
+
+      const msg = decWatchMsg(txt);
+      const w = waiters.shift();
+
+      if (w) w(msg);
+      else backlog.push(msg);
+    });
+    ws.addEventListener("close", (e) => resolveClosed(e.code));
+    await new Promise<void>((res, rej) => {
+      ws.addEventListener("open", () => res(), { once: true });
+      ws.addEventListener("error", (e) => rej(e), { once: true });
+    });
+
+    return {
+      ws,
+      closed: Effect.promise(() => closed),
+      send: (m: C.LocalMirrorWatchClientMessage) => ws.send(JSON.stringify(m)),
+      next: () =>
+        Effect.promise(() => {
+          const q = backlog.shift();
+
+          return q !== undefined
+            ? Promise.resolve(q)
+            : new Promise<C.LocalMirrorWatchServerMessage>((r) => waiters.push(r));
+        }),
+    };
   });
 
-  ws.addEventListener("message", (ev) => {
-    const txt = Predicate.isString(ev.data)
-      ? ev.data
-      : new TextDecoder().decode(
-          ev.data instanceof ArrayBuffer
-            ? new Uint8Array(ev.data)
-            : new Uint8Array(Buffer.from(String(ev.data))),
-        );
-
-    const msg = decodeWatchMsg(txt);
-    const w = waiters.shift();
-
-    if (w) w(msg);
-    else backlog.push(msg);
-  });
-  ws.addEventListener("close", (e) => resolveClosed(e.code));
-  await new Promise<void>((res, rej) => {
-    ws.addEventListener("open", () => res(), { once: true });
-    ws.addEventListener("error", (e) => rej(e), { once: true });
-  });
-
-  return {
-    ws,
-    closed,
-    nextMessage: () => {
-      const q = backlog.shift();
-
-      return q !== undefined
-        ? Promise.resolve(q)
-        : new Promise<C.LocalMirrorWatchServerMessage>((r) => waiters.push(r));
-    },
-  };
-}
-
-export function collectPackFrames<E>(stream: Stream.Stream<Uint8Array, E>) {
-  return Stream.runCollect(stream).pipe(
+export const collectPackFrames = <E>(stream: Stream.Stream<Uint8Array, E>) =>
+  Stream.runCollect(stream).pipe(
     Effect.map((chunks) => {
       const dec = Pack.createPackFrameDecoder();
       const frames = [];
@@ -343,36 +337,31 @@ export function collectPackFrames<E>(stream: Stream.Stream<Uint8Array, E>) {
       return frames;
     }),
   );
-}
 
 export function decodeDeltaBytes(bytes: Uint8Array) {
   const dec = Dict.createWorktreeDeltaFrameDecoder();
   const frames = dec.push(bytes);
 
   if (dec.pendingBytes() !== 0) throw new Error(`Trailing delta bytes: ${dec.pendingBytes()}`);
-  let meta: ReturnType<typeof decodeDeltaMeta> | null = null;
+  let meta: ReturnType<typeof decDeltaMeta> | null = null;
   const records: Dict.LocalMirrorWorktreeDeltaRecord[] = [];
   let sawDone = false;
 
   for (const f of frames) {
+    const body = Dict.decodeWorktreeDeltaFramePayload(f.encoding, f.payload);
+
     if (f.kind === Dict.LOCAL_MIRROR_WORKTREE_DELTA_FRAME_KIND.META)
-      meta = decodeDeltaMeta(
-        new TextDecoder().decode(Dict.decodeWorktreeDeltaFramePayload(f.encoding, f.payload)),
-      );
+      meta = decDeltaMeta(decUtf8(body));
     else if (f.kind === Dict.LOCAL_MIRROR_WORKTREE_DELTA_FRAME_KIND.RECORDS)
-      records.push(
-        ...Dict.decodeWorktreeDeltaRecords(
-          Dict.decodeWorktreeDeltaFramePayload(f.encoding, f.payload),
-        ),
-      );
+      records.push(...Dict.decodeWorktreeDeltaRecords(body));
     else if (f.kind === Dict.LOCAL_MIRROR_WORKTREE_DELTA_FRAME_KIND.DONE) sawDone = true;
   }
 
   return { meta, records, sawDone };
 }
 
-export function runGit(cwd: string, args: readonly string[]): string {
-  return NodeChildProcess.execFileSync("git", args, {
+export const runGit = (cwd: string, args: readonly string[]): string =>
+  NodeChildProcess.execFileSync("git", args, {
     cwd,
     encoding: "utf8",
     env: {
@@ -383,7 +372,6 @@ export function runGit(cwd: string, args: readonly string[]): string {
       GIT_COMMITTER_EMAIL: "test@example.com",
     },
   }).trim();
-}
 
 export const withTempDir = Effect.fnUntraced(function* <A, E, R>(
   prefix: string,

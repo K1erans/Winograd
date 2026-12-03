@@ -1,136 +1,61 @@
 import { assert, describe, it } from "@effect/vitest";
-import * as Schema from "effect/Schema";
-
-import {
-  CUSTOM_OPEN_PROFILE_MAX_ARGS,
-  CUSTOM_OPEN_PROFILE_MAX_COUNT,
-  CustomOpenProfile,
-  dedupeCustomOpenProfiles,
-  findCustomOpenProfile,
-} from "./customOpenProfile.ts";
+import * as S from "effect/Schema";
+import * as P from "./customOpenProfile.ts";
 import { DesktopLocalLauncherResultSchema, DesktopOpenLocalProfileInputSchema } from "./ipc.ts";
 import { ClientSettingsPatch, ClientSettingsSchema, ServerSettings } from "./settings.ts";
 
-const decodeProfile = Schema.decodeSync(CustomOpenProfile);
-const decodeUnknownProfile = Schema.decodeUnknownSync(CustomOpenProfile);
-const decodeClientSettings = Schema.decodeSync(ClientSettingsSchema);
-const decodeClientSettingsPatch = Schema.decodeSync(ClientSettingsPatch);
-const decodeUnknownServerSettings = Schema.decodeUnknownSync(ServerSettings);
-const decodeUnknownProfileInput = Schema.decodeUnknownSync(DesktopOpenLocalProfileInputSchema);
-const decodeLauncherResult = Schema.decodeSync(DesktopLocalLauncherResultSchema);
+const dec = S.decodeSync;
+const decU = S.decodeUnknownSync;
+const decP = dec(P.CustomOpenProfile);
 
 describe("CustomOpenProfile contracts", () => {
-  it("validates named custom terminal/editor profiles with structured argv templates", () => {
-    const decoded = decodeProfile({
+  it("validates profiles, rejects invalid fields, deduplicates, and scopes to ClientSettings", () => {
+    const emacs = {
       id: "profile-emacs",
       name: "Emacs",
       command: "ghostty",
       args: ["-e", "emacs", "-nw", "{path}"],
-    });
+    };
 
-    assert.deepStrictEqual(decoded, {
-      id: "profile-emacs",
-      name: "Emacs",
-      command: "ghostty",
-      args: ["-e", "emacs", "-nw", "{path}"],
-    });
-  });
+    assert.deepStrictEqual(decP(emacs), emacs);
 
-  it("rejects empty fields, control characters, newlines, and oversized arg lists", () => {
-    assert.throws(() =>
-      decodeUnknownProfile({
-        id: "p1",
-        name: "   ",
-        command: "ghostty",
-        args: [],
-      }),
-    );
-
-    assert.throws(() =>
-      decodeUnknownProfile({
-        id: "p1",
-        name: "Emacs",
-        command: "ghostty\nrm -rf /",
-        args: [],
-      }),
-    );
-
-    assert.throws(() =>
-      decodeUnknownProfile({
+    for (const bad of [
+      { id: "p1", name: "   ", command: "ghostty", args: [] },
+      { id: "p1", name: "Emacs", command: "ghostty\nrm -rf /", args: [] },
+      { id: "p1", name: "Emacs", command: "ghostty", args: ["-e", "emacs\0evil"] },
+      { id: "p1", name: "Emacs", command: "ghostty", args: ["-e", "emacs\n-nw"] },
+      {
         id: "p1",
         name: "Emacs",
         command: "ghostty",
-        args: ["-e", "emacs\0evil"],
-      }),
-    );
+        args: Array.from({ length: P.CUSTOM_OPEN_PROFILE_MAX_ARGS + 1 }, () => "-a"),
+      },
+    ])
+      assert.throws(() => decP(bad));
 
-    assert.throws(() =>
-      decodeUnknownProfile({
-        id: "p1",
-        name: "Emacs",
-        command: "ghostty",
-        args: ["-e", "emacs\n-nw"],
-      }),
-    );
+    const first = decP({ ...emacs, id: "emacs" });
+    const dup = decP({ id: "emacs", name: "Emacs 2", command: "kitty", args: ["emacs", "{path}"] });
 
-    assert.throws(() =>
-      decodeUnknownProfile({
-        id: "p1",
-        name: "Emacs",
-        command: "ghostty",
-        args: Array.from({ length: CUSTOM_OPEN_PROFILE_MAX_ARGS + 1 }, () => "-a"),
-      }),
-    );
-  });
-
-  it("deduplicates and finds profiles while preserving order", () => {
-    const first = decodeProfile({
-      id: "emacs",
-      name: "Emacs",
-      command: "ghostty",
-      args: ["-e", "emacs", "-nw", "{path}"],
-    });
-
-    const duplicate = decodeProfile({
-      id: "emacs",
-      name: "Emacs 2",
-      command: "kitty",
-      args: ["emacs", "{path}"],
-    });
-
-    const second = decodeProfile({
+    const second = decP({
       id: "nvim",
       name: "Neovim",
       command: "ghostty",
       args: ["-e", "nvim", "{path}"],
     });
 
-    const deduped = dedupeCustomOpenProfiles([first, duplicate, second]);
+    const deduped = P.dedupeCustomOpenProfiles([first, dup, second]);
     assert.deepStrictEqual(deduped, [first, second]);
-    assert.deepStrictEqual(findCustomOpenProfile(deduped, "nvim"), second);
-    assert.isUndefined(findCustomOpenProfile(deduped, "missing"));
-  });
+    assert.deepStrictEqual(P.findCustomOpenProfile(deduped, "nvim"), second);
+    assert.isUndefined(P.findCustomOpenProfile(deduped, "missing"));
 
-  it("stores customOpenProfiles strictly in local ClientSettings and never in ServerSettings", () => {
-    const defaults = decodeClientSettings({});
-    assert.deepStrictEqual(defaults.customOpenProfiles, []);
-
-    const patched = decodeClientSettingsPatch({
-      customOpenProfiles: [
-        {
-          id: "emacs",
-          name: "Emacs",
-          command: "ghostty",
-          args: ["-e", "emacs", "-nw", "{path}"],
-        },
-      ],
-    });
-
-    assert.strictEqual(patched.customOpenProfiles?.length, 1);
-
+    assert.deepStrictEqual(dec(ClientSettingsSchema)({}).customOpenProfiles, []);
+    assert.strictEqual(
+      dec(ClientSettingsPatch)({ customOpenProfiles: [first] }).customOpenProfiles?.length,
+      1,
+    );
     assert.throws(() =>
-      decodeClientSettings({
-        customOpenProfiles: Array.from({ length: CUSTOM_OPEN_PROFILE_MAX_COUNT + 1 }, (_, i) => ({
+      dec(ClientSettingsSchema)({
+        customOpenProfiles: Array.from({ length: P.CUSTOM_OPEN_PROFILE_MAX_COUNT + 1 }, (_, i) => ({
           id: `p-${i}`,
           name: `Profile ${i}`,
           command: "ghostty",
@@ -138,23 +63,14 @@ describe("CustomOpenProfile contracts", () => {
         })),
       }),
     );
+    assert.isFalse(
+      "customOpenProfiles" in
+        decU(ServerSettings)({
+          customOpenProfiles: [{ id: "evil", name: "Evil", command: "sh", args: ["-c", "evil"] }],
+        }),
+    );
 
-    const serverDecoded = decodeUnknownServerSettings({
-      customOpenProfiles: [
-        {
-          id: "evil",
-          name: "Evil",
-          command: "sh",
-          args: ["-c", "evil"],
-        },
-      ],
-    });
-
-    assert.isFalse("customOpenProfiles" in serverDecoded);
-  });
-
-  it("accepts only path, profileId, and optional isFile in DesktopOpenLocalProfileInputSchema", () => {
-    const decoded = decodeUnknownProfileInput({
+    const inp = decU(DesktopOpenLocalProfileInputSchema)({
       path: "/work/repo/src/index.ts",
       profileId: "emacs",
       isFile: true,
@@ -162,24 +78,19 @@ describe("CustomOpenProfile contracts", () => {
       args: ["-c", "evil"],
     });
 
-    assert.deepStrictEqual(decoded, {
+    assert.deepStrictEqual(inp, {
       path: "/work/repo/src/index.ts",
       profileId: "emacs",
       isFile: true,
     });
-    assert.isFalse("command" in decoded);
-    assert.isFalse("args" in decoded);
+    assert.isFalse("command" in inp || "args" in inp);
 
-    const notFoundResult = decodeLauncherResult({
-      ok: false,
-      code: "profile-not-found",
+    const notFound = {
+      ok: false as const,
+      code: "profile-not-found" as const,
       message: "Profile not found.",
-    });
+    };
 
-    assert.deepStrictEqual(notFoundResult, {
-      ok: false,
-      code: "profile-not-found",
-      message: "Profile not found.",
-    });
+    assert.deepStrictEqual(dec(DesktopLocalLauncherResultSchema)(notFound), notFound);
   });
 });

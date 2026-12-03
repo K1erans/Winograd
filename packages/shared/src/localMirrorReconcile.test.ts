@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vite-plus/test";
 import * as Rec from "./localMirrorReconcile.ts";
 
+type Snap = Rec.LocalMirrorEntrySnapshot;
+
 const f = (sha256: string, executable = false): Rec.LocalMirrorFileSnapshot => ({
   kind: "file",
   sha256,
@@ -20,16 +22,22 @@ const l = (target: string): Rec.LocalMirrorSymlinkSnapshot => ({
 const [A, B, C] = ["a".repeat(64), "b".repeat(64), "c".repeat(64)];
 const [fA, fB, fC, fAx, lA, lB, lC] = [f(A), f(B), f(C), f(A, true), l("./a"), l("./b"), l("./c")];
 
+const cf = (
+  reason: Rec.ThreeWayConflictReason,
+  ancestor: Snap | null,
+  local: Snap | null,
+  remote: Snap | null,
+): Rec.ThreeWayEntryAction => ({
+  kind: "conflict",
+  reason,
+  ancestor,
+  local,
+  remote,
+});
+
 describe("localMirrorReconcile", () => {
   it("reconciles entries, detects unilateral renames, orders dirs safely, and isolates conflicts", () => {
-    const cases: Array<
-      [
-        Rec.LocalMirrorEntrySnapshot | null,
-        Rec.LocalMirrorEntrySnapshot | null,
-        Rec.LocalMirrorEntrySnapshot | null,
-        Rec.ThreeWayEntryAction,
-      ]
-    > = [
+    const cases: Array<[Snap | null, Snap | null, Snap | null, Rec.ThreeWayEntryAction]> = [
       [fA, fA, fA, { kind: "noop" }],
       [fA, fB, fB, { kind: "advance-ancestor", entry: fB }],
       [fA, null, null, { kind: "advance-ancestor", entry: null }],
@@ -46,80 +54,34 @@ describe("localMirrorReconcile", () => {
       [lA, lA, lB, { kind: "pull-symlink", remote: lB }],
       [lA, null, lA, { kind: "delete-remote-symlink" }],
       [lA, lA, null, { kind: "delete-local-symlink" }],
-      [
-        lA,
-        lB,
-        lC,
-        { kind: "conflict", reason: "divergent-edit", ancestor: lA, local: lB, remote: lC },
-      ],
-      [
-        fA,
-        fB,
-        null,
-        { kind: "conflict", reason: "modify-delete-local", ancestor: fA, local: fB, remote: null },
-      ],
-      [
-        fA,
-        null,
-        fC,
-        { kind: "conflict", reason: "modify-delete-remote", ancestor: fA, local: null, remote: fC },
-      ],
-      [
-        null,
-        fA,
-        d,
-        { kind: "conflict", reason: "type-mismatch", ancestor: null, local: fA, remote: d },
-      ],
+      [lA, lB, lC, cf("divergent-edit", lA, lB, lC)],
+      [fA, fB, null, cf("modify-delete-local", fA, fB, null)],
+      [fA, null, fC, cf("modify-delete-remote", fA, null, fC)],
+      [null, fA, d, cf("type-mismatch", null, fA, d)],
     ];
 
     for (const [ancestor, local, remote, want] of cases)
       expect(Rec.reconcileThreeWayEntry({ ancestor, local, remote })).toEqual(want);
 
-    const m = (entries: Array<[string, Rec.LocalMirrorEntrySnapshot]>) => new Map(entries);
-    expect(
-      Rec.reconcileWorkspaceTrees({
-        ancestor: m([
-          ["old", d],
-          ["old/sub", d],
-          ["old/a.ts", fA],
-          ["rOld.ts", fB],
-        ]),
-        local: m([
-          ["new", d],
-          ["new/sub", d],
-          ["new/sub/a.ts", fA],
-          ["rOld.ts", fB],
-        ]),
-        remote: m([
-          ["old", d],
-          ["old/sub", d],
-          ["old/a.ts", fA],
-          ["rNew.ts", fB],
-        ]),
-      }).map((o) => o.kind),
-    ).toEqual([
-      "create-remote-dir",
-      "create-remote-dir",
-      "rename-local",
-      "rename-remote",
-      "delete-remote-dir",
-      "delete-remote-dir",
-    ]);
-    expect(
-      Rec.reconcileWorkspaceTrees({
-        ancestor: m([
-          ["c.ts", fA],
-          ["ok.ts", fA],
-        ]),
-        local: m([
-          ["c.ts", fB],
-          ["ok.ts", fB],
-        ]),
-        remote: m([
-          ["c.ts", fC],
-          ["ok.ts", fA],
-        ]),
-      }).map((o) => o.kind),
-    ).toEqual(["push-file", "conflict"]);
+    const m = (o: Record<string, Snap>) => new Map(Object.entries(o));
+
+    const ops1 = Rec.reconcileWorkspaceTrees({
+      ancestor: m({ old: d, "old/sub": d, "old/a.ts": fA, "rOld.ts": fB }),
+      local: m({ new: d, "new/sub": d, "new/sub/a.ts": fA, "rOld.ts": fB }),
+      remote: m({ old: d, "old/sub": d, "old/a.ts": fA, "rNew.ts": fB }),
+    });
+
+    const ops2 = Rec.reconcileWorkspaceTrees({
+      ancestor: m({ "c.ts": fA, "ok.ts": fA }),
+      local: m({ "c.ts": fB, "ok.ts": fB }),
+      remote: m({ "c.ts": fC, "ok.ts": fA }),
+    });
+
+    expect(ops1.map((o) => o.kind)).toEqual(
+      "create-remote-dir create-remote-dir rename-local rename-remote delete-remote-dir delete-remote-dir".split(
+        " ",
+      ),
+    );
+    expect(ops2.map((o) => o.kind)).toEqual(["push-file", "conflict"]);
   });
 });

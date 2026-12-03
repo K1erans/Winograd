@@ -94,10 +94,9 @@ const make = Effect.gen(function* () {
           }
       }
 
-      if (!matched)
-        matched =
-          projectReals.find((x) => KnownWorkspaces.isWithinRoot(path, targetReal, x.real))?.p.id ??
-          null;
+      matched ??=
+        projectReals.find((x) => KnownWorkspaces.isWithinRoot(path, targetReal, x.real))?.p.id ??
+        null;
 
       return normalizeLocalMirrorFilterOverrides(
         resolveProjectSettings(serverSettings, matched).settings.localMirrorFilter,
@@ -108,15 +107,6 @@ const make = Effect.gen(function* () {
 });
 
 export const layer = Layer.effect(LocalMirrorProjectFilterResolver, make);
-
-export const layerEmpty = Layer.succeed(
-  LocalMirrorProjectFilterResolver,
-  LocalMirrorProjectFilterResolver.of({
-    resolveForWorkspace: Effect.fn("LocalMirrorProjectFilterResolver.resolveForWorkspace")(() =>
-      Effect.succeed(DEFAULT_LOCAL_MIRROR_FILTER_OVERRIDES),
-    ),
-  }),
-);
 
 export const layerStatic = (filter: LocalMirrorFilterOverrides) => {
   const norm = normalizeLocalMirrorFilterOverrides(filter);
@@ -130,3 +120,5 @@ export const layerStatic = (filter: LocalMirrorFilterOverrides) => {
     }),
   );
 };
+
+export const layerEmpty = layerStatic(DEFAULT_LOCAL_MIRROR_FILTER_OVERRIDES);

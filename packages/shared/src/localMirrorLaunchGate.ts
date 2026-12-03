@@ -1,21 +1,10 @@
 const SLOW_WAN_THRESHOLD_MS = 600;
 
-const LIGHTWEIGHT = new Set([
-  "file-manager",
-  "finder",
-  "explorer",
-  "files",
-  "emacs",
-  "neovim",
-  "nvim",
-  "vim",
-  "vi",
-  "helix",
-  "hx",
-  "nano",
-  "micro",
-  "kakoune",
-]);
+const LIGHTWEIGHT = new Set(
+  "file-manager finder explorer files emacs neovim nvim vim vi helix hx nano micro kakoune".split(
+    " ",
+  ),
+);
 
 const SINGLE_FILE_LIGHT = new Set(["vscode", "vscode-insiders", "vscodium"]);
 

@@ -8,6 +8,7 @@ const HDR = 6;
 const MAX_FRAME = 64 * 1024 * 1024;
 const enc = new TextEncoder();
 const dec = new TextDecoder();
+const toU8 = (b: Buffer) => new Uint8Array(b.buffer, b.byteOffset, b.byteLength);
 
 export const LOCAL_MIRROR_PACK_FRAME_KIND = {
   META: 1,
@@ -102,19 +103,15 @@ export function classifyLocalMirrorWave(rel: string, size: number): 0 | 1 | 2 | 
 /** Never sets `ZSTD_c_nbWorkers` (avoids Node 26 multithreaded Zstd stream truncation). */
 export function buildZstdCompressParams(opts?: LocalMirrorZstdParamsOptions) {
   const c = NodeZlib.constants;
-  const level = opts?.zstdLevel ?? 3;
+  const base = { [c.ZSTD_c_compressionLevel]: opts?.zstdLevel ?? 3, [c.ZSTD_c_checksumFlag]: 1 };
 
   return opts?.enableLdm === true
     ? {
-        [c.ZSTD_c_compressionLevel]: level,
-        [c.ZSTD_c_checksumFlag]: 1,
+        ...base,
         [c.ZSTD_c_enableLongDistanceMatching]: 1,
         [c.ZSTD_c_windowLog]: opts.windowLog ?? 26,
       }
-    : {
-        [c.ZSTD_c_compressionLevel]: level,
-        [c.ZSTD_c_checksumFlag]: 1,
-      };
+    : base;
 }
 
 function wrapFrame(kind: number, encoding: number, payload: Uint8Array): Uint8Array {
@@ -135,12 +132,13 @@ export function encodePackFrame(
 ): Uint8Array {
   if (!raw.byteLength || encoding === 0) return wrapFrame(kind, 0, raw);
 
-  const body =
+  return wrapFrame(
+    kind,
+    encoding,
     encoding === 1
       ? NodeZlib.zstdCompressSync(raw, { params: buildZstdCompressParams(opts) })
-      : NodeZlib.gzipSync(raw, { level: opts?.gzipLevel ?? 3 });
-
-  return wrapFrame(kind, encoding, body);
+      : NodeZlib.gzipSync(raw, { level: opts?.gzipLevel ?? 3 }),
+  );
 }
 
 export async function encodePackFrameAsync(
@@ -151,24 +149,25 @@ export async function encodePackFrameAsync(
 ): Promise<Uint8Array> {
   if (!raw.byteLength || encoding === 0) return wrapFrame(kind, 0, raw);
 
-  const body =
+  return wrapFrame(
+    kind,
+    encoding,
     encoding === 1
       ? await zstdAsync(raw, { params: buildZstdCompressParams(opts) })
-      : await gzipAsync(raw, { level: opts?.gzipLevel ?? 3 });
-
-  return wrapFrame(kind, encoding, body);
+      : await gzipAsync(raw, { level: opts?.gzipLevel ?? 3 }),
+  );
 }
 
 export function dedupeLeafDirectories(dirs: readonly string[]): readonly string[] {
-  const unique = new Set<string>();
+  const s = [
+    ...new Set(
+      dirs.flatMap((d) => {
+        const n = d.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
 
-  for (const d of dirs) {
-    const n = d.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
-
-    if (n) unique.add(n);
-  }
-
-  const s = [...unique].sort();
+        return n ? [n] : [];
+      }),
+    ),
+  ].sort();
 
   return s.filter((c, i) => !s[i + 1]?.startsWith(`${c}/`));
 }
@@ -286,37 +285,6 @@ export function encodeDedupFileRecords(files: readonly LocalMirrorPackFileInput[
   return Buffer.concat(parts);
 }
 
-export function decodeDedupFileRecords(buffer: Uint8Array): readonly LocalMirrorPackDedupRecord[] {
-  const v = Buffer.from(buffer.buffer, buffer.byteOffset, buffer.byteLength);
-  const out: LocalMirrorPackDedupRecord[] = [];
-
-  for (let off = 0; off < v.byteLength;) {
-    if (off + 39 > v.byteLength) throw new Error("Truncated Local Mirror pack file record header.");
-    const n = v.readUInt16BE(off);
-    const sha256 = v.subarray(off + 2, off + 34).toString("hex");
-    const len = v.readUInt32BE(off + 34);
-    const executable = v.readUInt8(off + 38) === 1;
-    off += 39;
-    const paths: string[] = [];
-
-    for (let i = 0; i < n; i++) {
-      if (off + 2 > v.byteLength) throw new Error("Truncated Local Mirror pack path length.");
-      const pl = v.readUInt16BE(off);
-      off += 2;
-
-      if (off + pl > v.byteLength) throw new Error("Truncated Local Mirror pack path bytes.");
-      paths.push(dec.decode(v.subarray(off, off + pl)));
-      off += pl;
-    }
-
-    if (off + len > v.byteLength) throw new Error("Truncated Local Mirror pack file data.");
-    out.push({ sha256, executable, paths, bytes: new Uint8Array(v.subarray(off, off + len)) });
-    off += len;
-  }
-
-  return out;
-}
-
 class ChunkRing {
   private readonly q: Buffer[] = [];
   private off = 0;
@@ -334,19 +302,22 @@ class ChunkRing {
       ? a.readUInt16BE(this.off)
       : (a[this.off]! << 8) | this.q[1]![0]!;
   }
+  private adv(k: number, c: Buffer) {
+    this.off += k;
+    this.len -= k;
+
+    if (this.off >= c.byteLength) {
+      this.q.shift();
+      this.off = 0;
+    }
+  }
   take(n: number): Buffer {
     if (!n) return Buffer.alloc(0);
     const a = this.q[0]!;
 
     if (a.byteLength - this.off >= n) {
       const s = a.subarray(this.off, this.off + n);
-      this.off += n;
-      this.len -= n;
-
-      if (this.off >= a.byteLength) {
-        this.q.shift();
-        this.off = 0;
-      }
+      this.adv(n, a);
 
       return s;
     }
@@ -358,13 +329,7 @@ class ChunkRing {
       const k = Math.min(n - got, c.byteLength - this.off);
       c.copy(out, got, this.off, this.off + k);
       got += k;
-      this.off += k;
-      this.len -= k;
-
-      if (this.off >= c.byteLength) {
-        this.q.shift();
-        this.off = 0;
-      }
+      this.adv(k, c);
     }
 
     return out;
@@ -383,7 +348,7 @@ class RecordParser {
     this.ring.push(chunk);
     const out: LocalMirrorPackDedupRecord[] = [];
 
-    while (true) {
+    for (;;) {
       if (this.step === 0) {
         if (this.ring.len < 39) break;
         const h = this.ring.take(39);
@@ -405,12 +370,11 @@ class RecordParser {
         this.step = 2;
       } else {
         if (this.ring.len < this.dataLen) break;
-        const b = this.ring.take(this.dataLen);
         out.push({
           sha256: this.sha256,
           executable: this.executable,
           paths: this.paths,
-          bytes: new Uint8Array(b.buffer, b.byteOffset, b.byteLength),
+          bytes: toU8(this.ring.take(this.dataLen)),
         });
         this.step = 0;
       }
@@ -422,6 +386,14 @@ class RecordParser {
     if (this.step || this.ring.len)
       throw new Error("Truncated Local Mirror pack dedup record stream.");
   }
+}
+
+export function decodeDedupFileRecords(buffer: Uint8Array): readonly LocalMirrorPackDedupRecord[] {
+  const p = new RecordParser();
+  const out = p.push(buffer);
+  p.assertComplete();
+
+  return out;
 }
 
 export interface StreamingPackDecoderHandlers {
@@ -471,9 +443,7 @@ export function createStreamingPackDecoder(handlers: StreamingPackDecoderHandler
       rejEnd: null,
     };
 
-    decomp?.on("data", (c: Buffer) =>
-      f.out.push(new Uint8Array(c.buffer, c.byteOffset, c.byteLength)),
-    );
+    decomp?.on("data", (c: Buffer) => f.out.push(toU8(c)));
     decomp?.on("error", (e: Error) => {
       f.err = e;
       f.rejEnd?.(e);
@@ -492,13 +462,8 @@ export function createStreamingPackDecoder(handlers: StreamingPackDecoderHandler
     while (f.out.length) {
       const c = f.out.shift()!;
 
-      if (f.parser) {
-        for (const r of f.parser.push(c)) {
-          const p = handlers.onRecord(f.kind, r);
-
-          if (p) await p;
-        }
-      } else f.ctrl.push(Buffer.from(c.buffer, c.byteOffset, c.byteLength));
+      if (f.parser) for (const r of f.parser.push(c)) await handlers.onRecord(f.kind, r);
+      else f.ctrl.push(Buffer.from(c.buffer, c.byteOffset, c.byteLength));
     }
   };
 
@@ -509,8 +474,7 @@ export function createStreamingPackDecoder(handlers: StreamingPackDecoderHandler
           if (f.err) return rej(f.err);
 
           if (f.ended) return res();
-          f.resEnd = res;
-          f.rejEnd = rej;
+          [f.resEnd, f.rejEnd] = [res, rej];
           f.decomp!.end();
         });
       }
@@ -533,8 +497,7 @@ export function createStreamingPackDecoder(handlers: StreamingPackDecoderHandler
       for (let off = 0; off < chunk.byteLength;) {
         if (!cur) {
           const k = Math.min(HDR - hdrRing.len, chunk.byteLength - off);
-          hdrRing.push(chunk.subarray(off, off + k));
-          off += k;
+          hdrRing.push(chunk.subarray(off, (off += k)));
 
           if (hdrRing.len < HDR) break;
           const h = hdrRing.take(HDR);
@@ -551,24 +514,14 @@ export function createStreamingPackDecoder(handlers: StreamingPackDecoderHandler
 
         const f = cur;
         const k = Math.min(f.rem, chunk.byteLength - off);
-        const s = chunk.subarray(off, off + k);
-        off += k;
+        const s = chunk.subarray(off, (off += k));
         f.rem -= k;
 
         if (f.decomp) {
           await new Promise<void>((res, rej) => {
-            const onErr = (e: Error) => {
-              f.decomp!.off("error", onErr);
-              rej(e);
-            };
-
+            const onErr = (e: Error) => (f.decomp!.off("error", onErr), rej(e));
             f.decomp!.once("error", onErr);
-            f.decomp!.write(s, (e) => {
-              f.decomp!.off("error", onErr);
-
-              if (e) rej(e);
-              else res();
-            });
+            f.decomp!.write(s, (e) => (f.decomp!.off("error", onErr), e ? rej(e) : res()));
           });
         } else f.out.push(s);
         await drain(f);

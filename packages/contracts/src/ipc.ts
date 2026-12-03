@@ -1155,36 +1155,46 @@ export type SystemSettingsPane = typeof SystemSettingsPaneSchema.Type;
 
 const S = Schema;
 const T = TrimmedNonEmptyString;
-const OptT = S.optional(T);
-const OptB = S.optional(S.Boolean);
-const OptN = S.optional(NonNegativeInt);
-const OptStr = S.optional(S.String);
-const OptNum = S.optional(S.Number);
-const NullStr = S.NullOr(S.String);
-const NullNum = S.NullOr(S.Number);
+const B = S.Boolean;
+const Str = S.String;
+const Num = S.Number;
+const NI = NonNegativeInt;
+const PI = PositiveInt;
+const Opt = S.optional;
+const OptK = S.optionalKey;
+const Arr = S.Array;
+const Lit = S.Literal;
+const Nul = S.NullOr;
+const OptT = Opt(T);
+const OptB = Opt(B);
+const OptN = Opt(NI);
+const OptStr = Opt(Str);
+const OptNum = Opt(Num);
+const NullStr = Nul(Str);
+const NullNum = Nul(Num);
 const WsKey = { environmentId: EnvironmentId, workspaceRoot: T };
 const FileKey = { ...WsKey, relativePath: T };
 const WsKeySchema = S.Struct(WsKey);
 const FileKeySchema = S.Struct(FileKey);
+const PrewarmBase = { ...WsKey, projectId: T, environmentLabel: OptT, workspaceLabel: OptT };
 
-const okErr = <
-  const Ok extends Schema.Struct.Fields,
-  const Codes extends readonly [string, ...string[]],
->(
-  ok: Ok,
-  codes: Codes,
-) =>
-  S.Union([
-    S.Struct({ ok: S.Literal(true), ...ok }),
-    S.Struct({ ok: S.Literal(false), code: S.Literals(codes), message: S.String }),
-  ]);
+type Split<A extends string> = A extends `${infer H} ${infer R}` ? H | Split<R> : A;
+
+const same = <const K extends string, V>(keys: K, v: V) =>
+  // SAFETY: Every space-separated key in `keys` maps to `v`.
+  Object.fromEntries(keys.split(" ").map((k) => [k, v])) as { readonly [P in Split<K>]: V };
+
+const lits = <const K extends string>(keys: K): Schema.Literals<readonly [Split<K>]> =>
+  // SAFETY: Splitting a non-empty literal string produces the exact `Split<K>` literal union.
+  S.Literals(keys.split(" ")) as never;
+
+const errOf = <const K extends string>(codes: K) =>
+  S.Struct({ ok: Lit(false), code: lits(codes), message: Str });
 
 export const DesktopOpenLocalPathInputSchema = S.Struct({
   path: T,
   editor: EditorId,
-  position: S.optional(
-    S.Struct({ line: S.optional(PositiveInt), column: S.optional(PositiveInt) }),
-  ),
+  position: Opt(S.Struct({ line: Opt(PI), column: Opt(PI) })),
   projectRoot: OptT,
   reveal: OptB,
 });
@@ -1203,14 +1213,11 @@ export const DesktopOpenLocalProfileInputSchema = S.Struct({
 
 export type DesktopOpenLocalProfileInput = typeof DesktopOpenLocalProfileInputSchema.Type;
 
-export const DesktopLocalLauncherResultSchema = okErr({}, [
-  "invalid-path",
-  "missing-target",
-  "command-not-found",
-  "profile-not-found",
-  "unsupported-editor",
-  "unsupported-target",
-  "launch-failed",
+export const DesktopLocalLauncherResultSchema = S.Union([
+  S.Struct({ ok: Lit(true) }),
+  errOf(
+    "invalid-path missing-target command-not-found profile-not-found unsupported-editor unsupported-target launch-failed",
+  ),
 ]);
 
 export type DesktopLocalLauncherResult = typeof DesktopLocalLauncherResultSchema.Type;
@@ -1223,677 +1230,468 @@ export interface DesktopLocalLauncherBridge {
   openInTerminal: (input: DesktopOpenLocalTerminalInput) => Promise<DesktopLocalLauncherResult>;
 }
 
-export const DesktopLocalMirrorAccessRequestSchema = S.Struct({
-  requestId: T,
-  environmentId: EnvironmentId,
-  method: S.optional(S.Literals(["GET", "PUT", "POST", "DELETE", "WS"])),
-  path: OptT,
-  forceRefresh: OptB,
-});
-
-export type DesktopLocalMirrorAccessRequest = typeof DesktopLocalMirrorAccessRequestSchema.Type;
-
-export const DesktopLocalMirrorAccessCredentialsSchema = S.Struct({
-  httpBaseUrl: T,
-  ticket: T,
-  expiresAtMillis: S.Number,
-  dpopProof: OptT,
-  environmentId: S.optional(EnvironmentId),
-  readOnly: OptB,
-});
-
-export type DesktopLocalMirrorAccessCredentials =
-  typeof DesktopLocalMirrorAccessCredentialsSchema.Type;
-
-export const DesktopLocalMirrorAccessResolutionInputSchema = S.Struct({
-  requestId: T,
-  access: S.NullOr(DesktopLocalMirrorAccessCredentialsSchema),
-});
-
-export type DesktopLocalMirrorAccessResolutionInput =
-  typeof DesktopLocalMirrorAccessResolutionInputSchema.Type;
-
-export const DesktopLocalMirrorRouteUpdateInputSchema = S.Struct({
-  environmentId: EnvironmentId,
-  httpBaseUrl: S.NullOr(T),
-  verifiedEnvironmentId: S.optional(EnvironmentId),
-  readOnly: OptB,
-});
-
-export type DesktopLocalMirrorRouteUpdateInput =
-  typeof DesktopLocalMirrorRouteUpdateInputSchema.Type;
-
-export const DesktopLocalMirrorMaterializeFileInputSchema = S.Struct({
-  ...FileKey,
-  environmentLabel: OptT,
-});
-
-export type DesktopLocalMirrorMaterializeFileInput =
-  typeof DesktopLocalMirrorMaterializeFileInputSchema.Type;
-
-export const DesktopLocalMirrorMaterializeFileResultSchema = okErr(
-  {
-    localPath: T,
-    sha256: S.String,
-    executable: S.Boolean,
-    sizeBytes: NonNegativeInt,
-    reusedWorkspaceMirror: OptB,
+const LM0 = {
+  AccessCredentials: S.Struct({
+    httpBaseUrl: T,
+    ticket: T,
+    expiresAtMillis: Num,
+    dpopProof: OptT,
+    environmentId: Opt(EnvironmentId),
     readOnly: OptB,
-  },
-  ["no-access", "not-found", "too-large", "blocked", "unauthorized", "conflict", "sync-failed"],
-);
+  }),
+  MaterializeFileInput: S.Struct({ ...FileKey, environmentLabel: OptT }),
+  FileSyncState: lits("synced syncing paused conflict halted disconnected error"),
+  WorkspaceConflictReason: lits(
+    "divergent-edit modify-delete-local modify-delete-remote type-mismatch case-conflict nfc-collision",
+  ),
+  CircuitBreakerKind: lits("root-emptied local-mass-delete"),
+  CircuitBreakerDirection: lits("local-to-remote remote-to-local"),
+  ConflictResolutionAction: lits("keep-local keep-remote keep-modified confirm-delete"),
+  CacheEntry: S.Struct({
+    ...WsKey,
+    ...same("key localPath", T),
+    kind: lits("mirror single-file"),
+    ...same("environmentLabel relativePath projectId", OptT),
+    ...same("openCount sizeBytes conflictCount", NI),
+    ...same("lastOpenedAt lastActivityAt", Num),
+    ...same("pinned active dirty", B),
+  }),
+  PreservedEntry: S.Struct({
+    ...same("key workspaceRoot recoveryPath", T),
+    kind: lits("mirror single-file"),
+    relativePath: OptT,
+    reason: lits("dirty conflicted dirty-and-conflicted"),
+  }),
+  PrewarmStatus: lits(
+    "warmed already-warm skipped-disabled skipped-safety-valve skipped-no-standby cancelled failed",
+  ),
+  DiagnosticsEventKind: lits(
+    "pack-hydrate wave-complete manifest-reconcile file-push file-pull inline-delta echo-absorbed watcher-overflow conflict-held conflict-resolved pause resume disconnect reconnect",
+  ),
+  DiagnosticsReason: lits(
+    "backpressure watcher_overflow watcher_error divergent-edit modify-delete-local modify-delete-remote type-mismatch case-conflict nfc-collision network user",
+  ),
+  WaveTimings: S.Struct(same("wave0Ms wave1Ms wave2Ms wave3Ms totalMs", NullNum)),
+};
 
-export type DesktopLocalMirrorMaterializeFileResult =
-  typeof DesktopLocalMirrorMaterializeFileResultSchema.Type;
+const LM1 = {
+  WorkspaceConflict: S.Struct({
+    ...same("relativePath localPath conflictDirPath", T),
+    reason: LM0.WorkspaceConflictReason,
+    collidingPaths: OptK(Arr(Str)),
+    detectedAtMs: OptNum,
+  }),
+  CircuitBreaker: S.Struct({
+    kind: LM0.CircuitBreakerKind,
+    direction: LM0.CircuitBreakerDirection,
+    ...same("ancestorFileCount deletedFileCount remainingFileCount", NI),
+    ...same("ratio triggeredAtMs", Num),
+    sampleDeletedPaths: Arr(T),
+  }),
+  // Strictly PII-safe: omits paths, filenames, workspace roots, environment names, and contents.
+  DiagnosticsEntry: S.Struct({
+    id: NI,
+    timestampMs: Num,
+    kind: LM0.DiagnosticsEventKind,
+    ...same("durationMs rttMs", OptNum),
+    wave: Opt(S.Literals([0, 1, 2, 3])),
+    ...same("fileCount bytesTransferred skippedLargeFiles conflictCount", OptN),
+    reason: Opt(LM0.DiagnosticsReason),
+  }),
+};
 
-export const DesktopLocalMirrorCloseFileInputSchema = FileKeySchema;
-
-export type DesktopLocalMirrorCloseFileInput = typeof DesktopLocalMirrorCloseFileInputSchema.Type;
-
-export const DesktopLocalMirrorFileSyncState = S.Literals([
-  "synced",
-  "syncing",
-  "paused",
-  "conflict",
-  "halted",
-  "disconnected",
-  "error",
-]);
-
-export type DesktopLocalMirrorFileSyncState = typeof DesktopLocalMirrorFileSyncState.Type;
-
-export const DesktopLocalMirrorFileStatusSchema = S.Struct({
-  ...FileKey,
-  localPath: T,
-  state: DesktopLocalMirrorFileSyncState,
-  ancestorSha256: S.String,
-  readOnly: OptB,
-  pendingLocalChanges: OptN,
-  lastError: OptStr,
-});
-
-export type DesktopLocalMirrorFileStatus = typeof DesktopLocalMirrorFileStatusSchema.Type;
-
-export const DesktopLocalMirrorOpenWorkspaceInputSchema = S.Struct({
-  ...WsKey,
-  environmentLabel: OptT,
-  workspaceLabel: OptT,
-  projectId: OptT,
-  baseWorkspaceRoot: OptT,
-  baseCommitSha: OptT,
-  targetCommitSha: OptT,
-  openSessionId: OptT,
-  editor: OptT,
-  isCustomTerminalProfile: OptB,
-  isSingleFile: OptB,
-  isTerminal: OptB,
-  proceedDespiteSafetyValve: OptB,
-  filterOverrides: S.optional(LocalMirrorFilterOverridesSchema),
-});
-
-export type DesktopLocalMirrorOpenWorkspaceInput =
-  typeof DesktopLocalMirrorOpenWorkspaceInputSchema.Type;
-
-export const DesktopLocalMirrorOpenWorkspaceResultSchema = S.Union([
-  S.Struct({
-    ok: S.Literal(true),
-    localPath: T,
-    syncedFiles: NonNegativeInt,
-    skippedLargeFiles: NonNegativeInt,
-    conflictCount: NonNegativeInt,
+const LM = {
+  ...LM0,
+  ...LM1,
+  AccessRequest: S.Struct({
+    requestId: T,
+    environmentId: EnvironmentId,
+    method: Opt(lits("GET PUT POST DELETE WS")),
+    path: OptT,
+    forceRefresh: OptB,
+  }),
+  AccessResolutionInput: S.Struct({ requestId: T, access: Nul(LM0.AccessCredentials) }),
+  RouteUpdateInput: S.Struct({
+    environmentId: EnvironmentId,
+    httpBaseUrl: Nul(T),
+    verifiedEnvironmentId: Opt(EnvironmentId),
     readOnly: OptB,
-    launchWave: S.optional(S.Literals([0, 1])),
-    backgroundSyncing: OptB,
-    hydrationSource: S.optional(S.Literals(["warm", "pack", "standby-hit", "standby-miss-cow"])),
   }),
-  S.Struct({
-    ok: S.Literal(false),
-    code: S.Literal("safety-valve-exceeded"),
-    message: S.String,
-    safetyValve: LocalMirrorSafetyValveSummarySchema,
-  }),
-  S.Struct({
-    ok: S.Literal(false),
-    code: S.Literals([
-      "no-access",
-      "not-found",
-      "blocked",
-      "unauthorized",
-      "cancelled",
-      "sync-failed",
-    ]),
-    message: S.String,
-  }),
-]);
-
-export type DesktopLocalMirrorOpenWorkspaceResult =
-  typeof DesktopLocalMirrorOpenWorkspaceResultSchema.Type;
-
-export const DesktopLocalMirrorOpenProgressSchema = S.Struct({
-  openSessionId: T,
-  ...WsKey,
-  phase: S.Literals([
-    "wave0",
-    "wave1",
-    "launching",
-    "background",
-    "complete",
-    "cancelled",
-    "error",
+  MaterializeFileResult: S.Union([
+    S.Struct({
+      ok: Lit(true),
+      localPath: T,
+      sha256: Str,
+      executable: B,
+      sizeBytes: NI,
+      ...same("reusedWorkspaceMirror readOnly", OptB),
+    }),
+    errOf("no-access not-found too-large blocked unauthorized conflict sync-failed"),
   ]),
-  wave0Complete: S.Boolean,
-  wave1Complete: S.Boolean,
-  completedFiles: NonNegativeInt,
-  totalFiles: NonNegativeInt,
-  wave1BytesReceived: NonNegativeInt,
-  wave1TotalBytes: NonNegativeInt,
-  etaMs: S.NullOr(NonNegativeInt),
-  editorClass: S.Literals(["lightweight", "heavy-indexer"]),
-  isSlowWan: S.Boolean,
-  showProgressUi: S.Boolean,
-  canOpenNow: S.Boolean,
-});
-
-export type DesktopLocalMirrorOpenProgress = typeof DesktopLocalMirrorOpenProgressSchema.Type;
-
-export const DesktopLocalMirrorOpenControlInputSchema = S.Struct({ openSessionId: T });
-
-export type DesktopLocalMirrorOpenControlInput =
-  typeof DesktopLocalMirrorOpenControlInputSchema.Type;
-
-export const DesktopLocalMirrorDownloadSkippedFileInputSchema =
-  DesktopLocalMirrorMaterializeFileInputSchema;
-
-export type DesktopLocalMirrorDownloadSkippedFileInput =
-  typeof DesktopLocalMirrorDownloadSkippedFileInputSchema.Type;
-
-export const DesktopLocalMirrorStopMirrorInputSchema = S.Struct({ ...WsKey, removeFiles: OptB });
-
-export type DesktopLocalMirrorStopMirrorInput = typeof DesktopLocalMirrorStopMirrorInputSchema.Type;
-
-export const DesktopLocalMirrorGetMirrorStateInputSchema = WsKeySchema;
-
-export type DesktopLocalMirrorGetMirrorStateInput =
-  typeof DesktopLocalMirrorGetMirrorStateInputSchema.Type;
-
-export const DesktopLocalMirrorWorkspaceConflictReason = S.Literals([
-  "divergent-edit",
-  "modify-delete-local",
-  "modify-delete-remote",
-  "type-mismatch",
-  "case-conflict",
-  "nfc-collision",
-]);
-
-export type DesktopLocalMirrorWorkspaceConflictReason =
-  typeof DesktopLocalMirrorWorkspaceConflictReason.Type;
-
-export const DesktopLocalMirrorWorkspaceConflictSchema = S.Struct({
-  relativePath: T,
-  reason: DesktopLocalMirrorWorkspaceConflictReason,
-  localPath: T,
-  conflictDirPath: T,
-  collidingPaths: S.optionalKey(S.Array(S.String)),
-  detectedAtMs: OptNum,
-});
-
-export type DesktopLocalMirrorWorkspaceConflict =
-  typeof DesktopLocalMirrorWorkspaceConflictSchema.Type;
-
-export const DesktopLocalMirrorCircuitBreakerKind = S.Literals([
-  "root-emptied",
-  "local-mass-delete",
-]);
-
-export type DesktopLocalMirrorCircuitBreakerKind = typeof DesktopLocalMirrorCircuitBreakerKind.Type;
-
-export const DesktopLocalMirrorCircuitBreakerDirection = S.Literals([
-  "local-to-remote",
-  "remote-to-local",
-]);
-
-export type DesktopLocalMirrorCircuitBreakerDirection =
-  typeof DesktopLocalMirrorCircuitBreakerDirection.Type;
-
-export const DesktopLocalMirrorCircuitBreakerSchema = S.Struct({
-  kind: DesktopLocalMirrorCircuitBreakerKind,
-  direction: DesktopLocalMirrorCircuitBreakerDirection,
-  ancestorFileCount: NonNegativeInt,
-  deletedFileCount: NonNegativeInt,
-  remainingFileCount: NonNegativeInt,
-  ratio: S.Number,
-  sampleDeletedPaths: S.Array(T),
-  triggeredAtMs: S.Number,
-});
-
-export type DesktopLocalMirrorCircuitBreaker = typeof DesktopLocalMirrorCircuitBreakerSchema.Type;
-
-export const DesktopLocalMirrorWorkspaceStatusSchema = S.Struct({
-  ...WsKey,
-  localPath: T,
-  state: DesktopLocalMirrorFileSyncState,
-  syncedFiles: NonNegativeInt,
-  totalFiles: OptN,
-  skippedLargeFiles: NonNegativeInt,
-  skippedSymlinks: S.optionalKey(S.Array(LocalMirrorSkippedSymlinkSchema)),
-  notices: S.optionalKey(S.Array(S.String)),
-  skippedLargeFileEntries: S.optionalKey(S.Array(LocalMirrorSkippedLargeFileSchema)),
-  conflicts: S.Array(DesktopLocalMirrorWorkspaceConflictSchema),
-  readOnly: OptB,
-  pendingLocalChanges: OptN,
-  circuitBreaker: S.optional(S.NullOr(DesktopLocalMirrorCircuitBreakerSchema)),
-  lastError: OptStr,
-});
-
-export type DesktopLocalMirrorWorkspaceStatus = typeof DesktopLocalMirrorWorkspaceStatusSchema.Type;
-
-export const DesktopLocalMirrorListConflictsInputSchema = WsKeySchema;
-
-export type DesktopLocalMirrorListConflictsInput =
-  typeof DesktopLocalMirrorListConflictsInputSchema.Type;
-
-export const DesktopLocalMirrorConflictDiffInputSchema = FileKeySchema;
-
-export type DesktopLocalMirrorConflictDiffInput =
-  typeof DesktopLocalMirrorConflictDiffInputSchema.Type;
-
-export const DesktopLocalMirrorConflictDiffResultSchema = okErr(
-  {
-    relativePath: T,
-    reason: DesktopLocalMirrorWorkspaceConflictReason,
-    localExists: S.Boolean,
-    remoteExists: S.Boolean,
-    ancestorExists: S.Boolean,
-    isBinary: S.Boolean,
-    localContent: NullStr,
-    remoteContent: NullStr,
-    ancestorContent: NullStr,
-    unifiedDiff: NullStr,
-    localSha256: NullStr,
-    remoteSha256: NullStr,
-    ancestorSha256: NullStr,
-  },
-  ["not-found", "read-failed"],
-);
-
-export type DesktopLocalMirrorConflictDiffResult =
-  typeof DesktopLocalMirrorConflictDiffResultSchema.Type;
-
-export const DesktopLocalMirrorConflictResolutionAction = S.Literals([
-  "keep-local",
-  "keep-remote",
-  "keep-modified",
-  "confirm-delete",
-]);
-
-export type DesktopLocalMirrorConflictResolutionAction =
-  typeof DesktopLocalMirrorConflictResolutionAction.Type;
-
-export const DesktopLocalMirrorResolveConflictInputSchema = S.Struct({
-  ...FileKey,
-  action: DesktopLocalMirrorConflictResolutionAction,
-});
-
-export type DesktopLocalMirrorResolveConflictInput =
-  typeof DesktopLocalMirrorResolveConflictInputSchema.Type;
-
-export const DesktopLocalMirrorResolveConflictResultSchema = okErr(
-  { relativePath: T, resolvedAction: S.Literals(["keep-local", "keep-remote"]) },
-  ["not-found", "no-access", "sync-failed", "conflict-changed"],
-);
-
-export type DesktopLocalMirrorResolveConflictResult =
-  typeof DesktopLocalMirrorResolveConflictResultSchema.Type;
-
-export const DesktopLocalMirrorCircuitBreakerActionInputSchema = WsKeySchema;
-
-export type DesktopLocalMirrorCircuitBreakerActionInput =
-  typeof DesktopLocalMirrorCircuitBreakerActionInputSchema.Type;
-
-export const DesktopLocalMirrorCircuitBreakerActionResultSchema = okErr({}, [
-  "not-found",
-  "no-access",
-  "sync-failed",
-]);
-
-export type DesktopLocalMirrorCircuitBreakerActionResult =
-  typeof DesktopLocalMirrorCircuitBreakerActionResultSchema.Type;
-
-export const DesktopLocalMirrorCacheEntrySchema = S.Struct({
-  key: T,
-  kind: S.Literals(["mirror", "single-file"]),
-  ...WsKey,
-  environmentLabel: OptT,
-  relativePath: OptT,
-  projectId: OptT,
-  localPath: T,
-  openCount: NonNegativeInt,
-  lastOpenedAt: S.Number,
-  lastActivityAt: S.Number,
-  sizeBytes: NonNegativeInt,
-  pinned: S.Boolean,
-  active: S.Boolean,
-  dirty: S.Boolean,
-  conflictCount: NonNegativeInt,
-});
-
-export type DesktopLocalMirrorCacheEntry = typeof DesktopLocalMirrorCacheEntrySchema.Type;
-
-export const DesktopLocalMirrorCacheStatsSchema = S.Struct({
-  totalBytes: NonNegativeInt,
-  configuredCapBytes: NonNegativeInt,
-  effectiveCapBytes: NonNegativeInt,
-  freeDiskBytes: S.NullOr(NonNegativeInt),
-  mirrorCount: NonNegativeInt,
-  singleFileCount: NonNegativeInt,
-  pinnedCount: NonNegativeInt,
-  dirtyCount: NonNegativeInt,
-  conflictedCount: NonNegativeInt,
-  standbyCount: NonNegativeInt,
-  pendingTrashCount: NonNegativeInt,
-  entries: S.Array(DesktopLocalMirrorCacheEntrySchema),
-});
-
-export type DesktopLocalMirrorCacheStats = typeof DesktopLocalMirrorCacheStatsSchema.Type;
-
-export const DesktopLocalMirrorPinMirrorInputSchema = S.Struct({ ...WsKey, pinned: S.Boolean });
-
-export type DesktopLocalMirrorPinMirrorInput = typeof DesktopLocalMirrorPinMirrorInputSchema.Type;
-
-export const DesktopLocalMirrorRemoveMirrorInputSchema = S.Struct({ ...WsKey, force: OptB });
-
-export type DesktopLocalMirrorRemoveMirrorInput =
-  typeof DesktopLocalMirrorRemoveMirrorInputSchema.Type;
-
-export const DesktopLocalMirrorRemoveMirrorResultSchema = S.Struct({
-  removed: S.Boolean,
-  action: S.Literals(["trashed", "recycled", "not-found", "protected"]),
-  reclaimedBytes: NonNegativeInt,
-  standbyPath: OptT,
-  reason: OptStr,
-});
-
-export type DesktopLocalMirrorRemoveMirrorResult =
-  typeof DesktopLocalMirrorRemoveMirrorResultSchema.Type;
-
-export const DesktopLocalMirrorClearCacheInputSchema = S.Struct({ includePinned: OptB });
-
-export type DesktopLocalMirrorClearCacheInput = typeof DesktopLocalMirrorClearCacheInputSchema.Type;
-
-export const DesktopLocalMirrorClearCacheResultSchema = S.Struct({
-  removedCount: NonNegativeInt,
-  recycledCount: NonNegativeInt,
-  skippedCount: NonNegativeInt,
-  reclaimedBytes: NonNegativeInt,
-});
-
-export type DesktopLocalMirrorClearCacheResult =
-  typeof DesktopLocalMirrorClearCacheResultSchema.Type;
-
-export const DesktopLocalMirrorPurgeEnvironmentInputSchema = S.Struct({
-  environmentId: EnvironmentId,
-  environmentLabel: OptT,
-  reason: S.optional(S.Literals(["revoked", "unlinked", "signed-out"])),
-});
-
-export type DesktopLocalMirrorPurgeEnvironmentInput =
-  typeof DesktopLocalMirrorPurgeEnvironmentInputSchema.Type;
-
-export const DesktopLocalMirrorPreservedEntrySchema = S.Struct({
-  key: T,
-  kind: S.Literals(["mirror", "single-file"]),
-  workspaceRoot: T,
-  relativePath: OptT,
-  reason: S.Literals(["dirty", "conflicted", "dirty-and-conflicted"]),
-  recoveryPath: T,
-});
-
-export type DesktopLocalMirrorPreservedEntry = typeof DesktopLocalMirrorPreservedEntrySchema.Type;
-
-export const DesktopLocalMirrorPurgeEnvironmentResultSchema = S.Struct({
-  environmentId: EnvironmentId,
-  purgedCount: NonNegativeInt,
-  reclaimedBytes: NonNegativeInt,
-  preservedCount: NonNegativeInt,
-  recoveryDirPath: S.NullOr(T),
-  preservedEntries: S.Array(DesktopLocalMirrorPreservedEntrySchema),
-  warning: NullStr,
-});
-
-export type DesktopLocalMirrorPurgeEnvironmentResult =
-  typeof DesktopLocalMirrorPurgeEnvironmentResultSchema.Type;
-
-const PrewarmBase = { ...WsKey, projectId: T, environmentLabel: OptT, workspaceLabel: OptT };
-
-export const DesktopLocalMirrorPrewarmProjectInputSchema = S.Struct({
-  ...PrewarmBase,
-  filterOverrides: S.optional(LocalMirrorFilterOverridesSchema),
-  baseCommitSha: OptT,
-});
-
-export type DesktopLocalMirrorPrewarmProjectInput =
-  typeof DesktopLocalMirrorPrewarmProjectInputSchema.Type;
-
-export const DesktopLocalMirrorPrewarmWorktreeInputSchema = S.Struct({
-  ...PrewarmBase,
-  targetCommitSha: OptT,
-});
-
-export type DesktopLocalMirrorPrewarmWorktreeInput =
-  typeof DesktopLocalMirrorPrewarmWorktreeInputSchema.Type;
-
-export const DesktopLocalMirrorCancelPrewarmInputSchema = S.Struct({
-  environmentId: S.optional(EnvironmentId),
-  projectId: OptT,
-  workspaceRoot: OptT,
-  kind: S.optional(S.Literals(["project", "worktree", "all"])),
-});
-
-export type DesktopLocalMirrorCancelPrewarmInput =
-  typeof DesktopLocalMirrorCancelPrewarmInputSchema.Type;
-
-export const DesktopLocalMirrorSetPrewarmEnabledInputSchema = S.Struct({ enabled: S.Boolean });
-
-export type DesktopLocalMirrorSetPrewarmEnabledInput =
-  typeof DesktopLocalMirrorSetPrewarmEnabledInputSchema.Type;
-
-export const DesktopLocalMirrorPrewarmStatusSchema = S.Literals([
-  "warmed",
-  "already-warm",
-  "skipped-disabled",
-  "skipped-safety-valve",
-  "skipped-no-standby",
-  "cancelled",
-  "failed",
-]);
-
-export type DesktopLocalMirrorPrewarmStatus = typeof DesktopLocalMirrorPrewarmStatusSchema.Type;
-
-export const DesktopLocalMirrorPrewarmResultSchema = S.Struct({
-  status: DesktopLocalMirrorPrewarmStatusSchema,
-  reason: OptStr,
-});
-
-export type DesktopLocalMirrorPrewarmResult = typeof DesktopLocalMirrorPrewarmResultSchema.Type;
-
-export const DesktopLocalMirrorPauseMirrorInputSchema = WsKeySchema;
-
-export type DesktopLocalMirrorPauseMirrorInput =
-  typeof DesktopLocalMirrorPauseMirrorInputSchema.Type;
-
-export const DesktopLocalMirrorResumeMirrorInputSchema = WsKeySchema;
-
-export type DesktopLocalMirrorResumeMirrorInput =
-  typeof DesktopLocalMirrorResumeMirrorInputSchema.Type;
-
-export const DesktopLocalMirrorDiagnosticsEventKind = S.Literals([
-  "pack-hydrate",
-  "wave-complete",
-  "manifest-reconcile",
-  "file-push",
-  "file-pull",
-  "inline-delta",
-  "echo-absorbed",
-  "watcher-overflow",
-  "conflict-held",
-  "conflict-resolved",
-  "pause",
-  "resume",
-  "disconnect",
-  "reconnect",
-]);
-
-export type DesktopLocalMirrorDiagnosticsEventKind =
-  typeof DesktopLocalMirrorDiagnosticsEventKind.Type;
-
-export const DesktopLocalMirrorDiagnosticsReason = S.Literals([
-  "backpressure",
-  "watcher_overflow",
-  "watcher_error",
-  "divergent-edit",
-  "modify-delete-local",
-  "modify-delete-remote",
-  "type-mismatch",
-  "case-conflict",
-  "nfc-collision",
-  "network",
-  "user",
-]);
-
-export type DesktopLocalMirrorDiagnosticsReason = typeof DesktopLocalMirrorDiagnosticsReason.Type;
-
-export const DesktopLocalMirrorWaveTimingsSchema = S.Struct({
-  wave0Ms: NullNum,
-  wave1Ms: NullNum,
-  wave2Ms: NullNum,
-  wave3Ms: NullNum,
-  totalMs: NullNum,
-});
-
-export type DesktopLocalMirrorWaveTimings = typeof DesktopLocalMirrorWaveTimingsSchema.Type;
-
-// Strictly PII-safe: omits paths, filenames, workspace roots, environment names, and contents.
-export const DesktopLocalMirrorDiagnosticsEntrySchema = S.Struct({
-  id: NonNegativeInt,
-  timestampMs: S.Number,
-  kind: DesktopLocalMirrorDiagnosticsEventKind,
-  durationMs: OptNum,
-  rttMs: OptNum,
-  wave: S.optional(S.Literals([0, 1, 2, 3])),
-  fileCount: OptN,
-  bytesTransferred: OptN,
-  skippedLargeFiles: OptN,
-  conflictCount: OptN,
-  reason: S.optional(DesktopLocalMirrorDiagnosticsReason),
-});
-
-export type DesktopLocalMirrorDiagnosticsEntry =
-  typeof DesktopLocalMirrorDiagnosticsEntrySchema.Type;
-
-export const DesktopLocalMirrorDiagnosticsSnapshotSchema = S.Struct({
-  capacity: NonNegativeInt,
-  recordedCount: NonNegativeInt,
-  droppedCount: NonNegativeInt,
-  activeMirrorCount: NonNegativeInt,
-  activeSingleFileCount: NonNegativeInt,
-  activeConflictCount: NonNegativeInt,
-  totalSkippedLargeFiles: NonNegativeInt,
-  echoesAbsorbed: NonNegativeInt,
-  watcherOverflows: NonNegativeInt,
-  lastRttMs: NullNum,
-  avgRttMs: NullNum,
-  lastWaveTimings: S.NullOr(DesktopLocalMirrorWaveTimingsSchema),
-  entries: S.Array(DesktopLocalMirrorDiagnosticsEntrySchema),
-});
-
-export type DesktopLocalMirrorDiagnosticsSnapshot =
-  typeof DesktopLocalMirrorDiagnosticsSnapshotSchema.Type;
-
-export const DesktopLocalMirrorNotifyWorktreeDeletedInputSchema = S.Struct({
-  environmentId: EnvironmentId,
-  workspaceRoot: S.String,
-});
-
-export type DesktopLocalMirrorNotifyWorktreeDeletedInput =
-  typeof DesktopLocalMirrorNotifyWorktreeDeletedInputSchema.Type;
-
-export const DesktopLocalMirrorNotifyWorktreeDeletedResultSchema = S.Struct({
-  action: S.Literals(["recycled", "trashed", "preserved-dirty", "not-found"]),
-  standbyPath: OptStr,
-});
-
-export type DesktopLocalMirrorNotifyWorktreeDeletedResult =
-  typeof DesktopLocalMirrorNotifyWorktreeDeletedResultSchema.Type;
+  CloseFileInput: FileKeySchema,
+  FileStatus: S.Struct({
+    ...FileKey,
+    localPath: T,
+    state: LM0.FileSyncState,
+    ancestorSha256: Str,
+    readOnly: OptB,
+    pendingLocalChanges: OptN,
+    lastError: OptStr,
+  }),
+  OpenWorkspaceInput: S.Struct({
+    ...WsKey,
+    ...same(
+      "environmentLabel workspaceLabel projectId baseWorkspaceRoot baseCommitSha targetCommitSha openSessionId editor",
+      OptT,
+    ),
+    ...same("isCustomTerminalProfile isSingleFile isTerminal proceedDespiteSafetyValve", OptB),
+    filterOverrides: Opt(LocalMirrorFilterOverridesSchema),
+  }),
+  OpenWorkspaceResult: S.Union([
+    S.Struct({
+      ok: Lit(true),
+      localPath: T,
+      ...same("syncedFiles skippedLargeFiles conflictCount", NI),
+      ...same("readOnly backgroundSyncing", OptB),
+      launchWave: Opt(S.Literals([0, 1])),
+      hydrationSource: Opt(lits("warm pack standby-hit standby-miss-cow")),
+    }),
+    S.Struct({
+      ok: Lit(false),
+      code: Lit("safety-valve-exceeded"),
+      message: Str,
+      safetyValve: LocalMirrorSafetyValveSummarySchema,
+    }),
+    S.Struct({
+      ok: Lit(false),
+      code: lits("no-access not-found blocked unauthorized cancelled sync-failed"),
+      message: Str,
+    }),
+  ]),
+  OpenProgress: S.Struct({
+    openSessionId: T,
+    ...WsKey,
+    phase: lits("wave0 wave1 launching background complete cancelled error"),
+    ...same("wave0Complete wave1Complete isSlowWan showProgressUi canOpenNow", B),
+    ...same("completedFiles totalFiles wave1BytesReceived wave1TotalBytes", NI),
+    etaMs: Nul(NI),
+    editorClass: lits("lightweight heavy-indexer"),
+  }),
+  OpenControlInput: S.Struct({ openSessionId: T }),
+  DownloadSkippedFileInput: LM0.MaterializeFileInput,
+  StopMirrorInput: S.Struct({ ...WsKey, removeFiles: OptB }),
+  GetMirrorStateInput: WsKeySchema,
+  WorkspaceStatus: S.Struct({
+    ...WsKey,
+    localPath: T,
+    state: LM0.FileSyncState,
+    ...same("syncedFiles skippedLargeFiles", NI),
+    ...same("totalFiles pendingLocalChanges", OptN),
+    skippedSymlinks: OptK(Arr(LocalMirrorSkippedSymlinkSchema)),
+    notices: OptK(Arr(Str)),
+    skippedLargeFileEntries: OptK(Arr(LocalMirrorSkippedLargeFileSchema)),
+    conflicts: Arr(LM1.WorkspaceConflict),
+    readOnly: OptB,
+    circuitBreaker: Opt(Nul(LM1.CircuitBreaker)),
+    lastError: OptStr,
+  }),
+  ListConflictsInput: WsKeySchema,
+  ConflictDiffInput: FileKeySchema,
+  ConflictDiffResult: S.Union([
+    S.Struct({
+      ok: Lit(true),
+      relativePath: T,
+      reason: LM0.WorkspaceConflictReason,
+      ...same("localExists remoteExists ancestorExists isBinary", B),
+      ...same(
+        "localContent remoteContent ancestorContent unifiedDiff localSha256 remoteSha256 ancestorSha256",
+        NullStr,
+      ),
+    }),
+    errOf("not-found read-failed"),
+  ]),
+  ResolveConflictInput: S.Struct({ ...FileKey, action: LM0.ConflictResolutionAction }),
+  ResolveConflictResult: S.Union([
+    S.Struct({ ok: Lit(true), relativePath: T, resolvedAction: lits("keep-local keep-remote") }),
+    errOf("not-found no-access sync-failed conflict-changed"),
+  ]),
+  CircuitBreakerActionInput: WsKeySchema,
+  CircuitBreakerActionResult: S.Union([
+    S.Struct({ ok: Lit(true) }),
+    errOf("not-found no-access sync-failed"),
+  ]),
+  CacheStats: S.Struct({
+    ...same(
+      "totalBytes configuredCapBytes effectiveCapBytes mirrorCount singleFileCount pinnedCount dirtyCount conflictedCount standbyCount pendingTrashCount",
+      NI,
+    ),
+    freeDiskBytes: Nul(NI),
+    entries: Arr(LM0.CacheEntry),
+  }),
+  PinMirrorInput: S.Struct({ ...WsKey, pinned: B }),
+  RemoveMirrorInput: S.Struct({ ...WsKey, force: OptB }),
+  RemoveMirrorResult: S.Struct({
+    removed: B,
+    action: lits("trashed recycled not-found protected"),
+    reclaimedBytes: NI,
+    standbyPath: OptT,
+    reason: OptStr,
+  }),
+  ClearCacheInput: S.Struct({ includePinned: OptB }),
+  ClearCacheResult: S.Struct(same("removedCount recycledCount skippedCount reclaimedBytes", NI)),
+  PurgeEnvironmentInput: S.Struct({
+    environmentId: EnvironmentId,
+    environmentLabel: OptT,
+    reason: Opt(lits("revoked unlinked signed-out")),
+  }),
+  PurgeEnvironmentResult: S.Struct({
+    environmentId: EnvironmentId,
+    ...same("purgedCount reclaimedBytes preservedCount", NI),
+    recoveryDirPath: Nul(T),
+    preservedEntries: Arr(LM0.PreservedEntry),
+    warning: NullStr,
+  }),
+  PrewarmProjectInput: S.Struct({
+    ...PrewarmBase,
+    filterOverrides: Opt(LocalMirrorFilterOverridesSchema),
+    baseCommitSha: OptT,
+  }),
+  PrewarmWorktreeInput: S.Struct({ ...PrewarmBase, targetCommitSha: OptT }),
+  CancelPrewarmInput: S.Struct({
+    environmentId: Opt(EnvironmentId),
+    ...same("projectId workspaceRoot", OptT),
+    kind: Opt(lits("project worktree all")),
+  }),
+  SetPrewarmEnabledInput: S.Struct({ enabled: B }),
+  PrewarmResult: S.Struct({ status: LM0.PrewarmStatus, reason: OptStr }),
+  PauseMirrorInput: WsKeySchema,
+  ResumeMirrorInput: WsKeySchema,
+  DiagnosticsSnapshot: S.Struct({
+    ...same(
+      "capacity recordedCount droppedCount activeMirrorCount activeSingleFileCount activeConflictCount totalSkippedLargeFiles echoesAbsorbed watcherOverflows",
+      NI,
+    ),
+    ...same("lastRttMs avgRttMs", NullNum),
+    lastWaveTimings: Nul(LM0.WaveTimings),
+    entries: Arr(LM1.DiagnosticsEntry),
+  }),
+  NotifyWorktreeDeletedInput: S.Struct({ environmentId: EnvironmentId, workspaceRoot: Str }),
+  NotifyWorktreeDeletedResult: S.Struct({
+    action: lits("recycled trashed preserved-dirty not-found"),
+    standbyPath: OptStr,
+  }),
+};
+
+export const DesktopLocalMirrorAccessRequestSchema = LM.AccessRequest;
+export const DesktopLocalMirrorAccessCredentialsSchema = LM.AccessCredentials;
+export const DesktopLocalMirrorAccessResolutionInputSchema = LM.AccessResolutionInput;
+export const DesktopLocalMirrorRouteUpdateInputSchema = LM.RouteUpdateInput;
+export const DesktopLocalMirrorMaterializeFileInputSchema = LM.MaterializeFileInput;
+export const DesktopLocalMirrorMaterializeFileResultSchema = LM.MaterializeFileResult;
+export const DesktopLocalMirrorCloseFileInputSchema = LM.CloseFileInput;
+export const DesktopLocalMirrorFileSyncState = LM.FileSyncState;
+export const DesktopLocalMirrorFileStatusSchema = LM.FileStatus;
+export const DesktopLocalMirrorOpenWorkspaceInputSchema = LM.OpenWorkspaceInput;
+export const DesktopLocalMirrorOpenWorkspaceResultSchema = LM.OpenWorkspaceResult;
+export const DesktopLocalMirrorOpenProgressSchema = LM.OpenProgress;
+export const DesktopLocalMirrorOpenControlInputSchema = LM.OpenControlInput;
+export const DesktopLocalMirrorDownloadSkippedFileInputSchema = LM.DownloadSkippedFileInput;
+export const DesktopLocalMirrorStopMirrorInputSchema = LM.StopMirrorInput;
+export const DesktopLocalMirrorGetMirrorStateInputSchema = LM.GetMirrorStateInput;
+export const DesktopLocalMirrorWorkspaceConflictReason = LM.WorkspaceConflictReason;
+export const DesktopLocalMirrorWorkspaceConflictSchema = LM.WorkspaceConflict;
+export const DesktopLocalMirrorCircuitBreakerKind = LM.CircuitBreakerKind;
+export const DesktopLocalMirrorCircuitBreakerDirection = LM.CircuitBreakerDirection;
+export const DesktopLocalMirrorCircuitBreakerSchema = LM.CircuitBreaker;
+export const DesktopLocalMirrorWorkspaceStatusSchema = LM.WorkspaceStatus;
+export const DesktopLocalMirrorListConflictsInputSchema = LM.ListConflictsInput;
+export const DesktopLocalMirrorConflictDiffInputSchema = LM.ConflictDiffInput;
+export const DesktopLocalMirrorConflictDiffResultSchema = LM.ConflictDiffResult;
+export const DesktopLocalMirrorConflictResolutionAction = LM.ConflictResolutionAction;
+export const DesktopLocalMirrorResolveConflictInputSchema = LM.ResolveConflictInput;
+export const DesktopLocalMirrorResolveConflictResultSchema = LM.ResolveConflictResult;
+export const DesktopLocalMirrorCircuitBreakerActionInputSchema = LM.CircuitBreakerActionInput;
+export const DesktopLocalMirrorCircuitBreakerActionResultSchema = LM.CircuitBreakerActionResult;
+export const DesktopLocalMirrorCacheEntrySchema = LM.CacheEntry;
+export const DesktopLocalMirrorCacheStatsSchema = LM.CacheStats;
+export const DesktopLocalMirrorPinMirrorInputSchema = LM.PinMirrorInput;
+export const DesktopLocalMirrorRemoveMirrorInputSchema = LM.RemoveMirrorInput;
+export const DesktopLocalMirrorRemoveMirrorResultSchema = LM.RemoveMirrorResult;
+export const DesktopLocalMirrorClearCacheInputSchema = LM.ClearCacheInput;
+export const DesktopLocalMirrorClearCacheResultSchema = LM.ClearCacheResult;
+export const DesktopLocalMirrorPurgeEnvironmentInputSchema = LM.PurgeEnvironmentInput;
+export const DesktopLocalMirrorPreservedEntrySchema = LM.PreservedEntry;
+export const DesktopLocalMirrorPurgeEnvironmentResultSchema = LM.PurgeEnvironmentResult;
+export const DesktopLocalMirrorPrewarmProjectInputSchema = LM.PrewarmProjectInput;
+export const DesktopLocalMirrorPrewarmWorktreeInputSchema = LM.PrewarmWorktreeInput;
+export const DesktopLocalMirrorCancelPrewarmInputSchema = LM.CancelPrewarmInput;
+export const DesktopLocalMirrorSetPrewarmEnabledInputSchema = LM.SetPrewarmEnabledInput;
+export const DesktopLocalMirrorPrewarmStatusSchema = LM.PrewarmStatus;
+export const DesktopLocalMirrorPrewarmResultSchema = LM.PrewarmResult;
+export const DesktopLocalMirrorPauseMirrorInputSchema = LM.PauseMirrorInput;
+export const DesktopLocalMirrorResumeMirrorInputSchema = LM.ResumeMirrorInput;
+export const DesktopLocalMirrorDiagnosticsEventKind = LM.DiagnosticsEventKind;
+export const DesktopLocalMirrorDiagnosticsReason = LM.DiagnosticsReason;
+export const DesktopLocalMirrorWaveTimingsSchema = LM.WaveTimings;
+export const DesktopLocalMirrorDiagnosticsEntrySchema = LM.DiagnosticsEntry;
+export const DesktopLocalMirrorDiagnosticsSnapshotSchema = LM.DiagnosticsSnapshot;
+export const DesktopLocalMirrorNotifyWorktreeDeletedInputSchema = LM.NotifyWorktreeDeletedInput;
+export const DesktopLocalMirrorNotifyWorktreeDeletedResultSchema = LM.NotifyWorktreeDeletedResult;
+
+type LMT<K extends keyof typeof LM> = (typeof LM)[K]["Type"];
+
+export type DesktopLocalMirrorAccessRequest = LMT<"AccessRequest">;
+
+export type DesktopLocalMirrorAccessCredentials = LMT<"AccessCredentials">;
+
+export type DesktopLocalMirrorAccessResolutionInput = LMT<"AccessResolutionInput">;
+
+export type DesktopLocalMirrorRouteUpdateInput = LMT<"RouteUpdateInput">;
+
+export type DesktopLocalMirrorMaterializeFileInput = LMT<"MaterializeFileInput">;
+
+export type DesktopLocalMirrorMaterializeFileResult = LMT<"MaterializeFileResult">;
+
+export type DesktopLocalMirrorCloseFileInput = LMT<"CloseFileInput">;
+
+export type DesktopLocalMirrorFileSyncState = LMT<"FileSyncState">;
+
+export type DesktopLocalMirrorFileStatus = LMT<"FileStatus">;
+
+export type DesktopLocalMirrorOpenWorkspaceInput = LMT<"OpenWorkspaceInput">;
+
+export type DesktopLocalMirrorOpenWorkspaceResult = LMT<"OpenWorkspaceResult">;
+
+export type DesktopLocalMirrorOpenProgress = LMT<"OpenProgress">;
+
+export type DesktopLocalMirrorOpenControlInput = LMT<"OpenControlInput">;
+
+export type DesktopLocalMirrorDownloadSkippedFileInput = LMT<"DownloadSkippedFileInput">;
+
+export type DesktopLocalMirrorStopMirrorInput = LMT<"StopMirrorInput">;
+
+export type DesktopLocalMirrorGetMirrorStateInput = LMT<"GetMirrorStateInput">;
+
+export type DesktopLocalMirrorWorkspaceConflictReason = LMT<"WorkspaceConflictReason">;
+
+export type DesktopLocalMirrorWorkspaceConflict = LMT<"WorkspaceConflict">;
+
+export type DesktopLocalMirrorCircuitBreakerKind = LMT<"CircuitBreakerKind">;
+
+export type DesktopLocalMirrorCircuitBreakerDirection = LMT<"CircuitBreakerDirection">;
+
+export type DesktopLocalMirrorCircuitBreaker = LMT<"CircuitBreaker">;
+
+export type DesktopLocalMirrorWorkspaceStatus = LMT<"WorkspaceStatus">;
+
+export type DesktopLocalMirrorListConflictsInput = LMT<"ListConflictsInput">;
+
+export type DesktopLocalMirrorConflictDiffInput = LMT<"ConflictDiffInput">;
+
+export type DesktopLocalMirrorConflictDiffResult = LMT<"ConflictDiffResult">;
+
+export type DesktopLocalMirrorConflictResolutionAction = LMT<"ConflictResolutionAction">;
+
+export type DesktopLocalMirrorResolveConflictInput = LMT<"ResolveConflictInput">;
+
+export type DesktopLocalMirrorResolveConflictResult = LMT<"ResolveConflictResult">;
+
+export type DesktopLocalMirrorCircuitBreakerActionInput = LMT<"CircuitBreakerActionInput">;
+
+export type DesktopLocalMirrorCircuitBreakerActionResult = LMT<"CircuitBreakerActionResult">;
+
+export type DesktopLocalMirrorCacheEntry = LMT<"CacheEntry">;
+
+export type DesktopLocalMirrorCacheStats = LMT<"CacheStats">;
+
+export type DesktopLocalMirrorPinMirrorInput = LMT<"PinMirrorInput">;
+
+export type DesktopLocalMirrorRemoveMirrorInput = LMT<"RemoveMirrorInput">;
+
+export type DesktopLocalMirrorRemoveMirrorResult = LMT<"RemoveMirrorResult">;
+
+export type DesktopLocalMirrorClearCacheInput = LMT<"ClearCacheInput">;
+
+export type DesktopLocalMirrorClearCacheResult = LMT<"ClearCacheResult">;
+
+export type DesktopLocalMirrorPurgeEnvironmentInput = LMT<"PurgeEnvironmentInput">;
+
+export type DesktopLocalMirrorPreservedEntry = LMT<"PreservedEntry">;
+
+export type DesktopLocalMirrorPurgeEnvironmentResult = LMT<"PurgeEnvironmentResult">;
+
+export type DesktopLocalMirrorPrewarmProjectInput = LMT<"PrewarmProjectInput">;
+
+export type DesktopLocalMirrorPrewarmWorktreeInput = LMT<"PrewarmWorktreeInput">;
+
+export type DesktopLocalMirrorCancelPrewarmInput = LMT<"CancelPrewarmInput">;
+
+export type DesktopLocalMirrorSetPrewarmEnabledInput = LMT<"SetPrewarmEnabledInput">;
+
+export type DesktopLocalMirrorPrewarmStatus = LMT<"PrewarmStatus">;
+
+export type DesktopLocalMirrorPrewarmResult = LMT<"PrewarmResult">;
+
+export type DesktopLocalMirrorPauseMirrorInput = LMT<"PauseMirrorInput">;
+
+export type DesktopLocalMirrorResumeMirrorInput = LMT<"ResumeMirrorInput">;
+
+export type DesktopLocalMirrorDiagnosticsEventKind = LMT<"DiagnosticsEventKind">;
+
+export type DesktopLocalMirrorDiagnosticsReason = LMT<"DiagnosticsReason">;
+
+export type DesktopLocalMirrorWaveTimings = LMT<"WaveTimings">;
+
+export type DesktopLocalMirrorDiagnosticsEntry = LMT<"DiagnosticsEntry">;
+
+export type DesktopLocalMirrorDiagnosticsSnapshot = LMT<"DiagnosticsSnapshot">;
+
+export type DesktopLocalMirrorNotifyWorktreeDeletedInput = LMT<"NotifyWorktreeDeletedInput">;
+
+export type DesktopLocalMirrorNotifyWorktreeDeletedResult = LMT<"NotifyWorktreeDeletedResult">;
+
+type LmCall<I, O> = (i: I) => Promise<O>;
+
+type LmSub<T> = (l: (v: T) => void) => () => void;
 
 export interface DesktopLocalMirrorBridge {
-  materializeFile: (
-    i: DesktopLocalMirrorMaterializeFileInput,
-  ) => Promise<DesktopLocalMirrorMaterializeFileResult>;
-  downloadSkippedFile?: (
-    i: DesktopLocalMirrorDownloadSkippedFileInput,
-  ) => Promise<DesktopLocalMirrorMaterializeFileResult>;
-  closeFile: (i: DesktopLocalMirrorCloseFileInput) => Promise<void>;
-  listStatus: () => Promise<readonly DesktopLocalMirrorFileStatus[]>;
-  openWorkspace: (
-    i: DesktopLocalMirrorOpenWorkspaceInput,
-  ) => Promise<DesktopLocalMirrorOpenWorkspaceResult>;
-  stopMirror: (i: DesktopLocalMirrorStopMirrorInput) => Promise<void>;
-  pauseMirror?: (i: DesktopLocalMirrorPauseMirrorInput) => Promise<boolean>;
-  resumeMirror?: (i: DesktopLocalMirrorResumeMirrorInput) => Promise<boolean>;
-  getMirrorState: (
-    i: DesktopLocalMirrorGetMirrorStateInput,
-  ) => Promise<DesktopLocalMirrorWorkspaceStatus | null>;
-  listMirrors: () => Promise<readonly DesktopLocalMirrorWorkspaceStatus[]>;
-  listConflicts?: (
-    i: DesktopLocalMirrorListConflictsInput,
-  ) => Promise<readonly DesktopLocalMirrorWorkspaceConflict[]>;
-  getConflictDiff?: (
-    i: DesktopLocalMirrorConflictDiffInput,
-  ) => Promise<DesktopLocalMirrorConflictDiffResult>;
-  resolveConflict?: (
-    i: DesktopLocalMirrorResolveConflictInput,
-  ) => Promise<DesktopLocalMirrorResolveConflictResult>;
-  confirmMassDelete?: (
-    i: DesktopLocalMirrorCircuitBreakerActionInput,
-  ) => Promise<DesktopLocalMirrorCircuitBreakerActionResult>;
-  abortMassDelete?: (
-    i: DesktopLocalMirrorCircuitBreakerActionInput,
-  ) => Promise<DesktopLocalMirrorCircuitBreakerActionResult>;
-  pinMirror?: (i: DesktopLocalMirrorPinMirrorInput) => Promise<boolean>;
-  removeMirror?: (
-    i: DesktopLocalMirrorRemoveMirrorInput,
-  ) => Promise<DesktopLocalMirrorRemoveMirrorResult>;
-  clearCache?: (
-    i?: DesktopLocalMirrorClearCacheInput,
-  ) => Promise<DesktopLocalMirrorClearCacheResult>;
-  getCacheStats?: () => Promise<DesktopLocalMirrorCacheStats>;
-  getDiagnostics?: () => Promise<DesktopLocalMirrorDiagnosticsSnapshot>;
-  purgeEnvironment?: (
-    i: DesktopLocalMirrorPurgeEnvironmentInput,
-  ) => Promise<DesktopLocalMirrorPurgeEnvironmentResult>;
-  notifyWorktreeDeleted?: (
-    i: DesktopLocalMirrorNotifyWorktreeDeletedInput,
-  ) => Promise<DesktopLocalMirrorNotifyWorktreeDeletedResult>;
-  onAccessRequest: (listener: (request: DesktopLocalMirrorAccessRequest) => void) => () => void;
-  resolveAccess: (i: DesktopLocalMirrorAccessResolutionInput) => Promise<void>;
-  notifyRouteChange?: (i: DesktopLocalMirrorRouteUpdateInput) => Promise<void>;
-  onStatusChange: (
-    listener: (statuses: readonly DesktopLocalMirrorFileStatus[]) => void,
-  ) => () => void;
-  onMirrorStateChange: (
-    listener: (mirrors: readonly DesktopLocalMirrorWorkspaceStatus[]) => void,
-  ) => () => void;
-  cancelOpenWorkspace?: (i: DesktopLocalMirrorOpenControlInput) => Promise<void>;
-  openWorkspaceNow?: (i: DesktopLocalMirrorOpenControlInput) => Promise<void>;
-  onOpenProgress?: (listener: (progress: DesktopLocalMirrorOpenProgress) => void) => () => void;
-  prewarmProject?: (
-    i: DesktopLocalMirrorPrewarmProjectInput,
-  ) => Promise<DesktopLocalMirrorPrewarmResult>;
-  prewarmWorktree?: (
-    i: DesktopLocalMirrorPrewarmWorktreeInput,
-  ) => Promise<DesktopLocalMirrorPrewarmResult>;
-  cancelPrewarm?: (i?: DesktopLocalMirrorCancelPrewarmInput) => Promise<void>;
-  setPrewarmEnabled?: (i: DesktopLocalMirrorSetPrewarmEnabledInput) => Promise<void>;
+  materializeFile: LmCall<LMT<"MaterializeFileInput">, LMT<"MaterializeFileResult">>;
+  downloadSkippedFile?: LmCall<LMT<"DownloadSkippedFileInput">, LMT<"MaterializeFileResult">>;
+  closeFile: LmCall<LMT<"CloseFileInput">, void>;
+  listStatus: () => Promise<readonly LMT<"FileStatus">[]>;
+  openWorkspace: LmCall<LMT<"OpenWorkspaceInput">, LMT<"OpenWorkspaceResult">>;
+  stopMirror: LmCall<LMT<"StopMirrorInput">, void>;
+  pauseMirror?: LmCall<LMT<"PauseMirrorInput">, boolean>;
+  resumeMirror?: LmCall<LMT<"ResumeMirrorInput">, boolean>;
+  getMirrorState: LmCall<LMT<"GetMirrorStateInput">, LMT<"WorkspaceStatus"> | null>;
+  listMirrors: () => Promise<readonly LMT<"WorkspaceStatus">[]>;
+  listConflicts?: LmCall<LMT<"ListConflictsInput">, readonly LMT<"WorkspaceConflict">[]>;
+  getConflictDiff?: LmCall<LMT<"ConflictDiffInput">, LMT<"ConflictDiffResult">>;
+  resolveConflict?: LmCall<LMT<"ResolveConflictInput">, LMT<"ResolveConflictResult">>;
+  confirmMassDelete?: LmCall<LMT<"CircuitBreakerActionInput">, LMT<"CircuitBreakerActionResult">>;
+  abortMassDelete?: LmCall<LMT<"CircuitBreakerActionInput">, LMT<"CircuitBreakerActionResult">>;
+  pinMirror?: LmCall<LMT<"PinMirrorInput">, boolean>;
+  removeMirror?: LmCall<LMT<"RemoveMirrorInput">, LMT<"RemoveMirrorResult">>;
+  clearCache?: (i?: LMT<"ClearCacheInput">) => Promise<LMT<"ClearCacheResult">>;
+  getCacheStats?: () => Promise<LMT<"CacheStats">>;
+  getDiagnostics?: () => Promise<LMT<"DiagnosticsSnapshot">>;
+  purgeEnvironment?: LmCall<LMT<"PurgeEnvironmentInput">, LMT<"PurgeEnvironmentResult">>;
+  notifyWorktreeDeleted?: LmCall<
+    LMT<"NotifyWorktreeDeletedInput">,
+    LMT<"NotifyWorktreeDeletedResult">
+  >;
+  onAccessRequest: LmSub<LMT<"AccessRequest">>;
+  resolveAccess: LmCall<LMT<"AccessResolutionInput">, void>;
+  notifyRouteChange?: LmCall<LMT<"RouteUpdateInput">, void>;
+  onStatusChange: LmSub<readonly LMT<"FileStatus">[]>;
+  onMirrorStateChange: LmSub<readonly LMT<"WorkspaceStatus">[]>;
+  cancelOpenWorkspace?: LmCall<LMT<"OpenControlInput">, void>;
+  openWorkspaceNow?: LmCall<LMT<"OpenControlInput">, void>;
+  onOpenProgress?: LmSub<LMT<"OpenProgress">>;
+  prewarmProject?: LmCall<LMT<"PrewarmProjectInput">, LMT<"PrewarmResult">>;
+  prewarmWorktree?: LmCall<LMT<"PrewarmWorktreeInput">, LMT<"PrewarmResult">>;
+  cancelPrewarm?: (i?: LMT<"CancelPrewarmInput">) => Promise<void>;
+  setPrewarmEnabled?: LmCall<LMT<"SetPrewarmEnabledInput">, void>;
 }
 
 export interface DesktopBridge {

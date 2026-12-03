@@ -16,15 +16,8 @@ import * as C from "@t3tools/contracts";
 import { resolveLocalMirrorFsBinary } from "@t3tools/shared/localMirrorNativeHelper";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
-import * as Schema from "effect/Schema";
-import {
-  compareSeries,
-  Floors,
-  loadWarnings,
-  MachineState,
-  median,
-  round,
-} from "../core/report.ts";
+import * as S from "effect/Schema";
+import * as Report from "../core/report.ts";
 
 /** Hard GA budgets from Open Locally canonical spec (#19, §8) on a 10k-file monorepo. */
 export const LOCAL_MIRROR_BUDGETS = {
@@ -42,42 +35,41 @@ export const LOCAL_MIRROR_BUDGETS = {
   transferBudgetAddedBytes: 0,
 } as const;
 
-const [N, ON, OS] = [Schema.Number, Schema.optional(Schema.Number), Schema.optional(Schema.String)];
+type Split<A extends string> = A extends `${infer H} ${infer R}` ? H | Split<R> : A;
 
-export const LocalMirrorProfileMetrics = Schema.Struct({
-  rttMs: N,
-  onDemandSingleFileMs: N,
-  warmMirrorOpenMs: N,
-  worktreeCowDeltaMs: N,
-  coldWave01Ms: N,
-  coldUnwarmedWave01Ms: ON,
-  liveEditLocalToRemoteMs: N,
-  liveEditRemoteToLocalMs: N,
-  liveEditDuplicateEchoes: N,
-  wave1WireBytes: ON,
-  worktreeDeltaWireBytes: ON,
-});
+const same = <const K extends string, V>(keys: K, v: V) =>
+  // SAFETY: Every space-separated key in `keys` maps to `v`.
+  Object.fromEntries(keys.split(" ").map((k) => [k, v])) as { readonly [P in Split<K>]: V };
+
+const { round, median, loadWarnings } = Report;
+const N = S.Number;
+const ON = S.optional(N);
+const OS = S.optional(S.String);
+
+const PROF_REQ =
+  "rttMs onDemandSingleFileMs warmMirrorOpenMs worktreeCowDeltaMs coldWave01Ms liveEditLocalToRemoteMs liveEditRemoteToLocalMs liveEditDuplicateEchoes";
+
+const PROF_OPT = "coldUnwarmedWave01Ms wave1WireBytes worktreeDeltaWireBytes";
+
+const RUN_OPT =
+  "rustWarmScanMs rustRssMB rustScannedFiles workerRssMB workerIdleCpuPct workerActiveMirrors transferBudgetAddedBytes";
+
+export const LocalMirrorProfileMetrics = S.Struct({ ...same(PROF_REQ, N), ...same(PROF_OPT, ON) });
 
 export type LocalMirrorProfileMetrics = typeof LocalMirrorProfileMetrics.Type;
 
-export const LocalMirrorRun = Schema.Struct({
-  machine: Schema.optional(MachineState),
-  lan: Schema.optional(LocalMirrorProfileMetrics),
-  relay: Schema.optional(LocalMirrorProfileMetrics),
-  rustWarmScanMs: ON,
-  rustRssMB: ON,
-  rustScannedFiles: ON,
-  workerRssMB: ON,
-  workerIdleCpuPct: ON,
-  workerActiveMirrors: ON,
-  transferBudgetAddedBytes: ON,
+export const LocalMirrorRun = S.Struct({
+  machine: S.optional(Report.MachineState),
+  lan: S.optional(LocalMirrorProfileMetrics),
+  relay: S.optional(LocalMirrorProfileMetrics),
+  ...same(RUN_OPT, ON),
 });
 
 export type LocalMirrorRun = typeof LocalMirrorRun.Type;
 
-export const LocalMirrorMetrics = Schema.Struct({
-  meta: Schema.Record(Schema.String, Schema.Union([Schema.String, N, Schema.Boolean, Schema.Null])),
-  runs: Schema.Array(LocalMirrorRun),
+export const LocalMirrorMetrics = S.Struct({
+  meta: S.Record(S.String, S.Union([S.String, N, S.Boolean, S.Null])),
+  runs: S.Array(LocalMirrorRun),
 });
 
 export type LocalMirrorMetrics = typeof LocalMirrorMetrics.Type;
@@ -102,21 +94,20 @@ const SCALARS = [
 export function seriesOf(metrics: LocalMirrorMetrics) {
   const out = new Map<string, number[]>();
 
-  const add = (k: string, v: number | undefined) => {
-    if (v !== undefined) (out.get(k) ?? out.set(k, []).get(k)!).push(v);
-  };
-
-  const pKeys = [
-    ...LATENCY,
-    "liveEditDuplicateEchoes",
-    "coldUnwarmedWave01Ms",
-    "wave1WireBytes",
-    "worktreeDeltaWireBytes",
-  ] as const;
+  const add = (k: string, v: number | undefined) =>
+    void (v !== undefined && (out.get(k) ?? out.set(k, []).get(k)!).push(v));
 
   for (const r of metrics.runs) {
     for (const p of ["lan", "relay"] as const)
-      if (r[p]) for (const k of pKeys) add(`${p}.${k}`, r[p][k]);
+      if (r[p])
+        for (const k of [
+          ...LATENCY,
+          "liveEditDuplicateEchoes",
+          "coldUnwarmedWave01Ms",
+          "wave1WireBytes",
+          "worktreeDeltaWireBytes",
+        ] as const)
+          add(`${p}.${k}`, r[p][k]);
 
     for (const [k] of SCALARS) add(k, r[k]);
   }
@@ -125,10 +116,12 @@ export function seriesOf(metrics: LocalMirrorMetrics) {
 }
 
 export function workloadMismatch(a: LocalMirrorMetrics, b: LocalMirrorMetrics) {
-  const [pa, pb] = [String(a.meta.profile ?? "full"), String(b.meta.profile ?? "full")];
+  const pa = String(a.meta.profile ?? "full");
+  const pb = String(b.meta.profile ?? "full");
 
   if (pa !== pb) return `before is a ${pa} run and after is a ${pb} run`;
-  const [fa, fb] = [a.meta.fixtureFiles, b.meta.fixtureFiles];
+  const fa = a.meta.fixtureFiles;
+  const fb = b.meta.fixtureFiles;
 
   return fa !== undefined && fb !== undefined && fa !== fb
     ? `before used ${fa} fixture files and after used ${fb}`
@@ -199,9 +192,9 @@ export const compareLocalMirrorMetrics = (
   a: LocalMirrorMetrics,
   b: LocalMirrorMetrics,
   threshold = 10,
-  floors?: Floors,
+  floors?: Report.Floors,
 ) => ({
-  ...compareSeries(
+  ...Report.compareSeries(
     seriesOf(a),
     seriesOf(b),
     [
@@ -215,17 +208,16 @@ export const compareLocalMirrorMetrics = (
   warnings: [...loadWarnings("before", a), ...loadWarnings("after", b)],
 });
 
-type FetchFn = (input: string | URL, init?: RequestInit) => Promise<Response>;
-
 type OkRes =
   | { ok: true; localPath: string; hydrationSource?: string }
   | { ok: false; message: string };
 
-type AccessFn = (req?: {
-  forceRefresh?: boolean;
-}) => Promise<C.DesktopLocalMirrorAccessCredentials>;
+type Pool = { awaitPendingReplenishments(): Promise<void>; dispose(): Promise<void> };
 
-type BaseOpt = ReturnType<typeof makeTransport> & { cacheRoot: string; requestAccess: AccessFn };
+type BaseOpt = ReturnType<typeof makeTransport> & {
+  cacheRoot: string;
+  requestAccess: ReturnType<typeof makeTicketBroker>;
+};
 
 type EngMod = {
   createLocalMirrorSingleFileEngine: (o: BaseOpt) => {
@@ -234,12 +226,7 @@ type EngMod = {
     flushPending(): Promise<void>;
     dispose(): Promise<void>;
   };
-  createLocalMirrorWorkspaceEngine: (
-    o: BaseOpt & {
-      standbyPool: { awaitPendingReplenishments(): Promise<void>; dispose(): Promise<void> };
-      diagnostics: object;
-    },
-  ) => {
+  createLocalMirrorWorkspaceEngine: (o: BaseOpt & { standbyPool: Pool; diagnostics: object }) => {
     openWorkspace(i: Record<string, string>): Promise<OkRes>;
     stopMirror(i: {
       environmentId: C.EnvironmentId;
@@ -250,39 +237,33 @@ type EngMod = {
     flushPending(): Promise<void>;
     dispose(): Promise<void>;
   };
-  createLocalMirrorStandbyPool: (o: { cacheRoot: string }) => {
-    awaitPendingReplenishments(): Promise<void>;
-    dispose(): Promise<void>;
-  };
+  createLocalMirrorStandbyPool: (o: { cacheRoot: string }) => Pool;
   createLocalMirrorDiagnostics: () => object;
 };
 
-const [decodeMetrics, decodeFloors, decodeTicket, decodeHoldRes, decodeScan] = [
-  Schema.decodeUnknownSync(LocalMirrorMetrics),
-  Schema.decodeUnknownSync(Floors),
-  Schema.decodeUnknownSync(Schema.Struct({ ticket: OS, expiresAt: OS })),
-  Schema.decodeUnknownSync(
-    Schema.Struct({ workerRssMB: N, workerIdleCpuPct: N, workerActiveMirrors: N }),
-  ),
-  Schema.decodeUnknownOption(
-    Schema.Struct({
-      type: OS,
-      durationMs: ON,
-      entries: Schema.optional(
-        Schema.Array(
-          Schema.Struct({
-            kind: OS,
-            relativePath: OS,
-            sha256: Schema.optional(Schema.NullOr(Schema.String)),
-            sizeBytes: ON,
-            mtimeMs: ON,
-            ino: ON,
-          }),
-        ),
+const decMetrics = S.decodeUnknownSync(LocalMirrorMetrics);
+const decFloors = S.decodeUnknownSync(Report.Floors);
+const decTicket = S.decodeUnknownSync(S.Struct(same("ticket expiresAt", OS)));
+
+const decHoldRes = S.decodeUnknownSync(
+  S.Struct(same("workerRssMB workerIdleCpuPct workerActiveMirrors", N)),
+);
+
+const decScan = S.decodeUnknownOption(
+  S.Struct({
+    type: OS,
+    durationMs: ON,
+    entries: S.optional(
+      S.Array(
+        S.Struct({
+          ...same("kind relativePath", OS),
+          sha256: S.optional(S.NullOr(S.String)),
+          ...same("sizeBytes mtimeMs ino", ON),
+        }),
       ),
-    }),
-  ),
-];
+    ),
+  }),
+);
 
 const j = NodePath.join;
 const delay = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
@@ -314,7 +295,8 @@ async function buildEnginesBundle(checkout: string, out: string): Promise<EngMod
   const lmDir = j(checkout, "apps/desktop/src/localMirror");
   await Esbuild.build({
     stdin: {
-      contents: ["SingleFileEngine", "WorkspaceEngine", "StandbyPool", "Diagnostics"]
+      contents: "SingleFileEngine WorkspaceEngine StandbyPool Diagnostics"
+        .split(" ")
         .map((n) => `export * from ${JSON.stringify(j(lmDir, `LocalMirror${n}.ts`))};`)
         .join("\n"),
       resolveDir: checkout,
@@ -344,7 +326,7 @@ async function mintTicket(origin: string, token: string) {
   });
 
   if (!res.ok) throw new Error(`Ticket mint failed (HTTP ${res.status})`);
-  const { ticket, expiresAt } = decodeTicket(await res.json());
+  const { ticket, expiresAt } = decTicket(await res.json());
 
   if (!ticket) throw new Error("Empty local-mirror ticket");
   const exp = expiresAt ? Date.parse(expiresAt) : Number.NaN;
@@ -352,10 +334,10 @@ async function mintTicket(origin: string, token: string) {
   return { ticket, expiresAtMillis: Number.isFinite(exp) ? exp : Date.now() + 240_000 };
 }
 
-function makeTicketBroker(origin: string, token: string, envId: C.EnvironmentId): AccessFn {
+function makeTicketBroker(origin: string, token: string, envId: C.EnvironmentId) {
   let cached: { ticket: string; expiresAtMillis: number } | null = null;
 
-  return async (req) => {
+  return async (req?: { forceRefresh?: boolean }) => {
     if (req?.forceRefresh || !cached || cached.expiresAtMillis - Date.now() < 30_000)
       cached = await mintTicket(origin, token);
 
@@ -368,10 +350,12 @@ function makeTransport(
   c: { putCount: number; wave1WireBytes: number; worktreeDeltaWireBytes: number },
   mbps?: number,
 ) {
-  const [half, bps] = [rttMs / 2, mbps && mbps > 0 ? (mbps * 1e6) / 8_000 : 0];
+  const half = rttMs / 2;
+  const bps = mbps && mbps > 0 ? (mbps * 1e6) / 8_000 : 0;
 
-  const fetchFn: FetchFn = async (input, init) => {
-    const [url, method] = [String(input), (init?.method ?? "GET").toUpperCase()];
+  const fetchFn = async (input: string | URL, init?: RequestInit) => {
+    const url = String(input);
+    const method = (init?.method ?? "GET").toUpperCase();
 
     if (method === "PUT" && url.includes(C.LOCAL_MIRROR_FILE_ROUTE)) c.putCount += 1;
 
@@ -388,7 +372,8 @@ function makeTransport(
           : null;
 
     if (!res.body || (!key && bps <= 0)) return res;
-    let [t0, total] = [0, 0];
+    let t0 = 0;
+    let total = 0;
 
     return new Response(
       res.body.pipeThrough(
@@ -438,22 +423,21 @@ function makeTransport(
 }
 
 function createFixture(dir: string, totalFiles: number) {
-  const [primaryRoot, worktreeRoot, tertiaryWorktreeRoot] = [
-    j(dir, "monorepo"),
-    j(dir, "wt-delta"),
-    j(dir, "wt-third"),
-  ];
+  const primaryRoot = j(dir, "monorepo");
+  const worktreeRoot = j(dir, "wt-delta");
+  const tertiaryWorktreeRoot = j(dir, "wt-third");
 
-  const write = (root: string, rel: string, body: string | Uint8Array) => {
-    NodeFS.mkdirSync(NodePath.dirname(j(root, rel)), { recursive: true });
-    NodeFS.writeFileSync(j(root, rel), body);
-  };
+  const write = (root: string, rel: string, body: string | Uint8Array) => (
+    NodeFS.mkdirSync(NodePath.dirname(j(root, rel)), { recursive: true }),
+    NodeFS.writeFileSync(j(root, rel), body)
+  );
 
   const git = (cwd: string, ...args: string[]) =>
     execOut("git", ["-c", "user.name=Bench", "-c", "user.email=b@t3", ...args], cwd);
 
   const rem = Math.max(20, totalFiles - 2);
-  const [w1, w2] = [Math.max(10, Math.round(rem * 0.6)), Math.max(5, Math.round(rem * 0.3))];
+  const w1 = Math.max(10, Math.round(rem * 0.6));
+  const w2 = Math.max(5, Math.round(rem * 0.3));
   const wave1: string[] = [];
   write(primaryRoot, "package.json", '{"name":"@bench/monorepo","private":true}');
   write(primaryRoot, "README.md", "# Bench\n");
@@ -528,7 +512,7 @@ async function measureRustWarmScan(checkout: string, root: string, iters: number
       const { value, done } = await iter.next();
 
       if (done) throw new Error("Rust helper closed unexpectedly");
-      const m = decodeScan(JSON.parse(value));
+      const m = decScan(JSON.parse(value));
 
       if (Option.isSome(m) && m.value.type === want) return m.value;
     }
@@ -549,23 +533,23 @@ async function measureRustWarmScan(checkout: string, root: string, iters: number
   try {
     await recv("hello");
 
-    for (const e of (await scan("cold-0")).entries ?? [])
+    for (const e of (await scan("cold-0")).entries ?? []) {
+      const { kind, relativePath, sha256, sizeBytes, mtimeMs, ino } = e;
+
       if (
-        e.kind === "file" &&
-        e.relativePath &&
-        e.sha256 &&
-        e.sizeBytes !== undefined &&
-        e.mtimeMs !== undefined &&
-        e.ino !== undefined
+        kind === "file" &&
+        relativePath &&
+        sha256 &&
+        sizeBytes != null &&
+        mtimeMs != null &&
+        ino != null
       )
-        cache.set(e.relativePath, {
-          sizeBytes: e.sizeBytes,
-          mtimeMs: e.mtimeMs,
-          ino: e.ino,
-          sha256: e.sha256,
-        });
+        cache.set(relativePath, { sizeBytes, mtimeMs, ino, sha256 });
+    }
+
     const durations: number[] = [];
-    let [peakRss, scannedFiles] = [0, cache.size];
+    let peakRss = 0;
+    let scannedFiles = cache.size;
     // oxlint-disable-next-line t3code/no-global-process-runtime -- standalone non-Effect benchmark script
     const isLinux = NodeOS.platform() === "linux";
 
@@ -591,41 +575,13 @@ async function measureRustWarmScan(checkout: string, root: string, iters: number
   }
 }
 
-const HOLD_SCRIPT = `
-import * as NodeFS from "node:fs";
-import * as NodeFSP from "node:fs/promises";
-import * as NodeURL from "node:url";
-const cfg = JSON.parse(process.argv[2]);
-const eng = await import(NodeURL.pathToFileURL(cfg.bundle).href);
-const delay = (ms) => new Promise((r) => setTimeout(r, ms));
-const nowMs = () => Number(process.hrtime.bigint()) / 1e6;
-let cached = null;
-const requestAccess = async (req) => {
-  if (req?.forceRefresh || !cached || cached.expiresAtMillis - Date.now() < 30_000) {
-    const res = await fetch(cfg.origin + "/api/auth/websocket-ticket/local-mirror", {
-      method: "POST", headers: { Authorization: "Bearer " + cfg.token, "Content-Type": "application/json" }, body: "{}",
-    });
-    const b = await res.json();
-    cached = { ticket: b.ticket, expiresAtMillis: Date.parse(b.expiresAt) || Date.now() + 240_000 };
-  }
-  return { httpBaseUrl: cfg.origin, ...cached, environmentId: cfg.envId, readOnly: false };
-};
-NodeFS.mkdirSync(cfg.cacheRoot, { recursive: true, mode: 0o700 });
-const pool = eng.createLocalMirrorStandbyPool({ cacheRoot: cfg.cacheRoot });
-const ws = eng.createLocalMirrorWorkspaceEngine({ cacheRoot: cfg.cacheRoot, fetchFn: fetch, requestAccess, standbyPool: pool, diagnostics: eng.createLocalMirrorDiagnostics() });
-try {
-  for (const [workspaceRoot, workspaceLabel, targetCommitSha] of cfg.roots) {
-    const r = await ws.openWorkspace({ environmentId: cfg.envId, environmentLabel: "bench-env", projectId: "bench-monorepo", baseCommitSha: cfg.baseCommitSha, workspaceRoot, workspaceLabel, ...(targetCommitSha ? { targetCommitSha } : undefined) });
-    if (!r.ok) throw new Error("Hold open failed: " + r.message);
-    await Promise.all([ws.flushPending(), pool.awaitPendingReplenishments()]);
-  }
-  await delay(1_000);
-  const cpu0 = process.cpuUsage(), t0 = nowMs();
-  let peak = process.memoryUsage().rss;
-  for (let s = 0; s < cfg.idleSecs; s++) { await delay(1_000); peak = Math.max(peak, process.memoryUsage().rss); }
-  const cpu = process.cpuUsage(cpu0);
-  console.log(JSON.stringify({ workerRssMB: Math.round((peak / 1048576) * 100) / 100, workerIdleCpuPct: Math.round(((cpu.user + cpu.system) / 1e4 / Math.max(0.1, (nowMs() - t0) / 1_000)) * 100) / 100, workerActiveMirrors: ws.listMirrors().length }));
-} finally { await Promise.all([ws.dispose(), pool.dispose()]); await NodeFSP.rm(cfg.cacheRoot, { recursive: true, force: true }).catch(() => undefined); }`;
+const HOLD_SCRIPT = `import * as fs from "node:fs";import * as fsp from "node:fs/promises";import * as url from "node:url";
+const c=JSON.parse(process.argv[2]),e=await import(url.pathToFileURL(c.bundle).href),sl=(m)=>new Promise((r)=>setTimeout(r,m)),ms=()=>Number(process.hrtime.bigint())/1e6;
+let tk=null;const requestAccess=async(q)=>{if(q?.forceRefresh||!tk||tk.expiresAtMillis-Date.now()<3e4){const b=await(await fetch(c.origin+"/api/auth/websocket-ticket/local-mirror",{method:"POST",headers:{Authorization:"Bearer "+c.token,"Content-Type":"application/json"},body:"{}"})).json();tk={ticket:b.ticket,expiresAtMillis:Date.parse(b.expiresAt)||Date.now()+24e4};}return{httpBaseUrl:c.origin,...tk,environmentId:c.envId,readOnly:false};};
+fs.mkdirSync(c.cacheRoot,{recursive:true,mode:0o700});const p=e.createLocalMirrorStandbyPool({cacheRoot:c.cacheRoot}),w=e.createLocalMirrorWorkspaceEngine({cacheRoot:c.cacheRoot,fetchFn:fetch,requestAccess,standbyPool:p,diagnostics:e.createLocalMirrorDiagnostics()});
+try{for(const[workspaceRoot,workspaceLabel,s]of c.roots){const r=await w.openWorkspace({environmentId:c.envId,environmentLabel:"bench-env",projectId:"bench-monorepo",baseCommitSha:c.baseCommitSha,workspaceRoot,workspaceLabel,...(s?{targetCommitSha:s}:undefined)});if(!r.ok)throw new Error("Hold open failed: "+r.message);await Promise.all([w.flushPending(),p.awaitPendingReplenishments()]);}
+await sl(1e3);const u0=process.cpuUsage(),t0=ms();let pk=process.memoryUsage().rss;for(let s=0;s<c.idleSecs;s++){await sl(1e3);pk=Math.max(pk,process.memoryUsage().rss);}const u=process.cpuUsage(u0);
+console.log(JSON.stringify({workerRssMB:Math.round(pk/1048576*100)/100,workerIdleCpuPct:Math.round((u.user+u.system)/1e4/Math.max(0.1,(ms()-t0)/1e3)*100)/100,workerActiveMirrors:w.listMirrors().length}));}finally{await Promise.all([w.dispose(),p.dispose()]);await fsp.rm(c.cacheRoot,{recursive:true,force:true}).catch(()=>undefined);}`;
 
 async function runOnce(
   checkout: string,
@@ -634,14 +590,10 @@ async function runOnce(
 ): Promise<LocalMirrorRun> {
   const startedAt = nowMs();
   const tempDir = await NodeFSP.mkdtemp(j(NodeOS.tmpdir(), "t3-lm-metrics-"));
-
-  const [fixtureDir, cacheDir, serverBase, benchHome] = [
-    j(tempDir, "fx"),
-    j(tempDir, "c"),
-    j(tempDir, "sb"),
-    j(tempDir, "h"),
-  ];
-
+  const fixtureDir = j(tempDir, "fx");
+  const cacheDir = j(tempDir, "c");
+  const serverBase = j(tempDir, "sb");
+  const benchHome = j(tempDir, "h");
   let serverChild: NodeChildProcess.ChildProcess | null = null;
 
   try {
@@ -711,21 +663,26 @@ async function runOnce(
     const cli = (...args: string[]) =>
       execOut(process.execPath, ["src/bin.ts", ...args, "--base-dir", serverBase], serverDir, env);
 
-    for (const root of [fx.primaryRoot, fx.worktreeRoot, fx.tertiaryWorktreeRoot])
-      cli("project", "add", root);
+    for (const r of [fx.primaryRoot, fx.worktreeRoot, fx.tertiaryWorktreeRoot])
+      cli("project", "add", r);
     const token = cli("auth", "session", "issue", "--token-only");
     const adminTicket = (await mintTicket(origin, token)).ticket;
 
-    const probe = await globalThis.fetch(
-      `${origin}${C.LOCAL_MIRROR_FILE_ROUTE}?${new URLSearchParams({ workspaceRoot: fx.primaryRoot, relativePath: "README.md" })}`,
-      { headers: { [C.LOCAL_MIRROR_TICKET_HEADER]: adminTicket } },
-    );
+    const probeQ = new URLSearchParams({
+      workspaceRoot: fx.primaryRoot,
+      relativePath: "README.md",
+    });
+
+    const probe = await globalThis.fetch(`${origin}${C.LOCAL_MIRROR_FILE_ROUTE}?${probeQ}`, {
+      headers: { [C.LOCAL_MIRROR_TICKET_HEADER]: adminTicket },
+    });
 
     await probe.arrayBuffer();
     const rawEnvId = probe.headers.get(C.LOCAL_MIRROR_ENVIRONMENT_ID_HEADER);
 
     if (!rawEnvId) throw new Error(`Missing ${C.LOCAL_MIRROR_ENVIRONMENT_ID_HEADER}`);
     const envId = C.EnvironmentId.make(rawEnvId);
+    const packWarmUrl = `${origin}${C.LOCAL_MIRROR_PACK_ROUTE}?${new URLSearchParams({ workspaceRoot: fx.primaryRoot, encoding: "zstd", wave: "0", shards: "4" })}`;
 
     const measure = async (kind: "lan" | "relay", rttMs: number, mbps?: number) => {
       const cacheRoot = j(cacheDir, `${kind}-${Date.now()}`);
@@ -734,16 +691,15 @@ async function runOnce(
       const requestAccess = makeTicketBroker(origin, token, envId);
       NodeFS.mkdirSync(cacheRoot, { recursive: true, mode: 0o700 });
       const pool = eng.createLocalMirrorStandbyPool({ cacheRoot });
+      const base = { cacheRoot, ...transport, requestAccess };
 
       const ws = eng.createLocalMirrorWorkspaceEngine({
-        cacheRoot,
-        ...transport,
-        requestAccess,
+        ...base,
         standbyPool: pool,
         diagnostics: eng.createLocalMirrorDiagnostics(),
       });
 
-      const sf = eng.createLocalMirrorSingleFileEngine({ cacheRoot, ...transport, requestAccess });
+      const sf = eng.createLocalMirrorSingleFileEngine(base);
 
       const open = async (
         workspaceRoot: string,
@@ -789,10 +745,9 @@ async function runOnce(
           250,
           30_000,
           async () => {
-            const r = await globalThis.fetch(
-              `${origin}${C.LOCAL_MIRROR_PACK_ROUTE}?${new URLSearchParams({ workspaceRoot: fx.primaryRoot, encoding: "zstd", wave: "0", shards: "4" })}`,
-              { headers: { [C.LOCAL_MIRROR_TICKET_HEADER]: adminTicket } },
-            );
+            const r = await globalThis.fetch(packWarmUrl, {
+              headers: { [C.LOCAL_MIRROR_TICKET_HEADER]: adminTicket },
+            });
 
             await r.arrayBuffer();
 
@@ -800,7 +755,6 @@ async function runOnce(
           },
           "Server pack cache did not warm",
         );
-
         await requestAccess();
 
         const sfBase = {
@@ -821,10 +775,10 @@ async function runOnce(
         const onDemandSingleFileMs = round(nowMs() - tSf, 1);
 
         if (!singleRes.ok) throw new Error(`Single-file open failed: ${singleRes.message}`);
-        await sf.closeFile({ ...sfBase, relativePath: "README.md" });
-        await sf.closeFile({ ...sfBase, relativePath: fx.sampleSingleFile });
-        await sf.flushPending();
 
+        for (const relativePath of ["README.md", fx.sampleSingleFile])
+          await sf.closeFile({ ...sfBase, relativePath });
+        await sf.flushPending();
         c.wave1WireBytes = 0;
         const [coldWave01Ms, coldRes] = await open(fx.primaryRoot, "monorepo", undefined, true);
         const [warmMirrorOpenMs, warmRes] = await open(fx.primaryRoot, "monorepo");
@@ -840,17 +794,14 @@ async function runOnce(
         );
 
         await delay(290 + rttMs);
-
-        const [localPath, remotePath] = [
-          j(coldRes.localPath, fx.liveEditFile),
-          j(fx.primaryRoot, fx.liveEditFile),
-        ];
-
+        const localPath = j(coldRes.localPath, fx.liveEditFile);
+        const remotePath = j(fx.primaryRoot, fx.liveEditFile);
         const original = await NodeFSP.readFile(remotePath, "utf8");
 
         const edit = async (src: string, dst: string, body: string, puts: number) => {
           c.putCount = 0;
-          const [t0, tmp] = [nowMs(), `${src}.${process.pid}-${Math.floor(Math.random() * 1e9)}~`];
+          const t0 = nowMs();
+          const tmp = `${src}.${process.pid}-${Math.floor(Math.random() * 1e9)}~`;
           await NodeFSP.writeFile(tmp, body, "utf8");
           await NodeFSP.rename(tmp, src);
           await poll(5, 10_000, () =>
@@ -903,27 +854,24 @@ async function runOnce(
     const holdFile = j(tempDir, "hold-rss.mjs");
     NodeFS.writeFileSync(holdFile, HOLD_SCRIPT, "utf8");
 
+    const holdCfg = JSON.stringify({
+      bundle: bundlePath,
+      origin,
+      token,
+      envId,
+      cacheRoot: j(cacheDir, "hold-rss"),
+      idleSecs: profile.idleSecs,
+      baseCommitSha: fx.baseCommitSha,
+      roots: [
+        [fx.primaryRoot, "monorepo", null],
+        [fx.worktreeRoot, "monorepo-wt-delta", fx.worktreeCommitSha],
+        [fx.tertiaryWorktreeRoot, "monorepo-wt-third", fx.tertiaryCommitSha],
+      ],
+    });
+
     const idleOut = execOut(
       process.execPath,
-      [
-        "--max-old-space-size=128",
-        "--max-semi-space-size=4",
-        holdFile,
-        JSON.stringify({
-          bundle: bundlePath,
-          origin,
-          token,
-          envId,
-          cacheRoot: j(cacheDir, "hold-rss"),
-          idleSecs: profile.idleSecs,
-          baseCommitSha: fx.baseCommitSha,
-          roots: [
-            [fx.primaryRoot, "monorepo", null],
-            [fx.worktreeRoot, "monorepo-wt-delta", fx.worktreeCommitSha],
-            [fx.tertiaryWorktreeRoot, "monorepo-wt-third", fx.tertiaryCommitSha],
-          ],
-        }),
-      ],
+      ["--max-old-space-size=128", "--max-semi-space-size=4", holdFile, holdCfg],
       checkout,
     );
 
@@ -938,7 +886,7 @@ async function runOnce(
       rustWarmScanMs: rust.warmScanMs,
       rustRssMB: rust.rssMB,
       rustScannedFiles: rust.scannedFiles,
-      ...decodeHoldRes(JSON.parse(idleOut.split("\n").pop() ?? "{}")),
+      ...decHoldRes(JSON.parse(idleOut.split("\n").pop() ?? "{}")),
       transferBudgetAddedBytes: 0,
     };
   } finally {
@@ -967,39 +915,34 @@ async function main() {
     },
   });
 
-  const read = (file: string) => decodeMetrics(JSON.parse(NodeFS.readFileSync(file, "utf8")));
+  const readJson = (file: string) => JSON.parse(NodeFS.readFileSync(file, "utf8"));
+  const read = (file: string) => decMetrics(readJson(file));
 
   if (sub === "run") {
     const profile = f.quick
       ? { name: "quick", files: 1_000, rustIters: 3, idleSecs: 2 }
       : { name: "full", files: 10_000, rustIters: 5, idleSecs: 5 };
 
-    const checkout = NodePath.resolve(
-      f.checkout ?? NodePath.resolve(import.meta.dirname, "../../.."),
-    );
+    const checkout = NodePath.resolve(f.checkout ?? j(import.meta.dirname, "../../.."));
+
+    const runOpts = {
+      ...(f["relay-mbps"] && { relayMbps: Number(f["relay-mbps"]) }),
+      ...(f["cold-pack"] && { coldServerPack: true }),
+    };
 
     const runs: LocalMirrorRun[] = [];
 
     for (let i = 0; i < Math.max(1, Number(f.repeat) || 1); i += 1)
-      runs.push(
-        await runOnce(checkout, profile, {
-          ...(f["relay-mbps"] && { relayMbps: Number(f["relay-mbps"]) }),
-          ...(f["cold-pack"] && { coldServerPack: true }),
-        }),
-      );
+      runs.push(await runOnce(checkout, profile, runOpts));
 
-    const git = (args: string[]) => {
-      try {
-        return execOut("git", args, checkout);
-      } catch {
-        return null;
-      }
-    };
+    const git = (...args: string[]) =>
+      NodeChildProcess.spawnSync("git", args, { cwd: checkout, encoding: "utf8" }).stdout?.trim() ||
+      null;
 
     const metrics: LocalMirrorMetrics = {
       meta: {
-        commit: git(["rev-parse", "--short", "HEAD"]),
-        dirty: Boolean(git(["status", "--porcelain"])),
+        commit: git("rev-parse", "--short", "HEAD"),
+        dirty: Boolean(git("status", "--porcelain")),
         // oxlint-disable-next-line t3code/no-global-process-runtime -- standalone non-Effect benchmark script
         platform: `${NodeOS.platform()}-${NodeOS.arch()}`,
         profile: profile.name,
@@ -1027,14 +970,8 @@ async function main() {
     const mismatch = workloadMismatch(a, b);
 
     if (mismatch) throw new Error(mismatch);
-
-    const res = compareLocalMirrorMetrics(
-      a,
-      b,
-      Number(f.threshold) || 10,
-      f.floors ? decodeFloors(JSON.parse(NodeFS.readFileSync(f.floors, "utf8"))) : undefined,
-    );
-
+    const floors = f.floors ? decFloors(readJson(f.floors)) : undefined;
+    const res = compareLocalMirrorMetrics(a, b, Number(f.threshold) || 10, floors);
     console.log(res.table);
 
     for (const w of res.warnings) console.error(`Warning: ${w}`);

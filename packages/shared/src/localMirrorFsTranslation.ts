@@ -11,6 +11,8 @@ import { isNetworkPath } from "./path.ts";
 const WINDOWS_DRIVE_PREFIX = /^[A-Za-z]:/;
 const SYMLINK_UNSUPPORTED_CODES = new Set(["EPERM", "EACCES", "ENOTSUP", "ENOSYS", "EROFS"]);
 const RETRYABLE_RENAME_ERROR_CODES = new Set(["EACCES", "EBUSY", "EPERM"]);
+const defaultCapsCache = new Map<number, LocalMirrorFsCapabilities>();
+export const WINDOWS_RENAME_RETRY_DELAYS_MS = [20, 50, 100, 250] as const;
 
 export interface LocalMirrorNfcCollision {
   readonly canonicalPath: string;
@@ -20,6 +22,15 @@ export interface LocalMirrorNfcCollision {
 export const canonicalizeLocalMirrorPath = (p: string): string =>
   p.replace(/\\/g, "/").normalize("NFC");
 
+export const hasExecutableBit = (mode: number): boolean => (mode & 0o111) !== 0;
+export const modeForExecutableBit = (executable: boolean): number => (executable ? 0o755 : 0o644);
+
+export const isSymlinkUnsupportedError = (error: NodeJS.ErrnoException | Error | null): boolean => {
+  const code = errnoCode(error);
+
+  return code !== undefined && SYMLINK_UNSUPPORTED_CODES.has(code);
+};
+
 export function detectNfcCollisions(
   diskPaths: readonly string[],
 ): readonly LocalMirrorNfcCollision[] {
@@ -27,10 +38,9 @@ export function detectNfcCollisions(
 
   for (const raw of diskPaths) {
     const key = canonicalizeLocalMirrorPath(raw);
-    const list = byKey.get(key) ?? [];
+    const list = byKey.get(key) ?? byKey.set(key, []).get(key)!;
 
     if (!list.includes(raw)) list.push(raw);
-    byKey.set(key, list);
   }
 
   return byKey
@@ -42,7 +52,8 @@ export function detectNfcCollisions(
 }
 
 export function isCaseOnlyRename(fromPath: string, toPath: string): boolean {
-  const [a, b] = [canonicalizeLocalMirrorPath(fromPath), canonicalizeLocalMirrorPath(toPath)];
+  const a = canonicalizeLocalMirrorPath(fromPath);
+  const b = canonicalizeLocalMirrorPath(toPath);
 
   return a !== b && a.toLowerCase() === b.toLowerCase();
 }
@@ -128,9 +139,6 @@ export async function renameCaseOnlyTwoStep(
   }
 }
 
-export const hasExecutableBit = (mode: number): boolean => (mode & 0o111) !== 0;
-export const modeForExecutableBit = (executable: boolean): number => (executable ? 0o755 : 0o644);
-
 export const resolveLocalExecutableBit = (input: {
   readonly mode: number;
   readonly supportsExecBit: boolean;
@@ -150,13 +158,8 @@ export function validatePortableSymlinkTarget(input: {
 
   if (!rawTarget || rawTarget.includes("\0")) return { ok: false, reason: "invalid_target" };
 
-  const isAbs =
-    rawTarget.startsWith("/") ||
-    rawTarget.startsWith("\\") ||
-    WINDOWS_DRIVE_PREFIX.test(rawTarget) ||
-    isNetworkPath(rawTarget);
-
-  if (isAbs) return { ok: false, reason: "absolute_target" };
+  if (/^[/\\]/.test(rawTarget) || WINDOWS_DRIVE_PREFIX.test(rawTarget) || isNetworkPath(rawTarget))
+    return { ok: false, reason: "absolute_target" };
 
   const linkCheck = validateUntrustedRelativePath(
     canonicalizeLocalMirrorPath(input.linkRelativePath),
@@ -174,7 +177,7 @@ export function validatePortableSymlinkTarget(input: {
 
     if (seg === "..") {
       // Reject `..` after any normal segment to prevent two-symlink escapes (`L -> ../../../q`, `X -> L/../../../w`).
-      if (seenNormal || leadingUp >= parentDepth || stack.length === 0)
+      if (seenNormal || leadingUp >= parentDepth || !stack.length)
         return { ok: false, reason: "escapes_root" };
       leadingUp += 1;
       stack.pop();
@@ -185,25 +188,20 @@ export function validatePortableSymlinkTarget(input: {
     stack.push(seg);
   }
 
-  if (stack.length === 0) return { ok: false, reason: "escapes_root" };
+  if (!stack.length) return { ok: false, reason: "escapes_root" };
   const resolved = validateUntrustedRelativePath(stack.join("/"));
 
   if (!resolved.ok) {
     if (resolved.reason === "vcs_metadata") return { ok: false, reason: "vcs_metadata" };
 
-    if (resolved.reason === "path_traversal") return { ok: false, reason: "escapes_root" };
-
-    return { ok: false, reason: "invalid_target" };
+    return {
+      ok: false,
+      reason: resolved.reason === "path_traversal" ? "escapes_root" : "invalid_target",
+    };
   }
 
   return { ok: true, portableTarget, resolvedRelativePath: resolved.normalized };
 }
-
-export const isSymlinkUnsupportedError = (error: NodeJS.ErrnoException | Error | null): boolean => {
-  const code = errnoCode(error);
-
-  return code !== undefined && SYMLINK_UNSUPPORTED_CODES.has(code);
-};
 
 export interface LocalMirrorFsCapabilities {
   readonly dev: number;
@@ -212,8 +210,6 @@ export interface LocalMirrorFsCapabilities {
   readonly supportsExecBit: boolean;
   readonly supportsClone: boolean;
 }
-
-const defaultCapsCache = new Map<number, LocalMirrorFsCapabilities>();
 
 const okBool = (p: Promise<unknown>) =>
   p.then(
@@ -242,7 +238,7 @@ export async function probeFsCapabilities(
 
   try {
     await NodeFSP.writeFile(lower, "wino-probe", { mode: 0o600 });
-    const caseSensitive = !(await okBool(NodeFSP.lstat(NodePath.join(rootDir, `${base}-A`))));
+    const caseSensitive = !(await okBool(NodeFSP.lstat(at("-A"))));
 
     const supportsExecBit =
       platform !== "win32" &&
@@ -274,8 +270,6 @@ export async function probeFsCapabilities(
     await Promise.all([link, clone, lower].map((p) => NodeFSP.unlink(p).catch(() => undefined)));
   }
 }
-
-export const WINDOWS_RENAME_RETRY_DELAYS_MS = [20, 50, 100, 250] as const;
 
 export interface RenameWithRetryOptions {
   readonly platform?: NodeJS.Platform;

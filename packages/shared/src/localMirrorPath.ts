@@ -21,9 +21,8 @@ export function isBlockedLocalMirrorVcsSegment(segment: string): boolean {
     const colon = c.indexOf(":");
     const base = (colon === -1 ? c : c.slice(0, colon)).replace(/[. ]+$/, "").toUpperCase();
 
-    if (base === ".GIT" || base === ".HG" || base === ".SVN" || WINDOWS_GIT_SHORT_NAME.test(base)) {
+    if (base === ".GIT" || base === ".HG" || base === ".SVN" || WINDOWS_GIT_SHORT_NAME.test(base))
       return true;
-    }
   }
 
   return false;
@@ -48,13 +47,11 @@ export function validateUntrustedRelativePath(relativePath: string): UntrustedRe
   if (!relativePath || relativePath.includes("\0")) return { ok: false, reason: "invalid_path" };
 
   if (
-    relativePath.startsWith("/") ||
-    relativePath.startsWith("\\") ||
+    /^[/\\]/.test(relativePath) ||
     WINDOWS_DRIVE_PREFIX.test(relativePath) ||
     isNetworkPath(relativePath)
-  ) {
+  )
     return { ok: false, reason: "path_traversal" };
-  }
 
   for (const seg of relativePath.split(/[\\/]/)) {
     if (seg === "..") return { ok: false, reason: "path_traversal" };
@@ -74,9 +71,8 @@ export function validateUntrustedRelativePath(relativePath: string): UntrustedRe
       seg.endsWith(" ") ||
       seg.includes(":") ||
       WINDOWS_RESERVED_BASENAME.test(seg)
-    ) {
+    )
       return { ok: false, reason: "windows_reserved" };
-    }
   }
 
   return { ok: true, normalized, segments };
@@ -106,17 +102,14 @@ export function relativePathWithinWorkspace(
   return matched && target.length > prefix.length ? target.slice(prefix.length) : null;
 }
 
-export function toReadableSlug(label: string, fallback: string, maxLength = 24): string {
-  const cleaned = label
+export const toReadableSlug = (label: string, fallback: string, maxLength = 24): string =>
+  label
     .normalize("NFKD")
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "")
     .slice(0, maxLength)
-    .replace(/-+$/g, "");
-
-  return cleaned || fallback;
-}
+    .replace(/-+$/g, "") || fallback;
 
 export const errnoCode = (cause: unknown): string | undefined =>
   Predicate.isObject(cause) && "code" in cause && Predicate.isString(cause.code)
