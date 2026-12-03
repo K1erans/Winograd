@@ -492,8 +492,13 @@ export function createStreamingPackDecoder(handlers: StreamingPackDecoderHandler
     while (f.out.length) {
       const c = f.out.shift()!;
 
-      if (f.parser) for (const r of f.parser.push(c)) await handlers.onRecord(f.kind, r);
-      else f.ctrl.push(Buffer.from(c.buffer, c.byteOffset, c.byteLength));
+      if (f.parser) {
+        for (const r of f.parser.push(c)) {
+          const p = handlers.onRecord(f.kind, r);
+
+          if (p) await p;
+        }
+      } else f.ctrl.push(Buffer.from(c.buffer, c.byteOffset, c.byteLength));
     }
   };
 

@@ -16,45 +16,8 @@ import {
   getLocalEnvironmentEnabled,
   setLocalEnvironmentEnabled,
 } from "./methods/localEnvironment.ts";
-import {
-  copyLocalPath,
-  openLocalPath,
-  openLocalProfile,
-  openLocalTerminal,
-  probeLocalEditors,
-} from "./methods/localLauncher.ts";
-import {
-  abortLocalMirrorMassDelete,
-  cancelLocalMirrorOpenWorkspace,
-  cancelLocalMirrorPrewarm,
-  clearLocalMirrorCache,
-  closeLocalMirrorFile,
-  confirmLocalMirrorMassDelete,
-  downloadSkippedLocalMirrorFile,
-  getLocalMirrorCacheStats,
-  getLocalMirrorConflictDiff,
-  getLocalMirrorDiagnostics,
-  getLocalMirrorState,
-  listLocalMirrorConflicts,
-  listLocalMirrors,
-  listLocalMirrorStatus,
-  materializeLocalMirrorFile,
-  notifyLocalMirrorRouteChange,
-  openLocalMirrorWorkspace,
-  openLocalMirrorWorkspaceNow,
-  pauseLocalMirror,
-  pinLocalMirror,
-  prewarmLocalMirrorProject,
-  prewarmLocalMirrorWorktree,
-  notifyLocalMirrorWorktreeDeleted,
-  purgeLocalMirrorEnvironment,
-  removeLocalMirror,
-  resolveLocalMirrorAccess,
-  resolveLocalMirrorConflict,
-  resumeLocalMirror,
-  setLocalMirrorPrewarmEnabled,
-  stopLocalMirror,
-} from "./methods/localMirror.ts";
+import { LOCAL_LAUNCHER_IPC_METHODS } from "./methods/localLauncher.ts";
+import { LOCAL_MIRROR_IPC_METHODS } from "./methods/localMirror.ts";
 import {
   getAdvertisedEndpoints,
   getServerExposureState,
@@ -214,41 +177,9 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
   yield* ipc.handle(revealWindow);
   yield* ipc.handle(syncHtmlFullscreen);
   yield* ipc.handle(probeRemoteEditors);
-  yield* ipc.handle(probeLocalEditors);
-  yield* ipc.handle(openLocalPath);
-  yield* ipc.handle(openLocalProfile);
-  yield* ipc.handle(copyLocalPath);
-  yield* ipc.handle(openLocalTerminal);
-  yield* ipc.handle(materializeLocalMirrorFile);
-  yield* ipc.handle(downloadSkippedLocalMirrorFile);
-  yield* ipc.handle(closeLocalMirrorFile);
-  yield* ipc.handle(listLocalMirrorStatus);
-  yield* ipc.handle(openLocalMirrorWorkspace);
-  yield* ipc.handle(cancelLocalMirrorOpenWorkspace);
-  yield* ipc.handle(openLocalMirrorWorkspaceNow);
-  yield* ipc.handle(stopLocalMirror);
-  yield* ipc.handle(pauseLocalMirror);
-  yield* ipc.handle(resumeLocalMirror);
-  yield* ipc.handle(getLocalMirrorDiagnostics);
-  yield* ipc.handle(getLocalMirrorState);
-  yield* ipc.handle(listLocalMirrors);
-  yield* ipc.handle(listLocalMirrorConflicts);
-  yield* ipc.handle(getLocalMirrorConflictDiff);
-  yield* ipc.handle(resolveLocalMirrorConflict);
-  yield* ipc.handle(confirmLocalMirrorMassDelete);
-  yield* ipc.handle(abortLocalMirrorMassDelete);
-  yield* ipc.handle(pinLocalMirror);
-  yield* ipc.handle(removeLocalMirror);
-  yield* ipc.handle(clearLocalMirrorCache);
-  yield* ipc.handle(getLocalMirrorCacheStats);
-  yield* ipc.handle(purgeLocalMirrorEnvironment);
-  yield* ipc.handle(notifyLocalMirrorWorktreeDeleted);
-  yield* ipc.handle(resolveLocalMirrorAccess);
-  yield* ipc.handle(notifyLocalMirrorRouteChange);
-  yield* ipc.handle(prewarmLocalMirrorProject);
-  yield* ipc.handle(prewarmLocalMirrorWorktree);
-  yield* ipc.handle(cancelLocalMirrorPrewarm);
-  yield* ipc.handle(setLocalMirrorPrewarmEnabled);
+
+  for (const m of [...LOCAL_LAUNCHER_IPC_METHODS, ...LOCAL_MIRROR_IPC_METHODS])
+    yield* ipc.handle(m);
   yield* ipc.handle(getUpdateState);
   yield* ipc.handle(setUpdateChannel);
   yield* ipc.handle(downloadUpdate);

@@ -518,12 +518,14 @@ export function createLocalMirrorSingleFileEngine(options: LocalMirrorSingleFile
         queue: Promise.resolve(),
       };
 
-      await saveAncestor(entry, {
-        sha256: f.sha256,
-        executable: f.executable,
-        sizeBytes: f.bytes.byteLength,
-        mtimeMs: w.mtimeMs,
-      });
+      void rt.track(
+        saveAncestor(entry, {
+          sha256: f.sha256,
+          executable: f.executable,
+          sizeBytes: f.bytes.byteLength,
+          mtimeMs: w.mtimeMs,
+        }).catch(() => undefined),
+      );
       tracked.set(entry.key, entry);
       ensureParentWatcher(entry);
       emit();

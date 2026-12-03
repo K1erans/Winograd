@@ -1,5 +1,6 @@
 // @effect-diagnostics globalFetch:off globalDate:off nodeBuiltinImport:off -- Runs inside the Electron UtilityProcess sync engine for 4-stream H2/H3 pack hydration.
 import * as NodeCrypto from "node:crypto";
+import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
@@ -12,7 +13,7 @@ import * as Pack from "@t3tools/shared/localMirrorPack";
 import type { LocalMirrorEntrySnapshot } from "@t3tools/shared/localMirrorReconcile";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { resolveWorkspaceMirrorChildPath } from "./LocalMirrorCacheLayout.ts";
+import { resolveWorkspaceMirrorChildPath as childPath } from "./LocalMirrorCacheLayout.ts";
 import type { LocalMirrorDiagnostics } from "./LocalMirrorDiagnostics.ts";
 import * as S from "./localMirrorShared.ts";
 
@@ -40,7 +41,7 @@ type HydrateError = {
   readonly message: string;
 };
 
-type HydrateWorkspaceResult =
+type HydrateResult =
   | {
       readonly ok: true;
       readonly launchWave: 0 | 1;
@@ -150,12 +151,13 @@ export function createLocalMirrorPackHydrator(options: {
     readonly renameOptions?: FsT.RenameWithRetryOptions | undefined;
     readonly filterOverrides?: C.LocalMirrorFilterOverrides | undefined;
     readonly sendFilterQueryParams?: boolean | undefined;
+    readonly preflightWarmWave1Shards?: number | undefined;
     readonly preserveExistingDirTo?: string | undefined;
     readonly onFileBlobHydrated?:
       | ((sha256: string, bytes: Uint8Array) => void | Promise<void>)
       | undefined;
     readonly onCaseCollision?:
-      | ((collision: {
+      | ((c: {
           readonly relativePath: string;
           readonly collidingPath: string;
           readonly isDir: boolean;
@@ -169,7 +171,7 @@ export function createLocalMirrorPackHydrator(options: {
     readonly stopAfterWave1?: boolean | undefined;
     readonly signal?: AbortSignal | undefined;
     readonly emitProgress?: boolean | undefined;
-  }): Promise<HydrateWorkspaceResult> => {
+  }): Promise<HydrateResult> => {
     if (input.signal?.aborted) return mapHttpErr(null, true);
     const target = input.target ?? {};
     const caseSensitive = input.caseSensitive ?? true;
@@ -178,7 +180,8 @@ export function createLocalMirrorPackHydrator(options: {
     const editorClass = Gate.classifyLocalMirrorEditorProfile(target);
     const abort = new AbortController();
 
-    const [preempted, suppressed, overlayWritten] = [
+    const [preempted, suppressed, overlayWritten, createdStageDirs] = [
+      new Set<string>(),
       new Set<string>(),
       new Set<string>(),
       new Set<string>(),
@@ -191,10 +194,11 @@ export function createLocalMirrorPackHydrator(options: {
     const wsKey = wsKeyOf(input.environmentId, input.workspaceRoot);
     const stageDir = NodePath.join(input.stagingDirPath, `.stage-${NodeCrypto.randomUUID()}`);
     await S.mkdirp(stageDir);
+    createdStageDirs.add(stageDir);
 
     if (platform !== "win32") await NodeFSP.chmod(stageDir, 0o700);
     let rootPhase: "staging" | "renaming" | "live" = "staging";
-    let stageWrites = 0;
+    let [stageWrites, syncBatch] = [0, 0];
     let wakeStageDrain: (() => void) | null = null;
     let wakeRename!: () => void;
     const renameDone = new Promise<void>((r) => void (wakeRename = r));
@@ -347,6 +351,32 @@ export function createLocalMirrorPackHydrator(options: {
       wakeRename();
     };
 
+    const cacheHydratedBlob = (rec: Pack.LocalMirrorPackDedupRecord) => {
+      if (input.onFileBlobHydrated && totalFiles <= 256 && cachedBlobs < 256) {
+        cachedBlobs += 1;
+        trackBg(
+          Promise.resolve(input.onFileBlobHydrated(rec.sha256, rec.bytes)).catch(() => undefined),
+        );
+      }
+    };
+
+    const recordAncestor = (
+      norm: string,
+      rec: Pack.LocalMirrorPackDedupRecord,
+      mtimeMs: number,
+      isOverlay: boolean,
+    ) => {
+      if (isOverlay) overlayWritten.add(norm);
+      input.ancestor.set(norm, {
+        kind: "file",
+        sha256: rec.sha256,
+        executable: rec.executable,
+        sizeBytes: rec.bytes.byteLength,
+        mtimeMs,
+      });
+      completedFiles += 1;
+    };
+
     const writeRecord = async (kind: number, rec: Pack.LocalMirrorPackDedupRecord) => {
       if (session.cancelled) return;
 
@@ -360,7 +390,7 @@ export function createLocalMirrorPackHydrator(options: {
 
       for (const rel of rec.paths) {
         if (Filter.isExcludedLocalMirrorPath(rel, filter)) continue;
-        const c = resolveWorkspaceMirrorChildPath(input.localPath, rel);
+        const c = childPath(input.localPath, rel);
 
         if (!c.ok) continue;
         const norm = c.normalizedRelativePath;
@@ -408,14 +438,32 @@ export function createLocalMirrorPackHydrator(options: {
 
           if (staging) {
             const abs = NodePath.join(stageDir, ...rel.split("/"));
-            await S.assertSafeLocalChildPath(stageDir, abs);
-            await S.mkdirp(NodePath.dirname(abs));
-            await NodeFSP.writeFile(abs, rec.bytes, { mode });
+            const dir = NodePath.dirname(abs);
 
-            if (rec.executable && supportsExec) await NodeFSP.chmod(abs, mode);
+            if (!createdStageDirs.has(dir)) {
+              await S.assertSafeLocalChildPath(stageDir, dir);
+              await S.mkdirp(dir);
+              createdStageDirs.add(dir);
+            }
+
+            if (rec.bytes.byteLength <= 65_536) {
+              NodeFS.writeFileSync(abs, rec.bytes, { mode });
+
+              if (rec.executable && supportsExec) NodeFS.chmodSync(abs, mode);
+
+              if (++syncBatch >= 128) {
+                syncBatch = 0;
+                await new Promise<void>((r) => setImmediate(r));
+              }
+            } else {
+              await NodeFSP.writeFile(abs, rec.bytes, { mode });
+
+              if (rec.executable && supportsExec) await NodeFSP.chmod(abs, mode);
+            }
+
             mtimeMs = nowMs();
           } else {
-            const c = resolveWorkspaceMirrorChildPath(input.localPath, rel);
+            const c = childPath(input.localPath, rel);
 
             if (!c.ok) continue;
             mtimeMs = (
@@ -432,23 +480,10 @@ export function createLocalMirrorPackHydrator(options: {
             ).mtimeMs;
           }
 
-          if (isOverlay) overlayWritten.add(rel);
-          input.ancestor.set(rel, {
-            kind: "file",
-            sha256: rec.sha256,
-            executable: rec.executable,
-            sizeBytes: rec.bytes.byteLength,
-            mtimeMs,
-          });
-          completedFiles += 1;
+          recordAncestor(rel, rec, mtimeMs, isOverlay);
         }
 
-        if (input.onFileBlobHydrated && totalFiles <= 256 && cachedBlobs < 256) {
-          cachedBlobs += 1;
-          trackBg(
-            Promise.resolve(input.onFileBlobHydrated(rec.sha256, rec.bytes)).catch(() => undefined),
-          );
-        }
+        cacheHydratedBlob(rec);
       } finally {
         if (staging && --stageWrites === 0 && wakeStageDrain) {
           const w = wakeStageDrain;
@@ -464,6 +499,7 @@ export function createLocalMirrorPackHydrator(options: {
       onBytes: (n: number) => void,
       shard?: number,
       shards?: number,
+      includeWave0?: boolean,
     ): Promise<{ readonly ok: true } | HydrateError> => {
       const release = await acquireStream(input.environmentId, hi);
 
@@ -479,6 +515,8 @@ export function createLocalMirrorPackHydrator(options: {
         if (shard !== undefined) qs.set("shard", String(shard));
 
         if (shards !== undefined) qs.set("shards", String(shards));
+
+        if (includeWave0) qs.set("includeWave0", "1");
 
         if (expectedRev !== undefined) qs.set("revision", String(expectedRev));
 
@@ -551,7 +589,7 @@ export function createLocalMirrorPackHydrator(options: {
 
               for (const rel of m.prodLeafDirs?.length ? [...m.prodLeafDirs, ...m.dirs] : m.dirs) {
                 if (Filter.isExcludedLocalMirrorDirectory(rel, filter)) continue;
-                const c = resolveWorkspaceMirrorChildPath(input.localPath, rel);
+                const c = childPath(input.localPath, rel);
 
                 if (!c.ok) continue;
 
@@ -574,14 +612,32 @@ export function createLocalMirrorPackHydrator(options: {
                   input.ancestor.set(c.normalizedRelativePath, { kind: "dir", mtimeMs: 0 });
               }
 
-              await S.runConcurrent(Pack.dedupeLeafDirectories(accepted), 32, async (rel) => {
-                const c = resolveWorkspaceMirrorChildPath(root, rel);
+              const leaves = Pack.dedupeLeafDirectories(accepted);
 
-                if (c.ok) {
-                  await S.assertSafeLocalChildPath(root, c.localPath);
-                  await S.mkdirp(c.localPath);
+              if (root === stageDir) {
+                for (const rel of leaves) {
+                  const c = childPath(root, rel);
+
+                  if (!c.ok) continue;
+                  NodeFS.mkdirSync(c.localPath, { recursive: true, mode: 0o700 });
+
+                  for (
+                    let cur = c.localPath;
+                    cur !== stageDir && !createdStageDirs.has(cur);
+                    cur = NodePath.dirname(cur)
+                  )
+                    createdStageDirs.add(cur);
                 }
-              });
+              } else {
+                await S.runConcurrent(leaves, 32, async (rel) => {
+                  const c = childPath(root, rel);
+
+                  if (c.ok) {
+                    await S.assertSafeLocalChildPath(root, c.localPath);
+                    await S.mkdirp(c.localPath);
+                  }
+                });
+              }
             } else if (kind === FK.OVERLAY_DELETES) {
               const dels = Option.getOrNull(decodeDeletes(dec.decode(payload)));
 
@@ -592,7 +648,7 @@ export function createLocalMirrorPackHydrator(options: {
               const root = rootPhase === "staging" ? stageDir : input.localPath;
 
               for (const rel of dels) {
-                const c = resolveWorkspaceMirrorChildPath(root, rel);
+                const c = childPath(root, rel);
 
                 if (!c.ok) continue;
                 await S.assertSafeLocalChildPath(root, c.localPath).catch(() => null);
@@ -602,20 +658,66 @@ export function createLocalMirrorPackHydrator(options: {
               }
             }
           },
-          onRecord: async (kind, record) => {
+          onRecord: (kind, record) => {
             if (wave === "0" && kind === FK.WAVE1) legacyCombined = true;
 
             if (firstErr) return;
 
-            while (inFlight.size >= 24) await Promise.race(inFlight);
+            // Zero-Promise fast path for small staging files (Wave 0+1 launch path).
+            if (
+              rootPhase === "staging" &&
+              !session.cancelled &&
+              caseSensitive &&
+              record.bytes.byteLength <= 65_536 &&
+              record.paths.every((p) => /^[\x00-\x7f]+$/.test(p))
+            ) {
+              const isOverlay = kind === FK.OVERLAY;
+              const mode = FsT.modeForExecutableBit(record.executable);
+              const ts = nowMs();
 
-            if (firstErr) return;
+              for (const rel of record.paths) {
+                if (Filter.isExcludedLocalMirrorPath(rel, filter)) continue;
+                const c = childPath(stageDir, rel);
 
-            const p = writeRecord(kind, record)
-              .catch((e) => void (firstErr ??= e instanceof Error ? e : new Error(String(e))))
-              .finally(() => inFlight.delete(p));
+                if (!c.ok) continue;
+                const norm = c.normalizedRelativePath;
 
-            inFlight.add(p);
+                if (!isOverlay && (suppressed.has(norm) || overlayWritten.has(norm))) continue;
+                const dir = NodePath.dirname(c.localPath);
+
+                if (!createdStageDirs.has(dir)) {
+                  NodeFS.mkdirSync(dir, { recursive: true, mode: 0o700 });
+                  createdStageDirs.add(dir);
+                }
+
+                NodeFS.writeFileSync(c.localPath, record.bytes, { mode });
+
+                if (record.executable && supportsExec) NodeFS.chmodSync(c.localPath, mode);
+                recordAncestor(norm, record, ts, isOverlay);
+              }
+
+              cacheHydratedBlob(record);
+
+              if (++syncBatch >= 256) {
+                syncBatch = 0;
+
+                return new Promise<void>((r) => setImmediate(r));
+              }
+
+              return;
+            }
+
+            return (async () => {
+              while (inFlight.size >= 24) await Promise.race(inFlight);
+
+              if (firstErr) return;
+
+              const p = writeRecord(kind, record)
+                .catch((e) => void (firstErr ??= e instanceof Error ? e : new Error(String(e))))
+                .finally(() => inFlight.delete(p));
+
+              inFlight.add(p);
+            })();
           },
         });
 
@@ -651,7 +753,7 @@ export function createLocalMirrorPackHydrator(options: {
       }
     };
 
-    const okResult = (launchWave: 0 | 1, backgroundSyncing: boolean): HydrateWorkspaceResult => ({
+    const okResult = (launchWave: 0 | 1, backgroundSyncing: boolean): HydrateResult => ({
       ok: true,
       launchWave,
       backgroundSyncing,
@@ -664,78 +766,98 @@ export function createLocalMirrorPackHydrator(options: {
       preservedDir,
     });
 
-    const finishImmediate = async (syncPost: boolean): Promise<HydrateWorkspaceResult> => {
+    const finishImmediate = async (): Promise<HydrateResult> => {
       await promote();
       emitProgress("complete", 0);
       finishSession();
-
-      if (syncPost) await input.onBackgroundComplete?.();
-      else trackBg(Promise.resolve(input.onBackgroundComplete?.()).catch(() => undefined));
+      await input.onBackgroundComplete?.();
 
       return okResult(1, false);
     };
 
-    emitProgress("wave0", null);
-    const w0 = await streamPack("0", true, (n) => void (w0Bytes += n));
-
-    if (!w0.ok) return failClean(w0);
-    const w0Ms = Math.max(0, nowMs() - w0Start);
-    options.diagnostics?.recordWaveTiming(0, w0Ms, { bytesTransferred: w0Bytes });
-
-    if (w0Bytes > 0 && w0Ms > 0) w0Rate = (w0Bytes * 1000) / w0Ms;
-    w0Done = true;
-    const meta0 = getMeta();
-
-    if (legacyCombined || meta0?.wave1Shards === undefined) {
-      if (session.cancelled) return failClean(mapHttpErr(null, true));
-      w1Done = true;
-      options.diagnostics?.recordPackComplete(w0Ms, {
-        fileCount: totalFiles,
-        skippedLargeFiles: skippedLarge,
-      });
-
-      return finishImmediate(input.stopAfterWave1 === true);
-    }
-
-    const wc = meta0.waveCounts;
-
-    const [hasW1, hasW2, hasW3] = [
-      wc === undefined || (wc[1] ?? 0) > 0,
-      !input.stopAfterWave1 && (wc === undefined || (wc[2] ?? 0) > 0),
-      !input.stopAfterWave1 && (wc === undefined || (wc[3] ?? 0) > 0),
-    ];
-
-    if (!hasW1) w1Done = true;
-    evalGate();
-    w1Start = nowMs();
-    const shards = meta0.wave1Shards ?? C.LOCAL_MIRROR_DEFAULT_WAVE1_SHARDS;
-
-    const wave1Promise: Promise<{ readonly ok: true } | HydrateError> = hasW1
-      ? Promise.all(
-          Array.from({ length: shards }, (_, i) =>
-            streamPack("1", false, (n) => ((w1Bytes += n), evalGate()), i, shards),
+    const fetchWave1Shards = (shards: number, pipelined: boolean) =>
+      Promise.all(
+        Array.from({ length: shards }, (_, i) =>
+          streamPack(
+            "1",
+            pipelined && i === 0,
+            (n) => ((w1Bytes += n), evalGate()),
+            i,
+            shards,
+            pipelined && i === 0,
           ),
-        ).then((results) => {
-          const bad = results.find((r) => !r.ok);
+        ),
+      ).then((results) => {
+        const bad = results.find((r) => !r.ok);
 
-          if (bad && !bad.ok) {
-            if (!gateResolved) {
-              gateResolved = true;
-              resolveGate("cancelled");
-            }
-
-            return bad;
+        if (bad && !bad.ok) {
+          if (!gateResolved) {
+            gateResolved = true;
+            resolveGate("cancelled");
           }
 
-          w1Done = true;
-          options.diagnostics?.recordWaveTiming(1, Math.max(0, nowMs() - w1Start), {
-            bytesTransferred: w1Bytes,
-          });
-          evalGate();
+          return bad;
+        }
 
-          return { ok: true as const };
-        })
-      : Promise.resolve({ ok: true as const });
+        if (pipelined) {
+          const wc = getMeta()?.waveCounts;
+          hasW2 = !input.stopAfterWave1 && (wc === undefined || (wc[2] ?? 0) > 0);
+          hasW3 = !input.stopAfterWave1 && (wc === undefined || (wc[3] ?? 0) > 0);
+          w0Done = true;
+        }
+
+        w1Done = true;
+        options.diagnostics?.recordWaveTiming(1, Math.max(0, nowMs() - w1Start), {
+          bytesTransferred: w1Bytes,
+        });
+        evalGate();
+
+        return { ok: true as const };
+      });
+
+    let [hasW2, hasW3] = [!input.stopAfterWave1, !input.stopAfterWave1];
+    let wave1Promise: Promise<{ readonly ok: true } | HydrateError>;
+    const warmShards = input.preflightWarmWave1Shards;
+
+    if (warmShards !== undefined && warmShards >= 1 && warmShards <= cap) {
+      w1Start = w0Start;
+      emitProgress("wave0", null);
+      wave1Promise = fetchWave1Shards(warmShards, true);
+    } else {
+      emitProgress("wave0", null);
+      const w0 = await streamPack("0", true, (n) => void (w0Bytes += n));
+
+      if (!w0.ok) return failClean(w0);
+      const w0Ms = Math.max(0, nowMs() - w0Start);
+      options.diagnostics?.recordWaveTiming(0, w0Ms, { bytesTransferred: w0Bytes });
+
+      if (w0Bytes > 0 && w0Ms > 0) w0Rate = (w0Bytes * 1000) / w0Ms;
+      w0Done = true;
+      const meta0 = getMeta();
+
+      if (legacyCombined || meta0?.wave1Shards === undefined) {
+        if (session.cancelled) return failClean(mapHttpErr(null, true));
+        w1Done = true;
+        options.diagnostics?.recordPackComplete(w0Ms, {
+          fileCount: totalFiles,
+          skippedLargeFiles: skippedLarge,
+        });
+
+        return finishImmediate();
+      }
+
+      const wc = meta0.waveCounts;
+      const hasW1 = wc === undefined || (wc[1] ?? 0) > 0;
+      hasW2 = !input.stopAfterWave1 && (wc === undefined || (wc[2] ?? 0) > 0);
+      hasW3 = !input.stopAfterWave1 && (wc === undefined || (wc[3] ?? 0) > 0);
+
+      if (!hasW1) w1Done = true;
+      evalGate();
+      w1Start = nowMs();
+      wave1Promise = hasW1
+        ? fetchWave1Shards(meta0.wave1Shards ?? C.LOCAL_MIRROR_DEFAULT_WAVE1_SHARDS, false)
+        : Promise.resolve({ ok: true as const });
+    }
 
     const resolveW1Fail = (o: { readonly ok: true } | HydrateError): HydrateError =>
       session.cancelled
@@ -752,7 +874,7 @@ export function createLocalMirrorPackHydrator(options: {
     if (input.stopAfterWave1) {
       const w1 = await wave1Promise;
 
-      return session.cancelled || !w1.ok ? failClean(resolveW1Fail(w1)) : finishImmediate(true);
+      return session.cancelled || !w1.ok ? failClean(resolveW1Fail(w1)) : finishImmediate();
     }
 
     await promote();

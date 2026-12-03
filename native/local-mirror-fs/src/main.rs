@@ -1,7 +1,8 @@
-use local_mirror_fs::scanner::{DEFAULT_MAX_FILE_BYTES, StatCacheEntry, scan_tree_json};
+use local_mirror_fs::scanner::{DEFAULT_MAX_FILE_BYTES, ScanResult, StatCacheEntry, scan_tree};
 use local_mirror_fs::watcher::{
     DEFAULT_POLL_INTERVAL_MS, RawWatchEvent, WatchManager, WatchSpec, backend_name,
 };
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeSet, HashMap};
 use std::io::{self, BufRead, BufWriter, Write};
@@ -13,8 +14,7 @@ use std::time::{Duration, Instant};
 const VER: u64 = 1;
 const SETTLE_MS: u64 = 50;
 enum Msg {
-    Cmd(Value),
-    Bad(String),
+    Line(String),
     Watch(RawWatchEvent),
     Eof,
 }
@@ -50,13 +50,88 @@ fn strs(v: &Value) -> Vec<String> {
         .collect()
 }
 
-fn handle_cmd<W: Write>(
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ScanCmd {
+    version: u64,
+    request_id: String,
+    root: PathBuf,
+    #[serde(default)]
+    stat_cache: HashMap<String, StatCacheEntry>,
+    #[serde(default = "def_max_b")]
+    max_file_bytes: u64,
+    #[serde(default)]
+    ignore_dirs: Vec<String>,
+    #[serde(default = "def_true")]
+    compute_sha256: bool,
+}
+fn def_max_b() -> u64 {
+    DEFAULT_MAX_FILE_BYTES
+}
+fn def_true() -> bool {
+    true
+}
+
+fn handle_line<W: Write>(
     w: &mut W,
     mgr: &WatchManager,
     settles: &mut HashMap<String, Duration>,
     pending: &mut HashMap<String, Pending>,
-    c: Value,
+    line: &str,
 ) -> bool {
+    if line.contains("\"scan\"")
+        && let Ok(sc) = serde_json::from_str::<ScanCmd>(line)
+    {
+        if sc.version != VER {
+            err(
+                w,
+                Some(&sc.request_id),
+                None,
+                "unsupported_version",
+                "bad version",
+            );
+            return true;
+        }
+        #[derive(Serialize)]
+        #[serde(rename_all = "camelCase")]
+        struct ScanMsg<'a> {
+            version: u64,
+            #[serde(rename = "type")]
+            kind: &'static str,
+            request_id: &'a str,
+            #[serde(flatten)]
+            result: ScanResult,
+        }
+        match scan_tree(
+            &sc.root,
+            &sc.stat_cache,
+            sc.max_file_bytes,
+            &sc.ignore_dirs,
+            sc.compute_sha256,
+        ) {
+            Ok(result) => {
+                let msg = ScanMsg {
+                    version: VER,
+                    kind: "scanResult",
+                    request_id: &sc.request_id,
+                    result,
+                };
+                let _ = serde_json::to_writer(&mut *w, &msg)
+                    .map_err(io::Error::other)
+                    .and_then(|()| w.write_all(b"\n"))
+                    .and_then(|()| w.flush());
+            }
+            Err(e) => err(w, Some(&sc.request_id), None, "scan_failed", e),
+        }
+        return true;
+    }
+    let mut c: Value = match serde_json::from_str(line) {
+        Ok(v) => v,
+        Err(e) => {
+            err(w, None, None, "invalid_command", e);
+            return true;
+        }
+    };
     let req = c["requestId"].as_str();
     if c["version"].as_u64() != Some(VER) {
         err(w, req, None, "unsupported_version", "bad version");
@@ -107,21 +182,42 @@ fn handle_cmd<W: Write>(
             }
         }
         "scan" => {
-            let (Some(rid), Some(root)) = (req, c["root"].as_str()) else {
+            #[derive(Serialize)]
+            #[serde(rename_all = "camelCase")]
+            struct ScanMsg<'a> {
+                version: u64,
+                #[serde(rename = "type")]
+                kind: &'static str,
+                request_id: &'a str,
+                #[serde(flatten)]
+                result: ScanResult,
+            }
+            let (Some(rid), Some(root)) = (
+                req.map(str::to_owned),
+                c["root"].as_str().map(PathBuf::from),
+            ) else {
                 err(w, req, None, "invalid_command", "missing requestId/root");
                 return true;
             };
-            let cache: HashMap<String, StatCacheEntry> =
-                serde_json::from_value(c["statCache"].clone()).unwrap_or_default();
             let max_b = c["maxFileBytes"].as_u64().unwrap_or(DEFAULT_MAX_FILE_BYTES);
             let hash = c["computeSha256"].as_bool().unwrap_or(true);
             let ign = strs(&c["ignoreDirs"]);
-            match scan_tree_json(&PathBuf::from(root), &cache, max_b, &ign, hash) {
-                Ok(mut res) => {
-                    res["type"] = json!("scanResult");
-                    let _ = send(w, Some(rid), res);
+            let cache: HashMap<String, StatCacheEntry> =
+                serde_json::from_value(c["statCache"].take()).unwrap_or_default();
+            match scan_tree(&root, &cache, max_b, &ign, hash) {
+                Ok(result) => {
+                    let msg = ScanMsg {
+                        version: VER,
+                        kind: "scanResult",
+                        request_id: &rid,
+                        result,
+                    };
+                    let _ = serde_json::to_writer(&mut *w, &msg)
+                        .map_err(io::Error::other)
+                        .and_then(|()| w.write_all(b"\n"))
+                        .and_then(|()| w.flush());
                 }
-                Err(e) => err(w, Some(rid), None, "scan_failed", e),
+                Err(e) => err(w, Some(&rid), None, "scan_failed", e),
             }
         }
         other => err(w, req, None, "invalid_command", format!("unknown: {other}")),
@@ -150,14 +246,7 @@ fn main() {
     thread::spawn(move || {
         for line in io::stdin().lock().lines().map_while(Result::ok) {
             let t = line.trim();
-            if !t.is_empty()
-                && stx
-                    .send(
-                        serde_json::from_str::<Value>(t)
-                            .map_or_else(|e| Msg::Bad(e.to_string()), Msg::Cmd),
-                    )
-                    .is_err()
-            {
+            if !t.is_empty() && stx.send(Msg::Line(t.to_owned())).is_err() {
                 break;
             }
         }
@@ -206,7 +295,6 @@ fn main() {
         };
         match msg {
             Msg::Eof => break,
-            Msg::Bad(m) => err(&mut w, None, None, "invalid_command", m),
             Msg::Watch(RawWatchEvent::Change(wid, rel)) => {
                 let now = Instant::now();
                 let s = settles
@@ -229,8 +317,8 @@ fn main() {
                     break;
                 }
             }
-            Msg::Cmd(c) => {
-                if !handle_cmd(&mut w, &mgr, &mut settles, &mut pending, c) {
+            Msg::Line(s) => {
+                if !handle_line(&mut w, &mgr, &mut settles, &mut pending, &s) {
                     break;
                 }
             }

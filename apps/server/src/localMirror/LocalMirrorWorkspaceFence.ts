@@ -226,6 +226,34 @@ const make = Effect.gen(function* () {
     let folder = selfDir ? abs : path.dirname(abs);
     let child = selfDir ? undefined : path.basename(abs);
 
+    if (stopAt !== undefined) {
+      const chain: Array<{ readonly dir: string; readonly ch: string | undefined }> = [];
+
+      while (true) {
+        chain.push({ dir: folder, ch: child });
+
+        if (folder === stopAt) break;
+        const parent = path.dirname(folder);
+
+        if (parent === folder) break;
+        child = path.basename(folder);
+        folder = parent;
+      }
+
+      const probes = await Promise.all(chain.map((x) => probeBareDir(path, x.dir)));
+
+      for (let i = 0; i < chain.length; i++) {
+        const p = probes[i]!;
+
+        if (isBareProbe(p) || (isWrite && wouldCreateBareRepo(p, chain[i]!.ch))) return true;
+
+        if (chain[i]!.dir !== stopAt && (p.dotGit?.isFile() || p.dotGit?.isDirectory()))
+          return false;
+      }
+
+      return false;
+    }
+
     while (true) {
       const p = await probeBareDir(path, folder);
 
