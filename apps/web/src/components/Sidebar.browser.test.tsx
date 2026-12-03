@@ -17,7 +17,7 @@ import {
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { act, fakeTimers, render } from "../../test/render";
@@ -786,5 +786,76 @@ describe("sidebar settled pagination", () => {
     const loadedRows = screen.container.querySelectorAll("[data-thread-item]").length;
     await act(() => moreButton.click());
     expect(screen.container.querySelectorAll("[data-thread-item]")).toHaveLength(loadedRows);
+  });
+});
+
+describe("sidebar view", () => {
+  async function renderSidebarView(threads: readonly ReturnType<typeof makeThreadFixture>[]) {
+    const previousSettings = getClientSettings();
+    onTestFinished(() => __setClientSettingsForTests(previousSettings));
+    __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
+    const environmentId = EnvironmentId.make("local");
+    const demo = project("demo");
+
+    vi.mocked(usePrimaryEnvironmentId).mockReturnValue(environmentId);
+    vi.mocked(useConnectedEnvironmentIds).mockReturnValue([environmentId]);
+    vi.mocked(useProjects).mockReturnValue([demo]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([...threads]);
+    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: scopeProjectRef(environmentId, demo.id),
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn().mockResolvedValue(null),
+      routeDraftId: null,
+      routeThreadRef: null,
+    });
+
+    return render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+  }
+
+  const thread = (id: string, overrides: Parameters<typeof makeThreadFixture>[0] = {}) =>
+    makeThreadFixture({
+      environmentId: EnvironmentId.make("local"),
+      projectId: ProjectId.make("demo"),
+      id: ThreadId.make(id),
+      title: id,
+      ...overrides,
+    });
+
+  it("keeps project folders open: the header has no fold", async () => {
+    await using screen = await renderSidebarView([thread("demo work")]);
+
+    const folder = screen.getByTestId("sidebar-project-folder");
+    await expect.element(folder).toBeVisible();
+    expect(folder.element().querySelector("[aria-expanded]")).toBeNull();
+
+    await userEvent.click(folder.getByText("demo", { exact: true }));
+
+    await expect.element(screen.getByText("demo work")).toBeVisible();
+  });
+
+  it("nests each thread under its branch line, which folds", async () => {
+    await using screen = await renderSidebarView([
+      thread("first on feature", { branch: "feature/x" }),
+      thread("second on feature", { branch: "feature/x" }),
+      thread("alone on main", { branch: "main" }),
+    ]);
+
+    const branch = screen.getByRole("button", { name: "Branch feature/x, 2 threads" });
+    await expect.element(branch).toHaveAttribute("aria-expanded", "true");
+    await expect.element(screen.getByText("second on feature")).toBeVisible();
+    expect(document.querySelectorAll('[data-testid="sidebar-branch-line"]')).toHaveLength(2);
+
+    await userEvent.click(branch);
+
+    await expect.element(branch).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByText("second on feature").query()).toBeNull();
+    await expect.element(screen.getByText("alone on main")).toBeVisible();
   });
 });

@@ -10,7 +10,6 @@ import {
   ADD_PROJECT_SCOPE_ITEM_VALUE,
   filterSidebarProjectScopeItems,
   shouldCreateNewThreadInCurrentProject,
-  resolveScopedNewThreadProjectRef,
   deleteSelectedThreadEntries,
   getFallbackThreadIdAfterDelete,
   hasUnseenCompletion,
@@ -38,7 +37,6 @@ import {
   resolveSidebarDropVerb,
   groupSidebarThreadsByProject,
   resolveSidebarFolderDot,
-  sidebarFolderExpansionKeys,
   withoutRemovedCheckout,
 } from "./Sidebar.logic";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
@@ -47,7 +45,6 @@ import {
   sortActiveThreadsByOrderKey,
   sortPinnedThreadsByOrderKey,
 } from "@t3tools/client-runtime/state/thread-sort";
-import { resolveProjectExpanded } from "../uiStateStore";
 import { threadSearchMatchKey } from "@t3tools/client-runtime/state/thread-search";
 import { EnvironmentId, ProjectId, ProviderInstanceId, RunId, ThreadId } from "@t3tools/contracts";
 
@@ -1738,21 +1735,6 @@ describe("resolveSidebarRouteReveal", () => {
   });
 });
 
-describe("sidebarFolderExpansionKeys", () => {
-  it("honors a collapse the legacy sidebar saved under a member's cwd", () => {
-    const keys = sidebarFolderExpansionKeys({
-      projectKey: "github.com/pingdotgg/t3code",
-      memberProjects: [{ physicalProjectKey: "local:/code/t3code", workspaceRoot: "/code/t3code" }],
-    });
-
-    const cwdKey = keys.at(-1)!;
-
-    expect(resolveProjectExpanded({}, keys)).toBe(true);
-    expect(resolveProjectExpanded({ [cwdKey]: false }, keys)).toBe(false);
-    expect(resolveProjectExpanded({ [keys[0]!]: true, [cwdKey]: false }, keys)).toBe(true);
-  });
-});
-
 describe("groupSidebarThreadsByProject", () => {
   it("puts each thread in its project's folder and drops empty projects unless kept", () => {
     const remoteEnvironmentId = EnvironmentId.make("environment-remote");
@@ -1859,71 +1841,6 @@ describe("shouldCreateNewThreadInCurrentProject", () => {
     expect(shouldCreateNewThreadInCurrentProject(false, 1, 3)).toBe(true);
     expect(shouldCreateNewThreadInCurrentProject(false, 0, 0)).toBe(true);
     expect(shouldCreateNewThreadInCurrentProject(true, 2, 2)).toBe(true);
-  });
-});
-
-describe("resolveScopedNewThreadProjectRef", () => {
-  const local = { environmentId: "env-local", projectId: "api" };
-  const remote = { environmentId: "env-remote", projectId: "api-remote" };
-  const api = { environmentId: "env-local", id: "api", memberProjectRefs: [local, remote] };
-
-  const web = {
-    environmentId: "env-local",
-    id: "web",
-    memberProjectRefs: [{ environmentId: "env-local", projectId: "web" }],
-  };
-
-  const viewedWeb = { environmentId: "env-local", projectId: "web" };
-
-  it("starts in the one scoped project even while another project's thread is open", () => {
-    expect(
-      resolveScopedNewThreadProjectRef({
-        shiftKey: false,
-        scopedProjectGroups: [api],
-        viewed: viewedWeb,
-      }),
-    ).toBe(local);
-    expect(
-      resolveScopedNewThreadProjectRef({
-        shiftKey: false,
-        scopedProjectGroups: [api],
-        viewed: null,
-      }),
-    ).toBe(local);
-  });
-
-  it("keeps the viewed thread's environment when that thread is in the scoped project", () => {
-    expect(
-      resolveScopedNewThreadProjectRef({
-        shiftKey: false,
-        scopedProjectGroups: [api],
-        viewed: { environmentId: "env-remote", projectId: "api-remote" },
-      }),
-    ).toBe(remote);
-  });
-
-  it("leaves Shift+click, no scope and several scoped projects to the existing rule", () => {
-    expect(
-      resolveScopedNewThreadProjectRef({
-        shiftKey: true,
-        scopedProjectGroups: [api],
-        viewed: viewedWeb,
-      }),
-    ).toBeNull();
-    expect(
-      resolveScopedNewThreadProjectRef({
-        shiftKey: false,
-        scopedProjectGroups: [],
-        viewed: viewedWeb,
-      }),
-    ).toBeNull();
-    expect(
-      resolveScopedNewThreadProjectRef({
-        shiftKey: false,
-        scopedProjectGroups: [api, web],
-        viewed: viewedWeb,
-      }),
-    ).toBeNull();
   });
 });
 

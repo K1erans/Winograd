@@ -4,7 +4,7 @@ Use a separate thread for each task. Choose **New worktree** when a task needs i
 
 ## Start a thread
 
-- **Web and desktop**: **New thread** opens the project picker when you have multiple open projects (unless the sidebar is filtered to one project). `Shift`-click to start in the current project. To reuse an existing worktree, choose **New thread in this worktree** from the branch toolbar.
+- **Web and desktop**: **New thread** opens the project picker when you have multiple open projects; each project in the sidebar also has its own new-thread button. `Shift`-click to start in the current project. To reuse an existing worktree, choose **New thread in this worktree** from the branch toolbar.
 - **Mobile**: **New thread** uses the current, filtered, or last-opened project. Disable **Settings → General → Use last project** to pick every time.
 - **Defaults**: New threads inherit your last model and mode unless the project sets its own model default.
 
@@ -29,15 +29,13 @@ Threads don't require a project. Pick **No project** (or press `mod+alt+n` on we
 - **Undo** (web/desktop): Unpinning, settling, snoozing, archiving, or discarding a draft shows a 5-second **Undo** toast (`mod+z`).
 - **Titles**: Choose **Regenerate title** from a thread's menu, or customize title style in **Settings → Threads → Text generation → Thread title instructions** (global or per-project).
 
-### Working section (beta)
+### Projects and branches (web/desktop)
 
-Enabled by default (**Settings → General → Working section**, per device). Unpinned threads that are actively running—or waiting on subagents, watched PRs, or monitors—collapse into a **Working** section below Active, and return to the top of Active when they finish, fail, or need input.
+Active threads are listed under their project, newest first. Projects stay open; to hide one, deselect it in the **Projects** picker at the top of the sidebar. Threads on a Git branch nest under that branch's line, which you can fold. Pinned threads stay above the projects, and Snoozed and Settled below. Drag-reordering is off here (dragging a thread onto the composer still works).
 
-While enabled, Active is sorted by most recent return (manual reordering is paused until you turn it off).
+**Needs a look**, above the list, shows the projects whose threads are waiting on you, have failed, or finished unread; click one to open its most urgent thread. A folded section or branch shows a colored dot for the most urgent thread it hides.
 
-### Group threads by project (beta)
-
-Enable **Settings → Labs → Boring sidebar (group by project)** on web/desktop (per device) to group active threads into collapsible project folders. Pinned threads stay above; Snoozed and Settled stay below. In this mode, the Working section and sidebar drag-reordering are disabled (dragging a thread onto the composer still works).
+The **Automations** tab at the top of the sidebar lists your scheduled tasks and webhooks, with failures marked and the time until each next run. Click one to open it in **Settings → Scheduled tasks**.
 
 ## Settle, snooze, and archive
 

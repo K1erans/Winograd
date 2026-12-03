@@ -45,8 +45,10 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 export const SidebarChromeHeader = memo(function SidebarChromeHeader({
   isElectron,
+  trailing,
 }: {
   isElectron: boolean;
+  trailing?: ReactNode;
 }) {
   const stageLabel = useEnvironmentStageLabel();
   const environmentIdentificationMode = useEnvironmentIdentificationMode();
@@ -95,6 +97,7 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
           </div>
         ) : null}
       </div>
+      {trailing ? <div className="relative z-10 flex shrink-0 items-center">{trailing}</div> : null}
     </div>
   );
 });

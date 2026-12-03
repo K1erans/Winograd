@@ -8,7 +8,9 @@ import {
   sidebarMarkerId,
   type SidebarListMarker,
 } from "../Sidebar.logic";
+import { SidebarStatusDot } from "./SidebarProjectFolderHeader";
 import { SIDEBAR_SORTABLE_DRAG_DISABLED } from "./SidebarThreadRow";
+import type { SidebarFolderDot } from "./sidebarView.logic";
 import { Match } from "effect";
 
 function SortableSidebarMarker(props: {
@@ -118,6 +120,8 @@ export function SidebarSectionHeader(props: {
   label: string;
   /** A muted trailing count. */
   count: number;
+  /** The roll-up of the shelf's threads, shown beside the count. */
+  dot?: SidebarFolderDot | null;
   className?: string;
   dragging?: boolean;
   isDropTarget?: boolean;
@@ -141,7 +145,12 @@ export function SidebarSectionHeader(props: {
         expanded={props.toggle.expanded}
         tone={props.isDropTarget ? "accent" : props.dragging ? "emphasized" : "muted"}
         data-testid={`sidebar-${shelf}-shelf-toggle`}
-        accessory={<span className="font-normal tabular-nums">{props.count}</span>}
+        accessory={
+          <span className="flex items-center gap-1.5 font-normal tabular-nums">
+            {props.dot ? <SidebarStatusDot dot={props.dot} /> : null}
+            {props.count}
+          </span>
+        }
       >
         {props.label}
       </CollapsibleSectionHeader>
