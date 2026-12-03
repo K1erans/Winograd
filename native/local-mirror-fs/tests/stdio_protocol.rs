@@ -93,3 +93,32 @@ fn stdio_ndjson_protocol_end_to_end() {
     drop(inp);
     assert!(child.wait().unwrap().success());
 }
+
+// Scan workers recurse through rayon's splitter; per-frame stack use must stay small
+// enough that work-stealing depth can't overflow a worker stack.
+#[test]
+fn scan_survives_small_worker_stacks() {
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("small-stack");
+    let _ = fs::remove_dir_all(&dir);
+    for i in 0..4000 {
+        let p = dir.join(format!("pkg-{}/src/f-{i}.ts", i % 10));
+        fs::create_dir_all(p.parent().unwrap()).unwrap();
+        fs::write(p, format!("export const v_{i} = {i};\n")).unwrap();
+    }
+    let mut child = Command::new(env!("CARGO_BIN_EXE_local-mirror-fs"))
+        .env("RUST_MIN_STACK", "262144")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut inp = child.stdin.take().unwrap();
+    let mut out = BufReader::new(child.stdout.take().unwrap());
+    assert_eq!(read(&mut out)["type"], "hello");
+    send(
+        &mut inp,
+        json!({"version":1,"type":"scan","requestId":"s","root":dir}),
+    );
+    assert_eq!(wait(&mut out, "scanResult", "s")["hashedFiles"], 4000);
+    drop(inp);
+    assert!(child.wait().unwrap().success());
+}
