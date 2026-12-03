@@ -31,11 +31,14 @@ export function ChangeBreakdownGrid({
   breakdown,
   total,
   swatches = false,
+  fill = false,
   comments,
 }: {
   breakdown: NonNullable<PullRequestChangeBreakdown>;
   total?: DiffTotals;
   swatches?: boolean;
+  /** Stretch to the container so narrow cards wrap labels instead of overflowing. */
+  fill?: boolean;
   /** Comment lines within code, shown under it as approximate. */
   comments?: DiffTotals;
 }) {
@@ -43,7 +46,14 @@ export function ChangeBreakdownGrid({
   const m = useMessages();
 
   return (
-    <div className="grid grid-cols-[auto_auto_auto] justify-start gap-x-4 gap-y-1 py-0.5 font-mono tabular-nums">
+    <div
+      className={cn(
+        "grid gap-y-1 py-0.5 font-mono tabular-nums",
+        fill
+          ? "grid-cols-[minmax(0,1fr)_auto_auto] gap-x-2"
+          : "grid-cols-[auto_auto_auto] justify-start gap-x-4",
+      )}
+    >
       {KINDS.map((kind) => {
         const { additions, deletions } = breakdown[kind];
         if (additions === 0 && deletions === 0) return null;
@@ -97,7 +107,10 @@ function BreakdownRow({
   return (
     <>
       <span
-        className={cn("flex items-center gap-1.5 font-sans", muted && "ps-3 text-muted-foreground")}
+        className={cn(
+          "flex min-w-0 items-center gap-1.5 font-sans",
+          muted && "ps-3 text-muted-foreground",
+        )}
       >
         {swatch ? (
           <span aria-hidden className={cn("size-2 shrink-0 rounded-full", swatch)} />

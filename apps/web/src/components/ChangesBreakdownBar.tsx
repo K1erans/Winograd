@@ -76,6 +76,7 @@ export function ChangesBreakdownBar({
             breakdown={breakdown}
             total={total}
             swatches
+            fill
             {...(comments ? { comments } : {})}
           />
           {lineBreakdown.isPending && !comments ? (
