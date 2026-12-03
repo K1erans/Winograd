@@ -13049,31 +13049,13 @@
   "faa3bb26abb39c93": "O guia de revisão falhou",
   "b7df38b7d8792d78": "Abrir guia",
   "9e91e9a77b664e4e": "Não foi possível iniciar um guia de revisão",
-  "c0c06f6e2ddcaf07": "Ocultar detalhamento de linhas",
-  "d2c09f9ce6d27568": "Mostrar detalhamento de linhas",
+  "31a71faeb7f474a8": "Ocultar detalhamento de linhas",
+  "277c417bc39d8485": "Mostrar detalhamento de linhas",
   "f9dcd23de982fac3": "Contando linhas de comentário…",
   "1138994fd3a6c8db": "Alguns arquivos eram grandes demais para ler, então os comentários podem estar subcontados.",
   "07e535578de768c5": "Não foi possível contar as linhas de comentário.",
-  "41f2920b477caeae": "Comentários (aprox.)",
-  "ab97863eed34ad67": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Detalhamento do diff lido ", ["count"], " vez"],
-        "other": ["Detalhamento do diff lido ", ["count"], " vezes"]
-      }
-    ]
-  ],
-  "60f58be32eab0534": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Tentou ler o detalhamento do diff ", ["count"], " vez"],
-        "other": ["Tentou ler o detalhamento do diff ", ["count"], " vezes"]
-      }
-    ]
-  ],
-  "8ff3f56264ec4951": "Obter detalhamento do diff do thread"
+  "339fb31235050be3": "Comentários (aprox.)",
+  "5ebe66dfaaf8ddca": "{count, plural, one {Detalhamento do diff lido {count} vez} other {Detalhamento do diff lido {count} vezes}}",
+  "c80d4744659ce149": "{count, plural, one {Tentou ler o detalhamento do diff {count} vez} other {Tentou ler o detalhamento do diff {count} vezes}}",
+  "ccbe409c2995f6cf": "Obter detalhamento do diff do thread"
 }

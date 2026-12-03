@@ -13049,31 +13049,13 @@
   "faa3bb26abb39c93": "Échec du guide de revue",
   "b7df38b7d8792d78": "Ouvrir le guide",
   "9e91e9a77b664e4e": "Impossible de démarrer un guide de revue",
-  "c0c06f6e2ddcaf07": "Masquer la répartition des lignes",
-  "d2c09f9ce6d27568": "Afficher la répartition des lignes",
+  "31a71faeb7f474a8": "Masquer la répartition des lignes",
+  "277c417bc39d8485": "Afficher la répartition des lignes",
   "f9dcd23de982fac3": "Comptage des lignes de commentaire…",
   "1138994fd3a6c8db": "Certains fichiers étaient trop volumineux pour être lus ; les commentaires peuvent être sous-estimés.",
   "07e535578de768c5": "Impossible de compter les lignes de commentaire.",
-  "41f2920b477caeae": "Commentaires (approx.)",
-  "ab97863eed34ad67": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Répartition du diff lue ", ["count"], " fois"],
-        "other": ["Répartition du diff lue ", ["count"], " fois"]
-      }
-    ]
-  ],
-  "60f58be32eab0534": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Tentative de lecture de la répartition du diff ", ["count"], " fois"],
-        "other": ["Tentative de lecture de la répartition du diff ", ["count"], " fois"]
-      }
-    ]
-  ],
-  "8ff3f56264ec4951": "Obtenir la répartition du diff du fil"
+  "339fb31235050be3": "Commentaires (approx.)",
+  "5ebe66dfaaf8ddca": "{count, plural, one {Répartition du diff lue {count} fois} other {Répartition du diff lue {count} fois}}",
+  "c80d4744659ce149": "{count, plural, one {Tentative de lecture de la répartition du diff {count} fois} other {Tentative de lecture de la répartition du diff {count} fois}}",
+  "ccbe409c2995f6cf": "Obtenir la répartition du diff du fil"
 }

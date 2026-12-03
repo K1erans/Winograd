@@ -5721,7 +5721,7 @@
   "3328503592789bed": "Zen",
   "856812e7e1fc445e": "Chamadas de ferramentas no chat",
   "8d545d54c0a9e950": "Oculta os comandos, edições e pesquisas que os agentes executam. \"Ocultar bem-sucedidas\" mantém as falhas. Zen mostra só as respostas finais. Aprovações, perguntas e erros sempre aparecem.",
-  "ab97863eed34ad67": [["count", "plural", {"one": ["Detalhamento do diff lido ", ["count"], " vez"], "other": ["Detalhamento do diff lido ", ["count"], " vezes"]}]],
-  "60f58be32eab0534": [["count", "plural", {"one": ["Tentou ler o detalhamento do diff ", ["count"], " vez"], "other": ["Tentou ler o detalhamento do diff ", ["count"], " vezes"]}]],
-  "8ff3f56264ec4951": "Obter detalhamento do diff do thread"
+  "5ebe66dfaaf8ddca": "{count, plural, one {Detalhamento do diff lido {count} vez} other {Detalhamento do diff lido {count} vezes}}",
+  "c80d4744659ce149": "{count, plural, one {Tentou ler o detalhamento do diff {count} vez} other {Tentou ler o detalhamento do diff {count} vezes}}",
+  "ccbe409c2995f6cf": "Obter detalhamento do diff do thread"
 }

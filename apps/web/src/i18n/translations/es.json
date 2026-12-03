@@ -13044,31 +13044,13 @@
   "faa3bb26abb39c93": "Falló la guía de revisión",
   "b7df38b7d8792d78": "Abrir guía",
   "9e91e9a77b664e4e": "No se pudo iniciar una guía de revisión",
-  "c0c06f6e2ddcaf07": "Ocultar desglose de líneas",
-  "d2c09f9ce6d27568": "Mostrar desglose de líneas",
+  "31a71faeb7f474a8": "Ocultar desglose de líneas",
+  "277c417bc39d8485": "Mostrar desglose de líneas",
   "f9dcd23de982fac3": "Contando líneas de comentario…",
   "1138994fd3a6c8db": "Algunos archivos eran demasiado grandes para leerlos, así que puede que falten comentarios en el recuento.",
   "07e535578de768c5": "No se pudieron contar las líneas de comentario.",
-  "41f2920b477caeae": "Comentarios (aprox.)",
-  "ab97863eed34ad67": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Desglose del diff leído ", ["count"], " vez"],
-        "other": ["Desglose del diff leído ", ["count"], " veces"]
-      }
-    ]
-  ],
-  "60f58be32eab0534": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Se intentó leer el desglose del diff ", ["count"], " vez"],
-        "other": ["Se intentó leer el desglose del diff ", ["count"], " veces"]
-      }
-    ]
-  ],
-  "8ff3f56264ec4951": "Obtener el desglose del diff del hilo"
+  "339fb31235050be3": "Comentarios (aprox.)",
+  "5ebe66dfaaf8ddca": "{count, plural, one {Desglose del diff leído {count} vez} other {Desglose del diff leído {count} veces}}",
+  "c80d4744659ce149": "{count, plural, one {Se intentó leer el desglose del diff {count} vez} other {Se intentó leer el desglose del diff {count} veces}}",
+  "ccbe409c2995f6cf": "Obtener el desglose del diff del hilo"
 }

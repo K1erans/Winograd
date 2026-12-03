@@ -44,6 +44,7 @@ describe("summarizeChangedFiles", () => {
       { path: "src/app.ts", additions: 5, deletions: 1 },
       { path: "src/app.test.ts", additions: 3, deletions: 0, generated: false },
     ]);
+
     expect(breakdown.generated).toEqual({ additions: 900, deletions: 10 });
     expect(breakdown.code).toEqual({ additions: 5, deletions: 1 });
     expect(breakdown.tests).toEqual({ additions: 3, deletions: 0 });

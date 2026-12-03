@@ -44,6 +44,7 @@ const SYNTAX_BY_EXTENSION = new Map<string, CommentSyntax>([
   ["erl", { line: ["%"], blocks: [] }],
   ["tex", { line: ["%"], blocks: [] }],
 ]);
+
 const SYNTAX_BY_NAME = new Map<string, CommentSyntax>([
   ["makefile", HASH],
   ["dockerfile", HASH],
@@ -56,6 +57,7 @@ const SYNTAX_BY_NAME = new Map<string, CommentSyntax>([
 function commentSyntaxFor(path: string): CommentSyntax | undefined {
   const name = path.slice(path.lastIndexOf("/") + 1).toLowerCase();
   const dot = name.lastIndexOf(".");
+
   return (
     SYNTAX_BY_NAME.get(name) ??
     (dot === -1 ? undefined : SYNTAX_BY_EXTENSION.get(name.slice(dot + 1)))
@@ -65,15 +67,23 @@ function commentSyntaxFor(path: string): CommentSyntax | undefined {
 /** Index of `token` in `text` at or after `from`, outside '…', "…" and `…` strings. */
 function indexOutsideStrings(text: string, token: string, from: number): number {
   let quote: string | null = null;
+
   for (let index = from; index < text.length; index++) {
     const char = text[index]!;
+
     if (quote !== null) {
       if (char === "\\") index++;
       else if (char === quote) quote = null;
     } else if (char === '"' || char === "'" || char === "`") quote = char;
     else if (text.startsWith(token, index)) return index;
   }
+
   return -1;
+}
+
+interface LineClassification {
+  readonly comment: boolean;
+  readonly openBlockEnd: string | null;
 }
 
 /**
@@ -84,44 +94,59 @@ function classifyLine(
   syntax: CommentSyntax,
   text: string,
   openBlockEnd: string | null,
-): { comment: boolean; openBlockEnd: string | null } {
+): LineClassification {
   const trimmed = text.trim();
+
   if (openBlockEnd !== null) {
     const end = text.indexOf(openBlockEnd);
+
     if (end === -1) return { comment: true, openBlockEnd };
     const rest = text.slice(end + openBlockEnd.length).trim();
+
     return rest === "" ? { comment: true, openBlockEnd: null } : classifyLine(syntax, rest, null);
   }
+
   if (trimmed === "") return { comment: false, openBlockEnd: null };
   const block = syntax.blocks.find(([start]) => trimmed.startsWith(start));
+
   if (block) {
     const [start, end] = block;
     const close = trimmed.indexOf(end, start.length);
+
     if (close === -1) return { comment: true, openBlockEnd: end };
     const rest = trimmed.slice(close + end.length).trim();
+
     return rest === "" ? { comment: true, openBlockEnd: null } : classifyLine(syntax, rest, null);
   }
+
   if (syntax.line.some((marker) => trimmed.startsWith(marker))) {
     return { comment: true, openBlockEnd: null };
   }
+
   // A JSDoc-style continuation, also seen when a hunk starts inside a block the diff does not show.
   if (trimmed.startsWith("*") && syntax.blocks.includes(C_BLOCK)) {
     return { comment: true, openBlockEnd: null };
   }
+
   return { comment: false, openBlockEnd: blockLeftOpen(syntax, text) };
 }
 
 /** The end marker of a block comment that opens after code on this line and stays open. */
 function blockLeftOpen(syntax: CommentSyntax, text: string): string | null {
   let from = 0;
+
   for (;;) {
     let next: { index: number; start: string; end: string } | null = null;
+
     for (const [start, end] of syntax.blocks) {
       const index = indexOutsideStrings(text, start, from);
+
       if (index !== -1 && (next === null || index < next.index)) next = { index, start, end };
     }
+
     if (next === null) return null;
     const close = text.indexOf(next.end, next.index + next.start.length);
+
     if (close === -1) return next.end;
     from = close + next.end.length;
   }
@@ -129,7 +154,9 @@ function blockLeftOpen(syntax: CommentSyntax, text: string): string | null {
 
 function diffHeaderPath(line: string): string {
   let path = line.slice(4).replace(/\t$/, "");
+
   if (path.startsWith('"') && path.endsWith('"')) path = path.slice(1, -1);
+
   return path.replace(/^[ab]\//, "");
 }
 
@@ -149,6 +176,7 @@ export function countPatchCommentLines(patch: string): CommentLineCounts {
   let oldPath: string | null = null;
   let oldBlock: string | null = null;
   let newBlock: string | null = null;
+
   for (const line of patch.split("\n")) {
     if (line.startsWith("diff --git ")) {
       inHeader = true;
@@ -156,6 +184,7 @@ export function countPatchCommentLines(patch: string): CommentLineCounts {
       oldPath = null;
       continue;
     }
+
     if (inHeader) {
       if (line.startsWith("--- ")) oldPath = diffHeaderPath(line);
       else if (line.startsWith("+++ ")) {
@@ -163,28 +192,35 @@ export function countPatchCommentLines(patch: string): CommentLineCounts {
         const path = newPath === "/dev/null" ? oldPath : newPath;
         syntax = path === null ? undefined : commentSyntaxFor(path);
       } else if (line.startsWith("@@")) inHeader = false;
+
       if (inHeader) continue;
     }
+
     if (line.startsWith("@@")) {
       oldBlock = null;
       newBlock = null;
       continue;
     }
+
     if (syntax === undefined) continue;
     const marker = line[0];
     const text = line.slice(1);
+
     if (marker === "+") {
       const result = classifyLine(syntax, text, newBlock);
       newBlock = result.openBlockEnd;
+
       if (result.comment) counts.additions++;
     } else if (marker === "-") {
       const result = classifyLine(syntax, text, oldBlock);
       oldBlock = result.openBlockEnd;
+
       if (result.comment) counts.deletions++;
     } else if (marker === " ") {
       oldBlock = classifyLine(syntax, text, oldBlock).openBlockEnd;
       newBlock = classifyLine(syntax, text, newBlock).openBlockEnd;
     }
   }
+
   return counts;
 }

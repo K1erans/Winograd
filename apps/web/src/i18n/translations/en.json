@@ -13057,31 +13057,13 @@
   "faa3bb26abb39c93": "Review guide failed",
   "b7df38b7d8792d78": "Open guide",
   "9e91e9a77b664e4e": "Could not start a review guide",
-  "c0c06f6e2ddcaf07": "Hide line breakdown",
-  "d2c09f9ce6d27568": "Show line breakdown",
+  "31a71faeb7f474a8": "Hide line breakdown",
+  "277c417bc39d8485": "Show line breakdown",
   "f9dcd23de982fac3": "Counting comment lines…",
   "1138994fd3a6c8db": "Some files were too large to read, so comments may be undercounted.",
   "07e535578de768c5": "Could not count comment lines.",
-  "41f2920b477caeae": "Comments (approx.)",
-  "ab97863eed34ad67": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Read the diff breakdown ", ["count"], " time"],
-        "other": ["Read the diff breakdown ", ["count"], " times"]
-      }
-    ]
-  ],
-  "60f58be32eab0534": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Tried to read the diff breakdown ", ["count"], " time"],
-        "other": ["Tried to read the diff breakdown ", ["count"], " times"]
-      }
-    ]
-  ],
-  "8ff3f56264ec4951": "Get thread diff breakdown"
+  "339fb31235050be3": "Comments (approx.)",
+  "5ebe66dfaaf8ddca": "{count, plural, one {Read the diff breakdown {count} time} other {Read the diff breakdown {count} times}}",
+  "c80d4744659ce149": "{count, plural, one {Tried to read the diff breakdown {count} time} other {Tried to read the diff breakdown {count} times}}",
+  "ccbe409c2995f6cf": "Get thread diff breakdown"
 }

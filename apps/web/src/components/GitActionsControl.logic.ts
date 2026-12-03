@@ -742,10 +742,13 @@ export interface ChangeBreakdownSegment {
 export function changeBreakdownSegments(
   breakdown: NonNullable<PullRequestChangeBreakdown>,
 ): ChangeBreakdownSegment[] {
+  // SAFETY: a breakdown is a decoded contract object with no own keys beyond its declared kinds.
   const kinds = Object.keys(breakdown) as Array<keyof typeof breakdown>;
   const lines = kinds.map((kind) => breakdown[kind].additions + breakdown[kind].deletions);
   const total = lines.reduce((sum, count) => sum + count, 0);
+
   if (total === 0) return [];
+
   return kinds.flatMap((kind, index) =>
     lines[index]! > 0 ? [{ kind, percent: (lines[index]! / total) * 100 }] : [],
   );

@@ -180,7 +180,9 @@ export const make = Effect.gen(function* () {
     const none = { additions: 0, deletions: 0 };
 
     const handle = yield* vcsRegistry.detect({ cwd: input.cwd, requestedKind: "auto" });
+
     if (!handle) return { kinds: null, comments: none, partial: false };
+
     if (handle.kind !== "git") {
       return yield* new VcsUnsupportedOperationError({
         operation: "ReviewService.getDiffLineBreakdown",
@@ -190,27 +192,36 @@ export const make = Effect.gen(function* () {
     }
 
     const ignoreWhitespace = input.ignoreWhitespace === true;
-    const preview = yield* git.getReviewDiffPreview({
+
+    const previewInput = {
       cwd: input.cwd,
-      ...(input.baseRef === undefined ? {} : { baseRef: input.baseRef }),
       ignoreWhitespace,
       metadataOnly: true,
       sourceKind: "branch-range",
-    });
+    } as const;
+
+    const preview = yield* git.getReviewDiffPreview(
+      input.baseRef === undefined ? previewInput : { ...previewInput, baseRef: input.baseRef },
+    );
+
     const source = preview.sources.find((candidate) => candidate.kind === "branch-range");
+
     if (!source?.files) return { kinds: null, comments: none, partial: source !== undefined };
     const kinds = summarizeChangedFiles(source.files);
 
     const key = [input.cwd, source.mergeBase, ignoreWhitespace, source.diffHash].join("\0");
     const cached = commentCounts.get(key);
+
     if (cached) return { kinds, ...cached };
 
     const codeFiles = source.files.filter(
       (file) => changedFileKind(file) === "code" && file.additions + file.deletions > 0,
     );
+
     const readable = codeFiles.filter(
       (file) => file.additions + file.deletions <= COMMENT_FILE_MAX_CHANGED_LINES,
     );
+
     const read = yield* git.readReviewCodePatch({
       cwd: input.cwd,
       mergeBase: source.mergeBase ?? "HEAD",
@@ -218,15 +229,20 @@ export const make = Effect.gen(function* () {
       ignoreWhitespace,
       maxOutputBytes: COMMENT_PATCH_MAX_BYTES,
     });
+
     const counts = {
       comments: countPatchCommentLines(read.patch),
       partial: read.truncated || readable.length < codeFiles.length,
     };
+
     commentCounts.set(key, counts);
+
     if (commentCounts.size > COMMENT_CACHE_CAPACITY) {
       const oldest = commentCounts.keys().next().value;
+
       if (oldest !== undefined) commentCounts.delete(oldest);
     }
+
     return { kinds, ...counts };
   });
 

@@ -577,6 +577,7 @@ const make = Effect.gen(function* () {
     "WorktreeMcpService.listRefs",
   )(function* ({ worktreePath, workspaceRoot, ...refs }) {
     const cwd = yield* checkoutCwd(worktreePath, workspaceRoot);
+
     return yield* gitWorkflow.listRefs({ ...refs, cwd });
   });
 
@@ -587,6 +588,7 @@ const make = Effect.gen(function* () {
     const scope = yield* requireThreadScope(callerScope);
     const { thread } = yield* loadThread(scope);
     const project = yield* loadProject(scope, thread.projectId);
+
     return yield* checkoutCwd(thread.worktreePath, project.workspaceRoot).pipe(
       Effect.flatMap((cwd) => review.getDiffLineBreakdown({ cwd })),
       asOperationFailed("Unable to read the diff breakdown"),

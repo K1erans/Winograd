@@ -4038,6 +4038,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         yield* writeTextFile(cwd, "tracked.ts", "a();\n// note\nb();\n");
         yield* writeTextFile(cwd, "untracked.py", "# new\n");
         yield* writeTextFile(cwd, "skipped.ts", "// not requested\n");
+
         const files = [
           { path: "tracked.ts", previousPath: null },
           { path: "untracked.py", previousPath: null },
@@ -4050,6 +4051,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           ignoreWhitespace: false,
           maxOutputBytes: 1024 * 1024,
         });
+
         assert.isFalse(read.truncated);
         assert.include(read.patch, "+// note");
         assert.include(read.patch, "+# new");
@@ -4063,6 +4065,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           ignoreWhitespace: false,
           maxOutputBytes: 64,
         });
+
         assert.isTrue(cut.truncated);
       }),
     );
@@ -4074,12 +4077,14 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         const driver = yield* GitVcsDriver.GitVcsDriver;
         yield* writeTextFile(cwd, "schema.ts", "export {};\n");
         yield* writeTextFile(cwd, "app.ts", "run();\n");
+
         const filesOf = Effect.fn(function* () {
           const preview = yield* driver.getReviewDiffPreview({
             cwd,
             metadataOnly: true,
             sourceKind: "branch-range",
           });
+
           return preview.sources[0]!.files!.map((file) => [file.path, file.generated] as const);
         });
 

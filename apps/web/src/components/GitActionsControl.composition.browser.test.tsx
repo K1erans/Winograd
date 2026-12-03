@@ -25,7 +25,9 @@ const commit = vi.hoisted(() => ({
   status: undefined as VcsStatusResult | undefined,
   run: vi.fn(),
 }));
+
 // Review queries are tagged stand-ins, so the query mock can answer each one.
+// SAFETY: each field starts empty and a test assigns a value of the declared type before reading it.
 const review = vi.hoisted(() => ({
   preview: null as ReviewDiffPreviewResult | null,
   lineBreakdown: null as ReviewDiffLineBreakdownResult | null,
@@ -37,6 +39,7 @@ vi.mock("~/state/review", () => ({
     diffPreview: () => ({ review: "preview" }),
     diffLineBreakdown: ({ input }: { input: ReviewDiffLineBreakdownInput }) => {
       review.lineBreakdownInputs.push(input);
+
       return { review: "lineBreakdown" };
     },
   },
@@ -46,9 +49,9 @@ vi.mock("~/state/filesystem", () => ({
   useFilesystemReadAccess: () => ({ canReadFiles: true }),
 }));
 
-vi.mock("@t3tools/client-runtime/state/revisionedQuery", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@t3tools/client-runtime/state/revisionedQuery")>()),
-  revisionedQuery: (query: unknown) => query,
+vi.mock("~/state/revisionedQuery", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("~/state/revisionedQuery")>()),
+  revisionedQuery: <Query,>(query: Query) => query,
 }));
 
 vi.mock("~/state/session", async (importOriginal) => ({
@@ -58,35 +61,37 @@ vi.mock("~/state/session", async (importOriginal) => ({
 }));
 
 vi.mock("~/state/query", () => ({
-  useEnvironmentQuery: (query: { review?: "preview" | "lineBreakdown" } | null) =>
-    query?.review === "preview"
-      ? { data: review.preview }
-      : query?.review === "lineBreakdown"
-        ? { data: review.lineBreakdown, isPending: false, error: null }
-        : {
-            data: {
-              ...commit.status,
-              sources: [],
-              versionControlSystems: [],
-              sourceControlProviders: [
-                ["github", "GitHub"] as const,
-                ["gitlab", "GitLab"] as const,
-              ].map(([kind, label]) => ({
-                kind: SourceControlProviderKind.make(kind),
-                label,
-                status: "available",
-                version: Option.none(),
-                installHint: `Install ${label}`,
-                detail: Option.none(),
-                auth: {
-                  status: "authenticated",
-                  account: Option.none(),
-                  host: Option.none(),
-                  detail: Option.none(),
-                },
-              })),
+  useEnvironmentQuery: (query: { review?: "preview" | "lineBreakdown" } | null) => {
+    if (query?.review === "preview") return { data: review.preview };
+
+    if (query?.review === "lineBreakdown") {
+      return { data: review.lineBreakdown, isPending: false, error: null };
+    }
+
+    return {
+      data: {
+        ...commit.status,
+        sources: [],
+        versionControlSystems: [],
+        sourceControlProviders: [["github", "GitHub"] as const, ["gitlab", "GitLab"] as const].map(
+          ([kind, label]) => ({
+            kind: SourceControlProviderKind.make(kind),
+            label,
+            status: "available",
+            version: Option.none(),
+            installHint: `Install ${label}`,
+            detail: Option.none(),
+            auth: {
+              status: "authenticated",
+              account: Option.none(),
+              host: Option.none(),
+              detail: Option.none(),
             },
-          },
+          }),
+        ),
+      },
+    };
+  },
 }));
 
 vi.mock("~/state/sourceControlActions", () => ({
@@ -269,6 +274,7 @@ it("draws the Changes split as a bar and counts comments only once it is expande
     comments: { additions: 4, deletions: 1 },
     partial: true,
   };
+
   await using _screen = await render(
     <GitActionsControl
       threadRef={{ environmentId: EnvironmentId.make("test"), threadId: ThreadId.make("test") }}

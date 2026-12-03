@@ -13049,31 +13049,13 @@
   "faa3bb26abb39c93": "Review-Leitfaden fehlgeschlagen",
   "b7df38b7d8792d78": "Leitfaden öffnen",
   "9e91e9a77b664e4e": "Review-Leitfaden konnte nicht gestartet werden",
-  "c0c06f6e2ddcaf07": "Zeilenaufschlüsselung ausblenden",
-  "d2c09f9ce6d27568": "Zeilenaufschlüsselung anzeigen",
+  "31a71faeb7f474a8": "Zeilenaufschlüsselung ausblenden",
+  "277c417bc39d8485": "Zeilenaufschlüsselung anzeigen",
   "f9dcd23de982fac3": "Kommentarzeilen werden gezählt…",
   "1138994fd3a6c8db": "Einige Dateien waren zu groß zum Lesen, daher werden Kommentare eventuell zu niedrig gezählt.",
   "07e535578de768c5": "Kommentarzeilen konnten nicht gezählt werden.",
-  "41f2920b477caeae": "Kommentare (ca.)",
-  "ab97863eed34ad67": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Diff-Aufschlüsselung ", ["count"], "-mal gelesen"],
-        "other": ["Diff-Aufschlüsselung ", ["count"], "-mal gelesen"]
-      }
-    ]
-  ],
-  "60f58be32eab0534": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Diff-Aufschlüsselung ", ["count"], "-mal zu lesen versucht"],
-        "other": ["Diff-Aufschlüsselung ", ["count"], "-mal zu lesen versucht"]
-      }
-    ]
-  ],
-  "8ff3f56264ec4951": "Diff-Aufschlüsselung des Threads abrufen"
+  "339fb31235050be3": "Kommentare (ca.)",
+  "5ebe66dfaaf8ddca": "{count, plural, one {Diff-Aufschlüsselung {count}-mal gelesen} other {Diff-Aufschlüsselung {count}-mal gelesen}}",
+  "c80d4744659ce149": "{count, plural, one {Diff-Aufschlüsselung {count}-mal zu lesen versucht} other {Diff-Aufschlüsselung {count}-mal zu lesen versucht}}",
+  "ccbe409c2995f6cf": "Diff-Aufschlüsselung des Threads abrufen"
 }

@@ -137,6 +137,7 @@ export const ReviewDiffLineBreakdownInput = Schema.Struct({
   baseRef: Schema.optional(GitRefName),
   ignoreWhitespace: Schema.optionalKey(Schema.Boolean),
 });
+
 export type ReviewDiffLineBreakdownInput = typeof ReviewDiffLineBreakdownInput.Type;
 
 /** The branch-range comparison's lines by kind, with comment lines split out of code. */
@@ -148,6 +149,7 @@ export const ReviewDiffLineBreakdownResult = Schema.Struct({
   // Some code files were too large to read, so the comment count is a lower bound.
   partial: Schema.Boolean,
 });
+
 export type ReviewDiffLineBreakdownResult = typeof ReviewDiffLineBreakdownResult.Type;
 
 export const ReviewDiffPreviewError = Schema.Union([VcsError, GitCommandError]);

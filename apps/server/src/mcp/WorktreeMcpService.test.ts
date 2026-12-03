@@ -834,6 +834,7 @@ describe("t3_worktree_diff_breakdown", () => {
   const diffBreakdown = (harness: ReturnType<typeof makeHarness>) =>
     Effect.gen(function* () {
       const service = yield* WorktreeMcpService.WorktreeMcpService;
+
       return yield* service.diffBreakdown(harness.scope);
     }).pipe(Effect.provide(harness.layer));
 
@@ -856,9 +857,10 @@ describe("t3_worktree_diff_breakdown", () => {
 
   it.effect("needs the worktree capability", () => {
     const harness = makeHarness({ capabilities: new Set(["preview"]) });
+
     return Effect.gen(function* () {
       const exit = yield* Effect.exit(diffBreakdown(harness));
-      expectTypedFailure(exit, { code: "capability_denied" });
+      expectTypedFailure(exit, "WorktreeMcpFailure", "capability_denied");
       expect(harness.getDiffLineBreakdown).not.toHaveBeenCalled();
     });
   });

@@ -5721,7 +5721,7 @@
   "3328503592789bed": "Zen",
   "856812e7e1fc445e": "Llamadas a herramientas en el chat",
   "8d545d54c0a9e950": "Oculta los comandos, ediciones y búsquedas que ejecutan los agentes. Ocultar las correctas mantiene los fallos. Zen solo muestra las respuestas finales. Las aprobaciones, preguntas y errores siempre se muestran.",
-  "ab97863eed34ad67": [["count", "plural", {"one": ["Desglose del diff leído ", ["count"], " vez"], "other": ["Desglose del diff leído ", ["count"], " veces"]}]],
-  "60f58be32eab0534": [["count", "plural", {"one": ["Se intentó leer el desglose del diff ", ["count"], " vez"], "other": ["Se intentó leer el desglose del diff ", ["count"], " veces"]}]],
-  "8ff3f56264ec4951": "Obtener el desglose del diff del hilo"
+  "5ebe66dfaaf8ddca": "{count, plural, one {Desglose del diff leído {count} vez} other {Desglose del diff leído {count} veces}}",
+  "c80d4744659ce149": "{count, plural, one {Se intentó leer el desglose del diff {count} vez} other {Se intentó leer el desglose del diff {count} veces}}",
+  "ccbe409c2995f6cf": "Obtener el desglose del diff del hilo"
 }

@@ -341,10 +341,13 @@ function parseReviewNumstat(stdout: string): ReviewDiffFileStat[] {
 function parseGeneratedAttributes(stdout: string): Set<string> {
   const fields = stdout.split("\0");
   const generated = new Set<string>();
+
   for (let index = 0; index + 2 < fields.length; index += 3) {
     const value = fields[index + 2];
+
     if (value === "set" || value === "true") generated.add(fields[index]!);
   }
+
   return generated;
 }
 
@@ -353,6 +356,7 @@ function withGeneratedFlags(
   generated: ReadonlySet<string>,
 ): ReadonlyArray<ReviewDiffFileStat> {
   if (generated.size === 0) return files;
+
   return files.map((file) => (generated.has(file.path) ? { ...file, generated: true } : file));
 }
 
@@ -6258,7 +6262,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     files: ReadonlyArray<ReviewDiffFileStat>,
   ) {
     const paths = new Set(files.map((file) => file.path));
+
     if (paths.size === 0) return new Set<string>();
+
     const result = yield* executeGit(
       "GitVcsDriver.readGeneratedPaths",
       cwd,
@@ -6269,6 +6275,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES,
       },
     ).pipe(Effect.orElseSucceed(() => null));
+
     return result?.exitCode === 0 && !result.stdoutTruncated
       ? parseGeneratedAttributes(result.stdout)
       : new Set<string>();
@@ -6511,6 +6518,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       }
 
       const metadataOnly = input.metadataOnly === true && !input.file && complete;
+
       const [dirtyRead, baseRead] =
         review.mergeBase === dirtyRef
           ? yield* readTrackedDiff(dirtyRef, untracked?.env, metadataOnly).pipe(
@@ -6523,13 +6531,16 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               ],
               { concurrency: 2 },
             );
+
       // A file read's patch needs no flags. A tracked read stores its flags for the complete read.
       const generated =
         input.file === undefined && complete
           ? yield* readGeneratedPaths(cwd, [...dirtyRead.files, ...baseRead.files])
           : new Set<string>();
+
       const dirty = { ...dirtyRead, files: withGeneratedFlags(dirtyRead.files, generated) };
       const base = { ...baseRead, files: withGeneratedFlags(baseRead.files, generated) };
+
       if (complete) return [dirty, base] as const;
 
       const incomplete = (ref: string | null, result: typeof dirty) =>
@@ -6624,41 +6635,52 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   const readReviewCodePatch: GitVcsDriver.GitVcsDriver["Service"]["readReviewCodePatch"] =
     Effect.fn("GitVcsDriver.readReviewCodePatch")(function* (input) {
       const repository = yield* resolveReviewRepository(input.cwd, false);
+
       if (!repository?.worktreeRoot || input.files.length === 0) {
         return { patch: "", truncated: false };
       }
+
       const cwd = repository.worktreeRoot;
+
       const diffArgs = [
         ...REVIEW_DIFF_ARGS,
         "--patch",
         "--unified=0",
         ...(input.ignoreWhitespace ? ["--ignore-all-space"] : []),
       ];
+
       // Batches stay below Windows' command-line limit. A rename's old path keeps it a rename.
       const batches: string[][] = [];
       let batchLength = Infinity;
+
       for (const file of input.files) {
         const pathspecs = [file.path, ...(file.previousPath ? [file.previousPath] : [])].map(
           (path) => `:(top,literal)${path}`,
         );
+
         const length = pathspecs.reduce((sum, pathspec) => sum + pathspec.length + 1, 0);
+
         if (batchLength + length > 8_000) {
           batches.push([]);
           batchLength = 0;
         }
+
         batches.at(-1)!.push(...pathspecs);
         batchLength += length;
       }
+
       return yield* Effect.gen(function* () {
         const untracked = yield* prepareUntrackedReviewIndex(cwd, []);
         const parts: string[] = [];
         let remaining = input.maxOutputBytes;
         let truncated = untracked === null || untracked.omitted;
+
         for (const batch of batches) {
           if (remaining <= 0) {
             truncated = true;
             break;
           }
+
           const result = yield* executeGit(
             "GitVcsDriver.readReviewCodePatch",
             cwd,
@@ -6667,16 +6689,19 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               maxOutputBytes: remaining,
               appendTruncationMarker: true,
               fallbackErrorDetail: "Could not read the review diff.",
-              ...(untracked?.env === undefined ? {} : { env: untracked.env }),
+              env: untracked?.env,
             },
           );
+
           parts.push(result.stdout);
           remaining -= result.stdout.length;
+
           if (result.stdoutTruncated) {
             truncated = true;
             break;
           }
         }
+
         return { patch: parts.join("\n"), truncated };
       }).pipe(Effect.scoped);
     });

@@ -64,6 +64,7 @@ const handlers = {
     Effect.gen(function* () {
       const scope = yield* McpInvocationContext.McpInvocationContext;
       const service = yield* WorktreeMcpService.WorktreeMcpService;
+
       return yield* service.diffBreakdown(scope);
     }),
   ),

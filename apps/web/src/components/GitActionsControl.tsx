@@ -1183,9 +1183,11 @@ function CheckoutGitActionsControl({
         )
       : null,
   );
+
   const changesSource = changesPreview.data?.sources.find(
     (source) => source.kind === "branch-range",
   );
+
   const resolvedChangesTotals = resolveChangesTotals(gitStatusForActions, changesSource);
   const changesTotals = resolvedChangesTotals ?? { insertions: 0, deletions: 0 };
   const changesBreakdown = resolvedChangesTotals?.breakdown ?? null;

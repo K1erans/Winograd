@@ -98,6 +98,8 @@ function layer(input: {
         detect: (request) =>
           Effect.sync(() => {
             input.detectCalls?.push({ cwd: request.cwd });
+
+            // SAFETY: the service only checks the handle's kind before calling the mocked git driver.
             return input.git ? ({ kind: "git" } as VcsDriverRegistry.VcsDriverHandle) : null;
           }),
       }),
@@ -351,14 +353,15 @@ describe("ReviewService", () => {
       const fs = yield* FileSystem.FileSystem;
       const workspaceRoot = yield* fs.makeTempDirectoryScoped({ prefix: "t3-review-workspace-" });
       const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-review-base-" });
-      const file = (path: string, additions: number, generated?: true) => ({
-        path,
-        previousPath: null,
-        additions,
-        deletions: 0,
-        ...(generated ? { generated } : {}),
-      });
+
+      const file = (path: string, additions: number, generated?: true) => {
+        const stat = { path, previousPath: null, additions, deletions: 0 };
+
+        return generated ? { ...stat, generated } : stat;
+      };
+
       const patchReads: Array<ReadonlyArray<string>> = [];
+
       const git: Partial<GitVcsDriver.GitVcsDriver["Service"]> = {
         getReviewDiffPreview: () =>
           Effect.succeed({
@@ -387,6 +390,7 @@ describe("ReviewService", () => {
         readReviewCodePatch: (request) =>
           Effect.sync(() => {
             patchReads.push(request.files.map((changed) => changed.path));
+
             return {
               truncated: false,
               patch: [
@@ -404,6 +408,7 @@ describe("ReviewService", () => {
 
       const [first, second] = yield* Effect.gen(function* () {
         const review = yield* ReviewService.ReviewService;
+
         return [
           yield* review.getDiffLineBreakdown({ cwd: workspaceRoot }),
           yield* review.getDiffLineBreakdown({ cwd: workspaceRoot }),

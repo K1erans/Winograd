@@ -35,6 +35,7 @@ describe("countPatchCommentLines", () => {
       "+still inside",
       "+ends here */",
     ]);
+
     expect(countPatchCommentLines(patch)).toEqual({ additions: 5, deletions: 0 });
   });
 
@@ -44,6 +45,7 @@ describe("countPatchCommentLines", () => {
       '+const glob = "src/*"; const x = 1;',
       "+next();",
     ]);
+
     expect(countPatchCommentLines(patch)).toEqual({ additions: 0, deletions: 0 });
   });
 
@@ -61,6 +63,7 @@ describe("countPatchCommentLines", () => {
       "+closed */",
       "+code();",
     ]);
+
     expect(countPatchCommentLines(patch)).toEqual({ additions: 2, deletions: 2 });
   });
 
@@ -76,6 +79,7 @@ describe("countPatchCommentLines", () => {
       "-print(1)",
       filePatch("src/b.ts", ["+code();"]),
     ].join("\n");
+
     expect(countPatchCommentLines(patch)).toEqual({ additions: 1, deletions: 1 });
   });
 

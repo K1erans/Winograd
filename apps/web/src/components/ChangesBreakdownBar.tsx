@@ -1,5 +1,5 @@
 import type { EnvironmentId, PullRequestChangeBreakdown } from "@t3tools/contracts";
-import { revisionedQuery } from "@t3tools/client-runtime/state/revisionedQuery";
+import { revisionedQuery } from "~/state/revisionedQuery";
 import { T, useGT } from "gt-react";
 import { useState } from "react";
 
@@ -35,27 +35,31 @@ export function ChangesBreakdownBar({
 }) {
   const gt = useGT();
   const [expanded, setExpanded] = useState(false);
+
   const lineBreakdown = useEnvironmentQuery(
     expanded && diffHash !== null
       ? revisionedQuery(
           reviewEnvironment.diffLineBreakdown({
             environmentId,
-            input: { cwd, ...(baseRef ? { baseRef } : {}), ignoreWhitespace },
+            input: baseRef ? { cwd, baseRef, ignoreWhitespace } : { cwd, ignoreWhitespace },
           }),
           workspaceRevision,
           { detail: diffHash },
         )
       : null,
   );
+
   const segments = changeBreakdownSegments(breakdown);
+
   if (segments.length === 0) return null;
   const comments = lineBreakdown.data?.comments;
+
   return (
     <div className="ps-9 pe-2.5">
       <button
         type="button"
         aria-expanded={expanded}
-        aria-label={expanded ? gt`Hide line breakdown` : gt`Show line breakdown`}
+        aria-label={expanded ? gt("Hide line breakdown") : gt("Show line breakdown")}
         className="flex w-full cursor-pointer items-center rounded-sm py-1 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
         onClick={() => setExpanded((value) => !value)}
       >

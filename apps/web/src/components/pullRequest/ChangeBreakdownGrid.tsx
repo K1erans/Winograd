@@ -56,7 +56,9 @@ export function ChangeBreakdownGrid({
     >
       {KINDS.map((kind) => {
         const { additions, deletions } = breakdown[kind];
+
         if (additions === 0 && deletions === 0) return null;
+
         const row = (
           <BreakdownRow
             key={kind}
@@ -66,13 +68,14 @@ export function ChangeBreakdownGrid({
             deletions={deletions}
           />
         );
+
         return kind === "code" && comments ? (
           <Fragment key={kind}>
             {row}
             <BreakdownRow
-              label={gt({
-                context: "comment lines among changed code, an estimate",
-              })`Comments (approx.)`}
+              label={gt("Comments (approx.)", {
+                $context: "comment lines among changed code, an estimate",
+              })}
               swatch={swatches ? "invisible" : undefined}
               muted
               additions={comments.additions}

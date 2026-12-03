@@ -5727,7 +5727,7 @@
   "3328503592789bed": "Zen",
   "856812e7e1fc445e": "Tool-Aufrufe im Chat",
   "8d545d54c0a9e950": "Die Befehle, Bearbeitungen und Suchen ausblenden, die Agenten ausführen. „Erfolgreiche ausblenden“ behält Fehler. „Zen“ zeigt nur endgültige Antworten. Genehmigungen, Fragen und Fehler werden immer angezeigt.",
-  "ab97863eed34ad67": [["count", "plural", {"one": ["Diff-Aufschlüsselung ", ["count"], "-mal gelesen"], "other": ["Diff-Aufschlüsselung ", ["count"], "-mal gelesen"]}]],
-  "60f58be32eab0534": [["count", "plural", {"one": ["Diff-Aufschlüsselung ", ["count"], "-mal zu lesen versucht"], "other": ["Diff-Aufschlüsselung ", ["count"], "-mal zu lesen versucht"]}]],
-  "8ff3f56264ec4951": "Diff-Aufschlüsselung des Threads abrufen"
+  "5ebe66dfaaf8ddca": "{count, plural, one {Diff-Aufschlüsselung {count}-mal gelesen} other {Diff-Aufschlüsselung {count}-mal gelesen}}",
+  "c80d4744659ce149": "{count, plural, one {Diff-Aufschlüsselung {count}-mal zu lesen versucht} other {Diff-Aufschlüsselung {count}-mal zu lesen versucht}}",
+  "ccbe409c2995f6cf": "Diff-Aufschlüsselung des Threads abrufen"
 }
