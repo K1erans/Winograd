@@ -3,30 +3,16 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 
-import type {
-  LocalMirrorFilterOverrides,
-  LocalMirrorSkippedLargeFile,
-  LocalMirrorSkippedSymlink,
-} from "@t3tools/contracts";
-import {
-  isExcludedLocalMirrorDirectory,
-  isExcludedLocalMirrorPath,
-} from "@t3tools/shared/localMirrorFilter";
-import {
-  canonicalizeLocalMirrorPath,
-  hasExecutableBit,
-  validatePortableSymlinkTarget,
-} from "@t3tools/shared/localMirrorFsTranslation";
+import type * as C from "@t3tools/contracts";
+import * as Filter from "@t3tools/shared/localMirrorFilter";
+import * as FsTr from "@t3tools/shared/localMirrorFsTranslation";
 import { errnoCode } from "@t3tools/shared/localMirrorPath";
 import * as Effect from "effect/Effect";
 import type * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
 import * as KnownWorkspaces from "../workspace/KnownWorkspaces.ts";
-import {
-  isBlockedVcsSegment,
-  type LocalMirrorWorkspaceFence,
-} from "./LocalMirrorWorkspaceFence.ts";
+import * as Fence from "./LocalMirrorWorkspaceFence.ts";
 
 const IO_CHUNK = 64 * 1024;
 const MAX_HOPS = 40;
@@ -56,8 +42,8 @@ export interface WorkspaceScanResult {
   readonly dirs: readonly ScannedWorkspaceDir[];
   readonly files: readonly ScannedWorkspaceFile[];
   readonly symlinks: readonly ScannedWorkspaceSymlink[];
-  readonly skippedLargeFiles: readonly LocalMirrorSkippedLargeFile[];
-  readonly skippedSymlinks: readonly LocalMirrorSkippedSymlink[];
+  readonly skippedLargeFiles: readonly C.LocalMirrorSkippedLargeFile[];
+  readonly skippedSymlinks: readonly C.LocalMirrorSkippedSymlink[];
 }
 
 export class LocalMirrorWorkspaceScanError extends Schema.TaggedError<LocalMirrorWorkspaceScanError>()(
@@ -71,7 +57,7 @@ export function batchByBytes<T>(
   items: readonly T[],
   maxBytes: number,
   sizeOf: (item: T) => number,
-): readonly (readonly T[])[] {
+) {
   const out: T[][] = [];
   let cur: T[] = [];
   let bytes = 0;
@@ -144,53 +130,94 @@ export async function runWithConcurrency<T, R>(
   return out;
 }
 
-export async function readRegularFileNoFollow(
+export async function withRegularFileNoFollow<R>(
   absPath: string,
   maxBytes: number,
-): Promise<
-  | {
-      readonly kind: "ok";
-      readonly bytes: Uint8Array;
-      readonly executable: boolean;
-      readonly mtimeMs: number;
-    }
-  | { readonly kind: "too-large"; readonly sizeBytes: number; readonly mtimeMs: number }
-  | { readonly kind: "skip" }
-> {
-  const flags =
-    NodeFS.constants.O_RDONLY |
-    (NodeFS.constants.O_NOFOLLOW ?? 0) |
-    (NodeFS.constants.O_NONBLOCK ?? 0);
-
+  onOk: (h: NodeFSP.FileHandle, st: NodeFS.Stats) => Promise<R>,
+) {
   let h: NodeFSP.FileHandle;
 
   try {
-    h = await NodeFSP.open(absPath, flags);
+    h = await NodeFSP.open(absPath, Fence.NOFOLLOW_READ_FLAGS);
   } catch (e) {
     const c = errnoCode(e);
 
     if (c === "ENOENT" || c === "ELOOP" || c === "EMLINK" || c === "EISDIR")
-      return { kind: "skip" };
+      return { kind: "skip" as const };
     throw e;
   }
 
   try {
     const st = await h.stat();
 
-    if (!st.isFile()) return { kind: "skip" };
+    if (!st.isFile()) return { kind: "skip" as const };
 
-    if (st.size > maxBytes) return { kind: "too-large", sizeBytes: st.size, mtimeMs: st.mtimeMs };
-
-    return {
-      kind: "ok",
-      bytes: await readHandleAllBytes(h, st.size),
-      executable: hasExecutableBit(st.mode),
-      mtimeMs: st.mtimeMs,
-    };
+    return st.size > maxBytes
+      ? ({ kind: "too-large", sizeBytes: st.size, mtimeMs: st.mtimeMs } as const)
+      : ({
+          kind: "ok",
+          value: await onOk(h, st),
+          executable: FsTr.hasExecutableBit(st.mode),
+          sizeBytes: st.size,
+          mtimeMs: st.mtimeMs,
+        } as const);
   } finally {
     await h.close().catch(() => undefined);
   }
 }
+
+export const readRegularFileNoFollow = (absPath: string, maxBytes: number) =>
+  withRegularFileNoFollow(absPath, maxBytes, (h, st) => readHandleAllBytes(h, st.size)).then((r) =>
+    r.kind === "ok"
+      ? ({ kind: "ok", bytes: r.value, executable: r.executable, mtimeMs: r.mtimeMs } as const)
+      : r,
+  );
+
+type FencedReadResult =
+  | { readonly kind: "ok"; readonly bytes: Uint8Array; readonly executable: boolean }
+  | { readonly kind: "too-large"; readonly sizeBytes: number; readonly mtimeMs: number }
+  | { readonly kind: "not-found" }
+  | { readonly kind: "blocked"; readonly reason: Fence.LocalMirrorPathBlockedReason }
+  | { readonly kind: "skip" };
+
+export const readFencedFileBounded = <E>(
+  fence: Fence.LocalMirrorWorkspaceFence["Service"],
+  w: string,
+  rel: string,
+  limit: number,
+  mapReadErr: (cause: unknown) => E,
+): Effect.Effect<FencedReadResult, E> =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const opened = yield* fence
+        .openFile({ workspaceRoot: w, relativePath: rel, mode: "read" })
+        .pipe(
+          Effect.map((o) => ({ kind: "opened" as const, o })),
+          Effect.catchTags({
+            LocalMirrorFileNotFoundError: () => Effect.succeed({ kind: "not-found" as const }),
+            LocalMirrorPathBlockedError: (err) =>
+              Effect.succeed({ kind: "blocked" as const, reason: err.reason }),
+            LocalMirrorWorkspaceUnauthorizedError: () => Effect.succeed({ kind: "skip" as const }),
+            LocalMirrorFenceOperationError: () => Effect.succeed({ kind: "skip" as const }),
+          }),
+        );
+
+      if (opened.kind !== "opened") return opened;
+      const { o } = opened;
+
+      return yield* Effect.tryPromise({
+        try: async (): Promise<FencedReadResult> =>
+          o.stat.size > limit
+            ? { kind: "too-large", sizeBytes: o.stat.size, mtimeMs: o.stat.mtimeMs }
+            : {
+                kind: "ok",
+                bytes: await readHandleAllBytes(o.handle, o.stat.size),
+                executable: FsTr.hasExecutableBit(o.stat.mode),
+              },
+        catch: mapReadErr,
+      });
+    }),
+  );
 
 /** Walks `rawTarget` segment-by-segment following intermediate symlinks so chained symlinks cannot escape. */
 export async function validateSymlinkTargetOnDisk(
@@ -223,7 +250,7 @@ export async function validateSymlinkTargetOnDisk(
       continue;
     }
 
-    if (isBlockedVcsSegment(seg)) return "vcs_metadata";
+    if (Fence.isBlockedVcsSegment(seg)) return "vcs_metadata";
     const next = path.join(cur, seg);
 
     if (!KnownWorkspaces.isWithinRoot(path, next, realRoot)) return "escapes_root";
@@ -254,16 +281,16 @@ export async function validateSymlinkTargetOnDisk(
 
   if (await isInternal(cur)) return "server_internal_path";
 
-  return path.relative(realRoot, cur).split(path.sep).some(isBlockedVcsSegment)
+  return path.relative(realRoot, cur).split(path.sep).some(Fence.isBlockedVcsSegment)
     ? "vcs_metadata"
     : "ok";
 }
 
 export const scanFencedWorkspace = Effect.fnUntraced(function* (input: {
   readonly path: Path.Path;
-  readonly fence: LocalMirrorWorkspaceFence["Service"];
+  readonly fence: Fence.LocalMirrorWorkspaceFence["Service"];
   readonly realWorkspaceRoot: string;
-  readonly filter: LocalMirrorFilterOverrides;
+  readonly filter: C.LocalMirrorFilterOverrides;
   readonly maxBulkFileBytes?: number;
   readonly startDir?: string;
   readonly startRel?: string;
@@ -285,21 +312,21 @@ export const scanFencedWorkspace = Effect.fnUntraced(function* (input: {
       const dirs: ScannedWorkspaceDir[] = [];
       const files: ScannedWorkspaceFile[] = [];
       const symlinks: ScannedWorkspaceSymlink[] = [];
-      const skippedLargeFiles: LocalMirrorSkippedLargeFile[] = [];
-      const skippedSymlinks: LocalMirrorSkippedSymlink[] = [];
+      const skippedLargeFiles: C.LocalMirrorSkippedLargeFile[] = [];
+      const skippedSymlinks: C.LocalMirrorSkippedSymlink[] = [];
       const seen = new Set<string>();
+      const out = { dirs, files, symlinks, skippedLargeFiles, skippedSymlinks };
 
       if ((await isInternal(startDir)) || (startDir !== root && (await isBareGit(startDir))))
-        return { dirs, files, symlinks, skippedLargeFiles, skippedSymlinks };
-
-      const stack = [{ absDir: startDir, relDir: startRel }];
+        return out;
+      const stack = [[startDir, startRel] as const];
 
       while (stack.length) {
-        const cur = stack.pop()!;
+        const [absDir, relDir] = stack.pop()!;
         let dirents: NodeFS.Dirent[];
 
         try {
-          dirents = await NodeFSP.readdir(cur.absDir, { withFileTypes: true });
+          dirents = await NodeFSP.readdir(absDir, { withFileTypes: true });
         } catch (e) {
           const c = errnoCode(e);
 
@@ -308,40 +335,41 @@ export const scanFencedWorkspace = Effect.fnUntraced(function* (input: {
         }
 
         dirents.sort((a, b) => a.name.localeCompare(b.name));
+        const pending: Array<readonly [string, string]> = [];
 
-        const items = dirents.map((d) => ({
-          d,
-          rel: cur.relDir
-            ? `${cur.relDir}/${canonicalizeLocalMirrorPath(d.name)}`
-            : canonicalizeLocalMirrorPath(d.name),
-          abs: path.join(cur.absDir, d.name),
-        }));
-
-        const pendingFiles: Array<{ readonly rel: string; readonly abs: string }> = [];
-
-        for (let i = 0; i < items.length; i++) {
-          const { d, rel, abs } = items[i]!;
+        for (const d of dirents) {
+          const canon = FsTr.canonicalizeLocalMirrorPath(d.name);
+          const rel = relDir ? `${relDir}/${canon}` : canon;
 
           if (seen.has(rel)) continue;
+          const abs = path.join(absDir, d.name);
 
           if (d.isSymbolicLink()) {
-            if (!incLinks || isExcludedLocalMirrorPath(rel, filter) || (await isInternal(abs)))
+            if (
+              !incLinks ||
+              Filter.isExcludedLocalMirrorPath(rel, filter) ||
+              (await isInternal(abs))
+            )
               continue;
 
             const pair = await Promise.all([NodeFSP.readlink(abs), NodeFSP.lstat(abs)]).catch(
               () => null,
             );
 
-            if (!pair || !pair[1].isSymbolicLink()) continue;
+            if (!pair?.[1].isSymbolicLink()) continue;
             seen.add(rel);
-            const v = validatePortableSymlinkTarget({ linkRelativePath: rel, rawTarget: pair[0] });
+
+            const v = FsTr.validatePortableSymlinkTarget({
+              linkRelativePath: rel,
+              rawTarget: pair[0],
+            });
 
             if (!v.ok) {
               skippedSymlinks.push({ relativePath: rel, reason: v.reason });
               continue;
             }
 
-            const parentReal = await NodeFSP.realpath(cur.absDir).catch(() => cur.absDir);
+            const parentReal = await NodeFSP.realpath(absDir).catch(() => absDir);
 
             const disk = await validateSymlinkTargetOnDisk(
               path,
@@ -363,59 +391,54 @@ export const scanFencedWorkspace = Effect.fnUntraced(function* (input: {
                 mtimeMs: pair[1].mtimeMs,
               });
           } else if (d.isDirectory()) {
-            if (isExcludedLocalMirrorDirectory(rel, filter) || (await isInternal(abs))) continue;
+            if (Filter.isExcludedLocalMirrorDirectory(rel, filter) || (await isInternal(abs)))
+              continue;
             const st = await NodeFSP.lstat(abs).catch(() => null);
 
             if (!st?.isDirectory() || st.isSymbolicLink() || (await isBareGit(abs))) continue;
             seen.add(rel);
             dirs.push({ relativePath: rel, absolutePath: abs, mtimeMs: st.mtimeMs });
-            stack.push({ absDir: abs, relDir: rel });
-          } else if (incFiles && d.isFile() && !isExcludedLocalMirrorPath(rel, filter)) {
+            stack.push([abs, rel]);
+          } else if (incFiles && d.isFile() && !Filter.isExcludedLocalMirrorPath(rel, filter)) {
             if (d.name.includes(".sqlite") && (await isInternal(abs))) continue;
             seen.add(rel);
-            pendingFiles.push({ rel, abs });
+            pending.push([rel, abs]);
           }
         }
 
-        if (pendingFiles.length) {
-          for (let i = 0; i < pendingFiles.length; i++) {
-            const { rel, abs } = pendingFiles[i]!;
-            let st: NodeFS.Stats | null = null;
+        for (let i = 0; i < pending.length; i++) {
+          const [rel, abs] = pending[i]!;
+          let st: NodeFS.Stats | null = null;
 
-            try {
-              st = NodeFS.lstatSync(abs);
-            } catch {}
+          try {
+            st = NodeFS.lstatSync(abs);
+          } catch {}
 
-            if (st?.isFile() && !st.isSymbolicLink()) {
-              if (st.size > limit)
-                skippedLargeFiles.push({
-                  relativePath: rel,
-                  sizeBytes: st.size,
-                  mtimeMs: st.mtimeMs,
-                });
-              else
-                files.push({
-                  relativePath: rel,
-                  absolutePath: abs,
-                  sizeBytes: st.size,
-                  mtimeMs: st.mtimeMs,
-                  executable: hasExecutableBit(st.mode),
-                });
-            }
-
-            if ((i & 255) === 255) await new Promise<void>((r) => setImmediate(r));
+          if (st?.isFile() && !st.isSymbolicLink()) {
+            if (st.size > limit)
+              skippedLargeFiles.push({
+                relativePath: rel,
+                sizeBytes: st.size,
+                mtimeMs: st.mtimeMs,
+              });
+            else
+              files.push({
+                relativePath: rel,
+                absolutePath: abs,
+                sizeBytes: st.size,
+                mtimeMs: st.mtimeMs,
+                executable: FsTr.hasExecutableBit(st.mode),
+              });
           }
+
+          if ((i & 255) === 255) await new Promise<void>((r) => setImmediate(r));
         }
       }
 
       const cmp = (a: { readonly relativePath: string }, b: { readonly relativePath: string }) =>
         a.relativePath.localeCompare(b.relativePath);
 
-      dirs.sort(cmp);
-      files.sort(cmp);
-      symlinks.sort(cmp);
-      skippedLargeFiles.sort(cmp);
-      skippedSymlinks.sort(cmp);
+      for (const arr of [dirs, files, symlinks, skippedLargeFiles, skippedSymlinks]) arr.sort(cmp);
 
       return { dirs, files, symlinks, skippedLargeFiles, skippedSymlinks };
     },

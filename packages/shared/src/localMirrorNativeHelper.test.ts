@@ -5,12 +5,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 import * as HostProcess from "./HostProcess.ts";
-import {
-  createLocalMirrorNativeHelperClient,
-  createNativeOrFallbackTreeScanner,
-  createNativeOrFallbackWorkspaceWatcher,
-  resolveLocalMirrorFsBinary,
-} from "./localMirrorNativeHelper.ts";
+import * as NH from "./localMirrorNativeHelper.ts";
 import type { TreeScanStatCacheEntry, WorkspaceWatchEvent } from "./localMirrorWatcher.ts";
 
 const isWin = HostProcess.Platform.defaultValue() === "win32";
@@ -21,19 +16,28 @@ const deferred = <T = void>() => {
   return { promise: new Promise<T>((r) => (resolve = r)), resolve };
 };
 
-const mkBin = async (p: string, script: string): Promise<string> => {
-  await NodeFSP.writeFile(p, script);
-  NodeFS.chmodSync(p, 0o755);
+const mkBin = async (p: string, script: string) => (
+  await NodeFSP.writeFile(p, script),
+  NodeFS.chmodSync(p, 0o755),
+  p
+);
 
-  return p;
+const withDir = async (
+  prefix: string,
+  fn: (dir: string, j: (...s: string[]) => string) => Promise<void>,
+) => {
+  const dir = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), prefix));
+
+  try {
+    await fn(dir, (...s: string[]) => NodePath.join(dir, ...s));
+  } finally {
+    await NodeFSP.rm(dir, { recursive: true, force: true });
+  }
 };
 
 describe("localMirrorNativeHelper", () => {
-  it("resolves override/env/resourcesPath, rejects non-exec, exercises real helper (M2), and falls back", async () => {
-    const dir = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "wino-native-"));
-    const j = (...s: string[]) => NodePath.join(dir, ...s);
-
-    try {
+  it("resolves override/env/resourcesPath, rejects non-exec, exercises real helper (M2), and falls back", () =>
+    withDir("wino-native-", async (dir, j) => {
       const binName = isWin ? "local-mirror-fs.exe" : "local-mirror-fs";
       const base = { baseDir: j("e"), repoRoot: j("e"), env: {} };
       const resBin = j("res", "local-mirror-fs", binName);
@@ -41,35 +45,33 @@ describe("localMirrorNativeHelper", () => {
       await NodeFSP.writeFile(resBin, "#!/bin/sh\n");
 
       if (!isWin) await NodeFSP.chmod(resBin, 0o755);
-      expect(resolveLocalMirrorFsBinary({ ...base, resourcesPath: j("res") })).toEqual({
-        ok: true,
-        path: resBin,
-      });
+      const ok = { ok: true, path: resBin };
+      expect(NH.resolveLocalMirrorFsBinary({ ...base, resourcesPath: j("res") })).toEqual(ok);
       expect(
-        resolveLocalMirrorFsBinary({ baseDir: dir, env: { T3CODE_LOCAL_MIRROR_FS_PATH: resBin } }),
-      ).toEqual({ ok: true, path: resBin });
+        NH.resolveLocalMirrorFsBinary({
+          baseDir: dir,
+          env: { T3CODE_LOCAL_MIRROR_FS_PATH: resBin },
+        }),
+      ).toEqual(ok);
 
       if (!isWin) {
         await NodeFSP.writeFile(j("no-x"), "data");
         await NodeFSP.chmod(j("no-x"), 0o644);
-        const rej = resolveLocalMirrorFsBinary({ ...base, overridePath: j("no-x") });
+        const rej = NH.resolveLocalMirrorFsBinary({ ...base, overridePath: j("no-x") });
         expect(rej.ok ? "ok" : rej.reason).toBe("not_executable");
       }
 
       await NodeFSP.mkdir(j("ws/src"), { recursive: true });
       await NodeFSP.writeFile(j("ws/src/index.ts"), "export const v = 1;\n");
-      const resolved = resolveLocalMirrorFsBinary();
+      const resolved = NH.resolveLocalMirrorFsBinary();
 
       if (resolved.ok) {
-        const client = createLocalMirrorNativeHelperClient({ binaryPath: resolved.path });
+        const client = NH.createLocalMirrorNativeHelperClient({ binaryPath: resolved.path });
 
         try {
           const badEvs: WorkspaceWatchEvent[] = [];
           const bad = client.watchDirectory(j("missing"), (e) => badEvs.push(e));
           await bad.ready;
-          expect(badEvs.some((e) => e.kind === "overflow" && e.reason === "watcher_error")).toBe(
-            true,
-          );
           await bad.close();
           const e = (await client.scanTree(j("ws"))).entries[0]!;
 
@@ -81,6 +83,9 @@ describe("localMirrorNativeHelper", () => {
           ]);
 
           const warm = await client.scanTree(j("ws"), { statCache: c });
+          expect(badEvs.some((x) => x.kind === "overflow" && x.reason === "watcher_error")).toBe(
+            true,
+          );
           expect([warm.cacheHits, warm.hashedFiles]).toEqual([1, 0]);
         } finally {
           await client.dispose();
@@ -88,8 +93,8 @@ describe("localMirrorNativeHelper", () => {
       }
 
       const opts = { ...base, overridePath: j("missing-bin") };
-      const w = createNativeOrFallbackWorkspaceWatcher(opts);
-      const s = createNativeOrFallbackTreeScanner(opts);
+      const w = NH.createNativeOrFallbackWorkspaceWatcher(opts);
+      const s = NH.createNativeOrFallbackTreeScanner(opts);
       const fb = deferred();
 
       const fh = w.watchDirectory(
@@ -108,17 +113,11 @@ describe("localMirrorNativeHelper", () => {
         await fh.close();
         await w.dispose();
       }
-    } finally {
-      await NodeFSP.rm(dir, { recursive: true, force: true });
-    }
-  });
+    }));
 
   it("handles EPIPE (H2), stale child exit across restarts (H3), split UTF-8 (H4), and RPC timeout + SIGKILL (L2)", async () => {
     if (isWin) return;
-    const dir = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "wino-harden-"));
-    const j = (...s: string[]) => NodePath.join(dir, ...s);
-
-    try {
+    await withDir("wino-harden-", async (dir, j) => {
       const ws = j("ws");
       await NodeFSP.mkdir(ws, { recursive: true });
 
@@ -127,14 +126,15 @@ describe("localMirrorNativeHelper", () => {
         `#!/bin/sh\necho '{"version":1,"type":"hello"}'\nexit 1\n`,
       );
 
-      const watcher = createNativeOrFallbackWorkspaceWatcher({
+      const watcher = NH.createNativeOrFallbackWorkspaceWatcher({
         overridePath: crashBin,
         baseDir: dir,
         repoRoot: dir,
         env: {},
       });
 
-      const [ov, rec] = [deferred(), deferred()];
+      const ov = deferred();
+      const rec = deferred();
 
       const h = watcher.watchDirectory(ws, (ev) => {
         if (ev.kind === "overflow") ov.resolve();
@@ -147,11 +147,14 @@ describe("localMirrorNativeHelper", () => {
       await h.close();
       await watcher.dispose();
 
-      const utf8Src = `#!${process.execPath}\nimport * as fs from "node:fs";\nimport * as rl from "node:readline";\nprocess.stdout.write('{"version":1,"type":"hello"}\\n');\nrl.createInterface({input:process.stdin}).on("line",(l)=>{const m=JSON.parse(l);if(m.type==="watch"){process.stdout.write(JSON.stringify({version:1,type:"watchAck",requestId:m.requestId,watchId:m.watchId,mode:"native"})+"\\n");const b=Buffer.from(JSON.stringify({version:1,type:"changes",watchId:m.watchId,paths:["src/caf\\u00e9-\\u{1F680}.ts"]})+"\\n","utf8");const k=b.indexOf(0xf0)+2;process.stdout.write(b.subarray(0,k));setTimeout(()=>process.stdout.write(b.subarray(k)),15);}else if(m.type==="shutdown"){setTimeout(()=>{fs.writeFileSync(${JSON.stringify(j("c1-done"))},"1");process.exit(0);},80);}});\n`;
-      const utf8Bin = await mkBin(j("utf8.mjs"), utf8Src);
+      const utf8Bin = await mkBin(
+        j("utf8.mjs"),
+        `#!${process.execPath}\nimport * as fs from "node:fs";\nimport * as rl from "node:readline";\nprocess.stdout.write('{"version":1,"type":"hello"}\\n');\nrl.createInterface({input:process.stdin}).on("line",(l)=>{const m=JSON.parse(l);if(m.type==="watch"){process.stdout.write(JSON.stringify({version:1,type:"watchAck",requestId:m.requestId,watchId:m.watchId,mode:"native"})+"\\n");const b=Buffer.from(JSON.stringify({version:1,type:"changes",watchId:m.watchId,paths:["src/caf\\u00e9-\\u{1F680}.ts"]})+"\\n","utf8");const k=b.indexOf(0xf0)+2;process.stdout.write(b.subarray(0,k));setTimeout(()=>process.stdout.write(b.subarray(k)),15);}else if(m.type==="shutdown"){setTimeout(()=>{fs.writeFileSync(${JSON.stringify(j("c1-done"))},"1");process.exit(0);},80);}});\n`,
+      );
+
       let crashes = 0;
 
-      const client = createLocalMirrorNativeHelperClient({
+      const client = NH.createLocalMirrorNativeHelperClient({
         binaryPath: utf8Bin,
         autoShutdownWhenIdle: true,
         onUnexpectedExit: () => void (crashes += 1),
@@ -175,11 +178,8 @@ describe("localMirrorNativeHelper", () => {
         await h2.ready;
         await utf8Seen.promise;
         await c1Done.promise;
-        expect([paths, crashes, client.isRunning()]).toEqual([
-          ["src/caf\u00e9-\u{1F680}.ts"],
-          0,
-          true,
-        ]);
+        expect(paths).toEqual(["src/caf\u00e9-\u{1F680}.ts"]);
+        expect([crashes, client.isRunning()]).toEqual([0, true]);
         await h2.close();
       } finally {
         mw.close();
@@ -191,7 +191,7 @@ describe("localMirrorNativeHelper", () => {
         `#!${process.execPath}\nprocess.stdout.write('{"version":1,"type":"hello"}\\n');\nprocess.stdin.resume();\nsetInterval(()=>{},1000);\n`,
       );
 
-      const timed = createLocalMirrorNativeHelperClient({
+      const timed = NH.createLocalMirrorNativeHelperClient({
         binaryPath: wedgedBin,
         rpcTimeoutMs: 60,
         shutdownGraceMs: 80,
@@ -200,8 +200,6 @@ describe("localMirrorNativeHelper", () => {
       await expect(timed.scanTree(ws)).rejects.toThrow(/timed out/);
       await timed.dispose();
       expect(timed.isRunning()).toBe(false);
-    } finally {
-      await NodeFSP.rm(dir, { recursive: true, force: true });
-    }
+    });
   });
 });

@@ -11,7 +11,7 @@ import * as Layer from "effect/Layer";
 import * as Match from "effect/Match";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
-import * as Schema from "effect/Schema";
+import * as S from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as HttpIncomingMessage from "effect/http/HttpIncomingMessage";
@@ -32,24 +32,13 @@ const SEND_HW = 1024 * 1024;
 const SMALL_JSON_CAP = 1024 * 1024;
 const DELTA_JSON_CAP = 16 * 1024 * 1024;
 const utf8 = new TextDecoder();
-
-const decIfMatch = Schema.decodeUnknownOption(C.LocalMirrorIfMatch);
-
-const decManifest = Schema.decodeUnknownOption(
-  Schema.fromJsonString(C.LocalMirrorManifestRequestSchema),
-);
-
-const decOps = Schema.decodeUnknownOption(Schema.fromJsonString(C.LocalMirrorOpsRequestSchema));
-const decPackEnc = Schema.decodeUnknownOption(C.LocalMirrorPackEncodingName);
-const decPackWave = Schema.decodeUnknownOption(C.LocalMirrorPackWaveQuery);
-
-const decDelta = Schema.decodeUnknownOption(
-  Schema.fromJsonString(C.LocalMirrorWorktreeDeltaRequestSchema),
-);
-
-const decWatch = Schema.decodeUnknownOption(
-  Schema.fromJsonString(C.LocalMirrorWatchClientMessageSchema),
-);
+const decIfMatch = S.decodeUnknownOption(C.LocalMirrorIfMatch);
+const decPackEnc = S.decodeUnknownOption(C.LocalMirrorPackEncodingName);
+const decPackWave = S.decodeUnknownOption(C.LocalMirrorPackWaveQuery);
+const decManifest = S.decodeUnknownOption(S.fromJsonString(C.LocalMirrorManifestRequestSchema));
+const decOps = S.decodeUnknownOption(S.fromJsonString(C.LocalMirrorOpsRequestSchema));
+const decDelta = S.decodeUnknownOption(S.fromJsonString(C.LocalMirrorWorktreeDeltaRequestSchema));
+const decWatch = S.decodeUnknownOption(S.fromJsonString(C.LocalMirrorWatchClientMessageSchema));
 
 const jsonRes = <T>(status: number, body: T, headers?: Record<string, string>) =>
   HttpServerResponse.jsonUnsafe(body, headers ? { status, headers } : { status });
@@ -66,12 +55,7 @@ const drained = (conn: NodeNet.Socket) =>
   Effect.callback<void>((resume) => {
     if (conn.writableLength <= SEND_HW || conn.destroyed) return resume(Effect.void);
     const stop = () => conn.off("drain", done).off("close", done);
-
-    const done = () => {
-      stop();
-      resume(Effect.void);
-    };
-
+    const done = () => (stop(), resume(Effect.void));
     conn.on("drain", done).on("close", done);
 
     return Effect.sync(stop);
@@ -94,52 +78,54 @@ type MirrorErr =
   | PackCache.LocalMirrorPackCacheError
   | WtDelta.LocalMirrorWorktreeDeltaError;
 
-const mapErr = (e: MirrorErr) =>
-  Match.value(e).pipe(
+const mapErr = (e: MirrorErr) => {
+  const forbidden = (x: { readonly _tag: string; readonly message: string }) =>
+    jsonRes(403, { error: "forbidden", code: x._tag, message: x.message });
+
+  const io500 = (x: { readonly message: string }) =>
+    jsonRes(500, { error: "io_error", message: x.message });
+
+  return Match.value(e).pipe(
     Match.tagsExhaustive({
-      LocalMirrorWorkspaceUnauthorizedError: (x) =>
-        jsonRes(403, { error: "forbidden", code: x._tag, message: x.message }),
-      LocalMirrorPathBlockedError: (x) =>
-        jsonRes(403, { error: "forbidden", code: x._tag, message: x.message }),
+      LocalMirrorWorkspaceUnauthorizedError: forbidden,
+      LocalMirrorPathBlockedError: forbidden,
       LocalMirrorFileNotFoundError: (x) => jsonRes(404, { error: "not_found", message: x.message }),
-      LocalMirrorConflictError: (x) =>
+      LocalMirrorConflictError: ({ expectedSha256, remote }) =>
         jsonRes(409, {
           error: "conflict",
-          expectedSha256: x.expectedSha256,
-          remote: x.remote,
+          expectedSha256,
+          remote,
         } satisfies C.LocalMirrorConflictResponse),
-      LocalMirrorPackRevisionMismatchError: (x) =>
-        jsonRes(409, {
-          error: "revision_mismatch",
-          expectedRevision: x.expectedRevision,
-          currentRevision: x.currentRevision,
-          message: x.message,
-        }),
-      LocalMirrorFileTooLargeError: (x) =>
+      LocalMirrorPackRevisionMismatchError: ({ expectedRevision, currentRevision, message }) =>
+        jsonRes(409, { error: "revision_mismatch", expectedRevision, currentRevision, message }),
+      LocalMirrorFileTooLargeError: ({ sizeBytes, maxBytes, message }) =>
+        jsonRes(413, { error: "payload_too_large", sizeBytes, maxBytes, message }),
+      LocalMirrorPackTooLargeError: ({ totalFiles, totalBytes, maxFiles, maxBytes, message }) =>
         jsonRes(413, {
           error: "payload_too_large",
-          sizeBytes: x.sizeBytes,
-          maxBytes: x.maxBytes,
-          message: x.message,
-        }),
-      LocalMirrorPackTooLargeError: (x) =>
-        jsonRes(413, {
-          error: "payload_too_large",
-          totalFiles: x.totalFiles,
-          totalBytes: x.totalBytes,
-          maxFiles: x.maxFiles,
-          maxBytes: x.maxBytes,
-          message: x.message,
+          totalFiles,
+          totalBytes,
+          maxFiles,
+          maxBytes,
+          message,
         }),
       LocalMirrorInvalidDeltaError: (x) => badReq(x.message),
       LocalMirrorWorktreeDeltaInvalidInputError: (x) => badReq(x.message),
-      LocalMirrorFenceOperationError: (x) =>
-        jsonRes(500, { error: "io_error", message: x.message }),
-      LocalMirrorFileIoError: (x) => jsonRes(500, { error: "io_error", message: x.message }),
-      LocalMirrorPackCacheIoError: (x) => jsonRes(500, { error: "io_error", message: x.message }),
-      LocalMirrorWorktreeDeltaIoError: (x) =>
-        jsonRes(500, { error: "io_error", message: x.message }),
+      LocalMirrorFenceOperationError: io500,
+      LocalMirrorFileIoError: io500,
+      LocalMirrorPackCacheIoError: io500,
+      LocalMirrorWorktreeDeltaIoError: io500,
     }),
+  );
+};
+
+const runMirror = <A, R>(
+  eff: Effect.Effect<A, MirrorErr, R>,
+  onOk: (a: A) => HttpServerResponse.HttpServerResponse,
+) =>
+  eff.pipe(
+    Effect.map(onOk),
+    Effect.catch((e) => Effect.succeed(mapErr(e))),
   );
 
 const metaHeaders = (
@@ -155,20 +141,6 @@ const metaHeaders = (
     ...extra,
   });
 
-const readPaths = (req: HttpServerRequest.HttpServerRequest) => {
-  const sp = Option.getOrUndefined(requestUrl(req))?.searchParams;
-  const workspaceRoot = sp?.get("workspaceRoot")?.trim() ?? "";
-  const relativePath = sp?.get("relativePath") ?? "";
-
-  return workspaceRoot && relativePath ? { workspaceRoot, relativePath } : null;
-};
-
-const readIfMatch = (req: HttpServerRequest.HttpServerRequest) => {
-  const raw = req.headers["if-match"]?.trim().replace(/^"|"$/g, "");
-
-  return raw !== undefined ? decIfMatch(raw) : Option.none();
-};
-
 const parseIntOpt = (
   raw: string | null | undefined,
   min: number,
@@ -182,11 +154,14 @@ const parseIntOpt = (
   return Number.isSafeInteger(n) && n >= min && n <= max ? n : "invalid";
 };
 
+type AuthAction = Parameters<typeof AuthHttp.authenticateLocalMirrorRequest>[0];
+
 const withAuth = Effect.fnUntraced(function* <R>(
-  action: Parameters<typeof AuthHttp.authenticateLocalMirrorRequest>[0],
+  action: AuthAction,
   run: (
     req: HttpServerRequest.HttpServerRequest,
     id: Record<string, string>,
+    session: Effect.Success<ReturnType<typeof AuthHttp.authenticateLocalMirrorRequest>>,
   ) => Effect.Effect<HttpServerResponse.HttpServerResponse, never, R>,
 ) {
   const req = yield* HttpServerRequest.HttpServerRequest;
@@ -209,11 +184,62 @@ const withAuth = Effect.fnUntraced(function* <R>(
           [C.LOCAL_MIRROR_ENVIRONMENT_ID_HEADER]: envId,
         }
       : { [C.LOCAL_MIRROR_WRITABLE_HEADER]: writable },
+    auth.s,
   );
 });
 
+const withFileTarget = <R>(
+  action: AuthAction,
+  run: (
+    req: HttpServerRequest.HttpServerRequest,
+    id: Record<string, string>,
+    target: { readonly workspaceRoot: string; readonly relativePath: string },
+    svc: FileSvc.LocalMirrorFileService["Service"],
+  ) => Effect.Effect<HttpServerResponse.HttpServerResponse, never, R>,
+) =>
+  withAuth(action, (req, id) =>
+    Effect.gen(function* () {
+      const sp = Option.getOrUndefined(requestUrl(req))?.searchParams;
+      const workspaceRoot = sp?.get("workspaceRoot")?.trim() ?? "";
+      const relativePath = sp?.get("relativePath") ?? "";
+
+      return !workspaceRoot || !relativePath
+        ? badReq("Missing workspaceRoot or relativePath query parameter.")
+        : yield* run(
+            req,
+            id,
+            { workspaceRoot, relativePath },
+            yield* FileSvc.LocalMirrorFileService,
+          );
+    }),
+  );
+
+const withIfMatch = <R>(
+  action: AuthAction,
+  run: (
+    req: HttpServerRequest.HttpServerRequest,
+    id: Record<string, string>,
+    target: {
+      readonly workspaceRoot: string;
+      readonly relativePath: string;
+      readonly ifMatch: C.LocalMirrorIfMatch;
+    },
+    svc: FileSvc.LocalMirrorFileService["Service"],
+  ) => Effect.Effect<HttpServerResponse.HttpServerResponse, never, R>,
+) =>
+  withFileTarget(action, (req, id, target, svc) => {
+    const raw = req.headers["if-match"]?.trim().replace(/^"|"$/g, "");
+    const m = raw !== undefined ? decIfMatch(raw) : Option.none();
+
+    return Option.isNone(m)
+      ? Effect.succeed(
+          badReq("Missing or invalid If-Match header (expected 64-char sha256 hex or NONE)."),
+        )
+      : run(req, id, { ...target, ifMatch: m.value }, svc);
+  });
+
 const jsonPost = <T, R>(
-  action: Parameters<typeof AuthHttp.authenticateLocalMirrorRequest>[0],
+  action: AuthAction,
   maxBytes: number,
   decode: (raw: string) => Option.Option<T>,
   invalidMsg: string,
@@ -253,93 +279,69 @@ const jsonPost = <T, R>(
     }),
   );
 
-const handleGetFile = withAuth("readFile", (req, id) =>
-  Effect.gen(function* () {
-    const target = readPaths(req);
+const handleGetFile = withFileTarget("readFile", (_req, id, target, svc) =>
+  runMirror(svc.readFile(target), ({ metadata, body }) => {
+    const headers = metaHeaders(id, metadata, {
+      "Content-Type": "application/octet-stream",
+      "Content-Length": String(metadata.sizeBytes),
+    });
 
-    if (!target) return badReq("Missing workspaceRoot or relativePath query parameter.");
-    const svc = yield* FileSvc.LocalMirrorFileService;
-
-    return yield* svc.readFile(target).pipe(
-      Effect.map(({ metadata, body }) => {
-        const headers = metaHeaders(id, metadata, {
-          "Content-Type": "application/octet-stream",
-          "Content-Length": String(metadata.sizeBytes),
-        });
-
-        return Predicate.isTagged(body, "Bytes")
-          ? HttpServerResponse.uint8Array(body.bytes, { status: 200, headers })
-          : HttpServerResponse.stream(body.stream, { status: 200, headers });
-      }),
-      Effect.catch((e) => Effect.succeed(mapErr(e))),
-    );
+    return Predicate.isTagged(body, "Bytes")
+      ? HttpServerResponse.uint8Array(body.bytes, { status: 200, headers })
+      : HttpServerResponse.stream(body.stream, { status: 200, headers });
   }),
 );
 
-const handlePutFile = withAuth("writeFile", (req, id) =>
-  Effect.gen(function* () {
-    const target = readPaths(req);
+const handlePutFile = withIfMatch("writeFile", (req, id, target, svc) => {
+  const rawDelta = req.headers[C.LOCAL_MIRROR_DELTA_ENCODING_HEADER]?.trim().toLowerCase();
+  const rawEnc = req.headers["content-encoding"]?.trim().toLowerCase();
 
-    if (!target) return badReq("Missing workspaceRoot or relativePath query parameter.");
-    const ifMatch = readIfMatch(req);
+  if (rawDelta && rawDelta !== C.LOCAL_MIRROR_ZSTD_DICT_ENCODING)
+    return Effect.succeed(badReq("Unsupported X-Local-Mirror-Delta encoding."));
 
-    if (Option.isNone(ifMatch))
-      return badReq("Missing or invalid If-Match header (expected 64-char sha256 hex or NONE).");
-    const rawDelta = req.headers[C.LOCAL_MIRROR_DELTA_ENCODING_HEADER]?.trim().toLowerCase();
-    const rawEnc = req.headers["content-encoding"]?.trim().toLowerCase();
+  const deltaEncoding =
+    rawDelta || rawEnc === C.LOCAL_MIRROR_ZSTD_DICT_ENCODING
+      ? C.LOCAL_MIRROR_ZSTD_DICT_ENCODING
+      : undefined;
 
-    if (rawDelta && rawDelta !== C.LOCAL_MIRROR_ZSTD_DICT_ENCODING)
-      return badReq("Unsupported X-Local-Mirror-Delta encoding.");
+  const ex = req.headers[C.LOCAL_MIRROR_EXECUTABLE_HEADER]?.trim().toLowerCase();
 
-    const deltaEncoding =
-      rawDelta || rawEnc === C.LOCAL_MIRROR_ZSTD_DICT_ENCODING
-        ? C.LOCAL_MIRROR_ZSTD_DICT_ENCODING
-        : undefined;
+  const executable =
+    ex === "1" || ex === "true" ? true : ex === "0" || ex === "false" ? false : undefined;
 
-    const ex = req.headers[C.LOCAL_MIRROR_EXECUTABLE_HEADER]?.trim().toLowerCase();
-
-    const executable =
-      ex === "1" || ex === "true" ? true : ex === "0" || ex === "false" ? false : undefined;
-
-    const svc = yield* FileSvc.LocalMirrorFileService;
-
-    return yield* svc
-      .writeFile({
-        ...target,
-        ifMatch: ifMatch.value,
-        bodyStream: req.stream,
-        ...(executable !== undefined ? { executable } : undefined),
-        ...(deltaEncoding ? { deltaEncoding } : undefined),
-      })
-      .pipe(
-        Effect.map((m) => jsonRes(200, m, metaHeaders(id, m))),
-        Effect.catch((e) => Effect.succeed(mapErr(e))),
-      );
-  }),
-).pipe(
+  return runMirror(
+    svc.writeFile({
+      ...target,
+      bodyStream: req.stream,
+      ...(executable !== undefined && { executable }),
+      ...(deltaEncoding && { deltaEncoding }),
+    }),
+    (m) => jsonRes(200, m, metaHeaders(id, m)),
+  );
+}).pipe(
   Effect.provideService(
     HttpIncomingMessage.MaxBodySize,
     ByteSize.bytes(C.LOCAL_MIRROR_MAX_SINGLE_FILE_BYTES),
   ),
 );
 
-const handleDeleteFile = withAuth("deleteFile", (req, id) =>
-  Effect.gen(function* () {
-    const target = readPaths(req);
-
-    if (!target) return badReq("Missing workspaceRoot or relativePath query parameter.");
-    const ifMatch = readIfMatch(req);
-
-    if (Option.isNone(ifMatch))
-      return badReq("Missing or invalid If-Match header (expected 64-char sha256 hex or NONE).");
-    const svc = yield* FileSvc.LocalMirrorFileService;
-
-    return yield* svc.deleteFile({ ...target, ifMatch: ifMatch.value }).pipe(
-      Effect.map((r) => jsonRes(200, r, noStore(id))),
-      Effect.catch((e) => Effect.succeed(mapErr(e))),
-    );
-  }),
+const handleDeleteFile = withIfMatch("deleteFile", (_req, id, target, svc) =>
+  runMirror(svc.deleteFile(target), (r) => jsonRes(200, r, noStore(id))),
 );
+
+const streamBin = <E>(
+  stream: Stream.Stream<Uint8Array, E>,
+  id: Record<string, string>,
+  extra: Record<string, string>,
+) =>
+  HttpServerResponse.stream(stream, {
+    status: 200,
+    headers: noStore(id, {
+      "Content-Type": "application/octet-stream",
+      "Content-Encoding": "identity",
+      ...extra,
+    }),
+  });
 
 const handlePostManifest = jsonPost(
   "manifest",
@@ -348,23 +350,20 @@ const handlePostManifest = jsonPost(
   "Invalid Local Mirror manifest request body.",
   (body, id) =>
     Effect.flatMap(FileSvc.LocalMirrorFileService, (svc) =>
-      svc.resolveManifest(body).pipe(
-        Effect.map(({ manifest, warmPackWave1Shards: s }) =>
-          jsonRes(
-            200,
-            manifest,
-            noStore(
-              id,
-              s !== undefined
-                ? {
-                    [C.LOCAL_MIRROR_PACK_CACHE_HEADER]: "warm",
-                    "x-t3-local-mirror-wave1-shards": String(s),
-                  }
-                : undefined,
-            ),
+      runMirror(svc.resolveManifest(body), ({ manifest, warmPackWave1Shards: s }) =>
+        jsonRes(
+          200,
+          manifest,
+          noStore(
+            id,
+            s !== undefined
+              ? {
+                  [C.LOCAL_MIRROR_PACK_CACHE_HEADER]: "warm",
+                  "x-t3-local-mirror-wave1-shards": String(s),
+                }
+              : undefined,
           ),
         ),
-        Effect.catch((e) => Effect.succeed(mapErr(e))),
       ),
     ),
 );
@@ -376,10 +375,7 @@ const handlePostOps = jsonPost(
   "Invalid Local Mirror op request body.",
   (body, id) =>
     Effect.flatMap(FileSvc.LocalMirrorFileService, (svc) =>
-      svc.applyOp(body).pipe(
-        Effect.map((r) => jsonRes(200, r, noStore(id))),
-        Effect.catch((e) => Effect.succeed(mapErr(e))),
-      ),
+      runMirror(svc.applyOp(body), (r) => jsonRes(200, r, noStore(id))),
     ),
 );
 
@@ -390,88 +386,73 @@ const handlePostDelta = jsonPost(
   "Invalid Local Mirror worktree-delta request body.",
   (body, id) =>
     Effect.flatMap(WtDelta.LocalMirrorWorktreeDelta, (svc) =>
-      svc.computeDeltaStream(body).pipe(
-        Effect.map(({ deltaCount, stream }) =>
-          HttpServerResponse.stream(stream, {
-            status: 200,
-            headers: noStore(id, {
-              "Content-Type": "application/octet-stream",
-              "Content-Encoding": "identity",
-              [C.LOCAL_MIRROR_DELTA_COUNT_HEADER]: String(deltaCount),
-            }),
-          }),
-        ),
-        Effect.catch((e) => Effect.succeed(mapErr(e))),
+      runMirror(svc.computeDeltaStream(body), ({ deltaCount, stream }) =>
+        streamBin(stream, id, { [C.LOCAL_MIRROR_DELTA_COUNT_HEADER]: String(deltaCount) }),
       ),
     ),
 );
+
+const parseEnumOpt = <T>(
+  raw: string | null | undefined,
+  dec: (v: string) => Option.Option<T>,
+  def: T,
+) => (raw?.trim() ? Option.getOrUndefined(dec(raw.trim().toLowerCase())) : def);
 
 const handleGetPack = withAuth("pack", (req, id) =>
   Effect.gen(function* () {
     const sp = Option.getOrUndefined(requestUrl(req))?.searchParams;
     const workspaceRoot = sp?.get("workspaceRoot")?.trim() ?? "";
+    const enc = parseEnumOpt(sp?.get("encoding"), decPackEnc, "zstd" as const);
+    const wave = parseEnumOpt(sp?.get("wave"), decPackWave, "all" as const);
+    const pShards = parseIntOpt(sp?.get("shards"), 1, 16);
+    const shards = Predicate.isNumber(pShards) ? pShards : C.LOCAL_MIRROR_DEFAULT_WAVE1_SHARDS;
+    const shard = parseIntOpt(sp?.get("shard"), 0, shards - 1);
+    const rev = parseIntOpt(sp?.get("revision"), 0, Number.MAX_SAFE_INTEGER);
+    const maxBytes = parseIntOpt(sp?.get("maxBulkFileBytes"), 1, Number.MAX_SAFE_INTEGER);
 
     if (!workspaceRoot) return badReq("Missing workspaceRoot query parameter.");
 
-    const encOpt = sp?.get("encoding")?.trim()
-      ? decPackEnc(sp.get("encoding")!.trim().toLowerCase())
-      : Option.some("zstd" as const);
+    if (!enc) return badReq("Unsupported pack encoding (expected zstd or gzip).");
 
-    if (Option.isNone(encOpt)) return badReq("Unsupported pack encoding (expected zstd or gzip).");
+    if (!wave) return badReq("Unsupported pack wave (expected 0, 1, 2, 3, or all).");
 
-    const waveOpt = sp?.get("wave")?.trim()
-      ? decPackWave(sp.get("wave")!.trim().toLowerCase())
-      : Option.some("all" as const);
+    const err =
+      pShards === "invalid"
+        ? "Invalid shards query parameter (expected 1..16)."
+        : shard === "invalid"
+          ? `Invalid shard query parameter (expected 0..${shards - 1}).`
+          : rev === "invalid"
+            ? "Invalid revision query parameter."
+            : null;
 
-    if (Option.isNone(waveOpt))
-      return badReq("Unsupported pack wave (expected 0, 1, 2, 3, or all).");
-    const pShards = parseIntOpt(sp?.get("shards"), 1, 16);
-
-    if (pShards === "invalid") return badReq("Invalid shards query parameter (expected 1..16).");
-    const shards = pShards ?? C.LOCAL_MIRROR_DEFAULT_WAVE1_SHARDS;
-    const shard = parseIntOpt(sp?.get("shard"), 0, shards - 1);
-
-    if (shard === "invalid")
-      return badReq(`Invalid shard query parameter (expected 0..${shards - 1}).`);
-    const rev = parseIntOpt(sp?.get("revision"), 0, Number.MAX_SAFE_INTEGER);
-
-    if (rev === "invalid") return badReq("Invalid revision query parameter.");
-    const maxBytes = parseIntOpt(sp?.get("maxBulkFileBytes"), 1, Number.MAX_SAFE_INTEGER);
+    if (err) return badReq(err);
     const includeGlobs = sp?.getAll("includeGlob") ?? [];
     const excludeGlobs = sp?.getAll("excludeGlob") ?? [];
     const cache = yield* PackCache.LocalMirrorPackCache;
 
-    return yield* cache
-      .streamPack({
+    return yield* runMirror(
+      cache.streamPack({
         workspaceRoot,
-        encoding: encOpt.value,
-        wave: waveOpt.value,
+        encoding: enc,
+        wave,
         shards,
-        ...(sp?.get("includeWave0") === "1" ? { includeWave0: true } : undefined),
-        ...(sp?.get("proceed") === "1" ? { allowOverSafetyValve: true } : undefined),
-        ...(shard !== undefined ? { shard } : undefined),
-        ...(rev !== undefined ? { expectedRevision: rev } : undefined),
-        ...(Predicate.isNumber(maxBytes)
-          ? { maxBulkFileBytes: clampLocalMirrorBulkFileBytes(maxBytes) }
-          : undefined),
-        ...(includeGlobs.length || excludeGlobs.length
-          ? { filterOverrides: { includeGlobs, excludeGlobs } }
-          : undefined),
-      })
-      .pipe(
-        Effect.map(({ cacheStatus, revision, stream }) =>
-          HttpServerResponse.stream(stream, {
-            status: 200,
-            headers: noStore(id, {
-              "Content-Type": "application/octet-stream",
-              "Content-Encoding": "identity",
-              [C.LOCAL_MIRROR_PACK_CACHE_HEADER]: cacheStatus,
-              [C.LOCAL_MIRROR_PACK_REVISION_HEADER]: String(revision),
-            }),
-          }),
-        ),
-        Effect.catch((e) => Effect.succeed(mapErr(e))),
-      );
+        ...(sp?.get("includeWave0") === "1" && { includeWave0: true }),
+        ...(sp?.get("proceed") === "1" && { allowOverSafetyValve: true }),
+        ...(Predicate.isNumber(shard) && { shard }),
+        ...(Predicate.isNumber(rev) && { expectedRevision: rev }),
+        ...(Predicate.isNumber(maxBytes) && {
+          maxBulkFileBytes: clampLocalMirrorBulkFileBytes(maxBytes),
+        }),
+        ...((includeGlobs.length || excludeGlobs.length) && {
+          filterOverrides: { includeGlobs, excludeGlobs },
+        }),
+      }),
+      ({ cacheStatus, revision, stream }) =>
+        streamBin(stream, id, {
+          [C.LOCAL_MIRROR_PACK_CACHE_HEADER]: cacheStatus,
+          [C.LOCAL_MIRROR_PACK_REVISION_HEADER]: String(revision),
+        }),
+    );
   }),
 );
 
@@ -481,103 +462,90 @@ const handleWatchWs = Effect.gen(function* () {
   if (req.headers.upgrade?.toLowerCase() !== "websocket")
     return HttpServerResponse.text("WebSocket upgrade required", { status: 400 });
 
-  const auth = yield* AuthHttp.authenticateLocalMirrorRequest("watch").pipe(
-    Effect.map((s) => ({ ok: true as const, s })),
-    Effect.catch((e) => Effect.succeed({ ok: false as const, res: mapAuth(e) })),
-  );
+  return yield* withAuth("watch", (req, _id, session) =>
+    Effect.gen(function* () {
+      const watchSvc = yield* WatchSvc.WorkspaceWatchService;
+      const conn = NodeHttpServerRequest.toIncomingMessage(req).socket;
+      const client = yield* req.upgrade;
+      const reader = yield* client.reader;
+      const writer = yield* client.writer;
+      const lock = Semaphore.makeUnsafe(1);
+      const subs = new Map<string, Fiber.Fiber<void, never>>();
 
-  if (!auth.ok) return auth.res;
-  const watchSvc = yield* WatchSvc.WorkspaceWatchService;
-  const conn = NodeHttpServerRequest.toIncomingMessage(req).socket;
+      const send = (m: C.LocalMirrorWatchServerMessage) =>
+        lock.withPermits(1)(
+          writer.write(JSON.stringify(m)).pipe(Effect.andThen(drained(conn)), Effect.ignoreCause),
+        );
 
-  return yield* Effect.gen(function* () {
-    const client = yield* req.upgrade;
-    const reader = yield* client.reader;
-    const writer = yield* client.writer;
-    const lock = Semaphore.makeUnsafe(1);
-    const subs = new Map<string, Fiber.Fiber<void, never>>();
+      const stop = (id: string) => {
+        const f = subs.get(id);
 
-    const send = (m: C.LocalMirrorWatchServerMessage) =>
-      lock.withPermits(1)(
-        writer.write(JSON.stringify(m)).pipe(Effect.andThen(drained(conn)), Effect.ignoreCause),
+        return f ? (subs.delete(id), Fiber.interrupt(f)) : Effect.void;
+      };
+
+      yield* Effect.addFinalizer(() =>
+        Effect.forEach([...subs.values()], Fiber.interrupt, { discard: true }),
       );
 
-    const stop = (id: string) => {
-      const f = subs.get(id);
+      const loop = Effect.forever(
+        Effect.gen(function* () {
+          for (const chunk of yield* reader.pull) {
+            const dec = decWatch(Predicate.isString(chunk) ? chunk : utf8.decode(chunk));
 
-      if (!f) return Effect.void;
-      subs.delete(id);
+            if (Option.isNone(dec)) {
+              yield* send({
+                type: "error",
+                code: "invalid_message",
+                message: "Invalid Local Mirror watch protocol message.",
+              });
+              continue;
+            }
 
-      return Fiber.interrupt(f);
-    };
+            const m = dec.value;
 
-    yield* Effect.addFinalizer(() =>
-      Effect.forEach([...subs.values()], Fiber.interrupt, { discard: true }),
-    );
+            if (m.type === "ping") yield* send({ type: "pong" });
+            else if (m.type === "unsubscribe") {
+              yield* stop(m.watchId);
+              yield* send({ type: "unsubscribed", watchId: m.watchId });
+            } else {
+              yield* stop(m.watchId);
+              subs.set(
+                m.watchId,
+                yield* Effect.scoped(
+                  Effect.gen(function* () {
+                    const stream = yield* watchSvc.watch({
+                      watchId: m.watchId,
+                      workspaceRoot: m.workspaceRoot,
+                      ...(m.paths && { paths: m.paths }),
+                      ...(m.supportsZstdDictDelta && { supportsZstdDictDelta: true }),
+                    });
 
-    const loop = Effect.forever(
-      Effect.gen(function* () {
-        for (const chunk of yield* reader.pull) {
-          const dec = decWatch(Predicate.isString(chunk) ? chunk : utf8.decode(chunk));
-
-          if (Option.isNone(dec)) {
-            yield* send({
-              type: "error",
-              code: "invalid_message",
-              message: "Invalid Local Mirror watch protocol message.",
-            });
-            continue;
+                    yield* send({ type: "subscribed", watchId: m.watchId });
+                    yield* Stream.runForEach(stream, send);
+                  }),
+                ).pipe(
+                  Effect.catch((e) =>
+                    send({ type: "error", watchId: m.watchId, code: e._tag, message: e.message }),
+                  ),
+                  Effect.forkScoped,
+                ),
+              );
+            }
           }
+        }),
+      );
 
-          const m = dec.value;
+      yield* AuthHttp.runUntilSessionInvalidated(
+        session,
+        loop.pipe(Effect.ignoreCause),
+        writer.write(new Socket.CloseEvent(4401, "Session invalidated")).pipe(Effect.ignoreCause),
+      ).pipe(Effect.ignoreCause);
 
-          if (m.type === "ping") {
-            yield* send({ type: "pong" });
-            continue;
-          }
-
-          if (m.type === "unsubscribe") {
-            yield* stop(m.watchId);
-            yield* send({ type: "unsubscribed", watchId: m.watchId });
-            continue;
-          }
-
-          yield* stop(m.watchId);
-          subs.set(
-            m.watchId,
-            yield* Effect.scoped(
-              Effect.gen(function* () {
-                const stream = yield* watchSvc.watch({
-                  watchId: m.watchId,
-                  workspaceRoot: m.workspaceRoot,
-                  ...(m.paths ? { paths: m.paths } : undefined),
-                  ...(m.supportsZstdDictDelta ? { supportsZstdDictDelta: true } : undefined),
-                });
-
-                yield* send({ type: "subscribed", watchId: m.watchId });
-                yield* Stream.runForEach(stream, send);
-              }),
-            ).pipe(
-              Effect.catch((e) =>
-                send({ type: "error", watchId: m.watchId, code: e._tag, message: e.message }),
-              ),
-              Effect.forkScoped,
-            ),
-          );
-        }
-      }),
-    );
-
-    yield* AuthHttp.runUntilSessionInvalidated(
-      auth.s,
-      loop.pipe(Effect.ignoreCause),
-      writer.write(new Socket.CloseEvent(4401, "Session invalidated")).pipe(Effect.ignoreCause),
-    ).pipe(Effect.ignoreCause);
-
-    return HttpServerResponse.empty();
-  }).pipe(
-    Effect.scoped,
-    Effect.orElseSucceed(() => HttpServerResponse.empty({ status: 500 })),
+      return HttpServerResponse.empty();
+    }).pipe(
+      Effect.scoped,
+      Effect.orElseSucceed(() => HttpServerResponse.empty({ status: 500 })),
+    ),
   );
 });
 

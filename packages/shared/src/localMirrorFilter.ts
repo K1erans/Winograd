@@ -1,30 +1,12 @@
-import {
-  DEFAULT_LOCAL_MIRROR_FILTER_OVERRIDES,
-  LOCAL_MIRROR_DEFAULT_BULK_FILE_BYTES as CONTRACT_DEFAULT_BULK_FILE_BYTES,
-  LOCAL_MIRROR_MAX_BULK_FILE_BYTES,
-  LOCAL_MIRROR_MAX_SINGLE_FILE_BYTES,
-  LOCAL_MIRROR_SAFETY_VALVE_MAX_BYTES as CONTRACT_SAFETY_VALVE_MAX_BYTES,
-  LOCAL_MIRROR_SAFETY_VALVE_MAX_FILES as CONTRACT_SAFETY_VALVE_MAX_FILES,
-  LOCAL_MIRROR_SAFETY_VALVE_TOP_DIRS_LIMIT,
-  type LocalMirrorFilterOverrides,
-  type LocalMirrorHeavyDirectory,
-  type LocalMirrorSafetyValveSummary,
-} from "@t3tools/contracts";
-
+import * as C from "@t3tools/contracts";
 import { isBlockedLocalMirrorVcsSegment, isIgnoredLocalMirrorFileName } from "./localMirrorPath.ts";
 
-export const LOCAL_MIRROR_DEFAULT_BULK_FILE_BYTES = CONTRACT_DEFAULT_BULK_FILE_BYTES;
-export const LOCAL_MIRROR_SAFETY_VALVE_MAX_FILES = CONTRACT_SAFETY_VALVE_MAX_FILES;
-export const LOCAL_MIRROR_SAFETY_VALVE_MAX_BYTES = CONTRACT_SAFETY_VALVE_MAX_BYTES;
-const MAX_BULK = Math.min(LOCAL_MIRROR_MAX_SINGLE_FILE_BYTES, LOCAL_MIRROR_MAX_BULK_FILE_BYTES);
+export const LOCAL_MIRROR_DEFAULT_BULK_FILE_BYTES = C.LOCAL_MIRROR_DEFAULT_BULK_FILE_BYTES;
+export const LOCAL_MIRROR_SAFETY_VALVE_MAX_FILES = C.LOCAL_MIRROR_SAFETY_VALVE_MAX_FILES;
+export const LOCAL_MIRROR_SAFETY_VALVE_MAX_BYTES = C.LOCAL_MIRROR_SAFETY_VALVE_MAX_BYTES;
+const MAX_BULK = Math.min(C.LOCAL_MIRROR_MAX_SINGLE_FILE_BYTES, C.LOCAL_MIRROR_MAX_BULK_FILE_BYTES);
 
-export function clampLocalMirrorBulkFileBytes(raw?: number): number {
-  return raw === undefined || !Number.isFinite(raw) || raw <= 0
-    ? LOCAL_MIRROR_DEFAULT_BULK_FILE_BYTES
-    : Math.min(Math.floor(raw), MAX_BULK);
-}
-
-const EXCLUDED_DIRS = new Set(
+export const LOCAL_MIRROR_EXCLUDED_DIRS = new Set(
   "node_modules target .venv venv __pycache__ dist build .next .nuxt .turbo .cache .gradle Pods DerivedData coverage .terraform .vite .parcel-cache .pnpm-store".split(
     " ",
   ),
@@ -37,6 +19,11 @@ const PRECOMPRESSED_EXTS = new Set(
 );
 
 const NON_ASCII = /[^\x00-\x7f]/;
+
+export const clampLocalMirrorBulkFileBytes = (raw?: number): number =>
+  raw === undefined || !Number.isFinite(raw) || raw <= 0
+    ? LOCAL_MIRROR_DEFAULT_BULK_FILE_BYTES
+    : Math.min(Math.floor(raw), MAX_BULK);
 
 function splitSegs(rel: string): readonly string[] | null {
   const t = rel.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
@@ -53,20 +40,14 @@ const isHardBlocked = (segs: readonly string[]) =>
 const isDefaultExcluded = (segs: readonly string[]) =>
   segs.some(
     (s, i) =>
-      EXCLUDED_DIRS.has(s) ||
+      LOCAL_MIRROR_EXCLUDED_DIRS.has(s) ||
       isIgnoredLocalMirrorFileName(s) ||
       (s === ".yarn" && segs[i + 1] === "cache"),
   );
 
 const segRe = (pat: string) =>
   new RegExp(
-    `^${pat.replace(/[.*+?^${}()|[\]\\]/g, (c) => {
-      if (c === "*") return "[^/]*";
-
-      if (c === "?") return "[^/]";
-
-      return `\\${c}`;
-    })}$`,
+    `^${pat.replace(/[.*+?^${}()|[\]\\]/g, (c) => (c === "*" ? "[^/]*" : `\\${c}`).replace(/^\\\?$/, "[^/]"))}$`,
   );
 
 function matchSegs(ps: readonly string[], pi: number, gs: readonly string[], gi: number): boolean {
@@ -91,22 +72,19 @@ function matchSegs(ps: readonly string[], pi: number, gs: readonly string[], gi:
   return pi === ps.length;
 }
 
-export function normalizeLocalMirrorGlob(raw: string): string | null {
-  const n = raw
+export const normalizeLocalMirrorGlob = (raw: string): string | null =>
+  raw
     .trim()
     .replace(/\\/g, "/")
     .replace(/^(?:\.\/)+/, "")
     .replace(/^\/+/, "")
     .replace(/\/{2,}/g, "/")
-    .normalize("NFC");
-
-  return n || null;
-}
+    .normalize("NFC") || null;
 
 export function normalizeLocalMirrorFilterOverrides(
-  overrides?: Partial<LocalMirrorFilterOverrides> | null,
-): LocalMirrorFilterOverrides {
-  if (!overrides) return DEFAULT_LOCAL_MIRROR_FILTER_OVERRIDES;
+  overrides?: Partial<C.LocalMirrorFilterOverrides> | null,
+): C.LocalMirrorFilterOverrides {
+  if (!overrides) return C.DEFAULT_LOCAL_MIRROR_FILTER_OVERRIDES;
 
   const dedupe = (items?: readonly string[]) => [
     ...new Set((items ?? []).map(normalizeLocalMirrorGlob).filter((x): x is string => x !== null)),
@@ -119,9 +97,9 @@ export function normalizeLocalMirrorFilterOverrides(
 }
 
 export function addDirectoryExclusionGlob(
-  current: LocalMirrorFilterOverrides | null | undefined,
+  current: C.LocalMirrorFilterOverrides | null | undefined,
   dir: string,
-): LocalMirrorFilterOverrides {
+): C.LocalMirrorFilterOverrides {
   const base = normalizeLocalMirrorFilterOverrides(current);
   const clean = normalizeLocalMirrorGlob(dir)?.replace(/\/+$/, "");
 
@@ -154,12 +132,10 @@ function matchGlob(segs: readonly string[], raw: string): boolean {
 
   if (!ps.length) return false;
 
-  if (ps.at(-1) === "**" && ps.length > 1 && matchSegs(segs, 0, ps.slice(0, -1), 0)) return true;
-
-  if (matchSegs(segs, 0, ps, 0)) return true;
-
   return (
-    (trail || !wild) && segs.length >= ps.length && matchSegs(segs.slice(0, ps.length), 0, ps, 0)
+    (ps.at(-1) === "**" && ps.length > 1 && matchSegs(segs, 0, ps.slice(0, -1), 0)) ||
+    matchSegs(segs, 0, ps, 0) ||
+    ((trail || !wild) && segs.length >= ps.length && matchSegs(segs.slice(0, ps.length), 0, ps, 0))
   );
 }
 
@@ -187,31 +163,34 @@ function couldMatchInDir(dirSegs: readonly string[], raw: string): boolean {
 const anyGlob = (segs: readonly string[], globs?: readonly string[]) =>
   globs?.some((g) => matchGlob(segs, g)) ?? false;
 
-export function isExcludedLocalMirrorDirectory(
+export const isExcludedLocalMirrorDirectory = (
   relDir: string,
-  overrides?: LocalMirrorFilterOverrides | null,
-): boolean {
+  overrides?: C.LocalMirrorFilterOverrides | null,
+): boolean => {
   const segs = splitSegs(relDir);
 
-  if (!segs || isHardBlocked(segs) || anyGlob(segs, overrides?.excludeGlobs)) return true;
+  return (
+    !segs ||
+    isHardBlocked(segs) ||
+    anyGlob(segs, overrides?.excludeGlobs) ||
+    (isDefaultExcluded(segs) &&
+      !(overrides?.includeGlobs?.some((g) => couldMatchInDir(segs, g)) ?? false))
+  );
+};
 
-  if (!isDefaultExcluded(segs)) return false;
-
-  return !(overrides?.includeGlobs?.some((g) => couldMatchInDir(segs, g)) ?? false);
-}
-
-export function isExcludedLocalMirrorPath(
+export const isExcludedLocalMirrorPath = (
   rel: string,
-  overrides?: LocalMirrorFilterOverrides | null,
-): boolean {
+  overrides?: C.LocalMirrorFilterOverrides | null,
+): boolean => {
   const segs = splitSegs(rel);
 
-  if (!segs || isHardBlocked(segs) || anyGlob(segs, overrides?.excludeGlobs)) return true;
-
-  if (anyGlob(segs, overrides?.includeGlobs)) return false;
-
-  return isDefaultExcluded(segs);
-}
+  return (
+    !segs ||
+    isHardBlocked(segs) ||
+    anyGlob(segs, overrides?.excludeGlobs) ||
+    (!anyGlob(segs, overrides?.includeGlobs) && isDefaultExcluded(segs))
+  );
+};
 
 export function computeLocalMirrorSafetyValve(
   files: ReadonlyArray<{ readonly relativePath: string; readonly sizeBytes: number }>,
@@ -220,10 +199,10 @@ export function computeLocalMirrorSafetyValve(
     readonly maxBytes?: number;
     readonly topDirsLimit?: number;
   },
-): LocalMirrorSafetyValveSummary {
+): C.LocalMirrorSafetyValveSummary {
   const maxFiles = limits?.maxFiles ?? LOCAL_MIRROR_SAFETY_VALVE_MAX_FILES;
   const maxBytes = limits?.maxBytes ?? LOCAL_MIRROR_SAFETY_VALVE_MAX_BYTES;
-  const topLimit = limits?.topDirsLimit ?? LOCAL_MIRROR_SAFETY_VALVE_TOP_DIRS_LIMIT;
+  const topLimit = limits?.topDirsLimit ?? C.LOCAL_MIRROR_SAFETY_VALVE_TOP_DIRS_LIMIT;
   let totalFiles = 0;
   let totalBytes = 0;
   const stats = new Map<string, { fileCount: number; totalBytes: number }>();
@@ -235,31 +214,27 @@ export function computeLocalMirrorSafetyValve(
 
     if (i <= 0) continue;
     const top = f.relativePath.slice(0, i);
-    const e = stats.get(top);
-
-    if (e) {
-      e.fileCount++;
-      e.totalBytes += f.sizeBytes;
-    } else stats.set(top, { fileCount: 1, totalBytes: f.sizeBytes });
+    const e = stats.get(top) ?? stats.set(top, { fileCount: 0, totalBytes: 0 }).get(top)!;
+    e.fileCount++;
+    e.totalBytes += f.sizeBytes;
   }
 
   const exF = totalFiles > maxFiles;
   const exB = totalBytes > maxBytes;
 
-  const score = (d: LocalMirrorHeavyDirectory) =>
+  const score = (d: C.LocalMirrorHeavyDirectory) =>
     Math.max(maxBytes > 0 ? d.totalBytes / maxBytes : 0, maxFiles > 0 ? d.fileCount / maxFiles : 0);
 
   const topDirectories = [...stats.entries()]
-    .map(([path, s]): LocalMirrorHeavyDirectory => ({ path, ...s }))
-    .sort((a, b) =>
-      exB && !exF
-        ? b.totalBytes - a.totalBytes || b.fileCount - a.fileCount || a.path.localeCompare(b.path)
-        : exF && !exB
-          ? b.fileCount - a.fileCount || b.totalBytes - a.totalBytes || a.path.localeCompare(b.path)
-          : score(b) - score(a) ||
-            b.totalBytes - a.totalBytes ||
-            b.fileCount - a.fileCount ||
-            a.path.localeCompare(b.path),
+    .map(([path, s]): C.LocalMirrorHeavyDirectory => ({ path, ...s }))
+    .sort(
+      (a, b) =>
+        (exB && !exF
+          ? b.totalBytes - a.totalBytes || b.fileCount - a.fileCount
+          : exF && !exB
+            ? b.fileCount - a.fileCount || b.totalBytes - a.totalBytes
+            : score(b) - score(a) || b.totalBytes - a.totalBytes || b.fileCount - a.fileCount) ||
+        a.path.localeCompare(b.path),
     )
     .slice(0, topLimit);
 
@@ -267,8 +242,7 @@ export function computeLocalMirrorSafetyValve(
 }
 
 export function isPrecompressedLocalMirrorPath(rel: string): boolean {
-  const i = Math.max(rel.lastIndexOf("/"), rel.lastIndexOf("\\"));
-  const base = i === -1 ? rel : rel.slice(i + 1);
+  const base = rel.slice(Math.max(rel.lastIndexOf("/"), rel.lastIndexOf("\\")) + 1);
   const dot = base.lastIndexOf(".");
 
   return dot > 0 && PRECOMPRESSED_EXTS.has(base.slice(dot).toLowerCase());

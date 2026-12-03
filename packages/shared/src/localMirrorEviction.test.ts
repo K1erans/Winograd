@@ -37,25 +37,26 @@ const plan = (
 
 describe("localMirrorEviction", () => {
   it("clamps caps, enforces TTLs/quit-sweep/protection, and ranks by decayed score", () => {
-    expect([
-      E.computeEffectiveCacheCapBytes(5 * GB),
-      E.computeEffectiveCacheCapBytes(5 * GB, 20 * GB),
-      E.computeEffectiveCacheCapBytes(-1, 100 * GB),
-    ]).toEqual([5 * GB, 2 * GB, 0]);
+    const keys = <T extends { entry: { key: string } }>(xs: readonly T[]) =>
+      xs.map((x) => x.entry.key);
 
-    expect(
-      plan([
-        c("sf-k", 2 * HR - 1, { kind: "single-file" }),
-        c("sf-e", 2 * HR, { kind: "single-file" }),
-        c("lo-e", 24 * HR, { openCount: 2 }),
-        c("fr-e", 7 * DAY, { openCount: 3 }),
-        c("del", 1000, { openCount: 10, remoteDeleted: true }),
-      ]).evictions.map((e) => [e.entry.key, e.reason]),
-    ).toEqual([
-      ["del", "remote-deleted"],
-      ["sf-e", "ttl-expired"],
-      ["lo-e", "ttl-expired"],
-      ["fr-e", "ttl-expired"],
+    expect(E.computeEffectiveCacheCapBytes(5 * GB)).toBe(5 * GB);
+    expect(E.computeEffectiveCacheCapBytes(5 * GB, 20 * GB)).toBe(2 * GB);
+    expect(E.computeEffectiveCacheCapBytes(-1, 100 * GB)).toBe(0);
+
+    const ttl = plan([
+      c("sf-k", 2 * HR - 1, { kind: "single-file" }),
+      c("sf-e", 2 * HR, { kind: "single-file" }),
+      c("lo-e", 24 * HR, { openCount: 2 }),
+      c("fr-e", 7 * DAY, { openCount: 3 }),
+      c("del", 1000, { openCount: 10, remoteDeleted: true }),
+    ]);
+
+    expect(ttl.evictions.map((e) => `${e.entry.key}:${e.reason}`)).toEqual([
+      "del:remote-deleted",
+      "sf-e:ttl-expired",
+      "lo-e:ttl-expired",
+      "fr-e:ttl-expired",
     ]);
 
     const quit = plan(
@@ -66,10 +67,7 @@ describe("localMirrorEviction", () => {
       { trigger: "quit" },
     );
 
-    expect([
-      quit.evictions.map((e) => e.entry.key),
-      quit.protected.map((p) => p.entry.key),
-    ]).toEqual([["sf-ok"], ["sf-d"]]);
+    expect([keys(quit.evictions), keys(quit.protected)]).toEqual([["sf-ok"], ["sf-d"]]);
 
     const prot = plan(
       [
@@ -82,10 +80,7 @@ describe("localMirrorEviction", () => {
       { configuredCapBytes: 0, freeDiskBytes: 0 },
     );
 
-    expect([
-      prot.evictions.map((e) => e.entry.key),
-      prot.protected.map((p) => p.entry.key),
-    ]).toEqual([["v"], ["p", "a", "d", "c"]]);
+    expect([keys(prot.evictions), keys(prot.protected)]).toEqual([["v"], ["p", "a", "d", "c"]]);
 
     const cap = plan(
       [
@@ -97,10 +92,10 @@ describe("localMirrorEviction", () => {
       { freeDiskBytes: 10 * GB },
     );
 
-    expect([
-      cap.effectiveCapBytes,
-      cap.evictions.map((e) => e.entry.key),
-      cap.projectedBytesAfter,
-    ]).toEqual([GB, ["lo-s", "hi-s"], 800 * MB]);
+    expect([cap.effectiveCapBytes, keys(cap.evictions), cap.projectedBytesAfter]).toEqual([
+      GB,
+      ["lo-s", "hi-s"],
+      800 * MB,
+    ]);
   });
 });

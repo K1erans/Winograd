@@ -1,8 +1,4 @@
-import type {
-  LocalMirrorTreeMap,
-  ThreeWayConflictReason,
-  WorkspaceReconcileOp,
-} from "./localMirrorReconcile.ts";
+import type * as Rec from "./localMirrorReconcile.ts";
 
 export interface LocalMirrorCircuitBreakerTrigger {
   readonly kind: "root-emptied" | "local-mass-delete";
@@ -15,18 +11,22 @@ export interface LocalMirrorCircuitBreakerTrigger {
 }
 
 export function evaluateMassDeletionCircuitBreaker(input: {
-  readonly ancestor: LocalMirrorTreeMap;
-  readonly local: LocalMirrorTreeMap;
-  readonly remote: LocalMirrorTreeMap;
-  readonly ops: readonly WorkspaceReconcileOp[];
+  readonly ancestor: Rec.LocalMirrorTreeMap;
+  readonly local: Rec.LocalMirrorTreeMap;
+  readonly remote: Rec.LocalMirrorTreeMap;
+  readonly ops: readonly Rec.WorkspaceReconcileOp[];
 }): LocalMirrorCircuitBreakerTrigger | null {
   const ancFiles = [...input.ancestor.entries()]
     .flatMap(([p, e]) => (e.kind === "file" ? [p] : []))
     .sort();
 
   if (!ancFiles.length) return null;
-  const count = (t: LocalMirrorTreeMap) => [...t.values()].filter((e) => e.kind === "file").length;
-  const [localCount, remoteCount] = [count(input.local), count(input.remote)];
+
+  const count = (t: Rec.LocalMirrorTreeMap) =>
+    [...t.values()].filter((e) => e.kind === "file").length;
+
+  const localCount = count(input.local);
+  const remoteCount = count(input.remote);
 
   if (ancFiles.length >= 2 && (localCount === 0 || remoteCount === 0))
     return {
@@ -57,7 +57,7 @@ export function evaluateMassDeletionCircuitBreaker(input: {
 }
 
 export const normalizeConflictResolution = (
-  reason: ThreeWayConflictReason,
+  reason: Rec.ThreeWayConflictReason,
   action: "keep-local" | "keep-remote" | "keep-modified" | "confirm-delete",
 ): "keep-local" | "keep-remote" =>
   action === "keep-local" || action === "keep-remote"
@@ -76,14 +76,13 @@ export function formatUnifiedConflictDiff(input: {
   readonly remoteText: string | null;
   readonly localText: string | null;
 }): string {
-  const [from, to] = [
-    input.remoteText === null ? "--- /dev/null" : `--- remote/${input.relativePath}`,
-    input.localText === null ? "+++ /dev/null" : `+++ local/${input.relativePath}`,
-  ];
-
-  const [before, after] = [splitLines(input.remoteText), splitLines(input.localText)];
+  const from = input.remoteText === null ? "--- /dev/null" : `--- remote/${input.relativePath}`;
+  const to = input.localText === null ? "+++ /dev/null" : `+++ local/${input.relativePath}`;
+  const before = splitLines(input.remoteText);
+  const after = splitLines(input.localText);
   const [n, m] = [before.length, after.length];
-  let [pre, suf] = [0, 0];
+  let pre = 0;
+  let suf = 0;
 
   while (pre < n && pre < m && before[pre] === after[pre]) pre += 1;
 
@@ -91,17 +90,18 @@ export function formatUnifiedConflictDiff(input: {
     suf += 1;
 
   if (pre + suf === n && n === m) return `${from}\n${to}\n`;
-  const [sB, sA] = [Math.max(0, pre - 3), Math.max(0, pre - 3)];
-  const [eB, eA] = [Math.min(n, n - suf + 3), Math.min(m, m - suf + 3)];
+  const s = Math.max(0, pre - 3);
+  const eB = Math.min(n, n - suf + 3);
+  const eA = Math.min(m, m - suf + 3);
 
   const hunk = [
-    ...before.slice(sB, pre).map((l) => ` ${l}`),
+    ...before.slice(s, pre).map((l) => ` ${l}`),
     ...before.slice(pre, n - suf).map((l) => `-${l}`),
     ...after.slice(pre, m - suf).map((l) => `+${l}`),
     ...before.slice(n - suf, eB).map((l) => ` ${l}`),
   ];
 
-  const [bCnt, aCnt] = [eB - sB, eA - sA];
+  const [bCnt, aCnt] = [eB - s, eA - s];
 
-  return `${[from, to, `@@ -${bCnt ? sB + 1 : 0},${bCnt} +${aCnt ? sA + 1 : 0},${aCnt} @@`, ...hunk].join("\n")}\n`;
+  return `${[from, to, `@@ -${bCnt ? s + 1 : 0},${bCnt} +${aCnt ? s + 1 : 0},${aCnt} @@`, ...hunk].join("\n")}\n`;
 }

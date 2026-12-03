@@ -45,6 +45,9 @@ const decTk = Schema.decodeUnknownSync(
 
 const META = { label: "Local Mirror Test", deviceType: "desktop" as const, os: "linux" };
 
+const flipTag = <A, E extends { readonly _tag: string }, R>(e: Effect.Effect<A, E, R>) =>
+  Effect.flip(e).pipe(Effect.map((x) => x._tag));
+
 const makeAuthLayer = (prefix = "t3-lm-auth-") =>
   Layer.empty.pipe(
     Layer.provideMerge(EnvironmentAuth.layer),
@@ -82,396 +85,320 @@ const mkReq = (input: {
     cookies: {},
     headers: { host: "192.168.1.50:3773", ...input.headers },
     source: {
-      socket: input.encrypted
-        ? { remoteAddress: input.remoteAddress ?? "127.0.0.1", encrypted: true }
-        : { remoteAddress: input.remoteAddress ?? "127.0.0.1" },
+      socket: {
+        remoteAddress: input.remoteAddress ?? "127.0.0.1",
+        ...(input.encrypted && { encrypted: true }),
+      },
     },
-    modify(p: { readonly protocol?: string }) {
-      return mkReq({ ...input, protocol: p.protocol === "https" ? "https" : "http" });
-    },
+    modify: (p: { readonly protocol?: string }) =>
+      mkReq({ ...input, protocol: p.protocol === "https" ? "https" : "http" }),
   }) as never;
+
+const testTicketVerification = Effect.gen(function* () {
+  const auth = yield* EnvironmentAuth.EnvironmentAuth;
+  const sessions = yield* SessionStore.SessionStore;
+
+  const checkReq = (op: C.LocalMirrorOperation, req: HttpServerRequest.HttpServerRequest) =>
+    AuthHttp.authenticateLocalMirrorRequest(op).pipe(
+      Effect.provideService(HttpServerRequest.HttpServerRequest, req),
+    );
+
+  const failTag = (
+    req: HttpServerRequest.HttpServerRequest,
+    use: "local-mirror" | "rpc" | "media" = "local-mirror",
+  ) => flipTag(auth.authenticateWebSocketUpgrade(req, use));
+
+  const exchange = (
+    scopes: Parameters<typeof auth.exchangeBootstrapCredentialForAccessToken>[1],
+    opts?: { readonly proofKeyThumbprint?: string },
+  ) => auth.exchangeBootstrapCredentialForAccessToken(BOOTSTRAP, scopes, META, opts);
+
+  const ro = yield* exchange([C.AuthFilesystemReadScope]);
+  const roSess = yield* sessions.verify(ro.access_token);
+  const roTk = yield* auth.issueWebSocketTicket(roSess, { use: "local-mirror" });
+  expect(roTk.expiresAt.epochMilliseconds - (yield* DateTime.now).epochMilliseconds).toBe(
+    Duration.toMillis(Duration.minutes(5)),
+  );
+  const roH = { "x-t3-local-mirror-ticket": Redacted.value(roTk.ticket) };
+  expect(
+    (yield* checkReq("watch", mkReq({ url: "/ws/local-mirror", headers: roH }))).sessionId,
+  ).toBe(roSess.sessionId);
+
+  const wErr = yield* Effect.flip(
+    checkReq("writeFile", mkReq({ method: "PUT", url: "/api/local-mirror/file", headers: roH })),
+  );
+
+  expect(Predicate.isTagged(wErr, "EnvironmentScopeRequiredError") && wErr.requiredPermission).toBe(
+    C.AuthFilesystemWriteScope,
+  );
+
+  const term = yield* exchange([C.AuthTerminalOperateScope]);
+
+  const mcp = yield* auth.issueMcpClientSession({
+    label: "MCP",
+    access: "full-access",
+    peerLink: false,
+    client: META,
+  });
+
+  const rdErr = (url: string, headers?: Record<string, string>) =>
+    flipTag(checkReq("readFile", mkReq({ url, headers })));
+
+  for (const [url, headers, want] of [
+    [
+      "/api/local-mirror/file",
+      { authorization: `Bearer ${term.access_token}` },
+      "EnvironmentScopeRequiredError",
+    ],
+    [
+      "/api/local-mirror/file",
+      { authorization: `Bearer ${mcp.token}` },
+      "EnvironmentAuthInvalidError",
+    ],
+    ["/api/local-mirror/file?wsTicket=guest.hmac.token", undefined, "EnvironmentAuthInvalidError"],
+  ] as const)
+    expect(yield* rdErr(url, headers)).toBe(want);
+
+  const key = makeDpopKey();
+  const other = makeDpopKey();
+
+  const rw = yield* exchange([C.AuthFilesystemReadScope, C.AuthFilesystemWriteScope], {
+    proofKeyThumbprint: key.thumbprint,
+  });
+
+  const sess = yield* sessions.verify(rw.access_token);
+  const host = "env.example.test";
+  const iat = Math.floor((yield* DateTime.now).epochMilliseconds / 1_000);
+
+  const raw = Redacted.value(
+    (yield* auth.issueWebSocketTicket(sess, { use: "local-mirror", requireTls: true })).ticket,
+  );
+
+  const wsPath = `/ws/local-mirror?wsTicket=${encodeURIComponent(raw)}`;
+
+  const sign = (k: typeof key, url: string, token = raw, ts = iat) =>
+    k.sign({ method: "GET", url, token, iat: ts });
+
+  const https = (dpop?: string) => ({ host, "x-forwarded-proto": "https", ...(dpop && { dpop }) });
+  const wsUrl = `https://${host}/ws/local-mirror`;
+
+  const wsReq = (t = raw, k = key, url = wsUrl, path = "/ws/local-mirror", ts = iat) =>
+    mkReq({
+      url: `${path}?wsTicket=${encodeURIComponent(t)}`,
+      headers: https(sign(k, url, t, ts)),
+    });
+
+  for (const bad of [
+    mkReq({ url: wsPath, headers: https() }),
+    wsReq(raw, other),
+    mkReq({ url: wsPath, headers: { host, dpop: sign(key, `http://${host}/ws/local-mirror`) } }),
+    mkReq({ url: wsPath, remoteAddress: "192.168.1.99", headers: https(sign(key, wsUrl)) }),
+  ])
+    expect(yield* failTag(bad)).toBe("ServerAuthInvalidCredentialError");
+
+  const validReq = wsReq();
+  expect((yield* auth.authenticateWebSocketUpgrade(validReq, "local-mirror")).sessionId).toBe(
+    sess.sessionId,
+  );
+  expect(yield* failTag(validReq)).toBe("ServerAuthInvalidCredentialError");
+
+  for (const opt of [{ use: "rpc" as const }, { use: "media" as const }, undefined])
+    expect(
+      yield* failTag(wsReq(Redacted.value((yield* auth.issueWebSocketTicket(sess, opt)).ticket))),
+    ).toBe("ServerAuthInvalidCredentialError");
+
+  for (const use of ["rpc", "media"] as const)
+    expect(yield* failTag(wsReq(raw, key, `https://${host}/ws`, "/ws"), use)).toBe(
+      "ServerAuthInvalidCredentialError",
+    );
+
+  yield* TestClock.adjust("5 minutes");
+  expect(
+    yield* failTag(
+      wsReq(
+        raw,
+        key,
+        wsUrl,
+        "/ws/local-mirror",
+        Math.floor((yield* DateTime.now).epochMilliseconds / 1_000),
+      ),
+    ),
+  ).toBe("ServerAuthInvalidCredentialError");
+}).pipe(Effect.provide(makeAuthLayer()));
+
+const testRevocation = Effect.gen(function* () {
+  const auth = yield* EnvironmentAuth.EnvironmentAuth;
+  const sessions = yield* SessionStore.SessionStore;
+
+  const tok = (yield* auth.exchangeBootstrapCredentialForAccessToken(
+    BOOTSTRAP,
+    [C.AuthFilesystemReadScope],
+    META,
+  )).access_token;
+
+  const sess = yield* sessions.verify(tok);
+  const started = yield* Deferred.make<void>();
+  const cleaned = yield* Deferred.make<void>();
+  const first = yield* Deferred.make<void>();
+
+  const hf = yield* Effect.forkChild(
+    AuthHttp.runUntilSessionInvalidated(
+      sess,
+      Effect.acquireUseRelease(
+        Deferred.succeed(started, undefined),
+        () => Effect.never,
+        () => Deferred.succeed(cleaned, undefined),
+      ).pipe(Effect.as("completed" as const)),
+      Effect.succeed("invalidated" as const),
+    ),
+  );
+
+  yield* Deferred.await(started);
+  const q = yield* Queue.unbounded<string>();
+  yield* Queue.offer(q, "event-1");
+
+  const sf = yield* Effect.forkChild(
+    AuthHttp.interruptStreamOnSessionInvalidation(
+      sess,
+      Stream.fromQueue(q).pipe(Stream.tap(() => Deferred.succeed(first, undefined))),
+    ).pipe(Stream.runCollect),
+  );
+
+  yield* Deferred.await(first);
+  expect(yield* sessions.revoke(sess.sessionId)).toBe(true);
+  expect(yield* Fiber.join(hf)).toBe("invalidated");
+  expect(yield* Deferred.isDone(cleaned)).toBe(true);
+  expect(Array.from(yield* Fiber.join(sf))).toEqual(["event-1"]);
+}).pipe(Effect.provide(makeAuthLayer()));
+
+const testHttpTicketEndpoint = Effect.gen(function* () {
+  class AuthTestApi extends HttpApi.make("environment").add(C.EnvironmentHttpApi.groups.auth) {}
+
+  const checkRoute = HttpRouter.add(
+    "GET",
+    "/api/local-mirror/check",
+    AuthHttp.authenticateLocalMirrorRequest("readFile").pipe(
+      Effect.map((s) => HttpServerResponse.text(s.sessionId, { status: 200 })),
+      Effect.catchTags({
+        EnvironmentAuthInvalidError: HttpServerRespondable.toResponse,
+        EnvironmentScopeRequiredError: HttpServerRespondable.toResponse,
+        EnvironmentInternalError: HttpServerRespondable.toResponse,
+      }),
+    ),
+  );
+
+  const fullLayer = Layer.mergeAll(HttpApiBuilder.layer(AuthTestApi), checkRoute).pipe(
+    Layer.provide(AuthHttp.layer),
+    Layer.provide(AuthHttp.layerAuthenticatedAuth),
+    Layer.provideMerge(makeAuthLayer("t3-lm-auth-http-")),
+    Layer.provideMerge(
+      HttpPlatform.layer.pipe(
+        Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+        Layer.provideMerge(Etag.layerWeak),
+      ),
+    ),
+  );
+
+  const ctx = Context.make(SecureRandom.SecureRandom, yield* SecureRandom.SecureRandom).pipe(
+    Context.add(
+      ServerSecretStore.ServerSecretStore,
+      ServerSecretStore.ServerSecretStore.of({
+        get: () => Effect.succeedNone,
+        set: () => Effect.void,
+        create: () => Effect.void,
+        getOrCreateRandom: () => Effect.die("unused"),
+        remove: () => Effect.void,
+      }),
+    ),
+  );
+
+  return yield* Effect.acquireUseRelease(
+    Effect.sync(() => HttpRouter.toWebHandler(fullLayer, { disableLogger: true })),
+    (env) =>
+      Effect.promise(async () => {
+        const call = (path: string, init?: RequestInit) =>
+          env.handler(new Request(`http://127.0.0.1${path}`, init), ctx);
+
+        const exch = async (scope: string) =>
+          decTok(
+            await (
+              await call("/oauth/token", {
+                method: "POST",
+                body: new URLSearchParams({
+                  grant_type: "urn:ietf:params:oauth:grant-type:token-exchange",
+                  subject_token: BOOTSTRAP,
+                  subject_token_type: "urn:t3:params:oauth:token-type:environment-bootstrap",
+                  requested_token_type: "urn:ietf:params:oauth:token-type:access_token",
+                  scope,
+                }),
+              })
+            ).json(),
+          ).access_token;
+
+        const mint = (tok: string, extra?: Record<string, string>) =>
+          call("/api/auth/websocket-ticket/local-mirror", {
+            method: "POST",
+            headers: { authorization: `Bearer ${tok}`, ...extra },
+          });
+
+        expect((await mint(await exch(C.AuthOrchestrationReadScope))).status).toBe(403);
+
+        const mintedRes = await mint(await exch(C.AuthFilesystemReadScope), {
+          "x-forwarded-proto": "https",
+        });
+
+        expect(mintedRes.status).toBe(200);
+        expect(mintedRes.headers.get("cache-control")).toBe("no-store");
+        const { ticket } = decTk(await mintedRes.json());
+
+        const check = (extra?: Record<string, string>) =>
+          call("/api/local-mirror/check", {
+            headers: { "x-t3-local-mirror-ticket": ticket, ...extra },
+          }).then((r) => r.status);
+
+        expect(await check()).toBe(401);
+        expect(await check({ "x-forwarded-proto": "https" })).toBe(200);
+      }),
+    (env) => Effect.promise(() => env.dispose()),
+  );
+}).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
 
 describe("local-mirror auth scopes & TLS trust", () => {
   it("gates reads/writes on filesystem scopes and trusts X-Forwarded-Proto only from loopback (Audit 1 M1)", () => {
-    for (const op of [
-      "pack",
-      "worktreeDelta",
-      "manifest",
-      "readFile",
-      "watch",
-    ] as const satisfies readonly C.LocalMirrorOperation[]) {
-      expect(C.localMirrorRequiredScope(op)).toBe(C.AuthFilesystemReadScope);
-      expect(C.LOCAL_MIRROR_REQUIRED_SCOPES[op]).not.toBe(C.AuthTerminalOperateScope);
-    }
-
-    for (const op of [
-      "writeFile",
-      "deleteFile",
-      "applyOps",
-    ] as const satisfies readonly C.LocalMirrorOperation[]) {
-      expect(C.localMirrorRequiredScope(op)).toBe(C.AuthFilesystemWriteScope);
-      expect(C.LOCAL_MIRROR_REQUIRED_SCOPES[op]).not.toBe(C.AuthTerminalOperateScope);
+    for (const [ops, scope] of [
+      [["pack", "worktreeDelta", "manifest", "readFile", "watch"], C.AuthFilesystemReadScope],
+      [["writeFile", "deleteFile", "applyOps"], C.AuthFilesystemWriteScope],
+    ] as const satisfies ReadonlyArray<readonly [readonly C.LocalMirrorOperation[], string]>) {
+      for (const op of ops) {
+        expect(C.localMirrorRequiredScope(op)).toBe(scope);
+        expect(C.LOCAL_MIRROR_REQUIRED_SCOPES[op]).not.toBe(C.AuthTerminalOperateScope);
+      }
     }
 
     const tls = (remoteAddress: string, headers?: Record<string, string>, encrypted?: boolean) =>
       isRequestOverTls(mkReq({ url: "/x", remoteAddress, headers, encrypted }));
 
     const xfp = { "x-forwarded-proto": "https" };
-    expect([
-      tls("192.168.1.99", xfp),
-      tls("10.0.0.5", xfp),
-      tls("127.0.0.1", xfp),
-      tls("::ffff:127.0.0.1", xfp),
-      tls("::1", xfp),
-      tls("192.168.1.99", undefined, true),
-    ]).toEqual([false, false, true, true, true, true]);
+    expect(tls("192.168.1.99", xfp)).toBe(false);
+    expect(tls("10.0.0.5", xfp)).toBe(false);
+    expect(tls("127.0.0.1", xfp)).toBe(true);
+    expect(tls("::ffff:127.0.0.1", xfp)).toBe(true);
+    expect(tls("::1", xfp)).toBe(true);
+    expect(tls("192.168.1.99", undefined, true)).toBe(true);
   });
 });
 
 describe("local-mirror ticket minting and verification", () => {
   it.effect(
     "enforces scopes, 5-min TTL, audience isolation, DPoP binding, and TLS downgrade protection",
-    () =>
-      Effect.gen(function* () {
-        const auth = yield* EnvironmentAuth.EnvironmentAuth;
-        const sessions = yield* SessionStore.SessionStore;
-
-        const checkReq = (op: C.LocalMirrorOperation, req: HttpServerRequest.HttpServerRequest) =>
-          AuthHttp.authenticateLocalMirrorRequest(op).pipe(
-            Effect.provideService(HttpServerRequest.HttpServerRequest, req),
-          );
-
-        const failTag = (
-          req: HttpServerRequest.HttpServerRequest,
-          use: "local-mirror" | "rpc" | "media" = "local-mirror",
-        ) =>
-          Effect.flip(auth.authenticateWebSocketUpgrade(req, use)).pipe(Effect.map((e) => e._tag));
-
-        const ro = yield* auth.exchangeBootstrapCredentialForAccessToken(
-          BOOTSTRAP,
-          [C.AuthFilesystemReadScope],
-          META,
-        );
-
-        const roSess = yield* sessions.verify(ro.access_token);
-        const roTk = yield* auth.issueWebSocketTicket(roSess, { use: "local-mirror" });
-        expect(roTk.expiresAt.epochMilliseconds - (yield* DateTime.now).epochMilliseconds).toBe(
-          Duration.toMillis(Duration.minutes(5)),
-        );
-
-        const roH = { "x-t3-local-mirror-ticket": Redacted.value(roTk.ticket) };
-        expect(
-          (yield* checkReq("watch", mkReq({ url: "/ws/local-mirror", headers: roH }))).sessionId,
-        ).toBe(roSess.sessionId);
-
-        const wErr = yield* Effect.flip(
-          checkReq(
-            "writeFile",
-            mkReq({ method: "PUT", url: "/api/local-mirror/file", headers: roH }),
-          ),
-        );
-
-        expect(
-          Predicate.isTagged(wErr, "EnvironmentScopeRequiredError") && wErr.requiredPermission,
-        ).toBe(C.AuthFilesystemWriteScope);
-
-        const term = yield* auth.exchangeBootstrapCredentialForAccessToken(
-          BOOTSTRAP,
-          [C.AuthTerminalOperateScope],
-          META,
-        );
-
-        const mcp = yield* auth.issueMcpClientSession({
-          label: "MCP",
-          access: "full-access",
-          peerLink: false,
-          client: META,
-        });
-
-        expect(
-          (yield* Effect.flip(
-            checkReq(
-              "readFile",
-              mkReq({
-                url: "/api/local-mirror/file",
-                headers: { authorization: `Bearer ${term.access_token}` },
-              }),
-            ),
-          ))._tag,
-        ).toBe("EnvironmentScopeRequiredError");
-        expect(
-          (yield* Effect.flip(
-            checkReq(
-              "readFile",
-              mkReq({
-                url: "/api/local-mirror/file",
-                headers: { authorization: `Bearer ${mcp.token}` },
-              }),
-            ),
-          ))._tag,
-        ).toBe("EnvironmentAuthInvalidError");
-        expect(
-          (yield* Effect.flip(
-            checkReq(
-              "readFile",
-              mkReq({ url: "/api/local-mirror/file?wsTicket=guest.hmac.token" }),
-            ),
-          ))._tag,
-        ).toBe("EnvironmentAuthInvalidError");
-
-        const key = makeDpopKey();
-        const other = makeDpopKey();
-
-        const rw = yield* auth.exchangeBootstrapCredentialForAccessToken(
-          BOOTSTRAP,
-          [C.AuthFilesystemReadScope, C.AuthFilesystemWriteScope],
-          META,
-          { proofKeyThumbprint: key.thumbprint },
-        );
-
-        const sess = yield* sessions.verify(rw.access_token);
-        const host = "env.example.test";
-        const iat = Math.floor((yield* DateTime.now).epochMilliseconds / 1_000);
-
-        const raw = Redacted.value(
-          (yield* auth.issueWebSocketTicket(sess, { use: "local-mirror", requireTls: true }))
-            .ticket,
-        );
-
-        const wsPath = `/ws/local-mirror?wsTicket=${encodeURIComponent(raw)}`;
-
-        const sign = (k: typeof key, url: string, token = raw, ts = iat) =>
-          k.sign({ method: "GET", url, token, iat: ts });
-
-        const https = (dpop?: string) =>
-          dpop
-            ? { host, "x-forwarded-proto": "https", dpop }
-            : { host, "x-forwarded-proto": "https" };
-
-        for (const bad of [
-          mkReq({ url: wsPath, headers: https() }),
-          mkReq({ url: wsPath, headers: https(sign(other, `https://${host}/ws/local-mirror`)) }),
-          mkReq({
-            url: wsPath,
-            headers: { host, dpop: sign(key, `http://${host}/ws/local-mirror`) },
-          }),
-          mkReq({
-            url: wsPath,
-            remoteAddress: "192.168.1.99",
-            headers: https(sign(key, `https://${host}/ws/local-mirror`)),
-          }),
-        ])
-          expect(yield* failTag(bad)).toBe("ServerAuthInvalidCredentialError");
-
-        const validReq = mkReq({
-          url: wsPath,
-          headers: https(sign(key, `https://${host}/ws/local-mirror`)),
-        });
-
-        expect((yield* auth.authenticateWebSocketUpgrade(validReq, "local-mirror")).sessionId).toBe(
-          sess.sessionId,
-        );
-        expect(yield* failTag(validReq)).toBe("ServerAuthInvalidCredentialError");
-
-        for (const w of [
-          yield* auth.issueWebSocketTicket(sess, { use: "rpc" }),
-          yield* auth.issueWebSocketTicket(sess, { use: "media" }),
-          yield* auth.issueWebSocketTicket(sess),
-        ]) {
-          const t = Redacted.value(w.ticket);
-          expect(
-            yield* failTag(
-              mkReq({
-                url: `/ws/local-mirror?wsTicket=${encodeURIComponent(t)}`,
-                headers: https(sign(key, `https://${host}/ws/local-mirror`, t)),
-              }),
-            ),
-          ).toBe("ServerAuthInvalidCredentialError");
-        }
-
-        for (const use of ["rpc", "media"] as const)
-          expect(
-            yield* failTag(
-              mkReq({
-                url: `/ws?wsTicket=${encodeURIComponent(raw)}`,
-                headers: https(sign(key, `https://${host}/ws`)),
-              }),
-              use,
-            ),
-          ).toBe("ServerAuthInvalidCredentialError");
-
-        yield* TestClock.adjust("5 minutes");
-
-        const expP = sign(
-          key,
-          `https://${host}/ws/local-mirror`,
-          raw,
-          Math.floor((yield* DateTime.now).epochMilliseconds / 1_000),
-        );
-
-        expect(yield* failTag(mkReq({ url: wsPath, headers: https(expP) }))).toBe(
-          "ServerAuthInvalidCredentialError",
-        );
-      }).pipe(Effect.provide(makeAuthLayer())),
+    () => testTicketVerification,
   );
-
-  it.effect("terminates live handlers and streams immediately on session revocation", () =>
-    Effect.gen(function* () {
-      const auth = yield* EnvironmentAuth.EnvironmentAuth;
-      const sessions = yield* SessionStore.SessionStore;
-
-      const sess = yield* sessions.verify(
-        (yield* auth.exchangeBootstrapCredentialForAccessToken(
-          BOOTSTRAP,
-          [C.AuthFilesystemReadScope],
-          META,
-        )).access_token,
-      );
-
-      const started = yield* Deferred.make<void>();
-      const cleaned = yield* Deferred.make<void>();
-
-      const hf = yield* Effect.forkChild(
-        AuthHttp.runUntilSessionInvalidated(
-          sess,
-          Effect.acquireUseRelease(
-            Deferred.succeed(started, undefined),
-            () => Effect.never,
-            () => Deferred.succeed(cleaned, undefined),
-          ).pipe(Effect.as("completed" as const)),
-          Effect.succeed("invalidated" as const),
-        ),
-      );
-
-      yield* Deferred.await(started);
-      const q = yield* Queue.unbounded<string>();
-      yield* Queue.offer(q, "event-1");
-      const first = yield* Deferred.make<void>();
-
-      const sf = yield* Effect.forkChild(
-        AuthHttp.interruptStreamOnSessionInvalidation(
-          sess,
-          Stream.fromQueue(q).pipe(Stream.tap(() => Deferred.succeed(first, undefined))),
-        ).pipe(Stream.runCollect),
-      );
-
-      yield* Deferred.await(first);
-      expect(yield* sessions.revoke(sess.sessionId)).toBe(true);
-      expect([
-        yield* Fiber.join(hf),
-        yield* Deferred.isDone(cleaned),
-        Array.from(yield* Fiber.join(sf)),
-      ]).toEqual(["invalidated", true, ["event-1"]]);
-    }).pipe(Effect.provide(makeAuthLayer())),
+  it.effect(
+    "terminates live handlers and streams immediately on session revocation",
+    () => testRevocation,
   );
-
   it.effect(
     "enforces filesystem:read and HTTPS downgrade protection on POST /api/auth/websocket-ticket/local-mirror",
-    () =>
-      Effect.gen(function* () {
-        class AuthTestApi extends HttpApi.make("environment").add(
-          C.EnvironmentHttpApi.groups.auth,
-        ) {}
-
-        const checkRoute = HttpRouter.add(
-          "GET",
-          "/api/local-mirror/check",
-          AuthHttp.authenticateLocalMirrorRequest("readFile").pipe(
-            Effect.map((s) => HttpServerResponse.text(s.sessionId, { status: 200 })),
-            Effect.catchTags({
-              EnvironmentAuthInvalidError: HttpServerRespondable.toResponse,
-              EnvironmentScopeRequiredError: HttpServerRespondable.toResponse,
-              EnvironmentInternalError: HttpServerRespondable.toResponse,
-            }),
-          ),
-        );
-
-        const fullLayer = Layer.mergeAll(HttpApiBuilder.layer(AuthTestApi), checkRoute).pipe(
-          Layer.provide(AuthHttp.layer),
-          Layer.provide(AuthHttp.layerAuthenticatedAuth),
-          Layer.provideMerge(makeAuthLayer("t3-lm-auth-http-")),
-          Layer.provideMerge(
-            HttpPlatform.layer.pipe(
-              Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-              Layer.provideMerge(Etag.layerWeak),
-            ),
-          ),
-        );
-
-        const ctx = Context.make(SecureRandom.SecureRandom, yield* SecureRandom.SecureRandom).pipe(
-          Context.add(
-            ServerSecretStore.ServerSecretStore,
-            ServerSecretStore.ServerSecretStore.of({
-              get: () => Effect.succeedNone,
-              set: () => Effect.void,
-              create: () => Effect.void,
-              getOrCreateRandom: () => Effect.die("unused"),
-              remove: () => Effect.void,
-            }),
-          ),
-        );
-
-        return yield* Effect.acquireUseRelease(
-          Effect.sync(() => HttpRouter.toWebHandler(fullLayer, { disableLogger: true })),
-          (env) =>
-            Effect.promise(async () => {
-              const call = (path: string, init?: RequestInit) =>
-                env.handler(new Request(`http://127.0.0.1${path}`, init), ctx);
-
-              const exch = async (scope: string) =>
-                decTok(
-                  await (
-                    await call("/oauth/token", {
-                      method: "POST",
-                      body: new URLSearchParams({
-                        grant_type: "urn:ietf:params:oauth:grant-type:token-exchange",
-                        subject_token: BOOTSTRAP,
-                        subject_token_type: "urn:t3:params:oauth:token-type:environment-bootstrap",
-                        requested_token_type: "urn:ietf:params:oauth:token-type:access_token",
-                        scope,
-                      }),
-                    })
-                  ).json(),
-                ).access_token;
-
-              const noFs = await exch(C.AuthOrchestrationReadScope);
-              expect(
-                (
-                  await call("/api/auth/websocket-ticket/local-mirror", {
-                    method: "POST",
-                    headers: { authorization: `Bearer ${noFs}` },
-                  })
-                ).status,
-              ).toBe(403);
-              const fsTok = await exch(C.AuthFilesystemReadScope);
-
-              const mintedRes = await call("/api/auth/websocket-ticket/local-mirror", {
-                method: "POST",
-                headers: { authorization: `Bearer ${fsTok}`, "x-forwarded-proto": "https" },
-              });
-
-              expect([mintedRes.status, mintedRes.headers.get("cache-control")]).toEqual([
-                200,
-                "no-store",
-              ]);
-              const { ticket } = decTk(await mintedRes.json());
-              expect(
-                (
-                  await call("/api/local-mirror/check", {
-                    headers: { "x-t3-local-mirror-ticket": ticket },
-                  })
-                ).status,
-              ).toBe(401);
-              expect(
-                (
-                  await call("/api/local-mirror/check", {
-                    headers: { "x-t3-local-mirror-ticket": ticket, "x-forwarded-proto": "https" },
-                  })
-                ).status,
-              ).toBe(200);
-            }),
-          (env) => Effect.promise(() => env.dispose()),
-        );
-      }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+    () => testHttpTicketEndpoint,
   );
 });

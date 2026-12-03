@@ -1,9 +1,5 @@
 // @effect-diagnostics globalTimers:off globalDate:off -- Pure injectable-clock pre-warm scheduler & bandwidth pacer shared across web and desktop.
-import {
-  LOCAL_MIRROR_SAFETY_VALVE_MAX_BYTES,
-  LOCAL_MIRROR_SAFETY_VALVE_MAX_FILES,
-  type DesktopLocalMirrorPrewarmResult,
-} from "@t3tools/contracts";
+import * as C from "@t3tools/contracts";
 
 export const LOCAL_MIRROR_PREWARM_DWELL_MS = 3_000;
 export const LOCAL_MIRROR_PREWARM_MAX_BYTES_PER_SEC = 10 * 1024 * 1024;
@@ -39,8 +35,8 @@ export const shouldAbortPrewarmForSafetyValve = (v: {
   readonly totalBytes: number;
 }) =>
   v.exceeded === true ||
-  v.totalFiles > LOCAL_MIRROR_SAFETY_VALVE_MAX_FILES ||
-  v.totalBytes > LOCAL_MIRROR_SAFETY_VALVE_MAX_BYTES;
+  v.totalFiles > C.LOCAL_MIRROR_SAFETY_VALVE_MAX_FILES ||
+  v.totalBytes > C.LOCAL_MIRROR_SAFETY_VALVE_MAX_BYTES;
 
 const abortErr = () =>
   Object.assign(new Error("Pre-warm operation was aborted."), { name: "AbortError" });
@@ -63,7 +59,8 @@ export function createTokenBucketPacer(opts?: {
 
   const burstBytes = Math.max(1, Math.min(maxBytesPerSec, Math.floor(opts?.burstBytes ?? 524_288)));
   const clock = opts?.clock ?? defaultPrewarmClock;
-  let [tokens, lastRefill] = [burstBytes, clock.now()];
+  let tokens = burstBytes;
+  let lastRefill = clock.now();
   let tail = Promise.resolve();
 
   const consumeSeq = async (bytes: number, signal?: AbortSignal) => {
@@ -72,23 +69,16 @@ export function createTokenBucketPacer(opts?: {
       const now = clock.now();
       const dt = Math.max(0, now - lastRefill);
 
-      if (dt > 0) {
-        tokens = Math.min(burstBytes, tokens + (dt / 1000) * maxBytesPerSec);
-        lastRefill = now;
-      }
+      if (dt > 0)
+        [tokens, lastRefill] = [Math.min(burstBytes, tokens + (dt / 1000) * maxBytesPerSec), now];
 
-      if (tokens >= rem) {
-        tokens -= rem;
-
-        return;
-      }
+      if (tokens >= rem) return void (tokens -= rem);
 
       if (tokens >= 1) {
         const take = Math.min(rem, Math.floor(tokens));
         tokens -= take;
-        rem -= take;
 
-        if (rem <= 0) return;
+        if ((rem -= take) <= 0) return;
       }
 
       const ms = Math.max(
@@ -97,23 +87,13 @@ export function createTokenBucketPacer(opts?: {
       );
 
       await new Promise<void>((resolve, reject) => {
-        let done = false;
+        const onAbort = () => (clock.clearTimeout(timer), reject(abortErr()));
 
-        const finish = (ok: boolean) => {
-          if (done) return;
-          done = true;
+        const timer = clock.setTimeout(
+          () => (signal?.removeEventListener("abort", onAbort), resolve()),
+          ms,
+        );
 
-          if (ok) {
-            signal?.removeEventListener("abort", onAbort);
-            resolve();
-          } else {
-            clock.clearTimeout(timer);
-            reject(abortErr());
-          }
-        };
-
-        const onAbort = () => finish(false);
-        const timer = clock.setTimeout(() => finish(true), ms);
         signal?.addEventListener("abort", onAbort, { once: true });
       });
     }
@@ -179,17 +159,17 @@ export interface PrewarmScheduleInput {
   readonly projectId: string;
   readonly workspaceRoot: string;
   readonly dwellMs?: number;
-  readonly run: (signal: AbortSignal) => Promise<DesktopLocalMirrorPrewarmResult>;
+  readonly run: (signal: AbortSignal) => Promise<C.DesktopLocalMirrorPrewarmResult>;
 }
 
-interface PrewarmCancelFilter {
+type R = C.DesktopLocalMirrorPrewarmResult;
+
+type PrewarmCancelFilter = {
   readonly environmentId?: string | undefined;
   readonly projectId?: string | undefined;
   readonly workspaceRoot?: string | undefined;
   readonly kind?: "project" | "worktree" | "all" | undefined;
-}
-
-type R = DesktopLocalMirrorPrewarmResult;
+};
 
 type TaskMeta = Pick<
   PrewarmScheduleInput,
@@ -219,7 +199,6 @@ export function createLocalMirrorPrewarmScheduler(opts?: {
         timer: PrewarmTimerHandle | null;
         promise: Promise<R>;
         resolve: (r: R) => void;
-        cancelled: boolean;
       })
     | null = null;
 
@@ -233,7 +212,6 @@ export function createLocalMirrorPrewarmScheduler(opts?: {
     if (!dwell) return;
     const prev = dwell;
     dwell = null;
-    prev.cancelled = true;
 
     if (prev.timer !== null) clock.clearTimeout(prev.timer);
     prev.resolve({ status: "cancelled" });
@@ -322,20 +300,12 @@ export function createLocalMirrorPrewarmScheduler(opts?: {
       let resolve!: (r: R) => void;
       const promise = new Promise<R>((r) => void (resolve = r));
 
-      const d: NonNullable<typeof dwell> = {
-        ...i,
-        kind: "project",
-        timer: null,
-        promise,
-        resolve,
-        cancelled: false,
-      };
+      const d: NonNullable<typeof dwell> = { ...i, kind: "project", timer: null, promise, resolve };
 
       d.timer = clock.setTimeout(() => {
-        if (!d.cancelled) {
-          if (dwell === d) dwell = null;
-          void enqueue("project", i, resolve, promise);
-        }
+        if (dwell !== d) return;
+        dwell = null;
+        void enqueue("project", i, resolve, promise);
       }, ms);
       dwell = d;
 

@@ -107,99 +107,62 @@ export function reconcileThreeWayEntry({
 
   if (localMirrorEntriesEqual(local, remote)) return { kind: "advance-ancestor", entry: remote };
 
-  if (remoteSame) {
-    if (!local) {
-      if (ancestor?.kind === "dir") return { kind: "delete-remote-dir" };
+  if (remoteSame || localSame) {
+    const changed = remoteSame ? local : remote;
 
-      if (ancestor?.kind === "symlink") return { kind: "delete-remote-symlink" };
+    if (!changed) {
+      if (ancestor?.kind === "dir")
+        return { kind: remoteSame ? "delete-remote-dir" : "delete-local-dir" };
 
-      return ancestor?.kind === "file"
+      if (ancestor?.kind === "symlink")
+        return { kind: remoteSame ? "delete-remote-symlink" : "delete-local-symlink" };
+
+      if (ancestor?.kind !== "file") return { kind: "noop" };
+
+      return remoteSame
         ? { kind: "delete-remote-file", expectedSha256: ancestor.sha256 }
-        : { kind: "noop" };
+        : { kind: "delete-local-file" };
     }
 
-    if (ancestor && ancestor.kind !== local.kind)
+    if (ancestor && ancestor.kind !== changed.kind)
       return { kind: "conflict", reason: "type-mismatch", ancestor, local, remote };
 
-    if (local.kind === "dir") return { kind: "create-remote-dir" };
+    if (changed.kind === "dir")
+      return { kind: remoteSame ? "create-remote-dir" : "create-local-dir" };
 
-    if (local.kind === "symlink") return { kind: "push-symlink", local };
+    if (changed.kind === "symlink")
+      return remoteSame
+        ? { kind: "push-symlink", local: changed }
+        : { kind: "pull-symlink", remote: changed };
 
-    return {
-      kind: "push-file",
-      expectedSha256: ancestor?.kind === "file" ? ancestor.sha256 : "NONE",
-      local,
-    };
+    return remoteSame
+      ? {
+          kind: "push-file",
+          expectedSha256: ancestor?.kind === "file" ? ancestor.sha256 : "NONE",
+          local: changed,
+        }
+      : { kind: "pull-file", remote: changed };
   }
 
-  if (localSame) {
-    if (!remote) {
-      if (ancestor?.kind === "dir") return { kind: "delete-local-dir" };
+  const reason: ThreeWayConflictReason =
+    local && remote && local.kind !== remote.kind
+      ? "type-mismatch"
+      : local && !remote
+        ? "modify-delete-local"
+        : !local && remote
+          ? "modify-delete-remote"
+          : "divergent-edit";
 
-      if (ancestor?.kind === "symlink") return { kind: "delete-local-symlink" };
-
-      return ancestor?.kind === "file" ? { kind: "delete-local-file" } : { kind: "noop" };
-    }
-
-    if (ancestor && ancestor.kind !== remote.kind)
-      return { kind: "conflict", reason: "type-mismatch", ancestor, local, remote };
-
-    if (remote.kind === "dir") return { kind: "create-local-dir" };
-
-    if (remote.kind === "symlink") return { kind: "pull-symlink", remote };
-
-    return { kind: "pull-file", remote };
-  }
-
-  return {
-    kind: "conflict",
-    reason:
-      local && remote && local.kind !== remote.kind
-        ? "type-mismatch"
-        : local && !remote
-          ? "modify-delete-local"
-          : !local && remote
-            ? "modify-delete-remote"
-            : "divergent-edit",
-    ancestor,
-    local,
-    remote,
-  };
+  return { kind: "conflict", reason, ancestor, local, remote };
 }
 
 const depth = (p: string) => p.split("/").length - 1;
 const fileSig = (f: LocalMirrorFileSnapshot) => `${f.sha256}:${f.executable ? 1 : 0}`;
 
-const ORDER: Record<WorkspaceReconcileOp["kind"], number> = {
-  "create-local-dir": 0,
-  "create-remote-dir": 1,
-  "rename-local": 2,
-  "rename-remote": 3,
-  "pull-file": 4,
-  "pull-symlink": 5,
-  "push-file": 6,
-  "push-symlink": 7,
-  "advance-ancestor": 8,
-  "delete-local-file": 9,
-  "delete-local-symlink": 10,
-  "delete-remote-file": 11,
-  "delete-remote-symlink": 12,
-  "delete-local-dir": 13,
-  "delete-remote-dir": 14,
-  conflict: 15,
-};
-
-function groupBySig<T>(items: readonly T[], getSig: (v: T) => string | null) {
-  const m = new Map<string, T[]>();
-
-  for (const v of items) {
-    const sig = getSig(v);
-
-    if (sig) (m.get(sig) ?? (m.set(sig, []), m.get(sig)!)).push(v);
-  }
-
-  return m;
-}
+const ORDER =
+  "create-local-dir create-remote-dir rename-local rename-remote pull-file pull-symlink push-file push-symlink advance-ancestor delete-local-file delete-local-symlink delete-remote-file delete-remote-symlink delete-local-dir delete-remote-dir conflict".split(
+    " ",
+  );
 
 export function reconcileWorkspaceTrees(input: {
   readonly ancestor: LocalMirrorTreeMap;
@@ -235,11 +198,8 @@ export function reconcileWorkspaceTrees(input: {
   const drop = new Set<WorkspaceReconcileOp>();
   const renames: WorkspaceReconcileOp[] = [];
 
-  const ancSig = (p: string) => {
-    const a = input.ancestor.get(p);
-
-    return a?.kind === "file" ? fileSig(a) : null;
-  };
+  const ofKind = <K extends WorkspaceReconcileOp["kind"]>(k: K) =>
+    raw.filter((o): o is Extract<WorkspaceReconcileOp, { readonly kind: K }> => o.kind === k);
 
   const pairRenames = <
     D extends WorkspaceReconcileOp & { readonly relativePath: string },
@@ -251,9 +211,25 @@ export function reconcileWorkspaceTrees(input: {
     canTarget: (a: A) => boolean,
     mk: (d: D, a: A) => WorkspaceReconcileOp,
   ) => {
-    const bySig = groupBySig(adds, addSig);
+    const group = <T>(items: readonly T[], f: (v: T) => string | null) => {
+      const m = new Map<string, T[]>();
 
-    for (const [sig, ds] of groupBySig(dels, (d) => ancSig(d.relativePath))) {
+      for (const v of items) {
+        const k = f(v);
+
+        if (k) (m.get(k) ?? m.set(k, []).get(k)!).push(v);
+      }
+
+      return m;
+    };
+
+    const bySig = group(adds, addSig);
+
+    for (const [sig, ds] of group(dels, (d) => {
+      const a = input.ancestor.get(d.relativePath);
+
+      return a?.kind === "file" ? fileSig(a) : null;
+    })) {
       const cs = bySig.get(sig)?.filter(canTarget);
 
       if (ds.length === 1 && cs?.length === 1) {
@@ -265,14 +241,8 @@ export function reconcileWorkspaceTrees(input: {
   };
 
   pairRenames(
-    raw.filter(
-      (o): o is Extract<WorkspaceReconcileOp, { readonly kind: "delete-local-file" }> =>
-        o.kind === "delete-local-file",
-    ),
-    raw.filter(
-      (o): o is Extract<WorkspaceReconcileOp, { readonly kind: "pull-file" }> =>
-        o.kind === "pull-file",
-    ),
+    ofKind("delete-local-file"),
+    ofKind("pull-file"),
     (o) => fileSig(o.remote),
     (c) => !input.ancestor.has(c.relativePath) && !input.local.has(c.relativePath),
     (d, a) => ({
@@ -283,14 +253,8 @@ export function reconcileWorkspaceTrees(input: {
     }),
   );
   pairRenames(
-    raw.filter(
-      (o): o is Extract<WorkspaceReconcileOp, { readonly kind: "delete-remote-file" }> =>
-        o.kind === "delete-remote-file",
-    ),
-    raw.filter(
-      (o): o is Extract<WorkspaceReconcileOp, { readonly kind: "push-file" }> =>
-        o.kind === "push-file",
-    ),
+    ofKind("delete-remote-file"),
+    ofKind("push-file"),
     (o) => (o.expectedSha256 === "NONE" ? fileSig(o.local) : null),
     (c) => !input.remote.has(c.relativePath),
     (d, a) => ({
@@ -309,7 +273,7 @@ export function reconcileWorkspaceTrees(input: {
     const [pa, pb] = [pathOf(a), pathOf(b)];
 
     return (
-      ORDER[a.kind] - ORDER[b.kind] ||
+      ORDER.indexOf(a.kind) - ORDER.indexOf(b.kind) ||
       (a.kind === "create-local-dir" || a.kind === "create-remote-dir"
         ? depth(pa) - depth(pb) || pa.localeCompare(pb)
         : a.kind === "delete-local-dir" || a.kind === "delete-remote-dir"

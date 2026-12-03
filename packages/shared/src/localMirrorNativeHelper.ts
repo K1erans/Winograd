@@ -4,22 +4,13 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
-import * as Schema from "effect/Schema";
+import * as S from "effect/Schema";
 import * as HostProcess from "./HostProcess.ts";
-import {
-  createFsTreeScanner,
-  createFsWorkspaceWatcher,
-  type TreeScanOptions,
-  type TreeScanResult,
-  type TreeScanner,
-  type WorkspaceWatchEvent,
-  type WorkspaceWatchHandle,
-  type WorkspaceWatcher,
-} from "./localMirrorWatcher.ts";
+import * as W from "./localMirrorWatcher.ts";
 
 const V = 1;
-const optS = Schema.optionalKey(Schema.String);
-const optN = Schema.optionalKey(Schema.Number);
+const optS = S.optionalKey(S.String);
+const optN = S.optionalKey(S.Number);
 
 const RUST_TARGETS = new Map([
   ["darwin-arm64", "aarch64-apple-darwin"],
@@ -30,34 +21,34 @@ const RUST_TARGETS = new Map([
   ["win32-x64", "x86_64-pc-windows-msvc"],
 ]);
 
-const HelperEventSchema = Schema.Struct({
-  type: Schema.String,
+const HelperEventSchema = S.Struct({
+  type: S.String,
   requestId: optS,
   watchId: optS,
-  paths: Schema.optionalKey(Schema.Array(Schema.String)),
+  paths: S.optionalKey(S.Array(S.String)),
   reason: optS,
   message: optS,
-  entries: Schema.optionalKey(
-    Schema.Array(
-      Schema.Struct({
-        relativePath: Schema.String,
-        kind: Schema.Literals(["file", "symlink"]),
-        sizeBytes: Schema.Number,
-        mtimeMs: Schema.Number,
-        ino: Schema.Number,
-        executable: Schema.Boolean,
+  entries: S.optionalKey(
+    S.Array(
+      S.Struct({
+        relativePath: S.String,
+        kind: S.Literals(["file", "symlink"]),
+        sizeBytes: S.Number,
+        mtimeMs: S.Number,
+        ino: S.Number,
+        executable: S.Boolean,
         sha256: optS,
         symlinkTarget: optS,
-        symlinkTargetKind: Schema.optionalKey(Schema.Literals(["file", "dir", "dangling"])),
+        symlinkTargetKind: S.optionalKey(S.Literals(["file", "dir", "dangling"])),
       }),
     ),
   ),
-  skippedLarge: Schema.optionalKey(
-    Schema.Array(
-      Schema.Struct({
-        relativePath: Schema.String,
-        sizeBytes: Schema.Number,
-        reason: Schema.Literal("exceeds_max_file_bytes"),
+  skippedLarge: S.optionalKey(
+    S.Array(
+      S.Struct({
+        relativePath: S.String,
+        sizeBytes: S.Number,
+        reason: S.Literal("exceeds_max_file_bytes"),
       }),
     ),
   ),
@@ -68,7 +59,7 @@ const HelperEventSchema = Schema.Struct({
 
 type HelperEvent = typeof HelperEventSchema.Type;
 
-const decodeEvent = Schema.decodeUnknownOption(Schema.fromJsonString(HelperEventSchema));
+const decodeEvent = S.decodeUnknownOption(S.fromJsonString(HelperEventSchema));
 
 type ResolveOpts = {
   readonly overridePath?: string;
@@ -115,7 +106,7 @@ export function resolveLocalMirrorFsBinary(options?: ResolveOpts): ResolveResult
         resolve(baseDir, r),
       );
 
-  const raw: Array<string | undefined> = [
+  const raw = [
     options?.overridePath,
     env.T3CODE_LOCAL_MIRROR_FS_PATH,
     env.WINO_LOCAL_MIRROR_FS_PATH,
@@ -151,9 +142,8 @@ export function resolveLocalMirrorFsBinary(options?: ResolveOpts): ResolveResult
       continue;
     }
 
-    if (stat.isDirectory() || (platform !== "win32" && (stat.mode & 0o111) === 0)) {
+    if (stat.isDirectory() || (platform !== "win32" && (stat.mode & 0o111) === 0))
       return { ok: false, reason: "not_executable", path: candidate, mode: stat.mode, candidates };
-    }
 
     return { ok: true, path: candidate };
   }
@@ -163,7 +153,7 @@ export function resolveLocalMirrorFsBinary(options?: ResolveOpts): ResolveResult
 
 type WatchRec = {
   id: string;
-  onEvent: (e: WorkspaceWatchEvent) => void;
+  onEvent: (e: W.WorkspaceWatchEvent) => void;
   ready: () => void;
   closed: boolean;
 };
@@ -190,13 +180,14 @@ const writeLine = (c: Child | null, line: string): boolean => {
   if (!isAlive(c) || !s || s.destroyed || !s.writable) return false;
 
   try {
-    s.write(`${line}\n`);
-
-    return true;
+    return (s.write(`${line}\n`), true);
   } catch {
     return false;
   }
 };
+
+const emitErr = (w: WatchRec, message: string) =>
+  !w.closed && w.onEvent({ kind: "overflow", reason: "watcher_error", message });
 
 export function createLocalMirrorNativeHelperClient({
   binaryPath,
@@ -210,16 +201,13 @@ export function createLocalMirrorNativeHelperClient({
   readonly rpcTimeoutMs?: number;
   readonly shutdownGraceMs?: number;
   readonly onUnexpectedExit?: (message: string) => void;
-}): WorkspaceWatcher &
-  TreeScanner & { readonly isRunning: () => boolean; readonly dispose: () => Promise<void> } {
+}): W.WorkspaceWatcher &
+  W.TreeScanner & { readonly isRunning: () => boolean; readonly dispose: () => Promise<void> } {
   let cur: Child | null = null;
   let disposed = false;
   let seq = 1;
   const watches = new Map<string, WatchRec>();
   const rpcs = new Map<string, Rpc>();
-
-  const emitErr = (w: WatchRec, message: string) =>
-    !w.closed && w.onEvent({ kind: "overflow", reason: "watcher_error", message });
 
   const stopChild = (t: Child | null = cur) => {
     if (!t) return;
@@ -263,24 +251,23 @@ export function createLocalMirrorNativeHelperClient({
   };
 
   const handleLine = (line: string) => {
-    const decoded = line.trim() ? decodeEvent(line.trim()) : Option.none();
+    const t = line.trim();
+    const dec = t ? decodeEvent(t) : Option.none();
 
-    if (Option.isNone(decoded)) return;
-    const ev = decoded.value;
+    if (Option.isNone(dec)) return;
+    const ev = dec.value;
     const w = ev.watchId ? watches.get(ev.watchId) : undefined;
 
     if (ev.type === "changes" && w && !w.closed && ev.paths) {
       for (const fileName of ev.paths) if (!w.closed) w.onEvent({ kind: "change", fileName });
     } else if (ev.type === "overflow" && w && !w.closed) {
-      const reason = ev.reason === "watcher_error" ? "watcher_error" : "watcher_overflow";
-      w.onEvent(
-        ev.message !== undefined
-          ? { kind: "overflow", reason, message: ev.message }
-          : { kind: "overflow", reason },
-      );
-    } else if (ev.type === "watchAck" && w) {
-      w.ready();
-    } else if (ev.type === "error") {
+      w.onEvent({
+        kind: "overflow",
+        reason: ev.reason === "watcher_error" ? "watcher_error" : "watcher_overflow",
+        ...(ev.message !== undefined && { message: ev.message }),
+      });
+    } else if (ev.type === "watchAck" && w) w.ready();
+    else if (ev.type === "error") {
       const ew = w ?? (ev.requestId ? watches.get(ev.requestId) : undefined);
 
       if (ew) {
@@ -291,9 +278,7 @@ export function createLocalMirrorNativeHelperClient({
       }
 
       if (ev.requestId) settle(ev.requestId, new Error(ev.message ?? "helper error"));
-    } else if (ev.type === "scanResult" && ev.requestId) {
-      settle(ev.requestId, null, ev);
-    }
+    } else if (ev.type === "scanResult" && ev.requestId) settle(ev.requestId, null, ev);
   };
 
   const spawn = (): Child => {
@@ -344,7 +329,7 @@ export function createLocalMirrorNativeHelperClient({
 
       for (const w of orphaned) w.ready();
 
-      if (orphaned.length === 0) return;
+      if (!orphaned.length) return;
 
       if (onUnexpectedExit) onUnexpectedExit(reason);
       else for (const w of orphaned) emitErr(w, reason);
@@ -366,7 +351,7 @@ export function createLocalMirrorNativeHelperClient({
   };
 
   return {
-    watchDirectory(root, onEvent, opts): WorkspaceWatchHandle {
+    watchDirectory(root, onEvent, opts): W.WorkspaceWatchHandle {
       const id = `w-${seq++}`;
       let resolveReady!: () => void;
       const ready = new Promise<void>((r) => (resolveReady = r));
@@ -407,8 +392,7 @@ export function createLocalMirrorNativeHelperClient({
         },
       };
     },
-
-    async scanTree(root: string, opts?: TreeScanOptions): Promise<TreeScanResult> {
+    async scanTree(root: string, opts?: W.TreeScanOptions): Promise<W.TreeScanResult> {
       const requestId = `req-${seq++}`;
 
       const res = await new Promise<HelperEvent>((resolve, reject) => {
@@ -446,9 +430,7 @@ export function createLocalMirrorNativeHelperClient({
         durationMs: res.durationMs ?? 0,
       };
     },
-
     isRunning: () => isAlive(cur),
-
     async dispose() {
       if (disposed) return;
       disposed = true;
@@ -461,13 +443,9 @@ export function createLocalMirrorNativeHelperClient({
 
       if (!t) return;
 
-      const exited = new Promise<void>((r) => {
-        if (t.proc.exitCode !== null) r();
-        else {
-          t.proc.once("exit", () => r());
-          t.proc.once("close", () => r());
-        }
-      });
+      const exited = new Promise<void>((r) =>
+        t.proc.exitCode !== null ? r() : void (t.proc.once("exit", r), t.proc.once("close", r)),
+      );
 
       stopChild(t);
       await exited;
@@ -477,8 +455,8 @@ export function createLocalMirrorNativeHelperClient({
 
 export function createNativeOrFallbackWorkspaceWatcher(
   options?: ResolveOpts,
-): WorkspaceWatcher & { readonly dispose: () => Promise<void> } {
-  const fallback = createFsWorkspaceWatcher();
+): W.WorkspaceWatcher & { readonly dispose: () => Promise<void> } {
+  const fallback = W.createFsWorkspaceWatcher();
   const res = resolveLocalMirrorFsBinary(options);
 
   if (!res.ok) return { watchDirectory: fallback.watchDirectory, dispose: async () => undefined };
@@ -488,24 +466,20 @@ export function createNativeOrFallbackWorkspaceWatcher(
   const nativeClient = createLocalMirrorNativeHelperClient({
     binaryPath: res.path,
     autoShutdownWhenIdle: true,
-    onUnexpectedExit: (message) => {
-      fallbackOnly = true;
-
-      for (const item of managed) item.failover(message);
-    },
+    onUnexpectedExit: (m) => ((fallbackOnly = true), managed.forEach((x) => x.failover(m))),
   });
 
   return {
-    watchDirectory(directoryPath, onEvent, watchOptions) {
-      if (fallbackOnly) return fallback.watchDirectory(directoryPath, onEvent, watchOptions);
-      let handle = nativeClient.watchDirectory(directoryPath, onEvent, watchOptions);
+    watchDirectory(dir, onEvent, watchOpts) {
+      if (fallbackOnly) return fallback.watchDirectory(dir, onEvent, watchOpts);
+      let handle = nativeClient.watchDirectory(dir, onEvent, watchOpts);
       let closed = false;
 
       const item = {
         failover: (message: string) => {
           if (closed) return;
           onEvent({ kind: "overflow", reason: "watcher_error", message });
-          handle = fallback.watchDirectory(directoryPath, onEvent, watchOptions);
+          handle = fallback.watchDirectory(dir, onEvent, watchOpts);
         },
         close: async () => {
           if (closed) return;
@@ -519,7 +493,7 @@ export function createNativeOrFallbackWorkspaceWatcher(
 
       return { ready: handle.ready ?? Promise.resolve(), close: item.close };
     },
-    async dispose() {
+    dispose: async () => {
       for (const item of managed) await item.close();
       await nativeClient.dispose();
     },
@@ -528,8 +502,8 @@ export function createNativeOrFallbackWorkspaceWatcher(
 
 export function createNativeOrFallbackTreeScanner(
   options?: ResolveOpts,
-): TreeScanner & { readonly dispose: () => Promise<void> } {
-  const fallback = createFsTreeScanner();
+): W.TreeScanner & { readonly dispose: () => Promise<void> } {
+  const fallback = W.createFsTreeScanner();
   const res = resolveLocalMirrorFsBinary(options);
 
   let client = res.ok
@@ -549,7 +523,7 @@ export function createNativeOrFallbackTreeScanner(
         return fallback.scanTree(rootPath, scanOptions);
       }
     },
-    async dispose() {
+    dispose: async () => {
       const c = client;
       client = null;
       await c?.dispose();
