@@ -13,7 +13,6 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Redacted from "effect/Redacted";
-import type * as Types from "effect/Types";
 import type { HttpClient } from "effect/http";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 
@@ -24,116 +23,82 @@ import * as ManagedRelay from "../relay/managedRelay.ts";
 import { executeAuthenticatedEnvironmentHttpRequest } from "./environmentHttpAuth.ts";
 import { sessionDeniesScope } from "./session.ts";
 
-const TICKET_TIMEOUT_MS = 8_000;
-const TICKET_REFRESH_MARGIN_MS = 30_000;
-
-const createFreshDpopProof = Effect.fn("clientRuntime.state.createFreshLocalMirrorDpopProof")(
-  function* (input: {
-    readonly method: "GET" | "PUT" | "POST" | "DELETE";
-    readonly url: string;
-    readonly accessToken: string;
-  }) {
-    const signer = yield* Effect.serviceOption(ManagedRelay.ManagedRelayDpopSigner);
-
-    if (Option.isNone(signer)) return undefined;
-
-    return yield* signer.value.createProof(input).pipe(Effect.orElseSucceed(() => undefined));
-  },
-);
-
-const mintLocalMirrorTicket = Effect.fn("clientRuntime.state.mintLocalMirrorTicket")(function* (
-  prepared: PreparedConnection,
-) {
-  const signer = yield* Effect.serviceOption(ManagedRelay.ManagedRelayDpopSigner);
-
-  const remoteAuthorization = yield* Effect.serviceOption(
-    RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization,
-  );
-
-  return yield* executeAuthenticatedEnvironmentHttpRequest({
-    prepared,
-    signer,
-    remoteAuthorization,
-    group: "auth",
-    method: "POST",
-    url: (urls) => urls.webSocketTicketFor({ params: { use: "local-mirror" } }),
-    timeoutMs: TICKET_TIMEOUT_MS,
-    request: ({ client, headers }) =>
-      client.webSocketTicketFor({ headers, params: { use: "local-mirror" } }),
-  });
-});
-
-function deriveReadOnlyFromSession(
-  result: AsyncResult.AsyncResult<AuthSessionState, unknown>,
-): boolean | undefined {
-  if (sessionDeniesScope(result, AuthFilesystemWriteScope)) return true;
-
-  if (Predicate.isTagged(result, "Success")) {
-    return !sessionGrantsScope(result.value, AuthFilesystemWriteScope);
-  }
-
-  return undefined;
-}
-
-/**
- * Brokers short-lived `local-mirror` scoped tickets (and per-request DPoP proofs when the
- * connection is DPoP-bound) from the renderer to the Desktop `UtilityProcess` sync engine.
- * Automatically re-mints when the prepared route changes across LAN / Tailscale / T3 Connect.
- */
-export function createLocalMirrorAccessReader<R, E>(input: {
-  readonly runtime: Atom.AtomRuntime<HttpClient.HttpClient | R, E>;
+type AccessAtoms = {
   readonly registry: AtomRegistry.AtomRegistry;
   readonly preparedConnectionAtom: (
-    environmentId: EnvironmentId,
+    id: EnvironmentId,
   ) => Atom.Atom<Option.Option<PreparedConnection>>;
   readonly sessionStateAtom?: (
-    environmentId: EnvironmentId,
+    id: EnvironmentId,
   ) => Atom.Atom<AsyncResult.AsyncResult<AuthSessionState, unknown>>;
-}) {
-  const accessAtom = Atom.family((environmentId: EnvironmentId) =>
+};
+
+const readOnlyOf = (res: AsyncResult.AsyncResult<AuthSessionState, unknown>): boolean | undefined =>
+  sessionDeniesScope(res, AuthFilesystemWriteScope)
+    ? true
+    : Predicate.isTagged(res, "Success")
+      ? !sessionGrantsScope(res.value, AuthFilesystemWriteScope)
+      : undefined;
+
+/** Brokers short-lived `local-mirror` tickets and per-request DPoP proofs to the Desktop sync engine. */
+export function createLocalMirrorAccessReader<R, E>(
+  input: AccessAtoms & { readonly runtime: Atom.AtomRuntime<HttpClient.HttpClient | R, E> },
+) {
+  const accessAtom = Atom.family((envId: EnvironmentId) =>
     input.runtime
       .atom((get) => {
-        const prepared = Option.getOrNull(get(input.preparedConnectionAtom(environmentId)));
+        const p = Option.getOrNull(get(input.preparedConnectionAtom(envId)));
 
-        if (prepared === null) return Effect.never;
+        if (p === null) return Effect.never;
 
-        if (prepared.httpAuthorization === null) return Effect.succeed(null);
+        if (p.httpAuthorization === null) return Effect.succeed(null);
 
-        const isDpop = Predicate.isTagged(prepared.httpAuthorization, "Dpop");
-        const verifiedEnvironmentId = prepared.descriptor?.environmentId ?? prepared.environmentId;
+        return Effect.gen(function* () {
+          const t = yield* executeAuthenticatedEnvironmentHttpRequest({
+            prepared: p,
+            signer: yield* Effect.serviceOption(ManagedRelay.ManagedRelayDpopSigner),
+            remoteAuthorization: yield* Effect.serviceOption(
+              RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization,
+            ),
+            group: "auth",
+            method: "POST",
+            url: (urls) => urls.webSocketTicketFor({ params: { use: "local-mirror" } }),
+            timeoutMs: 8_000,
+            request: ({ client, headers }) =>
+              client.webSocketTicketFor({ headers, params: { use: "local-mirror" } }),
+          });
 
-        return mintLocalMirrorTicket(prepared).pipe(
-          Effect.map((ticket) => ({
-            httpBaseUrl: prepared.httpBaseUrl,
-            environmentId: verifiedEnvironmentId,
-            ticket: Redacted.value(ticket.ticket),
-            expiresAtMillis: DateTime.toEpochMillis(ticket.expiresAt),
-            isDpop,
-          })),
-        );
+          return {
+            httpBaseUrl: p.httpBaseUrl,
+            environmentId: p.descriptor?.environmentId ?? p.environmentId,
+            ticket: Redacted.value(t.ticket),
+            expiresAtMillis: DateTime.toEpochMillis(t.expiresAt),
+            isDpop: Predicate.isTagged(p.httpAuthorization, "Dpop"),
+          };
+        });
       })
-      .pipe(Atom.setIdleTTL(60_000), Atom.withLabel(`local-mirror-access:${environmentId}`)),
+      .pipe(Atom.setIdleTTL(60_000), Atom.withLabel(`local-mirror-access:${envId}`)),
   );
 
   return (
-    request: Pick<
+    req: Pick<
       DesktopLocalMirrorAccessRequest,
       "environmentId" | "method" | "path" | "forceRefresh"
     >,
   ): Promise<DesktopLocalMirrorAccessCredentials | null> =>
     Effect.runPromise(
       Effect.gen(function* () {
-        const atom = accessAtom(request.environmentId);
-        const current = input.registry.get(atom);
+        const atom = accessAtom(req.environmentId);
+        const cur = input.registry.get(atom);
         const now = yield* Clock.currentTimeMillis;
 
-        const reusable =
-          request.forceRefresh !== true &&
-          AsyncResult.isSuccess(current) &&
-          current.value !== null &&
-          current.value.expiresAtMillis - now > TICKET_REFRESH_MARGIN_MS;
+        const fresh =
+          req.forceRefresh !== true &&
+          AsyncResult.isSuccess(cur) &&
+          cur.value !== null &&
+          cur.value.expiresAtMillis - now > 30_000;
 
-        if (!reusable && !current.waiting) input.registry.refresh(atom);
+        if (!fresh && !cur.waiting) input.registry.refresh(atom);
 
         const access = yield* AtomRegistry.getResult(input.registry, atom, {
           suspendOnWaiting: true,
@@ -143,49 +108,43 @@ export function createLocalMirrorAccessReader<R, E>(input: {
 
         let dpopProof: string | undefined;
 
-        if (access.isDpop && request.path !== undefined) {
-          const httpMethod =
-            request.method === "PUT" || request.method === "POST" || request.method === "DELETE"
-              ? request.method
-              : "GET";
-
-          const targetUrl = environmentEndpointUrl(access.httpBaseUrl, request.path);
-
-          const runtimeContext = yield* AtomRegistry.getResult(input.registry, input.runtime, {
+        if (access.isDpop && req.path !== undefined) {
+          const ctx = yield* AtomRegistry.getResult(input.registry, input.runtime, {
             suspendOnWaiting: true,
           });
 
-          // DPoP proofs carry a single-use `jti` checked by the server; mint fresh per request.
-          dpopProof = yield* createFreshDpopProof({
-            method: httpMethod,
-            url: targetUrl,
-            accessToken: access.ticket,
-          }).pipe(Effect.provide(runtimeContext));
+          const signer = yield* Effect.serviceOption(ManagedRelay.ManagedRelayDpopSigner).pipe(
+            Effect.provide(ctx),
+          );
+
+          if (Option.isSome(signer)) {
+            const method =
+              req.method === "PUT" || req.method === "POST" || req.method === "DELETE"
+                ? req.method
+                : "GET";
+
+            dpopProof = yield* signer.value
+              .createProof({
+                method,
+                url: environmentEndpointUrl(access.httpBaseUrl, req.path),
+                accessToken: access.ticket,
+              })
+              .pipe(Effect.orElseSucceed(() => undefined));
+          }
         }
 
-        const readOnly =
-          input.sessionStateAtom !== undefined
-            ? deriveReadOnlyFromSession(
-                input.registry.get(input.sessionStateAtom(request.environmentId)),
-              )
-            : undefined;
+        const readOnly = input.sessionStateAtom
+          ? readOnlyOf(input.registry.get(input.sessionStateAtom(req.environmentId)))
+          : undefined;
 
-        const credentials: Types.Mutable<DesktopLocalMirrorAccessCredentials> = {
+        return {
           httpBaseUrl: access.httpBaseUrl,
           ticket: access.ticket,
           expiresAtMillis: access.expiresAtMillis,
           environmentId: access.environmentId,
+          ...(dpopProof !== undefined && { dpopProof }),
+          ...(readOnly !== undefined && { readOnly }),
         };
-
-        if (dpopProof !== undefined) {
-          credentials.dpopProof = dpopProof;
-        }
-
-        if (readOnly !== undefined) {
-          credentials.readOnly = readOnly;
-        }
-
-        return credentials;
       }).pipe(
         Effect.timeout("10 seconds"),
         Effect.orElseSucceed(() => null),
@@ -193,102 +152,64 @@ export function createLocalMirrorAccessReader<R, E>(input: {
     );
 }
 
-/**
- * Watches prepared connection routes and session write scopes for active Local Mirror environments,
- * pushing deduplicated LAN <-> Tailscale <-> T3 Connect route updates to Desktop main.
- */
-export function createLocalMirrorRouteWatcher(input: {
-  readonly registry: AtomRegistry.AtomRegistry;
-  readonly preparedConnectionAtom: (
-    environmentId: EnvironmentId,
-  ) => Atom.Atom<Option.Option<PreparedConnection>>;
-  readonly sessionStateAtom?: (
-    environmentId: EnvironmentId,
-  ) => Atom.Atom<AsyncResult.AsyncResult<AuthSessionState, unknown>>;
-  readonly onRouteChange: (update: DesktopLocalMirrorRouteUpdateInput) => void;
-}) {
+/** Pushes deduplicated LAN <-> Tailscale <-> T3 Connect route & write-scope updates to Desktop main. */
+export function createLocalMirrorRouteWatcher(
+  input: AccessAtoms & {
+    readonly onRouteChange: (update: DesktopLocalMirrorRouteUpdateInput) => void;
+  },
+) {
   const watched = new Map<EnvironmentId, () => void>();
 
   const watchEnvironment = (environmentId: EnvironmentId) => {
     if (watched.has(environmentId)) return;
+    const pAtom = input.preparedConnectionAtom(environmentId);
+    const sAtom = input.sessionStateAtom?.(environmentId);
+    let lastSig: string | null = null;
 
-    const preparedAtom = input.preparedConnectionAtom(environmentId);
-    const sessionAtom = input.sessionStateAtom?.(environmentId);
-    let lastSignature: string | null = null;
+    const emit = () => {
+      const prep = Option.getOrNull(input.registry.get(pAtom));
+      const readOnly = sAtom ? readOnlyOf(input.registry.get(sAtom)) : undefined;
 
-    const emitCurrent = () => {
-      const prepared = Option.getOrNull(input.registry.get(preparedAtom));
+      const verifiedEnvironmentId = prep
+        ? (prep.descriptor?.environmentId ?? prep.environmentId)
+        : undefined;
 
-      const readOnly =
-        sessionAtom !== undefined
-          ? deriveReadOnlyFromSession(input.registry.get(sessionAtom))
-          : undefined;
+      const sig = `${prep?.httpBaseUrl ?? ""}\0${verifiedEnvironmentId ?? ""}\0${String(readOnly ?? "")}`;
 
-      const update: Types.Mutable<DesktopLocalMirrorRouteUpdateInput> = {
+      if (sig === lastSig) return;
+      lastSig = sig;
+      input.onRouteChange({
         environmentId,
-        httpBaseUrl: prepared?.httpBaseUrl ?? null,
-      };
-
-      if (prepared !== null) {
-        update.verifiedEnvironmentId = prepared.descriptor?.environmentId ?? prepared.environmentId;
-      }
-
-      if (readOnly !== undefined) {
-        update.readOnly = readOnly;
-      }
-
-      const signature = `${update.httpBaseUrl ?? ""}\0${update.verifiedEnvironmentId ?? ""}\0${String(update.readOnly ?? "")}`;
-
-      if (signature === lastSignature) return;
-      lastSignature = signature;
-      input.onRouteChange(update);
+        httpBaseUrl: prep?.httpBaseUrl ?? null,
+        ...(verifiedEnvironmentId !== undefined && { verifiedEnvironmentId }),
+        ...(readOnly !== undefined && { readOnly }),
+      });
     };
 
-    const unsubPrepared = input.registry.subscribe(preparedAtom, emitCurrent, { immediate: true });
+    const stops = [
+      input.registry.subscribe(pAtom, emit, { immediate: true }),
+      ...(sAtom ? [input.registry.subscribe(sAtom, emit)] : []),
+    ];
 
-    const unsubSession = sessionAtom
-      ? input.registry.subscribe(sessionAtom, emitCurrent)
-      : undefined;
-
-    watched.set(environmentId, () => {
-      unsubPrepared();
-      unsubSession?.();
-    });
+    watched.set(environmentId, () => stops.forEach((s) => s()));
   };
 
-  const unwatchEnvironment = (environmentId: EnvironmentId) => {
-    const dispose = watched.get(environmentId);
-
-    if (dispose) {
-      watched.delete(environmentId);
-      dispose();
-    }
-  };
-
-  const syncWatchedEnvironments = (environmentIds: ReadonlySet<EnvironmentId>) => {
-    for (const id of environmentIds) {
-      watchEnvironment(id);
-    }
-
-    for (const existing of watched.keys()) {
-      if (!environmentIds.has(existing)) {
-        unwatchEnvironment(existing);
-      }
-    }
-  };
-
-  const dispose = () => {
-    for (const stop of watched.values()) {
-      stop();
-    }
-
-    watched.clear();
+  const unwatchEnvironment = (id: EnvironmentId) => {
+    watched.get(id)?.();
+    watched.delete(id);
   };
 
   return {
     watchEnvironment,
     unwatchEnvironment,
-    syncWatchedEnvironments,
-    dispose,
+    syncWatchedEnvironments: (ids: ReadonlySet<EnvironmentId>) => {
+      for (const id of ids) watchEnvironment(id);
+
+      for (const id of watched.keys()) if (!ids.has(id)) unwatchEnvironment(id);
+    },
+    dispose: () => {
+      for (const stop of watched.values()) stop();
+      watched.clear();
+    },
   };
 }

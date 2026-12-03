@@ -697,42 +697,22 @@ describe("activityRenewalMissed", () => {
 });
 
 describe("soak openFdsPerHour & localMirrorCycles", () => {
-  it("gates on rising openFdsPerHour while ignoring descriptive localMirrorCycles and decoding older soak files", () => {
+  it("gates on rising openFdsPerHour while ignoring localMirrorCycles and decoding older soak files", () => {
     const older = decodeMetrics({
       meta,
       runs: [{ soak: { minutes: 10, heapMBPerHour: 1, rssMBPerHour: 2 } }],
     });
 
+    const baseSoak = { minutes: 10, heapMBPerHour: 1, rssMBPerHour: 2, childProcessesPerHour: 0 };
+
     const baseline = decodeMetrics({
       meta,
-      runs: [
-        {
-          soak: {
-            minutes: 10,
-            heapMBPerHour: 1,
-            rssMBPerHour: 2,
-            childProcessesPerHour: 0,
-            openFdsPerHour: 0,
-            localMirrorCycles: 4,
-          },
-        },
-      ],
+      runs: [{ soak: { ...baseSoak, openFdsPerHour: 0, localMirrorCycles: 4 } }],
     });
 
     const leaking = decodeMetrics({
       meta,
-      runs: [
-        {
-          soak: {
-            minutes: 10,
-            heapMBPerHour: 1,
-            rssMBPerHour: 2,
-            childProcessesPerHour: 0,
-            openFdsPerHour: 36,
-            localMirrorCycles: 12,
-          },
-        },
-      ],
+      runs: [{ soak: { ...baseSoak, openFdsPerHour: 36, localMirrorCycles: 12 } }],
     });
 
     const compared = compareMetrics(baseline, leaking);

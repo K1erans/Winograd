@@ -1,238 +1,119 @@
 import {
+  CUSTOM_OPEN_PROFILE_ARG_MAX_LENGTH,
+  CUSTOM_OPEN_PROFILE_COMMAND_MAX_LENGTH,
+  CUSTOM_OPEN_PROFILE_MAX_ARGS,
+  CUSTOM_OPEN_PROFILE_MAX_COUNT,
+  CUSTOM_OPEN_PROFILE_NAME_MAX_LENGTH,
+  CustomOpenProfile,
+  dedupeCustomOpenProfiles,
   DEFAULT_LOCAL_MIRROR_MAX_CACHE_BYTES,
-  type DesktopLocalMirrorCacheEntry,
+  type CustomOpenProfileId,
   type DesktopLocalMirrorCacheStats,
   type DesktopLocalMirrorDiagnosticsSnapshot,
-  type DesktopLocalMirrorWorkspaceStatus,
   type EnvironmentId,
 } from "@t3tools/contracts";
-import { fileDisplayName } from "@t3tools/shared/path";
-import { msg, Plural, T, useGT, Var } from "gt-react";
 import {
+  normalizeLocalMirrorFilterOverrides,
+  normalizeLocalMirrorGlob,
+} from "@t3tools/shared/localMirrorFilter";
+import { fileDisplayName } from "@t3tools/shared/path";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import { T, useGT } from "gt-react";
+import {
+  ArrowDownIcon,
+  ArrowUpIcon,
   CopyIcon,
   DownloadIcon,
   FolderOpenIcon,
+  PencilIcon,
   PinIcon,
   PinOffIcon,
+  PlusIcon,
   RefreshCwIcon,
+  TerminalIcon,
   Trash2Icon,
+  XIcon,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 
-import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
-import { updateClientSettings, useClientSettings } from "../../hooks/useSettings";
+import { writeTextToClipboard } from "../../hooks/useCopyToClipboard";
+import {
+  persistClientSettingsUpdate,
+  updateClientSettings,
+  useClientSettings,
+} from "../../hooks/useSettings";
 import { formatBytes } from "../../lib/formatBytes";
-import { cn } from "../../lib/utils";
+import { cn, randomUUID } from "../../lib/utils";
 import { useEnvironments } from "../../state/environments";
-import { useLocalMirrorSnapshot } from "../../state/localMirrorStatus";
+import {
+  downloadSkippedLocalMirrorFile,
+  findLocalMirror,
+  removeLocalMirror,
+  useLocalMirrorSnapshot,
+} from "../../state/localMirrorStatus";
+import { describeMirrorBadge } from "../localMirror/LocalMirrorConflictPanel";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
-import { ScrollArea } from "../ui/scroll-area";
+import { Input } from "../ui/input";
+import { Label } from "../ui/label";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
+import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
 import {
-  collectSkippedLargeFiles,
-  computeCacheUsagePercent,
-  formatDiagnosticsMs,
-  formatLocalMirrorDiagnosticsReport,
-  isCacheCapClamped,
-  LOCAL_MIRROR_CACHE_CAP_PRESETS,
-} from "./LocalMirrorsSettings.logic";
-import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
+  SettingResetButton,
+  SettingsPageContainer,
+  SettingsRow,
+  SettingsSection,
+} from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
+import { useOptionalSettingsScope } from "./SettingsScopeContext";
+import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
 
-function MirrorLiveStateBadge({
-  entry,
-  liveMirror,
-}: {
-  readonly entry: DesktopLocalMirrorCacheEntry;
-  readonly liveMirror: DesktopLocalMirrorWorkspaceStatus | null;
-}) {
-  const gt = useGT();
+const GIB = 1024 ** 3;
+const CAP_GBS = [1, 2, 5, 10, 20, 50] as const;
 
-  if (liveMirror === null) {
-    return (
-      <Badge size="sm" variant="outline">
-        {gt("Cached")}
-      </Badge>
-    );
-  }
-
-  if (liveMirror.state === "halted" || (liveMirror.circuitBreaker ?? null) !== null) {
-    return (
-      <Badge size="sm" variant="error">
-        {gt("Halted")}
-      </Badge>
-    );
-  }
-
-  if (liveMirror.conflicts.length > 0 || liveMirror.state === "conflict") {
-    return (
-      <Badge size="sm" variant="warning">
-        {gt("{count, plural, one {{count} conflict} other {{count} conflicts}}", {
-          count: Math.max(1, liveMirror.conflicts.length),
-        })}
-      </Badge>
-    );
-  }
-
-  if (liveMirror.state === "paused") {
-    return (
-      <Badge size="sm" variant="secondary">
-        {gt("Paused")}
-      </Badge>
-    );
-  }
-
-  if (liveMirror.state === "disconnected") {
-    return (
-      <Badge size="sm" variant="warning">
-        {gt("Disconnected")}
-      </Badge>
-    );
-  }
-
-  if (liveMirror.state === "syncing") {
-    return (
-      <Badge size="sm" variant="info">
-        {gt("Syncing")}
-      </Badge>
-    );
-  }
-
-  if (liveMirror.readOnly === true) {
-    return (
-      <Badge size="sm" variant="secondary">
-        {gt("Read-only")}
-      </Badge>
-    );
-  }
-
-  if (entry.dirty) {
-    return (
-      <Badge size="sm" variant="warning">
-        {gt("Pending sync")}
-      </Badge>
-    );
-  }
-
-  return (
-    <Badge size="sm" variant="success">
-      {gt("Synced")}
-    </Badge>
-  );
-}
-
-function DiagnosticsStatTile({
-  label,
-  value,
-  tone = "default",
-}: {
-  readonly label: string;
-  readonly value: string;
-  readonly tone?: "default" | "warning";
-}) {
-  return (
-    <div className="min-w-0 border-border/60 px-4 py-3 sm:px-5">
-      <div className="truncate text-2xs font-medium uppercase tracking-widest text-muted-foreground/70">
-        {label}
-      </div>
-      <div
-        className={cn(
-          "mt-1 truncate font-mono text-base font-semibold tabular-nums text-foreground",
-          tone === "warning" && "text-warning-foreground",
-        )}
-      >
-        {value}
-      </div>
-    </div>
-  );
-}
+const fmtMs = (v: number | null | undefined) =>
+  v == null || !Number.isFinite(v)
+    ? "-"
+    : v >= 1e3
+      ? `${(v / 1e3).toFixed(2)} s`
+      : `${Math.round(v)} ms`;
 
 export function LocalMirrorsSettings() {
   const gt = useGT();
   const setting = useSearchableSetting();
   const { environments } = useEnvironments();
-  const liveSnapshot = useLocalMirrorSnapshot();
-
-  const settings = useClientSettings((current) => ({
-    localMirrorMaxCacheBytes: current.localMirrorMaxCacheBytes,
-    localMirrorAutoEvict: current.localMirrorAutoEvict,
-    localMirrorSweepSingleFilesOnQuit: current.localMirrorSweepSingleFilesOnQuit,
-    localMirrorPrewarmEnabled: current.localMirrorPrewarmEnabled,
-    preferSshOpen: current.preferSshOpen,
-  }));
-
-  const mirrorBridge =
-    typeof window !== "undefined" ? window.desktopBridge?.localMirror : undefined;
-
-  const [cacheStats, setCacheStats] = useState<DesktopLocalMirrorCacheStats | null>(null);
-
-  const [diagnostics, setDiagnostics] = useState<DesktopLocalMirrorDiagnosticsSnapshot | null>(
-    null,
-  );
-
+  const live = useLocalMirrorSnapshot();
+  const s = useClientSettings();
+  const bridge = typeof window !== "undefined" ? window.desktopBridge?.localMirror : undefined;
+  const [stats, setStats] = useState<DesktopLocalMirrorCacheStats | null>(null);
+  const [diag, setDiag] = useState<DesktopLocalMirrorDiagnosticsSnapshot | null>(null);
   const [busyKey, setBusyKey] = useState<string | null>(null);
-  const [clearingCache, setClearingCache] = useState(false);
+  const [tick, setTick] = useState(0);
 
-  const { copyToClipboard: copyDiagnostics, isCopied: diagnosticsCopied } = useCopyToClipboard({
-    target: {
-      target: "Local Mirror diagnostics",
-      unavailableMessage: msg("Clipboard API is unavailable while copying diagnostics."),
-      failureMessage: msg("Failed to copy diagnostics to the clipboard."),
-    },
-    timeout: 1_500,
-  });
-
-  const refreshFromBridge = async () => {
-    if (!mirrorBridge) return;
-
-    const [statsResult, diagnosticsResult] = await Promise.all([
-      mirrorBridge.getCacheStats
-        ? mirrorBridge.getCacheStats().catch(() => null)
-        : Promise.resolve(null),
-      mirrorBridge.getDiagnostics
-        ? mirrorBridge.getDiagnostics().catch(() => null)
-        : Promise.resolve(null),
-    ]);
-
-    if (statsResult !== null) setCacheStats(statsResult);
-
-    if (diagnosticsResult !== null) setDiagnostics(diagnosticsResult);
-  };
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads initial cache statistics and in-memory diagnostics from Electron desktopBridge
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads cache stats & diagnostics from Electron desktopBridge
   useEffect(() => {
-    if (!mirrorBridge) return;
+    if (!bridge || tick < 0) return;
+    let dead = false;
+    void Promise.all([
+      bridge.getCacheStats?.().catch(() => null),
+      bridge.getDiagnostics?.().catch(() => null),
+    ]).then(([cs, dg]) => {
+      if (dead) return;
 
-    let cancelled = false;
+      if (cs) setStats(cs);
 
-    const loadAll = async () => {
-      const [statsResult, diagnosticsResult] = await Promise.all([
-        mirrorBridge.getCacheStats
-          ? mirrorBridge.getCacheStats().catch(() => null)
-          : Promise.resolve(null),
-        mirrorBridge.getDiagnostics
-          ? mirrorBridge.getDiagnostics().catch(() => null)
-          : Promise.resolve(null),
-      ]);
-
-      if (cancelled) return;
-
-      if (statsResult !== null) setCacheStats(statsResult);
-
-      if (diagnosticsResult !== null) setDiagnostics(diagnosticsResult);
-    };
-
-    void loadAll();
+      if (dg) setDiag(dg);
+    });
 
     return () => {
-      cancelled = true;
+      dead = true;
     };
-  }, [mirrorBridge]);
+  }, [bridge, tick]);
 
-  if (!mirrorBridge) {
+  if (!bridge)
     return (
       <SettingsPageContainer>
         <SettingsSection {...setting("local-mirrors-cache")}>
@@ -245,151 +126,134 @@ export function LocalMirrorsSettings() {
         </SettingsSection>
       </SettingsPageContainer>
     );
-  }
 
-  const refreshAll = () => {
-    void refreshFromBridge();
-  };
+  const refresh = () => setTick((n) => n + 1);
 
-  const labelOfEnvironment = (environmentId: EnvironmentId, fallbackLabel?: string): string =>
-    environments.find((env) => env.environmentId === environmentId)?.label ??
-    fallbackLabel ??
-    environmentId;
+  const envLabel = (id: EnvironmentId, fb?: string) =>
+    environments.find((e) => e.environmentId === id)?.label ?? fb ?? id;
 
-  const findLiveMirror = (
-    environmentId: EnvironmentId,
-    workspaceRoot: string,
-  ): DesktopLocalMirrorWorkspaceStatus | null =>
-    liveSnapshot.mirrors.find(
-      (candidate) =>
-        candidate.environmentId === environmentId && candidate.workspaceRoot === workspaceRoot,
-    ) ?? null;
-
-  const handleTogglePin = async (entry: DesktopLocalMirrorCacheEntry) => {
-    setBusyKey(entry.key);
-    await mirrorBridge.pinMirror?.({
-      environmentId: entry.environmentId,
-      workspaceRoot: entry.workspaceRoot,
-      pinned: !entry.pinned,
-    });
-    setBusyKey(null);
-    refreshAll();
-  };
-
-  const handleRemoveEntry = async (entry: DesktopLocalMirrorCacheEntry) => {
-    setBusyKey(entry.key);
-
-    if (entry.kind === "mirror" && mirrorBridge.removeMirror) {
-      const result = await mirrorBridge.removeMirror({
-        environmentId: entry.environmentId,
-        workspaceRoot: entry.workspaceRoot,
-        force: true,
-      });
-
-      if (result.removed) {
-        toastManager.add({
-          type: "success",
-          title: gt("Removed Local Mirror"),
-          description: gt("Reclaimed {size}.", { size: formatBytes(result.reclaimedBytes) }),
-        });
-      }
-    } else if (entry.kind === "single-file" && entry.relativePath) {
-      await mirrorBridge.closeFile({
-        environmentId: entry.environmentId,
-        workspaceRoot: entry.workspaceRoot,
-        relativePath: entry.relativePath,
-      });
-    }
-
-    setBusyKey(null);
-    refreshAll();
-  };
-
-  const handleRevealPath = async (localPath: string) => {
-    await window.desktopBridge?.localLauncher?.openPath({
-      path: localPath,
-      editor: "file-manager",
-      reveal: true,
-    });
-  };
-
-  const handleClearCache = async () => {
-    if (!mirrorBridge.clearCache) return;
-    setClearingCache(true);
-    const result = await mirrorBridge.clearCache({ includePinned: false });
-    setClearingCache(false);
-    refreshAll();
-    toastManager.add({
-      type: "success",
-      title: gt("Cleared Local Mirror cache"),
-      description: gt(
-        "{count, plural, one {Removed {count} entry ({size} reclaimed).} other {Removed {count} entries ({size} reclaimed).}}",
-        {
-          count: result.removedCount + result.recycledCount,
-          size: formatBytes(result.reclaimedBytes),
-        },
-      ),
-    });
-  };
-
-  const handleDownloadLargeFile = async (
-    environmentId: EnvironmentId,
-    workspaceRoot: string,
-    relativePath: string,
-  ) => {
-    const key = `large:${environmentId}:${workspaceRoot}:${relativePath}`;
+  const runBusy = <T,>(key: string, work: () => Promise<T>) => {
     setBusyKey(key);
+    void work()
+      .catch(() => undefined)
+      .finally(() => {
+        setBusyKey(null);
+        refresh();
+      });
+  };
 
-    const result = mirrorBridge.downloadSkippedFile
-      ? await mirrorBridge.downloadSkippedFile({
-          environmentId,
-          workspaceRoot,
-          relativePath,
-        })
-      : await mirrorBridge.materializeFile({
-          environmentId,
-          workspaceRoot,
-          relativePath,
-        });
+  const capBytes = stats?.effectiveCapBytes ?? s.localMirrorMaxCacheBytes;
+  const totalBytes = stats?.totalBytes ?? 0;
+  const pct = capBytes > 0 ? Math.min(100, Math.round((totalBytes / capBytes) * 100)) : 0;
 
-    setBusyKey(null);
+  const capGb =
+    CAP_GBS.find((g) => g * GIB === s.localMirrorMaxCacheBytes) ??
+    DEFAULT_LOCAL_MIRROR_MAX_CACHE_BYTES / GIB;
 
-    if (result.ok) {
+  const skippedRows = live.mirrors.flatMap((m) =>
+    (m.skippedLargeFileEntries ?? []).map((e) => ({
+      environmentId: m.environmentId,
+      workspaceRoot: m.workspaceRoot,
+      ...e,
+    })),
+  );
+
+  const mirrors = (stats?.entries ?? []).filter((e) => e.kind === "mirror");
+  const w = diag?.lastWaveTimings;
+
+  const onClearCache = () =>
+    bridge.clearCache &&
+    runBusy("clear", async () => {
+      const r = await bridge.clearCache!({ includePinned: false });
       toastManager.add({
         type: "success",
-        title: gt("Downloaded {file}", { file: relativePath }),
+        title: gt("Cleared Local Mirror cache"),
+        description: gt(
+          "{count, plural, one {Removed {count} entry ({size} reclaimed).} other {Removed {count} entries ({size} reclaimed).}}",
+          { count: r.removedCount + r.recycledCount, size: formatBytes(r.reclaimedBytes) },
+        ),
       });
-      refreshAll();
-    } else {
-      toastManager.add({
-        type: "error",
-        title: gt("Could not download {file}", { file: relativePath }),
-        description: result.message,
-      });
-    }
-  };
+    });
 
-  const handleCopyDiagnostics = () => {
-    if (!diagnostics) return;
-    copyDiagnostics(formatLocalMirrorDiagnosticsReport(diagnostics));
-  };
+  const onCopyDiag = () =>
+    diag &&
+    void writeTextToClipboard(JSON.stringify({ piiRedacted: true, ...diag }, null, 2)).then(
+      () => toastManager.add({ type: "success", title: gt("Copied Diagnostics") }),
+      () =>
+        toastManager.add({
+          type: "error",
+          title: gt("Failed to copy diagnostics to the clipboard."),
+        }),
+    );
 
-  const effectiveCapBytes = cacheStats?.effectiveCapBytes ?? settings.localMirrorMaxCacheBytes;
-  const totalBytes = cacheStats?.totalBytes ?? 0;
-  const usagePercent = computeCacheUsagePercent(totalBytes, effectiveCapBytes);
-  const capClamped = cacheStats !== null && isCacheCapClamped(cacheStats);
+  const diagTiles: ReadonlyArray<readonly [string, string, boolean?]> = [
+    [gt("Wave 0 / Wave 1"), `${fmtMs(w?.wave0Ms)} / ${fmtMs(w?.wave1Ms)}`],
+    [gt("Wave 2 / Wave 3"), `${fmtMs(w?.wave2Ms)} / ${fmtMs(w?.wave3Ms)}`],
+    [gt("RTT (Last / Avg)"), `${fmtMs(diag?.lastRttMs)} / ${fmtMs(diag?.avgRttMs)}`],
+    [gt("Echoes absorbed"), String(diag?.echoesAbsorbed ?? 0)],
+    [
+      gt("Watcher overflows"),
+      String(diag?.watcherOverflows ?? 0),
+      (diag?.watcherOverflows ?? 0) > 0,
+    ],
+    [
+      gt("Skipped > 10 MB"),
+      String(
+        diag?.totalSkippedLargeFiles ?? live.mirrors.reduce((n, m) => n + m.skippedLargeFiles, 0),
+      ),
+    ],
+    [
+      gt("Active conflicts"),
+      String(diag?.activeConflictCount ?? 0),
+      (diag?.activeConflictCount ?? 0) > 0,
+    ],
+    [gt("Ring buffer"), diag ? `${diag.entries.length}/${diag.capacity}` : "0/200"],
+  ];
 
-  const selectedCapPreset =
-    LOCAL_MIRROR_CACHE_CAP_PRESETS.find(
-      (preset) => preset.bytes === settings.localMirrorMaxCacheBytes,
-    ) ??
-    LOCAL_MIRROR_CACHE_CAP_PRESETS.find(
-      (preset) => preset.bytes === DEFAULT_LOCAL_MIRROR_MAX_CACHE_BYTES,
-    ) ??
-    LOCAL_MIRROR_CACHE_CAP_PRESETS[2]!;
+  const toggles = [
+    [
+      "localMirrorAutoEvict",
+      gt("Automatic eviction"),
+      gt(
+        "Automatically evict idle, unpinned mirrors using frequency and recency TTLs to stay under the cache cap.",
+      ),
+      s.localMirrorAutoEvict,
+    ],
+    [
+      "localMirrorSweepSingleFilesOnQuit",
+      gt("Sweep single files on quit"),
+      gt("Clean up clean On-Demand Local Files when quitting Winograd Desktop."),
+      s.localMirrorSweepSingleFilesOnQuit,
+    ],
+    [
+      "localMirrorPrewarmEnabled",
+      gt("Predictive pre-warming"),
+      gt(
+        "Silently pre-warm Wave 0+1 caches and worktree deltas in the background. Turn off on metered networks.",
+      ),
+      s.localMirrorPrewarmEnabled,
+    ],
+    [
+      "preferSshOpen",
+      gt("Prefer Open over SSH"),
+      gt(
+        "Use Open over SSH as the default action when an SSH route exists instead of Open Locally.",
+      ),
+      s.preferSshOpen,
+    ],
+  ] as const;
 
-  const skippedLarge = collectSkippedLargeFiles(liveSnapshot.mirrors);
-  const mirrorEntries = (cacheStats?.entries ?? []).filter((entry) => entry.kind === "mirror");
+  const usageDesc =
+    stats?.freeDiskBytes != null && stats.effectiveCapBytes < stats.configuredCapBytes
+      ? gt("Using {used} of {cap} effective cap (auto-clamped to 10% of {free} free disk).", {
+          used: formatBytes(totalBytes),
+          cap: formatBytes(capBytes),
+          free: formatBytes(stats.freeDiskBytes),
+        })
+      : gt("Using {used} of {cap} cache cap.", {
+          used: formatBytes(totalBytes),
+          cap: formatBytes(capBytes),
+        });
 
   return (
     <SettingsPageContainer>
@@ -399,10 +263,8 @@ export function LocalMirrorsSettings() {
           <Button
             size="xs"
             variant="destructive-outline"
-            disabled={clearingCache || !mirrorBridge.clearCache}
-            onClick={() => {
-              void handleClearCache();
-            }}
+            disabled={busyKey === "clear" || !bridge.clearCache}
+            onClick={onClearCache}
           >
             <Trash2Icon className="size-3.5" />
             <T>Clear Cache</T>
@@ -411,75 +273,37 @@ export function LocalMirrorsSettings() {
       >
         <SettingsRow
           title={gt("Local disk usage")}
-          description={
-            capClamped && cacheStats.freeDiskBytes !== null ? (
-              <T>
-                Using <Var>{formatBytes(totalBytes)}</Var> of{" "}
-                <Var>{formatBytes(effectiveCapBytes)}</Var> effective cap (auto-clamped to 10% of{" "}
-                <Var>{formatBytes(cacheStats.freeDiskBytes)}</Var> free disk).
-              </T>
-            ) : (
-              <T>
-                Using <Var>{formatBytes(totalBytes)}</Var> of{" "}
-                <Var>{formatBytes(effectiveCapBytes)}</Var> cache cap.
-              </T>
-            )
-          }
+          description={usageDesc}
           status={
-            cacheStats !== null ? (
-              <T>
-                <Plural
-                  n={cacheStats.mirrorCount}
-                  one={
-                    <>
-                      <Var>{cacheStats.mirrorCount}</Var> mirror
-                    </>
-                  }
-                  other={
-                    <>
-                      <Var>{cacheStats.mirrorCount}</Var> mirrors
-                    </>
-                  }
-                />{" "}
-                ·{" "}
-                <Plural
-                  n={cacheStats.singleFileCount}
-                  one={
-                    <>
-                      <Var>{cacheStats.singleFileCount}</Var> single file
-                    </>
-                  }
-                  other={
-                    <>
-                      <Var>{cacheStats.singleFileCount}</Var> single files
-                    </>
-                  }
-                />{" "}
-                · <Var>{cacheStats.pinnedCount}</Var> pinned
-              </T>
-            ) : undefined
+            stats
+              ? gt(
+                  "{mirrors, plural, one {{mirrors} mirror} other {{mirrors} mirrors}} · {files, plural, one {{files} single file} other {{files} single files}} · {pinned} pinned",
+                  {
+                    mirrors: stats.mirrorCount,
+                    files: stats.singleFileCount,
+                    pinned: stats.pinnedCount,
+                  },
+                )
+              : undefined
           }
         >
-          <div className="mt-2 pb-2">
+          <div
+            role="progressbar"
+            aria-label={gt("Local Mirror cache usage")}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={pct}
+            className="my-2 h-1.5 w-full overflow-hidden rounded-full bg-muted"
+          >
             <div
-              role="progressbar"
-              aria-label={gt("Local Mirror cache usage")}
-              aria-valuemin={0}
-              aria-valuemax={100}
-              aria-valuenow={usagePercent}
-              className="h-1.5 w-full overflow-hidden rounded-full bg-muted"
-            >
-              <div
-                className={cn(
-                  "h-full rounded-full transition-all",
-                  usagePercent >= 90 ? "bg-warning" : "bg-primary",
-                )}
-                style={{ width: `${usagePercent}%` }}
-              />
-            </div>
+              className={cn(
+                "h-full rounded-full transition-all",
+                pct >= 90 ? "bg-warning" : "bg-primary",
+              )}
+              style={{ width: `${pct}%` }}
+            />
           </div>
         </SettingsRow>
-
         <SettingsRow
           title={gt("Cache size cap")}
           description={gt(
@@ -488,23 +312,23 @@ export function LocalMirrorsSettings() {
           devicePreference
           control={
             <Select
-              value={String(selectedCapPreset.bytes)}
+              value={String(capGb * GIB)}
               onValueChange={(next) => {
-                const parsed = Number(next);
+                const n = Number(next);
 
-                if (Number.isFinite(parsed) && parsed > 0) {
-                  updateClientSettings({ localMirrorMaxCacheBytes: parsed });
-                  refreshAll();
+                if (Number.isFinite(n) && n > 0) {
+                  updateClientSettings({ localMirrorMaxCacheBytes: n });
+                  refresh();
                 }
               }}
             >
               <SelectTrigger aria-label={gt("Cache size cap")} size="sm">
-                <SelectValue>{gt("{gb} GB", { gb: selectedCapPreset.gb })}</SelectValue>
+                <SelectValue>{gt("{gb} GB", { gb: capGb })}</SelectValue>
               </SelectTrigger>
               <SelectPopup>
-                {LOCAL_MIRROR_CACHE_CAP_PRESETS.map((preset) => (
-                  <SelectItem key={preset.bytes} value={String(preset.bytes)}>
-                    {gt("{gb} GB", { gb: preset.gb })}
+                {CAP_GBS.map((gb) => (
+                  <SelectItem key={gb} value={String(gb * GIB)}>
+                    {gt("{gb} GB", { gb })}
                   </SelectItem>
                 ))}
               </SelectPopup>
@@ -514,75 +338,25 @@ export function LocalMirrorsSettings() {
       </SettingsSection>
 
       <SettingsSection {...setting("local-mirrors-retention")}>
-        <SettingsRow
-          title={gt("Automatic eviction")}
-          description={gt(
-            "Automatically evict idle, unpinned mirrors using frequency and recency TTLs to stay under the cache cap.",
-          )}
-          devicePreference
-          control={
-            <Switch
-              aria-label={gt("Automatic eviction")}
-              checked={settings.localMirrorAutoEvict}
-              onCheckedChange={(checked) => {
-                updateClientSettings({ localMirrorAutoEvict: checked });
-              }}
-            />
-          }
-        />
-
-        <SettingsRow
-          title={gt("Sweep single files on quit")}
-          description={gt("Clean up clean On-Demand Local Files when quitting Winograd Desktop.")}
-          devicePreference
-          control={
-            <Switch
-              aria-label={gt("Sweep single files on quit")}
-              checked={settings.localMirrorSweepSingleFilesOnQuit}
-              onCheckedChange={(checked) => {
-                updateClientSettings({ localMirrorSweepSingleFilesOnQuit: checked });
-              }}
-            />
-          }
-        />
-
-        <SettingsRow
-          title={gt("Predictive pre-warming")}
-          description={gt(
-            "Silently pre-warm Wave 0+1 caches and worktree deltas in the background. Turn off on metered networks.",
-          )}
-          devicePreference
-          control={
-            <Switch
-              aria-label={gt("Predictive pre-warming")}
-              checked={settings.localMirrorPrewarmEnabled}
-              onCheckedChange={(checked) => {
-                updateClientSettings({ localMirrorPrewarmEnabled: checked });
-              }}
-            />
-          }
-        />
-
-        <SettingsRow
-          title={gt("Prefer Open over SSH")}
-          description={gt(
-            "Use Open over SSH as the default action when an SSH route exists instead of Open Locally.",
-          )}
-          devicePreference
-          control={
-            <Switch
-              aria-label={gt("Prefer Open over SSH")}
-              checked={settings.preferSshOpen}
-              onCheckedChange={(checked) => {
-                updateClientSettings({ preferSshOpen: checked });
-              }}
-            />
-          }
-        />
+        {toggles.map(([key, title, desc, checked]) => (
+          <SettingsRow
+            key={key}
+            title={title}
+            description={desc}
+            devicePreference
+            control={
+              <Switch
+                aria-label={title}
+                checked={checked}
+                onCheckedChange={(v) => updateClientSettings({ [key]: v })}
+              />
+            }
+          />
+        ))}
       </SettingsSection>
 
       <SettingsSection {...setting("local-mirrors-list")}>
-        {mirrorEntries.length === 0 ? (
+        {mirrors.length === 0 ? (
           <SettingsRow
             title={gt("No cached mirrors")}
             description={gt(
@@ -590,59 +364,52 @@ export function LocalMirrorsSettings() {
             )}
           />
         ) : (
-          mirrorEntries.map((entry) => {
-            const name = fileDisplayName(entry.workspaceRoot);
-            const envLabel = labelOfEnvironment(entry.environmentId, entry.environmentLabel);
-            const liveMirror = findLiveMirror(entry.environmentId, entry.workspaceRoot);
-            const isBusy = busyKey === entry.key;
+          mirrors.map((e) => {
+            const name = fileDisplayName(e.workspaceRoot);
+            const cur = findLocalMirror(live.mirrors, e.environmentId, e.workspaceRoot);
+            const [variant, statusLabel] = describeMirrorBadge(cur, gt, e.dirty);
+            const busy = busyKey === e.key;
+            const id = { environmentId: e.environmentId, workspaceRoot: e.workspaceRoot };
 
             return (
               <SettingsRow
-                key={entry.key}
+                key={e.key}
                 title={
                   <span className="flex flex-wrap items-center gap-1.5">
-                    <span>{name}</span>
-                    <MirrorLiveStateBadge entry={entry} liveMirror={liveMirror} />
-                    {entry.pinned ? (
+                    {name}
+                    <Badge size="sm" variant={variant}>
+                      {statusLabel}
+                    </Badge>
+                    {e.pinned && (
                       <Badge size="sm" variant="info">
                         {gt("Pinned")}
                       </Badge>
-                    ) : null}
+                    )}
                   </span>
                 }
                 description={
                   <span className="font-mono text-2xs">
-                    {envLabel} · {entry.workspaceRoot}
+                    {envLabel(e.environmentId, e.environmentLabel)} · {e.workspaceRoot}
                   </span>
                 }
-                status={
-                  <T>
-                    <Var>{formatBytes(entry.sizeBytes)}</Var> ·{" "}
-                    <Plural
-                      n={entry.openCount}
-                      one={
-                        <>
-                          <Var>{entry.openCount}</Var> open
-                        </>
-                      }
-                      other={
-                        <>
-                          <Var>{entry.openCount}</Var> opens
-                        </>
-                      }
-                    />
-                  </T>
-                }
+                status={gt("{size} · {opens, plural, one {{opens} open} other {{opens} opens}}", {
+                  size: formatBytes(e.sizeBytes),
+                  opens: e.openCount,
+                })}
                 control={
                   <div className="flex items-center gap-1.5">
                     <Button
                       size="xs"
                       variant="ghost"
                       aria-label={gt("Reveal {name}", { name })}
-                      disabled={isBusy}
-                      onClick={() => {
-                        void handleRevealPath(entry.localPath);
-                      }}
+                      disabled={busy}
+                      onClick={() =>
+                        void window.desktopBridge?.localLauncher?.openPath({
+                          path: e.localPath,
+                          editor: "file-manager",
+                          reveal: true,
+                        })
+                      }
                     >
                       <FolderOpenIcon className="size-3.5" />
                     </Button>
@@ -650,33 +417,34 @@ export function LocalMirrorsSettings() {
                       size="xs"
                       variant="outline"
                       aria-label={
-                        entry.pinned ? gt("Unpin {name}", { name }) : gt("Pin {name}", { name })
+                        e.pinned ? gt("Unpin {name}", { name }) : gt("Pin {name}", { name })
                       }
-                      disabled={isBusy || !mirrorBridge.pinMirror}
-                      onClick={() => {
-                        void handleTogglePin(entry);
-                      }}
+                      disabled={busy || !bridge.pinMirror}
+                      onClick={() =>
+                        runBusy(e.key, () => bridge.pinMirror!({ ...id, pinned: !e.pinned }))
+                      }
                     >
-                      {entry.pinned ? (
-                        <>
-                          <PinOffIcon className="size-3.5" />
-                          <T>Unpin</T>
-                        </>
+                      {e.pinned ? (
+                        <PinOffIcon className="size-3.5" />
                       ) : (
-                        <>
-                          <PinIcon className="size-3.5" />
-                          <T>Pin</T>
-                        </>
+                        <PinIcon className="size-3.5" />
                       )}
+                      {e.pinned ? <T>Unpin</T> : <T>Pin</T>}
                     </Button>
                     <Button
                       size="xs"
                       variant="destructive-outline"
                       aria-label={gt("Remove {name}", { name })}
-                      disabled={isBusy}
-                      onClick={() => {
-                        void handleRemoveEntry(entry);
-                      }}
+                      disabled={busy}
+                      onClick={() =>
+                        runBusy(e.key, () =>
+                          removeLocalMirror({
+                            ...id,
+                            pendingLocalChanges: cur?.pendingLocalChanges ?? (e.dirty ? 1 : 0),
+                            conflictCount: cur?.conflicts.length ?? e.conflictCount,
+                          }),
+                        )
+                      }
                     >
                       <Trash2Icon className="size-3.5" />
                       <T>Remove</T>
@@ -690,45 +458,29 @@ export function LocalMirrorsSettings() {
       </SettingsSection>
 
       <SettingsSection {...setting("local-mirrors-skipped")}>
-        {skippedLarge.totalCount === 0 ? (
+        {skippedRows.length === 0 ? (
           <SettingsRow
             title={gt("No skipped large files")}
             description={gt(
               "Files larger than 10 MB are skipped during bulk mirror sync and listed here for on-demand download.",
             )}
           />
-        ) : skippedLarge.rows.length === 0 ? (
-          <SettingsRow
-            title={gt(
-              "{count, plural, one {{count} large file skipped (> 10 MB)} other {{count} large files skipped (> 10 MB)}}",
-              { count: skippedLarge.totalCount },
-            )}
-            description={gt(
-              "Open any skipped file directly from the file browser to download it on demand (up to 100 MB).",
-            )}
-          />
         ) : (
-          skippedLarge.rows.map((file) => {
-            const rowKey = `large:${file.environmentId}:${file.workspaceRoot}:${file.relativePath}`;
+          skippedRows.map((file) => {
+            const key = `large:${file.environmentId}:${file.workspaceRoot}:${file.relativePath}`;
 
             return (
               <SettingsRow
-                key={rowKey}
+                key={key}
                 title={<code className="font-mono text-xs">{file.relativePath}</code>}
-                description={`${labelOfEnvironment(file.environmentId)} · ${fileDisplayName(file.workspaceRoot)}`}
+                description={`${envLabel(file.environmentId)} · ${fileDisplayName(file.workspaceRoot)}`}
                 status={formatBytes(file.sizeBytes)}
                 control={
                   <Button
                     size="xs"
                     variant="outline"
-                    disabled={busyKey === rowKey}
-                    onClick={() => {
-                      void handleDownloadLargeFile(
-                        file.environmentId,
-                        file.workspaceRoot,
-                        file.relativePath,
-                      );
-                    }}
+                    disabled={busyKey === key}
+                    onClick={() => runBusy(key, () => downloadSkippedLocalMirrorFile(file))}
                   >
                     <DownloadIcon className="size-3.5" />
                     <T>Download</T>
@@ -748,127 +500,507 @@ export function LocalMirrorsSettings() {
               size="xs"
               variant="ghost"
               aria-label={gt("Refresh diagnostics")}
-              onClick={refreshAll}
+              onClick={refresh}
             >
               <RefreshCwIcon className="size-3.5" />
             </Button>
-            <Button
-              size="xs"
-              variant="outline"
-              disabled={diagnostics === null}
-              onClick={handleCopyDiagnostics}
-            >
+            <Button size="xs" variant="outline" disabled={diag === null} onClick={onCopyDiag}>
               <CopyIcon className="size-3.5" />
-              {diagnosticsCopied ? <T>Copied Diagnostics</T> : <T>Copy Diagnostics</T>}
+              <T>Copy Diagnostics</T>
             </Button>
           </div>
         }
       >
-        <div className="px-4 py-2.5 text-xs text-muted-foreground sm:px-5">
+        <p className="px-4 py-2.5 text-xs text-muted-foreground sm:px-5">
           <T>
             In-memory ring buffer of sync timings, Waves 0–3, RTT, absorbed echoes, watcher
             overflows, skipped files, and conflicts. File paths, filenames, and file contents are
             strictly excluded.
           </T>
-        </div>
-
+        </p>
         <div className="grid grid-cols-2 border-t border-border/60 sm:grid-cols-4">
-          <DiagnosticsStatTile
-            label={gt("Wave 0 / Wave 1")}
-            value={`${formatDiagnosticsMs(diagnostics?.lastWaveTimings?.wave0Ms)} / ${formatDiagnosticsMs(diagnostics?.lastWaveTimings?.wave1Ms)}`}
-          />
-          <DiagnosticsStatTile
-            label={gt("Wave 2 / Wave 3")}
-            value={`${formatDiagnosticsMs(diagnostics?.lastWaveTimings?.wave2Ms)} / ${formatDiagnosticsMs(diagnostics?.lastWaveTimings?.wave3Ms)}`}
-          />
-          <DiagnosticsStatTile
-            label={gt("RTT (Last / Avg)")}
-            value={`${formatDiagnosticsMs(diagnostics?.lastRttMs)} / ${formatDiagnosticsMs(diagnostics?.avgRttMs)}`}
-          />
-          <DiagnosticsStatTile
-            label={gt("Echoes absorbed")}
-            value={String(diagnostics?.echoesAbsorbed ?? 0)}
-          />
-          <DiagnosticsStatTile
-            label={gt("Watcher overflows")}
-            value={String(diagnostics?.watcherOverflows ?? 0)}
-            tone={(diagnostics?.watcherOverflows ?? 0) > 0 ? "warning" : "default"}
-          />
-          <DiagnosticsStatTile
-            label={gt("Skipped > 10 MB")}
-            value={String(diagnostics?.totalSkippedLargeFiles ?? skippedLarge.totalCount)}
-          />
-          <DiagnosticsStatTile
-            label={gt("Active conflicts")}
-            value={String(diagnostics?.activeConflictCount ?? 0)}
-            tone={(diagnostics?.activeConflictCount ?? 0) > 0 ? "warning" : "default"}
-          />
-          <DiagnosticsStatTile
-            label={gt("Ring buffer")}
-            value={diagnostics ? `${diagnostics.entries.length}/${diagnostics.capacity}` : "0/200"}
-          />
+          {diagTiles.map(([label, value, warn]) => (
+            <div key={label} className="min-w-0 border-border/60 px-4 py-3 sm:px-5">
+              <div className="truncate text-2xs font-medium uppercase tracking-widest text-muted-foreground/70">
+                {label}
+              </div>
+              <div
+                className={cn(
+                  "mt-1 truncate font-mono text-base font-semibold tabular-nums text-foreground",
+                  warn && "text-warning-foreground",
+                )}
+              >
+                {value}
+              </div>
+            </div>
+          ))}
         </div>
-
-        {diagnostics && diagnostics.entries.length > 0 ? (
-          <div className="border-t border-border/60">
-            <ScrollArea
-              radius="none"
-              chainVerticalScroll
-              scrollFade
-              hideScrollbars
-              className="w-full max-w-full"
-            >
-              <table className="w-full min-w-[540px] text-left text-xs">
-                <thead className="border-b border-border/60 text-2xs uppercase tracking-widest text-muted-foreground/70">
-                  <tr>
-                    <th className="px-4 py-2 font-semibold">#</th>
-                    <th className="px-4 py-2 font-semibold">
-                      <T>Event</T>
-                    </th>
-                    <th className="px-4 py-2 font-semibold">
-                      <T>Wave</T>
-                    </th>
-                    <th className="px-4 py-2 font-semibold">
-                      <T>Duration</T>
-                    </th>
-                    <th className="px-4 py-2 font-semibold">
-                      <T>Files</T>
-                    </th>
-                    <th className="px-4 py-2 font-semibold">
-                      <T>Reason</T>
-                    </th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-border/60 font-mono text-2xs">
-                  {diagnostics.entries
-                    .slice(-20)
-                    .toReversed()
-                    .map((entry) => (
-                      <tr key={entry.id}>
-                        <td className="px-4 py-2 text-muted-foreground">{entry.id}</td>
-                        <td className="px-4 py-2 text-foreground">{entry.kind}</td>
-                        <td className="px-4 py-2 text-muted-foreground">
-                          {entry.wave !== undefined ? `W${entry.wave}` : "-"}
-                        </td>
-                        <td className="px-4 py-2 tabular-nums">
-                          {formatDiagnosticsMs(entry.durationMs)}
-                        </td>
-                        <td className="px-4 py-2 tabular-nums text-muted-foreground">
-                          {entry.fileCount ?? "-"}
-                        </td>
-                        <td className="px-4 py-2 text-muted-foreground">{entry.reason ?? "-"}</td>
-                      </tr>
-                    ))}
-                </tbody>
-              </table>
-            </ScrollArea>
-          </div>
-        ) : (
-          <div className="border-t border-border/60 px-4 py-3 text-xs text-muted-foreground sm:px-5">
-            <T>No Local Mirror sync events recorded in this session yet.</T>
-          </div>
-        )}
       </SettingsSection>
     </SettingsPageContainer>
+  );
+}
+
+function GlobRow(p: {
+  readonly searchId: "project-local-mirror-include-globs" | "project-local-mirror-exclude-globs";
+  readonly title: string;
+  readonly description: string;
+  readonly clearLabel: string;
+  readonly ariaLabel: string;
+  readonly placeholder: string;
+  readonly patterns: readonly string[];
+  readonly disabled: boolean;
+  readonly onChange: (next: readonly string[]) => void;
+}) {
+  const gt = useGT();
+  const setting = useSearchableSetting();
+  const [draft, setDraft] = useState("");
+
+  const add = () => {
+    const cleaned = normalizeLocalMirrorGlob(draft);
+
+    if (cleaned === null) return;
+
+    if (!p.patterns.includes(cleaned)) p.onChange([...p.patterns, cleaned]);
+    setDraft("");
+  };
+
+  return (
+    <SettingsRow
+      serverScoped
+      settingKeys={["localMirrorFilter"]}
+      {...setting(p.searchId)}
+      title={p.title}
+      description={p.description}
+      resetAction={
+        p.patterns.length > 0 ? (
+          <SettingResetButton
+            ariaLabel={p.clearLabel}
+            disabled={p.disabled}
+            onClick={() => p.onChange([])}
+          />
+        ) : null
+      }
+    >
+      <div className="mt-2.5 flex flex-col gap-2 pb-1">
+        <div className="flex items-center gap-2">
+          <Input
+            size="sm"
+            value={draft}
+            disabled={p.disabled}
+            aria-label={p.ariaLabel}
+            placeholder={p.placeholder}
+            onChange={(e) => setDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (!e.nativeEvent.isComposing && e.keyCode !== 229 && e.key === "Enter") {
+                e.preventDefault();
+                add();
+              }
+            }}
+          />
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={p.disabled || !draft.trim()}
+            onClick={add}
+          >
+            <PlusIcon aria-hidden="true" className="size-3.5" />
+            <T>Add</T>
+          </Button>
+        </div>
+        {p.patterns.length > 0 && (
+          <ul className="flex flex-wrap gap-1.5">
+            {p.patterns.map((pat) => (
+              <li
+                key={pat}
+                className="flex items-center gap-1 rounded-md border border-border/60 bg-muted/30 py-0.5 pl-2 pr-0.5 font-mono text-xs"
+              >
+                {pat}
+                <Button
+                  type="button"
+                  size="icon-xs"
+                  variant="ghost-muted"
+                  disabled={p.disabled}
+                  aria-label={gt("Remove {pattern}", { pattern: pat })}
+                  onClick={() => p.onChange(p.patterns.filter((x) => x !== pat))}
+                >
+                  <XIcon aria-hidden="true" className="size-3" />
+                </Button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </SettingsRow>
+  );
+}
+
+export function ProjectLocalMirrorFilterSettings() {
+  const scope = useOptionalSettingsScope();
+
+  return scope === null ? null : (
+    <FilterSettingsContent disabled={scope.connectedEnvironments.length === 0} />
+  );
+}
+
+function FilterSettingsContent({ disabled }: { readonly disabled: boolean }) {
+  const gt = useGT();
+  const f = normalizeLocalMirrorFilterOverrides(useScopedSettings((s) => s.localMirrorFilter));
+  const update = useUpdateScopedSettings();
+
+  const set = (includeGlobs: readonly string[], excludeGlobs: readonly string[]) =>
+    update({
+      localMirrorFilter: normalizeLocalMirrorFilterOverrides({ includeGlobs, excludeGlobs }),
+    });
+
+  return (
+    <SettingsSection title={gt("Local Mirror filters")}>
+      <p className="px-3 py-2.5 text-xs text-muted-foreground sm:px-4">
+        <T>
+          Local Mirror syncs workspace files and dotfiles by default, skipping built-in heavy build
+          or dependency folders and files over 10 MB. VCS metadata (.git) and internal server files
+          are always blocked.
+        </T>
+      </p>
+      <GlobRow
+        searchId="project-local-mirror-include-globs"
+        title={gt("Include globs")}
+        description={gt(
+          "Re-include specific paths inside default excluded folders (for example, dist/public/**).",
+        )}
+        clearLabel={gt("Clear include globs")}
+        ariaLabel={gt("Local Mirror include globs")}
+        placeholder={gt("dist/public/**")}
+        patterns={f.includeGlobs}
+        disabled={disabled}
+        onChange={(n) => set(n, f.excludeGlobs)}
+      />
+      <GlobRow
+        searchId="project-local-mirror-exclude-globs"
+        title={gt("Exclude globs")}
+        description={gt(
+          "Skip additional heavy directories or file patterns during bulk Local Mirror sync (for example, datasets/** or *.parquet).",
+        )}
+        clearLabel={gt("Clear exclude globs")}
+        ariaLabel={gt("Local Mirror exclude globs")}
+        placeholder={gt("datasets/**")}
+        patterns={f.excludeGlobs}
+        disabled={disabled}
+        onChange={(n) => set(f.includeGlobs, n)}
+      />
+    </SettingsSection>
+  );
+}
+
+const EMPTY_DRAFT = { name: "", command: "", argsText: "" };
+
+const PROFILE_PRESETS = [
+  { name: "Emacs", command: "ghostty", args: ["-e", "emacs", "-nw", "{path}"] },
+  { name: "Neovim", command: "ghostty", args: ["-e", "nvim", "{path}"] },
+  { name: "Helix", command: "ghostty", args: ["-e", "hx", "{path}"] },
+  { name: "Custom shell", command: "ghostty", args: ["--working-directory={dir}"] },
+] as const;
+
+const parseArgs = (text: string) => text.split(/\r?\n/u).filter(Boolean);
+
+const fmtArgv = (cmd: string, args: readonly string[]) =>
+  [cmd, ...args].map((t) => (/\s/u.test(t) ? `"${t.replaceAll('"', '\\"')}"` : t)).join(" ");
+
+const decodeProfileOpt = Schema.decodeUnknownOption(CustomOpenProfile);
+
+export function CustomOpenProfilesSettings() {
+  const gt = useGT();
+  const fid = useId();
+  const profiles = dedupeCustomOpenProfiles(useClientSettings((s) => s.customOpenProfiles));
+  const [editing, setEditing] = useState<"add" | CustomOpenProfileId | null>(null);
+  const [draft, setDraft] = useState(EMPTY_DRAFT);
+  const [error, setError] = useState<string | null>(null);
+  const previewArgs = parseArgs(draft.argsText);
+  const trimmedCmd = draft.command.trim();
+
+  const save = (fn: (l: ReadonlyArray<CustomOpenProfile>) => ReadonlyArray<CustomOpenProfile>) =>
+    void persistClientSettingsUpdate((c) => ({
+      ...c,
+      customOpenProfiles: [...fn(dedupeCustomOpenProfiles(c.customOpenProfiles))],
+    }));
+
+  const move = (id: CustomOpenProfileId, delta: -1 | 1) =>
+    save((l) => {
+      const i = l.findIndex((p) => p.id === id);
+
+      if (i === -1 || i + delta < 0 || i + delta >= l.length) return l;
+      const next = [...l];
+      next.splice(i + delta, 0, next.splice(i, 1)[0]!);
+
+      return next;
+    });
+
+  const openForm = (next: "add" | CustomOpenProfileId | null, nextDraft = EMPTY_DRAFT) => {
+    setEditing(next);
+    setDraft(nextDraft);
+    setError(null);
+  };
+
+  const patch = (p: Partial<typeof EMPTY_DRAFT>) => {
+    setDraft({ ...draft, ...p });
+    setError(null);
+  };
+
+  const handleSubmit = (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+
+    const [name, command, args] = [
+      draft.name.trim(),
+      draft.command.trim(),
+      parseArgs(draft.argsText),
+    ];
+
+    const isEdit = editing !== null && editing !== "add";
+
+    const ok =
+      name.length <= CUSTOM_OPEN_PROFILE_NAME_MAX_LENGTH &&
+      command.length <= CUSTOM_OPEN_PROFILE_COMMAND_MAX_LENGTH &&
+      args.length <= CUSTOM_OPEN_PROFILE_MAX_ARGS &&
+      args.every((a) => a.length <= CUSTOM_OPEN_PROFILE_ARG_MAX_LENGTH);
+
+    const parsed = ok
+      ? decodeProfileOpt({ id: isEdit ? editing : `profile-${randomUUID()}`, name, command, args })
+      : Option.none();
+
+    if (Option.isNone(parsed)) {
+      setError(
+        !name
+          ? gt("Enter a profile name.")
+          : !command
+            ? gt("Enter an executable name or path.")
+            : gt("Invalid profile settings."),
+      );
+
+      return;
+    }
+
+    const profile = parsed.value;
+    save((l) =>
+      isEdit
+        ? l.map((p) => (p.id === profile.id ? profile : p))
+        : l.length >= CUSTOM_OPEN_PROFILE_MAX_COUNT
+          ? l
+          : [...l, profile],
+    );
+    openForm(null);
+  };
+
+  return (
+    <SettingsSection
+      id="custom-open-profiles"
+      title={gt("Custom terminals & editors")}
+      headerAction={
+        editing === null ? (
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={profiles.length >= CUSTOM_OPEN_PROFILE_MAX_COUNT}
+            onClick={() => openForm("add")}
+          >
+            <PlusIcon className="size-3.5" aria-hidden="true" />
+            <T>Add profile</T>
+          </Button>
+        ) : null
+      }
+    >
+      <SettingsRow
+        title={<T>Local launch profiles</T>}
+        devicePreference
+        description={
+          <T>
+            Launch local folders and mirrors in terminal editors or shells. Stored on this device
+            only and run without a shell using{" "}
+            <code className="font-mono text-foreground">{"{path}"}</code> and{" "}
+            <code className="font-mono text-foreground">{"{dir}"}</code>.
+          </T>
+        }
+      >
+        <div className="space-y-3 py-2">
+          {profiles.length === 0 && editing === null && (
+            <p className="text-xs text-muted-foreground">
+              <T>
+                No custom profiles yet. Add one for Emacs, Neovim, Helix, or a custom shell to show
+                it in the Open in menu and file context menus.
+              </T>
+            </p>
+          )}
+          {profiles.length > 0 && (
+            <ul className="divide-y divide-border/60 rounded-lg border border-border/70">
+              {profiles.map((p, idx) => (
+                <li
+                  key={p.id}
+                  className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5"
+                >
+                  <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                    <TerminalIcon
+                      aria-hidden="true"
+                      className="mt-0.5 size-4 shrink-0 text-muted-foreground"
+                    />
+                    <div className="min-w-0 flex-1 space-y-0.5">
+                      <div className="truncate text-sm font-medium text-foreground">{p.name}</div>
+                      <div className="truncate font-mono text-xs text-muted-foreground">
+                        {fmtArgv(p.command, p.args)}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1">
+                    <Button
+                      size="icon-xs"
+                      variant="ghost-muted"
+                      aria-label={gt("Move {name} up", { name: p.name })}
+                      disabled={idx === 0}
+                      onClick={() => move(p.id, -1)}
+                    >
+                      <ArrowUpIcon aria-hidden="true" />
+                    </Button>
+                    <Button
+                      size="icon-xs"
+                      variant="ghost-muted"
+                      aria-label={gt("Move {name} down", { name: p.name })}
+                      disabled={idx === profiles.length - 1}
+                      onClick={() => move(p.id, 1)}
+                    >
+                      <ArrowDownIcon aria-hidden="true" />
+                    </Button>
+                    <Button
+                      size="icon-xs"
+                      variant="ghost-muted"
+                      aria-label={gt("Edit {name}", { name: p.name })}
+                      onClick={() =>
+                        openForm(p.id, {
+                          name: p.name,
+                          command: p.command,
+                          argsText: p.args.join("\n"),
+                        })
+                      }
+                    >
+                      <PencilIcon aria-hidden="true" />
+                    </Button>
+                    <Button
+                      size="icon-xs"
+                      variant="ghost-destructive"
+                      aria-label={gt("Delete {name}", { name: p.name })}
+                      onClick={() => {
+                        if (editing === p.id) openForm(null);
+                        save((l) => l.filter((x) => x.id !== p.id));
+                      }}
+                    >
+                      <Trash2Icon aria-hidden="true" />
+                    </Button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+          {editing !== null && (
+            <form
+              onSubmit={handleSubmit}
+              className="space-y-3 rounded-lg border border-border/70 bg-muted/20 p-3"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h4 className="text-xs font-medium text-foreground">
+                  {editing !== "add" ? <T>Edit profile</T> : <T>New profile</T>}
+                </h4>
+                {editing === "add" && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-xs text-muted-foreground">
+                      <T>Examples:</T>
+                    </span>
+                    {PROFILE_PRESETS.map((pr) => (
+                      <Button
+                        key={pr.name}
+                        size="xs"
+                        variant="outline"
+                        onClick={() =>
+                          openForm("add", {
+                            name: pr.name,
+                            command: pr.command,
+                            argsText: pr.args.join("\n"),
+                          })
+                        }
+                      >
+                        {pr.name}
+                      </Button>
+                    ))}
+                  </div>
+                )}
+              </div>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="space-y-1.5">
+                  <Label htmlFor={`${fid}-name`}>
+                    <T>Profile name</T>
+                  </Label>
+                  <Input
+                    id={`${fid}-name`}
+                    size="sm"
+                    value={draft.name}
+                    // oxlint-disable-next-line t3code/no-untranslated-copy -- product name
+                    placeholder="Emacs"
+                    onChange={(e) => patch({ name: e.target.value })}
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor={`${fid}-cmd`}>
+                    <T>Command</T>
+                  </Label>
+                  <Input
+                    id={`${fid}-cmd`}
+                    size="sm"
+                    font="mono"
+                    value={draft.command}
+                    placeholder="ghostty"
+                    onChange={(e) => patch({ command: e.target.value })}
+                  />
+                </div>
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor={`${fid}-args`}>
+                  <T>Arguments</T>
+                </Label>
+                <Textarea
+                  id={`${fid}-args`}
+                  size="sm"
+                  rows={4}
+                  value={draft.argsText}
+                  // oxlint-disable-next-line t3code/no-untranslated-copy -- CLI template
+                  placeholder={"-e\nemacs\n-nw\n{path}"}
+                  onChange={(e) => patch({ argsText: e.target.value })}
+                />
+                <p className="text-xs text-muted-foreground">
+                  <T>
+                    One argument per line. Use <code className="font-mono">{"{path}"}</code> for the
+                    target file or folder, or <code className="font-mono">{"{dir}"}</code> for its
+                    folder.
+                  </T>
+                </p>
+              </div>
+              {trimmedCmd && (
+                <code className="block truncate rounded bg-muted px-2 py-1 font-mono text-xs text-foreground">
+                  {fmtArgv(trimmedCmd, previewArgs)}
+                </code>
+              )}
+              {error && (
+                <p role="alert" className="text-xs text-destructive">
+                  {error}
+                </p>
+              )}
+              <div className="flex items-center justify-end gap-2">
+                <Button size="sm" variant="ghost" onClick={() => openForm(null)}>
+                  <T>Cancel</T>
+                </Button>
+                <Button size="sm" type="submit">
+                  {editing !== "add" ? <T>Save changes</T> : <T>Save profile</T>}
+                </Button>
+              </div>
+            </form>
+          )}
+        </div>
+      </SettingsRow>
+    </SettingsSection>
   );
 }

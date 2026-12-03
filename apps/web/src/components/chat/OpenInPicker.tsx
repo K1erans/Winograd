@@ -1,9 +1,9 @@
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
 import {
   LocalMirrorDropdownItems,
+  LocalMirrorSkippedFilesControl,
   LocalMirrorStatusBadge,
-  useActiveLocalMirrorForPicker,
-} from "./LocalMirrorStatusBadge";
+} from "../localMirror/LocalMirrorConflictPanel";
 import {
   EditorId,
   findCustomOpenProfile,
@@ -23,22 +23,18 @@ import {
   type OpenInTargetId,
 } from "../../editorPreferences";
 import { editorLabelForPlatform } from "../../editorLabels";
-import { useClientSettings } from "../../hooks/useSettings";
 import type { MessageResolver } from "../../i18n/messages";
 import {
-  resolveAvailableCustomOpenProfiles,
   resolveOpenInAvailableEditors,
   useOpenInDispatch,
-  type OpenInDispatchRequest,
   type OpenInDispatchTransport,
-  type UseOpenInDispatchConfig,
 } from "../../openInDispatch";
-import type * as Types from "effect/Types";
 import { useRemoteOpenHint } from "../../remoteOpen";
 import { useEnvironment } from "../../state/environments";
-import { useOpenInPrewarmHover } from "../../state/localMirrorPrewarm";
-import { useLocalMirrorWorkspaceStatus } from "../../state/localMirrorState";
-import { LocalMirrorSkippedFilesControl } from "../localMirror/LocalMirrorSkippedFilesControl";
+import {
+  useLocalMirrorWorkspaceStatus,
+  useOpenInPrewarmHover,
+} from "../../state/localMirrorStatus";
 import { ChevronDownIcon, CopyIcon, SquareArrowOutUpRightIcon, TerminalIcon } from "lucide-react";
 
 import { Group, GroupSeparator } from "../ui/group";
@@ -75,18 +71,66 @@ const resolveOpenInOptions = (
   availableEditors: ReadonlyArray<EditorId>,
   resolve: MessageResolver,
 ): ReadonlyArray<OpenInOption> => {
-  const availableEditorSet = new Set(availableEditors);
+  const available = new Set(availableEditors);
 
   return editorIconOptions(platform)
-    .filter((option) => availableEditorSet.has(option.value))
-    .map((option) => ({
-      ...option,
-      label: editorLabelForPlatform(option.value, platform, resolve),
-    }));
+    .filter((o) => available.has(o.value))
+    .map((o) => ({ ...o, label: editorLabelForPlatform(o.value, platform, resolve) }));
 };
 
-function getOpenInIconClass(kind: OpenInOption["kind"]) {
-  return cn(kind === "brand" ? "text-foreground opacity-100" : "text-muted-foreground");
+const iconClass = (kind: OpenInOption["kind"]) =>
+  cn(kind === "brand" ? "text-foreground opacity-100" : "text-muted-foreground");
+
+function AlternateTransportMenu(p: {
+  readonly options: ReadonlyArray<OpenInOption>;
+  readonly label: React.ReactNode;
+  readonly keyPrefix: string;
+  readonly density: "default" | "touch";
+  readonly disabled: boolean;
+  readonly onSelect: (editor: EditorId) => void;
+}) {
+  if (p.options.length === 0) return null;
+
+  const trigger = (
+    <>
+      <SquareArrowOutUpRightIcon aria-hidden="true" className="text-muted-foreground" />
+      <MenuItemLabel>{p.label}</MenuItemLabel>
+    </>
+  );
+
+  return (
+    <>
+      <MenuSeparator />
+      {p.options.length === 1 ? (
+        <MenuItem
+          density={p.density}
+          disabled={p.disabled}
+          onClick={() => p.onSelect(p.options[0]!.value)}
+        >
+          {trigger}
+        </MenuItem>
+      ) : (
+        <MenuSub>
+          <MenuSubTrigger density={p.density} disabled={p.disabled}>
+            {trigger}
+          </MenuSubTrigger>
+          <MenuSubPopup>
+            {p.options.map(({ label, Icon, value, kind }) => (
+              <MenuItem
+                density={p.density}
+                disabled={p.disabled}
+                key={`${p.keyPrefix}:${value}`}
+                onClick={() => p.onSelect(value)}
+              >
+                <Icon aria-hidden="true" className={iconClass(kind)} />
+                <MenuItemLabel>{label}</MenuItemLabel>
+              </MenuItem>
+            ))}
+          </MenuSubPopup>
+        </MenuSub>
+      )}
+    </>
+  );
 }
 
 export const OpenInPicker = memo(function OpenInPicker({
@@ -125,26 +169,20 @@ export const OpenInPicker = memo(function OpenInPicker({
   const gt = useGT();
   const messages = useMessages();
   const isPanel = displayMode === "panel";
+  const density = presentation === "menu" ? "touch" : "default";
   const ActionGroup = isPanel ? "div" : Group;
   const panelAnchorRef = useRef<HTMLDivElement | null>(null);
 
-  const dispatchConfig: Types.Mutable<UseOpenInDispatchConfig> = {
-    isFileTarget: openInCwdIsFile,
-  };
-
-  if (transport !== undefined) {
-    dispatchConfig.transport = transport;
-  }
-
-  const openIn = useOpenInDispatch(environmentId, "open in editor", dispatchConfig);
-  const configuredProfiles = useClientSettings((settings) => settings.customOpenProfiles);
-
-  const { mirror: activeWorkspaceMirror } = useActiveLocalMirrorForPicker({
+  const openIn = useOpenInDispatch(
     environmentId,
-    targetPath: openInCwd,
-    workspaceRoot: openInWorkspaceRoot,
-    isFile: openInCwdIsFile,
-  });
+    "open in editor",
+    transport !== undefined ? { transport } : undefined,
+  );
+
+  const activeWorkspaceMirror = useLocalMirrorWorkspaceStatus(
+    environmentId,
+    openInCwd ? openInWorkspaceRoot || (!openInCwdIsFile ? openInCwd : null) : null,
+  );
 
   const isHostEditorDenied =
     openIn.mode.kind === "unavailable" && openIn.mode.reason === "unauthorized";
@@ -154,14 +192,11 @@ export const OpenInPicker = memo(function OpenInPicker({
   const [remoteHintSeen, markRemoteHintSeen] = useRemoteOpenHint();
   const environmentLabel = useEnvironment(environmentId)?.label ?? null;
 
-  const activeMirrorStatus = useLocalMirrorWorkspaceStatus(
-    openIn.mode.kind === "local-mirror" && !openInCwdIsFile ? environmentId : null,
-    openInCwd,
-  );
+  const skippedLargeFileEntries =
+    openIn.mode.kind === "local-mirror" && !openInCwdIsFile
+      ? (activeWorkspaceMirror?.skippedLargeFileEntries ?? [])
+      : [];
 
-  const skippedLargeFileEntries = activeMirrorStatus?.skippedLargeFileEntries ?? [];
-
-  // Remote editors run on the viewing machine; only desktop can probe that PATH.
   const effectiveEditors = resolveOpenInAvailableEditors({
     mode: openIn.mode,
     serverAvailableEditors: availableEditors,
@@ -172,11 +207,7 @@ export const OpenInPicker = memo(function OpenInPicker({
     includeWhenUnauthorized: true,
   });
 
-  const customProfiles = resolveAvailableCustomOpenProfiles({
-    mode: openIn.mode,
-    hasDesktopLocalLauncher: openIn.hasDesktopLocalLauncher,
-    customProfiles: configuredProfiles,
-  });
+  const { customProfiles } = openIn;
 
   const [preferredTarget, setPreferredTarget] = usePreferredOpenTarget(
     effectiveEditors,
@@ -186,138 +217,56 @@ export const OpenInPicker = memo(function OpenInPicker({
   const isTargetUnavailable = (target: OpenInTargetId | null) =>
     target === "file-manager" && fileManagerAction === "unavailable";
 
-  const openInTarget = async (targetId: OpenInTargetId | null): Promise<boolean> => {
-    if (!openInCwd) return false;
+  const rootField = openInWorkspaceRoot ? { workspaceRoot: openInWorkspaceRoot } : {};
+
+  const openInTarget = async (
+    targetId: OpenInTargetId | null,
+    explicitTransport?: OpenInDispatchTransport,
+  ): Promise<boolean> => {
     const target = targetId ?? preferredTarget;
 
-    if (!target || isTargetUnavailable(target)) return false;
+    if (!openInCwd || !target || (!explicitTransport && isTargetUnavailable(target))) return false;
+    const profileId = explicitTransport ? null : parseCustomOpenProfileTargetId(target);
+    const common = { targetPath: openInCwd, isFile: openInCwdIsFile, ...rootField };
 
-    const workspaceRoot =
-      openInWorkspaceRoot !== null && openInWorkspaceRoot.length > 0
-        ? openInWorkspaceRoot
-        : undefined;
-
-    const profileId = parseCustomOpenProfileTargetId(target);
-
-    let result;
-
-    if (profileId !== null) {
-      const profileRequest: Types.Mutable<
-        Extract<OpenInDispatchRequest, { readonly action: "open-profile" }>
-      > = {
-        action: "open-profile",
-        targetPath: openInCwd,
-        profileId,
-        isFile: openInCwdIsFile,
-      };
-
-      if (workspaceRoot !== undefined) {
-        profileRequest.workspaceRoot = workspaceRoot;
-      }
-
-      result = await openIn.dispatch(profileRequest);
-    } else {
-      // SAFETY: target is not a custom profile id, so it is a built-in EditorId.
-      const editor = target as EditorId;
-
-      const request: Types.Mutable<
-        Extract<OpenInDispatchRequest, { readonly action: "open-editor" }>
-      > = {
-        action: "open-editor",
-        targetPath: openInCwd,
-        editor,
-        isFile: openInCwdIsFile,
-      };
-
-      if (workspaceRoot !== undefined) {
-        request.workspaceRoot = workspaceRoot;
-      }
-
-      if (fileManagerAction === "reveal" && editor === "file-manager") {
-        request.reveal = true;
-      }
-
-      if (transport !== undefined) {
-        request.transport = transport;
-      }
-
-      result = await openIn.dispatch(request);
-    }
+    const result = await openIn.dispatch(
+      profileId !== null
+        ? { action: "open-profile", profileId, ...common }
+        : {
+            action: "open-editor",
+            // SAFETY: target is not a custom profile id, so it is a built-in EditorId.
+            editor: target as EditorId,
+            ...common,
+            ...(fileManagerAction === "reveal" &&
+              target === "file-manager" &&
+              !explicitTransport && { reveal: true }),
+            ...((explicitTransport ?? transport) !== undefined && {
+              transport: explicitTransport ?? transport,
+            }),
+          },
+    );
 
     if (!Predicate.isTagged(result, "Success")) return false;
 
-    if (result.value === "remote-ssh") {
-      markRemoteHintSeen();
-    }
+    if (result.value === "remote-ssh") markRemoteHintSeen();
 
-    setPreferredTarget(target);
+    if (!explicitTransport) setPreferredTarget(target);
 
     return true;
   };
 
-  const openInWithTransport = async (
-    editor: EditorId,
-    explicitTransport: OpenInDispatchTransport,
-  ): Promise<boolean> => {
-    if (!openInCwd) return false;
-
-    const workspaceRoot =
-      openInWorkspaceRoot !== null && openInWorkspaceRoot.length > 0
-        ? openInWorkspaceRoot
-        : undefined;
-
-    const request: Types.Mutable<
-      Extract<OpenInDispatchRequest, { readonly action: "open-editor" }>
-    > = {
-      action: "open-editor",
-      targetPath: openInCwd,
-      editor,
-      isFile: openInCwdIsFile,
-      transport: explicitTransport,
-    };
-
-    if (workspaceRoot !== undefined) {
-      request.workspaceRoot = workspaceRoot;
-    }
-
-    const result = await openIn.dispatch(request);
-
-    if (!Predicate.isTagged(result, "Success")) return false;
-
-    if (result.value === "remote-ssh") {
-      markRemoteHintSeen();
-    }
-
-    return true;
-  };
-
-  const runLocalMirrorAuxAction = async (
-    action: "open-terminal" | "copy-local-path",
-  ): Promise<void> => {
+  const runLocalMirrorAuxAction = async (action: "open-terminal" | "copy-local-path") => {
     if (!openInCwd) return;
 
-    const workspaceRoot =
-      openInWorkspaceRoot !== null && openInWorkspaceRoot.length > 0
-        ? openInWorkspaceRoot
-        : undefined;
-
-    const request: Types.Mutable<
-      Extract<OpenInDispatchRequest, { readonly action: "open-terminal" | "copy-local-path" }>
-    > = {
+    const result = await openIn.dispatch({
       action,
       targetPath: openInCwd,
       isFile: openInCwdIsFile,
-    };
+      ...rootField,
+    });
 
-    if (workspaceRoot !== undefined) {
-      request.workspaceRoot = workspaceRoot;
-    }
-
-    const result = await openIn.dispatch(request);
-
-    if (Predicate.isTagged(result, "Success") && action === "copy-local-path") {
+    if (Predicate.isTagged(result, "Success") && action === "copy-local-path")
       announce(gt("Copied local path"));
-    }
   };
 
   const openFavoriteEditorShortcutLabel = shortcutLabelForCommand(
@@ -352,24 +301,13 @@ export const OpenInPicker = memo(function OpenInPicker({
 
   const preferredProfileId = parseCustomOpenProfileTargetId(preferredTarget);
 
-  const preferredProfile =
-    preferredProfileId !== null
-      ? findCustomOpenProfile(customProfiles, preferredProfileId)
-      : undefined;
+  const preferredProfile = preferredProfileId
+    ? findCustomOpenProfile(customProfiles, preferredProfileId)
+    : undefined;
 
-  const primaryBuiltInOption =
-    preferredProfile === undefined
-      ? (options.find(({ value }) => value === preferredTarget) ?? null)
-      : null;
-
-  const primaryOption: {
-    readonly label: string;
-    readonly Icon: OpenInOption["Icon"] | typeof TerminalIcon;
-    readonly kind: OpenInOption["kind"];
-  } | null =
-    preferredProfile !== undefined
-      ? { label: preferredProfile.name, Icon: TerminalIcon, kind: "generic" }
-      : primaryBuiltInOption;
+  const primaryOption = preferredProfile
+    ? { label: preferredProfile.name, Icon: TerminalIcon, kind: "generic" as const }
+    : (options.find(({ value }) => value === preferredTarget) ?? null);
 
   const hasAnyTargets = options.length > 0 || customProfiles.length > 0;
 
@@ -379,250 +317,142 @@ export const OpenInPicker = memo(function OpenInPicker({
       : gt("Open in editor")
     : gt("Open", { $context: "verb, opens the project in the preferred editor" });
 
+  const mode = openIn.mode;
+  const env = environmentLabel;
+
   const unavailableReason =
-    openIn.mode.kind === "unavailable" && openIn.mode.reason === "server-upgrade-required"
-      ? environmentLabel !== null
-        ? gt("Update Winograd server on {environment} to enable Open Locally", {
-            environment: environmentLabel,
-          })
+    mode.kind === "unavailable" && mode.reason === "server-upgrade-required"
+      ? env
+        ? gt("Update Winograd server on {environment} to enable Open Locally", { environment: env })
         : gt("Update Winograd server to enable Open Locally")
-      : openIn.mode.kind === "unavailable" && openIn.mode.reason === "desktop-required"
+      : mode.kind === "unavailable" && mode.reason === "desktop-required"
         ? gt("Open Locally requires Winograd Desktop")
-        : openIn.mode.kind === "unavailable" && openIn.mode.reason === "no-route"
-          ? environmentLabel !== null
-            ? gt("No SSH route to {environment}", { environment: environmentLabel })
+        : mode.kind === "unavailable" && mode.reason === "no-route"
+          ? env
+            ? gt("No SSH route to {environment}", { environment: env })
             : gt("No SSH route to this machine")
-          : openIn.mode.kind === "remote-ssh" && !hasAnyTargets
-            ? environmentLabel !== null
-              ? gt("Open from a computer to edit on {environment}", {
-                  environment: environmentLabel,
-                })
+          : mode.kind === "remote-ssh" && !hasAnyTargets
+            ? env
+              ? gt("Open from a computer to edit on {environment}", { environment: env })
               : gt("Open from a computer to edit on this machine")
             : null;
 
-  const editorItems = (
-    <>
-      {unavailableReason !== null ? (
-        <MenuItem density={presentation === "menu" ? "touch" : "default"} disabled>
-          {unavailableReason}
-        </MenuItem>
-      ) : (
-        <>
-          {!hasAnyTargets && (
-            <MenuItem density={presentation === "menu" ? "touch" : "default"} disabled>
-              <T>No installed editors found</T>
-            </MenuItem>
-          )}
-          {options.map(({ label, Icon, value, kind }) => (
-            <MenuItem
-              density={presentation === "menu" ? "touch" : "default"}
-              disabled={
-                !openInCwd ||
-                !canOpenEditor ||
-                (presentation === "menu" && isTargetUnavailable(value))
-              }
-              key={value}
-              onClick={() => {
-                if (presentation === "menu") {
-                  void openInTarget(value);
-                } else {
-                  setPreferredTarget(value);
-                }
-              }}
-            >
-              <Icon aria-hidden="true" className={getOpenInIconClass(kind)} />
-              <MenuItemLabel>{label}</MenuItemLabel>
-              {value === preferredTarget && openFavoriteEditorShortcutLabel && (
-                <MenuShortcut>{openFavoriteEditorShortcutLabel}</MenuShortcut>
-              )}
-            </MenuItem>
-          ))}
-          {options.length > 0 && customProfiles.length > 0 ? <MenuSeparator /> : null}
-          {customProfiles.map((profile) => {
-            const targetId = toCustomOpenProfileTargetId(profile.id);
+  const isLocalMirror = mode.kind === "local-mirror";
 
-            return (
+  const selectTarget = (t: OpenInTargetId) =>
+    presentation === "menu" ? void openInTarget(t) : setPreferredTarget(t);
+
+  const targetItem = (
+    id: OpenInTargetId,
+    label: string,
+    Icon: OpenInOption["Icon"],
+    iconCls: string,
+    disabled: boolean,
+  ) => (
+    <MenuItem density={density} disabled={disabled} key={id} onClick={() => selectTarget(id)}>
+      <Icon aria-hidden="true" className={iconCls} />
+      <MenuItemLabel>{label}</MenuItemLabel>
+      {id === preferredTarget && openFavoriteEditorShortcutLabel && (
+        <MenuShortcut>{openFavoriteEditorShortcutLabel}</MenuShortcut>
+      )}
+    </MenuItem>
+  );
+
+  const editorItems =
+    unavailableReason !== null ? (
+      <MenuItem density={density} disabled>
+        {unavailableReason}
+      </MenuItem>
+    ) : (
+      <>
+        {!hasAnyTargets && (
+          <MenuItem density={density} disabled>
+            <T>No installed editors found</T>
+          </MenuItem>
+        )}
+        {options.map(({ label, Icon, value, kind }) =>
+          targetItem(
+            value,
+            label,
+            Icon,
+            iconClass(kind),
+            !openInCwd || !canOpenEditor || (presentation === "menu" && isTargetUnavailable(value)),
+          ),
+        )}
+        {options.length > 0 && customProfiles.length > 0 && <MenuSeparator />}
+        {customProfiles.map((p) =>
+          targetItem(
+            toCustomOpenProfileTargetId(p.id),
+            p.name,
+            TerminalIcon,
+            "text-muted-foreground",
+            !openInCwd || !canOpenEditor,
+          ),
+        )}
+        {isLocalMirror && openIn.hasDesktopLocalLauncher && (
+          <>
+            <MenuSeparator />
+            <MenuItem
+              density={density}
+              disabled={!openInCwd || !canOpenEditor}
+              onClick={() => void runLocalMirrorAuxAction("open-terminal")}
+            >
+              <TerminalIcon aria-hidden="true" className="text-muted-foreground" />
+              <MenuItemLabel>
+                <T>Open in Terminal</T>
+              </MenuItemLabel>
+            </MenuItem>
+            {activeWorkspaceMirror === null && (
               <MenuItem
-                density={presentation === "menu" ? "touch" : "default"}
+                density={density}
                 disabled={!openInCwd || !canOpenEditor}
-                key={targetId}
-                onClick={() => {
-                  if (presentation === "menu") {
-                    void openInTarget(targetId);
-                  } else {
-                    setPreferredTarget(targetId);
-                  }
-                }}
+                onClick={() => void runLocalMirrorAuxAction("copy-local-path")}
               >
-                <TerminalIcon aria-hidden="true" className="text-muted-foreground" />
-                <MenuItemLabel>{profile.name}</MenuItemLabel>
-                {targetId === preferredTarget && openFavoriteEditorShortcutLabel && (
-                  <MenuShortcut>{openFavoriteEditorShortcutLabel}</MenuShortcut>
-                )}
-              </MenuItem>
-            );
-          })}
-          {openIn.mode.kind === "local-mirror" && openIn.hasDesktopLocalLauncher ? (
-            <>
-              <MenuSeparator />
-              <MenuItem
-                density={presentation === "menu" ? "touch" : "default"}
-                disabled={!openInCwd || !canOpenEditor}
-                onClick={() => {
-                  void runLocalMirrorAuxAction("open-terminal");
-                }}
-              >
-                <TerminalIcon aria-hidden="true" className="text-muted-foreground" />
+                <CopyIcon aria-hidden="true" className="text-muted-foreground" />
                 <MenuItemLabel>
-                  <T>Open in Terminal</T>
+                  <T>Copy Local Path</T>
                 </MenuItemLabel>
               </MenuItem>
-              {activeWorkspaceMirror === null ? (
-                <MenuItem
-                  density={presentation === "menu" ? "touch" : "default"}
-                  disabled={!openInCwd || !canOpenEditor}
-                  onClick={() => {
-                    void runLocalMirrorAuxAction("copy-local-path");
-                  }}
-                >
-                  <CopyIcon aria-hidden="true" className="text-muted-foreground" />
-                  <MenuItemLabel>
-                    <T>Copy Local Path</T>
-                  </MenuItemLabel>
-                </MenuItem>
-              ) : null}
-            </>
-          ) : null}
-          {openIn.mode.kind === "local-mirror" && activeWorkspaceMirror !== null ? (
-            <LocalMirrorDropdownItems
-              mirror={activeWorkspaceMirror}
-              density={presentation === "menu" ? "touch" : "default"}
-            />
-          ) : null}
-          {openIn.mode.kind === "local-mirror" && sshOptions.length > 0 ? (
-            <>
-              <MenuSeparator />
-              {sshOptions.length === 1 ? (
-                <MenuItem
-                  density={presentation === "menu" ? "touch" : "default"}
-                  disabled={!openInCwd}
-                  onClick={() => {
-                    void openInWithTransport(sshOptions[0]!.value, "remote-ssh");
-                  }}
-                >
-                  <SquareArrowOutUpRightIcon aria-hidden="true" className="text-muted-foreground" />
-                  <MenuItemLabel>
-                    <T>Open over SSH</T>
-                  </MenuItemLabel>
-                </MenuItem>
-              ) : (
-                <MenuSub>
-                  <MenuSubTrigger
-                    density={presentation === "menu" ? "touch" : "default"}
-                    disabled={!openInCwd}
-                  >
-                    <SquareArrowOutUpRightIcon
-                      aria-hidden="true"
-                      className="text-muted-foreground"
-                    />
-                    <MenuItemLabel>
-                      <T>Open over SSH</T>
-                    </MenuItemLabel>
-                  </MenuSubTrigger>
-                  <MenuSubPopup>
-                    {sshOptions.map(({ label, Icon, value, kind }) => (
-                      <MenuItem
-                        density={presentation === "menu" ? "touch" : "default"}
-                        disabled={!openInCwd}
-                        key={`ssh:${value}`}
-                        onClick={() => {
-                          void openInWithTransport(value, "remote-ssh");
-                        }}
-                      >
-                        <Icon aria-hidden="true" className={getOpenInIconClass(kind)} />
-                        <MenuItemLabel>{label}</MenuItemLabel>
-                      </MenuItem>
-                    ))}
-                  </MenuSubPopup>
-                </MenuSub>
-              )}
-            </>
-          ) : null}
-          {openIn.mode.kind === "remote-ssh" && localMirrorOptions.length > 0 ? (
-            <>
-              <MenuSeparator />
-              {localMirrorOptions.length === 1 ? (
-                <MenuItem
-                  density={presentation === "menu" ? "touch" : "default"}
-                  disabled={!openInCwd}
-                  onClick={() => {
-                    void openInWithTransport(localMirrorOptions[0]!.value, "local-mirror");
-                  }}
-                >
-                  <SquareArrowOutUpRightIcon aria-hidden="true" className="text-muted-foreground" />
-                  <MenuItemLabel>
-                    <T>Open Locally</T>
-                  </MenuItemLabel>
-                </MenuItem>
-              ) : (
-                <MenuSub>
-                  <MenuSubTrigger
-                    density={presentation === "menu" ? "touch" : "default"}
-                    disabled={!openInCwd}
-                  >
-                    <SquareArrowOutUpRightIcon
-                      aria-hidden="true"
-                      className="text-muted-foreground"
-                    />
-                    <MenuItemLabel>
-                      <T>Open Locally</T>
-                    </MenuItemLabel>
-                  </MenuSubTrigger>
-                  <MenuSubPopup>
-                    {localMirrorOptions.map(({ label, Icon, value, kind }) => (
-                      <MenuItem
-                        density={presentation === "menu" ? "touch" : "default"}
-                        disabled={!openInCwd}
-                        key={`local:${value}`}
-                        onClick={() => {
-                          void openInWithTransport(value, "local-mirror");
-                        }}
-                      >
-                        <Icon aria-hidden="true" className={getOpenInIconClass(kind)} />
-                        <MenuItemLabel>{label}</MenuItemLabel>
-                      </MenuItem>
-                    ))}
-                  </MenuSubPopup>
-                </MenuSub>
-              )}
-            </>
-          ) : null}
-          {openIn.mode.kind === "remote-ssh" && !remoteHintSeen && (
-            <MenuItem density={presentation === "menu" ? "touch" : "default"} disabled>
-              {environmentLabel !== null
-                ? gt("Opens over SSH. Needs your key on {environment}", {
-                    environment: environmentLabel,
-                  })
-                : gt("Opens over SSH. Needs your key on this machine")}
-            </MenuItem>
-          )}
-        </>
-      )}
-    </>
-  );
+            )}
+          </>
+        )}
+        {isLocalMirror && activeWorkspaceMirror !== null && (
+          <LocalMirrorDropdownItems mirror={activeWorkspaceMirror} density={density} />
+        )}
+        {(isLocalMirror || mode.kind === "remote-ssh") && (
+          <AlternateTransportMenu
+            options={isLocalMirror ? sshOptions : localMirrorOptions}
+            label={isLocalMirror ? <T>Open over SSH</T> : <T>Open Locally</T>}
+            keyPrefix={isLocalMirror ? "ssh" : "local"}
+            density={density}
+            disabled={!openInCwd}
+            onSelect={(ed) => void openInTarget(ed, isLocalMirror ? "remote-ssh" : "local-mirror")}
+          />
+        )}
+        {mode.kind === "remote-ssh" && !remoteHintSeen && (
+          <MenuItem density={density} disabled>
+            {environmentLabel !== null
+              ? gt("Opens over SSH. Needs your key on {environment}", {
+                  environment: environmentLabel,
+                })
+              : gt("Opens over SSH. Needs your key on this machine")}
+          </MenuItem>
+        )}
+      </>
+    );
 
   if (presentation === "menu") {
     return (
       <>
         {primaryOption && (
           <MenuItem
-            density={presentation === "menu" ? "touch" : "default"}
+            density="touch"
             disabled={!openInCwd || !canOpenEditor || isTargetUnavailable(preferredTarget)}
             onClick={() => openInTarget(preferredTarget)}
             onPointerEnter={handlePrewarmHover}
             onFocus={handlePrewarmHover}
           >
-            <primaryOption.Icon className={cn("size-4", getOpenInIconClass(primaryOption.kind))} />
+            <primaryOption.Icon className={cn("size-4", iconClass(primaryOption.kind))} />
             <MenuItemLabel>
               <T>
                 Open in <Var>{primaryOption.label}</Var>
@@ -670,13 +500,12 @@ export const OpenInPicker = memo(function OpenInPicker({
         if (!preferredTarget) return;
 
         const label =
-          preferredProfile !== undefined
-            ? preferredProfile.name
-            : editorLabelForPlatform(
-                // SAFETY: preferredTarget is not a custom profile id, so it is a built-in EditorId.
-                preferredTarget as EditorId,
-                navigator.platform,
-              );
+          preferredProfile?.name ??
+          editorLabelForPlatform(
+            // SAFETY: preferredTarget is not a custom profile id, so it is a built-in EditorId.
+            preferredTarget as EditorId,
+            navigator.platform,
+          );
 
         void openInTarget(preferredTarget).then((opened) => {
           if (opened) announce(gt("Opened in {editor}", { editor: label }));
@@ -688,7 +517,7 @@ export const OpenInPicker = memo(function OpenInPicker({
           aria-hidden="true"
           className={cn(
             isPanel ? THREAD_DETAILS_PANEL_ICON_CLASS : "size-3.5",
-            getOpenInIconClass(primaryOption.kind),
+            iconClass(primaryOption.kind),
           )}
         />
       ) : isPanel ? (
@@ -707,29 +536,16 @@ export const OpenInPicker = memo(function OpenInPicker({
     </ThreadDetailsControl>
   );
 
-  const mirrorStatusBadge =
-    openIn.mode.kind === "local-mirror" ? (
-      <LocalMirrorStatusBadge
-        environmentId={environmentId}
-        isFile={openInCwdIsFile}
-        targetPath={openInCwd}
-        workspaceRoot={openInWorkspaceRoot}
-      />
-    ) : null;
-
-  const skippedLargeFilesControl =
-    skippedLargeFileEntries.length > 0 && openInCwd ? (
-      <LocalMirrorSkippedFilesControl
-        environmentId={environmentId}
-        environmentLabel={environmentLabel}
-        workspaceRoot={openInCwd}
-        skippedFiles={skippedLargeFileEntries}
-      />
-    ) : null;
-
   return (
     <>
-      {mirrorStatusBadge}
+      {openIn.mode.kind === "local-mirror" ? (
+        <LocalMirrorStatusBadge
+          environmentId={environmentId}
+          isFile={openInCwdIsFile}
+          targetPath={openInCwd}
+          workspaceRoot={openInWorkspaceRoot}
+        />
+      ) : null}
       <ActionGroup
         aria-label={gt("Open in editor")}
         role="group"
@@ -764,11 +580,7 @@ export const OpenInPicker = memo(function OpenInPicker({
                 }
               />
             }
-            label={
-              <>
-                <T>Choose editor</T>
-              </>
-            }
+            label={<T>Choose editor</T>}
           >
             <ChevronDownIcon
               aria-hidden="true"
@@ -784,7 +596,14 @@ export const OpenInPicker = memo(function OpenInPicker({
           </MenuPopup>
         </Menu>
       </ActionGroup>
-      {skippedLargeFilesControl}
+      {skippedLargeFileEntries.length > 0 && openInCwd ? (
+        <LocalMirrorSkippedFilesControl
+          environmentId={environmentId}
+          environmentLabel={environmentLabel}
+          workspaceRoot={openInCwd}
+          skippedFiles={skippedLargeFileEntries}
+        />
+      ) : null}
     </>
   );
 });

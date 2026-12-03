@@ -127,7 +127,11 @@ import { Button } from "./ui/button";
 import { stackedThreadToast, toastManager } from "./ui/toast";
 import { recordVisitForThread } from "../browserHistoryStore";
 import { contextMenuSourceOf, openContextMenuFromKeyboard } from "../contextMenuSource";
-import { useOpenInPreferredEditor, usePreferredEditor } from "../editorPreferences";
+import {
+  parseCustomOpenProfileTargetId,
+  useOpenInPreferredEditor,
+  usePreferredOpenTarget,
+} from "../editorPreferences";
 import { openInEditorMenuLabel } from "../editorLabels";
 import { resolveDiffThemeName } from "../lib/diffRendering";
 import { RenderErrorBoundary } from "./RenderErrorBoundary";
@@ -151,11 +155,7 @@ import { readLocalApi } from "../localApi";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { hostEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { cn } from "../lib/utils";
-import {
-  resolveOpenInAvailableEditors,
-  useOpenInDispatch,
-  type OpenInDispatchRequest,
-} from "../openInDispatch";
+import { resolveOpenInAvailableEditors, useOpenInDispatch } from "../openInDispatch";
 import { resolveRemoteOpenState } from "../remoteOpen";
 import { rightPanelHostRef, useRightPanelStore } from "../rightPanelStore";
 import { useOpenIssueLink } from "../lib/openIssueLink";
@@ -721,7 +721,7 @@ function useChatMarkdownState(
   const canOperatePreview = useEnvironmentScope(environmentId, AuthPreviewOperateScope);
   const isClientHost = useAtomValue(clientHostEnvironmentAtom(environmentId));
 
-  const openIn = useOpenInDispatch(environmentId, { reportFailure: false }, { isFileTarget: true });
+  const openIn = useOpenInDispatch(environmentId, { reportFailure: false });
 
   const downloadFile = useFileDownload(environmentId);
 
@@ -830,9 +830,11 @@ function useChatMarkdownState(
     desktopLocalEditors: openIn.desktopLocalEditors,
   });
 
+  const { customProfiles } = openIn;
+
   const canOpenFileInEditor =
     openIn.mode.kind === "local-exec" ||
-    (isLocalMirror && effectiveEditors.length > 0) ||
+    (isLocalMirror && (effectiveEditors.length > 0 || customProfiles.length > 0)) ||
     (openIn.mode.kind === "remote-ssh" && effectiveEditors.length > 0);
 
   const effectiveRevealLabel = isLocalMirror
@@ -842,43 +844,42 @@ function useChatMarkdownState(
   const canRevealFile =
     (openIn.mode.kind === "local-exec" && revealInFileManagerLabel !== undefined) || isLocalMirror;
 
-  const [preferredEditor] = usePreferredEditor(effectiveEditors);
-  const preferredEditorMenuLabel = openInEditorMenuLabel(preferredEditor, messages);
+  const [preferredTarget] = usePreferredOpenTarget(effectiveEditors, customProfiles);
+  const preferredProfileId = parseCustomOpenProfileTargetId(preferredTarget);
+
+  const preferredProfile =
+    preferredProfileId !== null
+      ? customProfiles.find((profile) => profile.id === preferredProfileId)
+      : undefined;
+
+  const preferredEditorMenuLabel =
+    preferredProfile !== undefined
+      ? gt("Open in {editor}", { editor: preferredProfile.name })
+      : openInEditorMenuLabel(
+          // SAFETY: when preferredProfile is undefined, preferredTarget is null or a built-in EditorId.
+          preferredProfileId === null ? (preferredTarget as EditorId | null) : null,
+          messages,
+        );
+
   const openInPreferredEditor = useOpenInPreferredEditor(environmentId, availableEditors, cwd);
 
-  const revealFileInFileManager = (filePath: string) => {
-    const request: Types.Mutable<
-      Extract<OpenInDispatchRequest, { readonly action: "open-editor" }>
-    > = {
+  const revealFileInFileManager = (filePath: string) =>
+    openIn.dispatch({
       action: "open-editor",
       targetPath: filePath,
       editor: "file-manager",
       isFile: true,
       reveal: true,
-    };
+      ...(cwd && { workspaceRoot: cwd }),
+    });
 
-    if (cwd) {
-      request.workspaceRoot = cwd;
-    }
-
-    return openIn.dispatch(request);
-  };
-
-  const copyLocalFilePath = (filePath: string) => {
-    const request: Types.Mutable<
-      Extract<OpenInDispatchRequest, { readonly action: "copy-local-path" }>
-    > = {
+  const copyLocalFilePath = (filePath: string) =>
+    openIn.dispatch({
       action: "copy-local-path",
       targetPath: filePath,
       isFile: true,
-    };
-
-    if (cwd) {
-      request.workspaceRoot = cwd;
-    }
-
-    return openIn.dispatch(request);
-  };
+      ...(cwd && { workspaceRoot: cwd }),
+    });
 
   const diffThemeName = resolveDiffThemeName(resolvedTheme);
 

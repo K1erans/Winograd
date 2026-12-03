@@ -329,7 +329,7 @@ import { useSideChat } from "./chat/useSideChat";
 import { sideThreadComposer, sideThreadKindOf } from "@t3tools/client-runtime/side-thread";
 import { useOpenSurfaceInMainView } from "../hooks/useOpenSurfaceInMainView";
 import { useRemoteOpenResolution } from "~/remoteOpen";
-import { useLocalMirrorPrewarm } from "~/state/localMirrorPrewarm";
+import { useLocalMirrorPrewarm } from "~/state/localMirrorStatus";
 import { shouldShowOpenInPicker } from "./chat/OpenInPicker.logic";
 import { useOpenFavoriteEditorShortcut } from "./chat/OpenInPickerShortcut";
 import { LocalMirrorConflictPanel } from "./localMirror/LocalMirrorConflictPanel";
@@ -2132,9 +2132,12 @@ export default function ChatView(props: ChatViewProps) {
     AuthFilesystemReadScope,
   );
 
+  const preferSshOpen = useClientSettings((settings) => settings.preferSshOpen) === true;
+
   useLocalMirrorPrewarm({
     enabled:
       !backgroundThread &&
+      !preferSshOpen &&
       remoteOpenResolution.isResolved &&
       remoteOpenState.mode !== "local-exec" &&
       remoteOpenResolution.serverSupportsLocalMirror === true &&
