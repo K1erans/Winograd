@@ -157,8 +157,11 @@ const remoteOpenResolutionAtom = Atom.family((environmentId: EnvironmentId) =>
         hostEnvironmentId: get(hostEnvironmentIdAtom),
       }),
       isResolved: true,
-      serverSupportsLocalMirror: presentation?.serverConfig?.localMirror !== undefined,
     };
+
+    if (presentation?.serverConfig != null) {
+      next.serverSupportsLocalMirror = presentation.serverConfig.localMirror !== undefined;
+    }
 
     if (entry.target.label) {
       next.environmentLabel = entry.target.label;

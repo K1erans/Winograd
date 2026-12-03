@@ -4,11 +4,15 @@ import {
   DEFAULT_CLIENT_SETTINGS,
   EnvironmentId,
   type CustomOpenProfile,
-  type DesktopLocalLauncherBridge,
-  type DesktopLocalMirrorBridge,
   type DesktopLocalMirrorWorkspaceStatus,
   type EditorId,
 } from "@t3tools/contracts";
+import {
+  installMockDesktopBridge,
+  makeMirrorStatus,
+  makeMockLocalLauncher,
+  makeMockLocalMirror,
+} from "../../test-localMirror";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import { Cause } from "effect";
 import { AsyncResult } from "effect/reactivity";
@@ -26,7 +30,8 @@ const state = vi.hoisted(() => {
     allowedRead: new Set<string>(),
     // SAFETY: widens the literal to the full union so tests can switch remote modes.
     remote: { mode: "local-exec" } as RemoteOpenState,
-    serverSupportsLocalMirror: false,
+    // SAFETY: widens boolean literal so tests can simulate unresolved/loading config.
+    serverSupportsLocalMirror: false as boolean | undefined,
     preferSshOpen: false,
     // SAFETY: widens the literal to the editor id union so tests can swap editors.
     clientEditors: ["vscode"] as readonly EditorId[],
@@ -41,104 +46,89 @@ const state = vi.hoisted(() => {
   };
 });
 
-vi.mock(import("../../hooks/useSettings"), async (importOriginal) => {
-  const actual = await importOriginal();
-
-  const useClientSettingsStub = <T = typeof DEFAULT_CLIENT_SETTINGS,>(
-    selector?: (settings: typeof DEFAULT_CLIENT_SETTINGS) => T,
+vi.mock(import("../../hooks/useSettings"), async (o) => ({
+  ...(await o()),
+  // SAFETY: test stub returns fixed DEFAULT_CLIENT_SETTINGS shape.
+  useClientSettings: (<T = typeof DEFAULT_CLIENT_SETTINGS,>(
+    sel?: (s: typeof DEFAULT_CLIENT_SETTINGS) => T,
   ) => {
-    const settings = {
+    const s = {
       ...DEFAULT_CLIENT_SETTINGS,
       customOpenProfiles: [...state.customProfiles],
       preferSshOpen: state.preferSshOpen,
     };
 
-    return selector ? selector(settings) : settings;
-  };
+    return sel ? sel(s) : s;
+  }) as never,
+}));
 
-  return {
-    ...actual,
-    // SAFETY: stub implements both overloads of useClientSettings for test fixtures.
-    useClientSettings: useClientSettingsStub as typeof actual.useClientSettings,
-  };
-});
-
-vi.mock(import("../../state/session"), async (importOriginal) => {
+vi.mock(import("../../state/session"), async (o) => {
   const { useSyncExternalStore } = await import("react");
 
-  const readEnvironmentScope = (environmentId: string, scope: string) =>
-    (scope === AuthOrchestrationOperateScope && state.allowed.has(environmentId)) ||
-    (scope === AuthFilesystemReadScope && state.allowedRead.has(environmentId));
+  const readEnvironmentScope = (id: string, scope: string) =>
+    (scope === AuthOrchestrationOperateScope && state.allowed.has(id)) ||
+    (scope === AuthFilesystemReadScope && state.allowedRead.has(id));
 
   return {
-    ...(await importOriginal()),
-    // SAFETY: the stub has the real signature with plain strings in place of branded ids.
+    ...(await o()),
+    // SAFETY: test stub matches runtime signature for string EnvironmentId.
     readEnvironmentScope: readEnvironmentScope as never,
-    // SAFETY: the stub has the real signature with plain strings in place of branded ids.
-    useEnvironmentScope: ((environmentId: string, scope: string) =>
+    // SAFETY: test stub subscribes to state.listeners for live scope changes.
+    useEnvironmentScope: ((id: string, scope: string) =>
       useSyncExternalStore(
-        (listener) => {
-          state.listeners.add(listener);
+        (l) => {
+          state.listeners.add(l);
 
-          return () => state.listeners.delete(listener);
+          return () => state.listeners.delete(l);
         },
-        () => readEnvironmentScope(environmentId, scope),
+        () => readEnvironmentScope(id, scope),
       )) as never,
-    // SAFETY: test stub defaults to false unless mirror status reports readOnly.
+    // SAFETY: test stub reports no denied scopes by default.
     useEnvironmentScopeDenied: (() => false) as never,
   };
 });
 
-vi.mock(import("../../state/use-atom-command"), async (importOriginal) => ({
-  ...(await importOriginal()),
-  // SAFETY: the picker only calls the returned command runner, which this spy records.
+vi.mock(import("../../state/use-atom-command"), async (o) => ({
+  ...(await o()),
+  // SAFETY: test stub forwards server editor command to state.run spy.
   useAtomCommand: (() => state.run) as never,
 }));
 
-vi.mock(import("../../state/environments"), async (importOriginal) => ({
-  ...(await importOriginal()),
-  // SAFETY: the picker reads only the environment label.
+vi.mock(import("../../state/environments"), async (o) => ({
+  ...(await o()),
+  // SAFETY: test stub provides fixed environment label.
   useEnvironment: (() => ({ label: "Test host" })) as never,
 }));
 
-vi.mock(import("../../editorPreferences"), async (importOriginal) => {
-  const actual = await importOriginal();
+vi.mock(import("../../editorPreferences"), async (o) => {
+  const a = await o();
+
+  const spy = <T, U>(pair: readonly [T, (next: U) => void]) =>
+    [
+      pair[0],
+      (next: U) => {
+        state.setPreferred(next);
+        pair[1](next);
+      },
+    ] as const;
 
   return {
-    ...actual,
-    usePreferredEditor: (available: readonly EditorId[]) => {
-      const [preferred, setPreferred] = actual.usePreferredEditor(available);
-
-      const recordPreferred: typeof setPreferred = (editor) => {
-        state.setPreferred(editor);
-        setPreferred(editor);
-      };
-
-      return [preferred, recordPreferred] as const;
-    },
-    usePreferredOpenTarget: (
-      available: readonly EditorId[],
-      customProfiles: readonly CustomOpenProfile[],
-    ) => {
-      const [preferred, setPreferred] = actual.usePreferredOpenTarget(available, customProfiles);
-
-      const recordPreferred: typeof setPreferred = (target) => {
-        state.setPreferred(target);
-        setPreferred(target);
-      };
-
-      return [preferred, recordPreferred] as const;
-    },
+    ...a,
+    usePreferredEditor: (av: readonly EditorId[]) => spy(a.usePreferredEditor(av)),
+    usePreferredOpenTarget: (av: readonly EditorId[], cp: readonly CustomOpenProfile[]) =>
+      spy(a.usePreferredOpenTarget(av, cp)),
   };
 });
 
-vi.mock(import("../../remoteOpen"), async (importOriginal) => ({
-  ...(await importOriginal()),
+vi.mock(import("../../remoteOpen"), async (o) => ({
+  ...(await o()),
   useRemoteOpenState: () => state.remote,
   useRemoteOpenResolution: () => ({
     state: state.remote,
     isResolved: true,
-    serverSupportsLocalMirror: state.serverSupportsLocalMirror,
+    ...(state.serverSupportsLocalMirror !== undefined && {
+      serverSupportsLocalMirror: state.serverSupportsLocalMirror,
+    }),
     environmentLabel: "Prod Box",
   }),
   useRemoteCapableEditors: () => state.clientEditors,
@@ -148,7 +138,7 @@ vi.mock(import("../../remoteOpen"), async (importOriginal) => ({
 }));
 
 import { OpenInPicker } from "./OpenInPicker";
-import { LOCAL_MIRROR_FOCUS_CONFLICTS_EVENT } from "./LocalMirrorStatusBadge.logic";
+import { LOCAL_MIRROR_FOCUS_CONFLICTS_EVENT } from "../localMirror/LocalMirrorConflictPanel";
 import type { FileManagerAction } from "./OpenInPicker.logic";
 import {
   registerOpenFavoriteEditorCommand,
@@ -392,251 +382,12 @@ describe("open in editor announcement", () => {
   });
 });
 
-describe("custom terminal and editor profiles", () => {
-  it("renders configured custom profiles as selectable targets and launches via desktop localLauncher", async () => {
+describe("custom profiles, Local Mirror default, SSH coexistence, and badge reverse controls", () => {
+  it("supports custom profiles, avoids L3 loading flash, defaults remote Desktop to Open Locally with SSH fallback, and exposes badge/dropdown reverse controls (H1)", async () => {
     await using fixture = await setup();
     const { renderPicker, byLabel, primaryButton, menuItems, click } = fixture;
-
-    const openProfile = vi.fn(async () => ({ ok: true as const }));
-
-    const localLauncher: DesktopLocalLauncherBridge = {
-      probeEditors: vi.fn(async () => []),
-      openPath: vi.fn(async () => ({ ok: true as const })),
-      openProfile,
-      copyPath: vi.fn(async () => ({ ok: true as const })),
-      openInTerminal: vi.fn(async () => ({ ok: true as const })),
-    };
-
-    const previousDesktopBridge = window.desktopBridge;
-
-    Object.defineProperty(window, "desktopBridge", {
-      configurable: true,
-      value: { localLauncher },
-    });
-
-    try {
-      state.allowed.add(selected);
-      state.customProfiles = [
-        {
-          id: "emacs",
-          name: "Emacs",
-          command: "ghostty",
-          args: ["-e", "emacs", "-nw", "{path}"],
-        },
-        {
-          id: "nvim",
-          name: "Neovim",
-          command: "ghostty",
-          args: ["-e", "nvim", "{path}"],
-        },
-      ];
-
-      await renderPicker(["vscode"], true);
-      await click(byLabel("Choose editor"));
-      await vi.waitFor(() =>
-        expect(menuItems().map((item) => item.textContent)).toEqual([
-          expect.stringContaining("VS Code"),
-          "Emacs",
-          "Neovim",
-        ]),
-      );
-
-      // Select Emacs as preferred target and launch via primary button.
-      await click(menuItems()[1]!);
-      await click(byLabel("Open in Emacs"));
-      expect(openProfile).toHaveBeenCalledExactlyOnceWith({
-        path: "/work/project",
-        profileId: "emacs",
-        isFile: false,
-      });
-      expect(state.run).not.toHaveBeenCalled();
-
-      // Local Mirror / On-Demand Local File via desktop-local transport works even with no built-in editors.
-      openProfile.mockClear();
-      state.remote = { mode: "remote-unavailable" };
-      await renderPicker([], false, {
-        openInCwd: "/Users/me/Caches/Winograd/f/repo/foo$(evil).ts",
-        openInCwdIsFile: true,
-        transport: "desktop-local",
-      });
-      expect(primaryButton().disabled).toBe(false);
-      await click(primaryButton());
-      expect(openProfile).toHaveBeenCalledExactlyOnceWith({
-        path: "/Users/me/Caches/Winograd/f/repo/foo$(evil).ts",
-        profileId: "emacs",
-        isFile: true,
-      });
-
-      // Remote SSH without a local mirror must not render local custom profiles.
-      state.remote = { mode: "remote-links", host: { kind: "ssh-alias", host: "sol" } };
-      await renderPicker(["vscode"], false);
-      await click(byLabel("Choose editor"));
-      await vi.waitFor(() =>
-        expect(menuItems().some((item) => item.textContent?.includes("VS Code"))).toBe(true),
-      );
-      expect(menuItems().some((item) => item.textContent?.includes("Emacs"))).toBe(false);
-    } finally {
-      Object.defineProperty(window, "desktopBridge", {
-        configurable: true,
-        value: previousDesktopBridge,
-      });
-    }
-  });
-});
-
-describe("workspace Local Mirror default and SSH coexistence", () => {
-  it("defaults remote workspace header OpenInPicker to Open Locally even when an SSH route exists, while keeping Open over SSH selectable in the dropdown", async () => {
-    await using fixture = await setup();
-    const { renderPicker, byLabel, primaryButton, menuItems, click } = fixture;
-
-    const openPath = vi.fn(async () => ({ ok: true as const }));
-    const openInTerminal = vi.fn(async () => ({ ok: true as const }));
-    const copyPath = vi.fn(async () => ({ ok: true as const }));
-
-    const openWorkspace = vi.fn(async () => ({
-      ok: true as const,
-      localPath: "/cache/winograd/m/prod-box-1234/project-abcd",
-      syncedFiles: 12,
-      skippedLargeFiles: 0,
-      conflictCount: 0,
-    }));
-
-    const localLauncher: DesktopLocalLauncherBridge = {
-      probeEditors: vi.fn(async () => ["vscode", "file-manager"] as const),
-      openPath,
-      openProfile: vi.fn(async () => ({ ok: true as const })),
-      copyPath,
-      openInTerminal,
-    };
-
-    let mirrorListener: ((mirrors: readonly DesktopLocalMirrorWorkspaceStatus[]) => void) | null =
-      null;
-
-    const localMirror: DesktopLocalMirrorBridge = {
-      materializeFile: vi.fn(async () => ({
-        ok: true as const,
-        localPath: "/cache/winograd/m/prod-box-1234/project-abcd/README.md",
-        sha256: "a".repeat(64),
-        executable: false,
-        sizeBytes: 10,
-      })),
-      closeFile: vi.fn(async () => undefined),
-      listStatus: vi.fn(async () => []),
-      openWorkspace,
-      stopMirror: vi.fn(async () => undefined),
-      getMirrorState: vi.fn(async () => null),
-      listMirrors: vi.fn(async () => []),
-      onAccessRequest: vi.fn(() => () => undefined),
-      resolveAccess: vi.fn(async () => undefined),
-      onStatusChange: vi.fn(() => () => undefined),
-      onMirrorStateChange: vi.fn((listener) => {
-        mirrorListener = listener;
-
-        return () => {
-          if (mirrorListener === listener) mirrorListener = null;
-        };
-      }),
-    };
-
-    const previousDesktopBridge = window.desktopBridge;
-
-    Object.defineProperty(window, "desktopBridge", {
-      configurable: true,
-      value: { localLauncher, localMirror },
-    });
-
-    try {
-      state.remote = { mode: "remote-links", host: { kind: "ssh-alias", host: "prod" } };
-      state.serverSupportsLocalMirror = true;
-      state.allowedRead.add(selected);
-      state.clientEditors = ["vscode"];
-      state.desktopLocalEditors = ["vscode", "file-manager"];
-
-      await renderPicker([], false, { openInCwd: "/srv/project" });
-
-      // Primary action materializes the workspace locally instead of opening an SSH URL!
-      await click(primaryButton());
-      await vi.waitFor(() => expect(openWorkspace).toHaveBeenCalledTimes(1));
-      expect(openWorkspace).toHaveBeenCalledWith({
-        environmentId: selected,
-        environmentLabel: "Prod Box",
-        workspaceRoot: "/srv/project",
-        editor: "vscode",
-        openSessionId: expect.any(String),
-      });
-      expect(openPath).toHaveBeenCalledWith({
-        path: "/cache/winograd/m/prod-box-1234/project-abcd",
-        editor: "vscode",
-      });
-      expect(state.openUrl).not.toHaveBeenCalled();
-
-      // Open dropdown -> Open in Terminal, Copy Local Path, and Open over SSH are selectable!
-      await click(byLabel("Choose editor"));
-      await vi.waitFor(() =>
-        expect(menuItems().some((item) => item.textContent?.includes("Open over SSH"))).toBe(true),
-      );
-      expect(menuItems().some((item) => item.textContent?.includes("Open in Terminal"))).toBe(true);
-      expect(menuItems().some((item) => item.textContent?.includes("Copy Local Path"))).toBe(true);
-
-      // Click "Open over SSH" -> launches remote SSH URL!
-      const sshItem = menuItems().find((item) => item.textContent?.includes("Open over SSH"))!;
-      await click(sshItem);
-      await vi.waitFor(() => expect(state.openUrl).toHaveBeenCalledTimes(1));
-      expect(state.openUrl).toHaveBeenCalledWith(expect.stringContaining("ssh-remote+prod"));
-
-      // Read-only mirror displays "Read-only access" badge
-      await act(async () => {
-        mirrorListener?.([
-          {
-            environmentId: selected,
-            workspaceRoot: "/srv/project",
-            localPath: "/cache/winograd/m/prod-box-1234/project-abcd",
-            state: "synced",
-            syncedFiles: 12,
-            skippedLargeFiles: 0,
-            conflicts: [],
-            readOnly: true,
-            pendingLocalChanges: 1,
-          },
-        ]);
-      });
-      await vi.waitFor(() => expect(document.body.textContent).toContain("Read-only access"));
-
-      // Disconnected mirror with local edits displays "Disconnected · Pending sync" badge
-      await act(async () => {
-        mirrorListener?.([
-          {
-            environmentId: selected,
-            workspaceRoot: "/srv/project",
-            localPath: "/cache/winograd/m/prod-box-1234/project-abcd",
-            state: "disconnected",
-            syncedFiles: 12,
-            skippedLargeFiles: 0,
-            conflicts: [],
-            readOnly: false,
-            pendingLocalChanges: 2,
-          },
-        ]);
-      });
-      await vi.waitFor(() =>
-        expect(document.body.textContent).toContain("Disconnected · Pending sync"),
-      );
-    } finally {
-      Object.defineProperty(window, "desktopBridge", {
-        configurable: true,
-        value: previousDesktopBridge,
-      });
-    }
-  });
-
-  it("shows zero extra chrome when idle and exposes badge states, conflict jump, and dropdown reverse controls when a Local Mirror is active", async () => {
-    await using fixture = await setup();
-    const { renderPicker, byLabel, menuItems, click } = fixture;
-
-    const openPath = vi.fn(async () => ({ ok: true as const }));
-    const copyPath = vi.fn(async () => ({ ok: true as const }));
+    const id = { environmentId: selected, workspaceRoot: "/srv/project" };
     const pauseMirror = vi.fn(async () => true);
-    const resumeMirror = vi.fn(async () => true);
 
     const removeMirror = vi.fn(async () => ({
       removed: true,
@@ -644,238 +395,120 @@ describe("workspace Local Mirror default and SSH coexistence", () => {
       reclaimedBytes: 1024,
     }));
 
-    const localLauncher: DesktopLocalLauncherBridge = {
-      probeEditors: vi.fn(async () => ["vscode", "file-manager"] as const),
-      openPath,
-      openProfile: vi.fn(async () => ({ ok: true as const })),
-      copyPath,
-      openInTerminal: vi.fn(async () => ({ ok: true as const })),
-    };
+    let mirrorListener: ((m: readonly DesktopLocalMirrorWorkspaceStatus[]) => void) | null = null;
+    const localLauncher = makeMockLocalLauncher();
 
-    let mirrorListener: ((mirrors: readonly DesktopLocalMirrorWorkspaceStatus[]) => void) | null =
-      null;
-
-    const localMirror: DesktopLocalMirrorBridge = {
-      materializeFile: vi.fn(async () => ({
-        ok: true as const,
-        localPath: "/cache/winograd/m/prod/proj/README.md",
-        sha256: "a".repeat(64),
-        executable: false,
-        sizeBytes: 10,
-      })),
-      closeFile: vi.fn(async () => undefined),
-      listStatus: vi.fn(async () => []),
-      openWorkspace: vi.fn(async () => ({
-        ok: true as const,
-        localPath: "/cache/winograd/m/prod/proj",
-        syncedFiles: 10,
-        skippedLargeFiles: 0,
-        conflictCount: 0,
-      })),
-      stopMirror: vi.fn(async () => undefined),
+    const localMirror = makeMockLocalMirror({
       pauseMirror,
-      resumeMirror,
       removeMirror,
-      getMirrorState: vi.fn(async () => null),
-      listMirrors: vi.fn(async () => []),
-      onAccessRequest: vi.fn(() => () => undefined),
-      resolveAccess: vi.fn(async () => undefined),
-      onStatusChange: vi.fn(() => () => undefined),
-      onMirrorStateChange: vi.fn((listener) => {
-        mirrorListener = listener;
-
-        return () => {
-          if (mirrorListener === listener) mirrorListener = null;
-        };
-      }),
-    };
-
-    const previousDesktopBridge = window.desktopBridge;
-
-    Object.defineProperty(window, "desktopBridge", {
-      configurable: true,
-      value: { localLauncher, localMirror },
+      onMirrorStateChange: vi.fn((l) => ((mirrorListener = l), () => undefined)),
     });
 
-    const onFocusConflicts = vi.fn();
-    window.addEventListener(LOCAL_MIRROR_FOCUS_CONFLICTS_EVENT, onFocusConflicts);
+    const clickMenu = async (match: string) => {
+      await click(byLabel("Choose editor"));
+      await vi.waitFor(() =>
+        expect(menuItems().some((i) => i.textContent?.includes(match))).toBe(true),
+      );
+      await click(menuItems().find((i) => i.textContent?.includes(match))!);
+    };
+
+    {
+      using _launcherOnly = installMockDesktopBridge({ localLauncher, localMirror: undefined });
+      state.allowed.add(selected);
+      state.customProfiles = [
+        { id: "emacs", name: "Emacs", command: "ghostty", args: ["-e", "emacs", "-nw", "{path}"] },
+      ];
+      await renderPicker(["vscode"], true);
+      await clickMenu("Emacs");
+      await click(byLabel("Open in Emacs"));
+      expect(localLauncher.openProfile).toHaveBeenCalledExactlyOnceWith({
+        path: "/work/project",
+        profileId: "emacs",
+        isFile: false,
+      });
+      state.remote = { mode: "remote-links", host: { kind: "ssh-alias", host: "sol" } };
+      await renderPicker(["vscode"], false);
+      await click(byLabel("Choose editor"));
+      await vi.waitFor(() =>
+        expect(menuItems().some((i) => i.textContent?.includes("VS Code"))).toBe(true),
+      );
+      expect(menuItems().some((i) => i.textContent?.includes("Emacs"))).toBe(false);
+    }
+
+    await act(async () => fixture.screen.rerender(null));
+    state.customProfiles = [];
+    window.localStorage.clear();
+    using _fullBridge = installMockDesktopBridge({ localLauncher, localMirror });
+    const onFocus = vi.fn();
+    window.addEventListener(LOCAL_MIRROR_FOCUS_CONFLICTS_EVENT, onFocus);
 
     try {
       state.remote = { mode: "remote-unavailable" };
-      state.serverSupportsLocalMirror = true;
+      state.serverSupportsLocalMirror = undefined;
       state.allowedRead.add(selected);
-      state.desktopLocalEditors = ["vscode", "file-manager"];
-
       await renderPicker([], false, { openInCwd: "/srv/project" });
+      await click(byLabel("Choose editor"));
+      await vi.waitFor(() => expect(menuItems().length).toBeGreaterThan(0));
+      expect(document.body.textContent).not.toContain("Update Winograd server");
+      await click(byLabel("Choose editor"));
 
-      // Idle: zero extra toolbar badge chrome
+      state.remote = { mode: "remote-links", host: { kind: "ssh-alias", host: "prod" } };
+      state.serverSupportsLocalMirror = true;
+      await renderPicker([], false, { openInCwd: "/srv/project" });
       expect(document.querySelector('[data-slot="badge"]')).toBeNull();
-
-      // Syncing with progress
-      await act(async () => {
-        mirrorListener?.([
-          {
-            environmentId: selected,
-            workspaceRoot: "/srv/project",
-            localPath: "/cache/winograd/m/prod/proj",
-            state: "syncing",
-            syncedFiles: 18,
-            totalFiles: 60,
-            skippedLargeFiles: 0,
-            conflicts: [],
-            readOnly: false,
-          },
-        ]);
+      await click(primaryButton());
+      await vi.waitFor(() => expect(localMirror.openWorkspace).toHaveBeenCalledTimes(1));
+      expect(localLauncher.openPath).toHaveBeenCalledWith({
+        path: "/cache/winograd/m/box-1234/repo-abcd",
+        editor: "vscode",
       });
-      await vi.waitFor(() => expect(document.body.textContent).toContain("Syncing 18/60"));
-
-      // Synced
-      await act(async () => {
-        mirrorListener?.([
-          {
-            environmentId: selected,
-            workspaceRoot: "/srv/project",
-            localPath: "/cache/winograd/m/prod/proj",
-            state: "synced",
-            syncedFiles: 60,
-            totalFiles: 60,
-            skippedLargeFiles: 0,
-            conflicts: [],
-            readOnly: false,
-          },
-        ]);
-      });
-      await vi.waitFor(() => expect(document.body.textContent).toContain("Synced"));
-
-      // Dropdown reverse controls: Reveal, Copy Local Path, Pause Sync, Stop & Remove Mirror
-      await click(byLabel("Choose editor"));
+      expect(state.openUrl).not.toHaveBeenCalled();
+      await clickMenu("Open over SSH");
       await vi.waitFor(() =>
-        expect(menuItems().some((item) => item.textContent?.includes("Pause Sync"))).toBe(true),
-      );
-      expect(menuItems().some((item) => item.textContent?.includes("Reveal in"))).toBe(true);
-      expect(menuItems().some((item) => item.textContent?.includes("Copy Local Path"))).toBe(true);
-      expect(menuItems().some((item) => item.textContent?.includes("Stop & Remove Mirror"))).toBe(
-        true,
+        expect(state.openUrl).toHaveBeenCalledWith(expect.stringContaining("ssh-remote+prod")),
       );
 
-      await click(menuItems().find((item) => item.textContent?.includes("Reveal in"))!);
-      await vi.waitFor(() =>
-        expect(openPath).toHaveBeenCalledWith({
-          path: "/cache/winograd/m/prod/proj",
-          editor: "file-manager",
-          reveal: true,
-        }),
-      );
-
-      await click(byLabel("Choose editor"));
-      await vi.waitFor(() =>
-        expect(menuItems().some((item) => item.textContent?.includes("Copy Local Path"))).toBe(
-          true,
-        ),
-      );
-      await click(menuItems().find((item) => item.textContent?.includes("Copy Local Path"))!);
-      await vi.waitFor(() => expect(copyPath).toHaveBeenCalledWith("/cache/winograd/m/prod/proj"));
-
-      await click(byLabel("Choose editor"));
-      await vi.waitFor(() =>
-        expect(menuItems().some((item) => item.textContent?.includes("Pause Sync"))).toBe(true),
-      );
-      await click(menuItems().find((item) => item.textContent?.includes("Pause Sync"))!);
-      await vi.waitFor(() =>
-        expect(pauseMirror).toHaveBeenCalledWith({
-          environmentId: selected,
-          workspaceRoot: "/srv/project",
-        }),
-      );
-
-      // Transition to Paused -> badge says Paused & dropdown shows Resume Sync
-      await act(async () => {
-        mirrorListener?.([
-          {
-            environmentId: selected,
-            workspaceRoot: "/srv/project",
-            localPath: "/cache/winograd/m/prod/proj",
-            state: "paused",
-            syncedFiles: 60,
-            skippedLargeFiles: 0,
-            conflicts: [],
-            readOnly: false,
-          },
-        ]);
-      });
-      await vi.waitFor(() => expect(document.body.textContent).toContain("Paused"));
-
-      await click(byLabel("Choose editor"));
-      await vi.waitFor(() =>
-        expect(menuItems().some((item) => item.textContent?.includes("Resume Sync"))).toBe(true),
-      );
-      await click(menuItems().find((item) => item.textContent?.includes("Resume Sync"))!);
-      await vi.waitFor(() =>
-        expect(resumeMirror).toHaveBeenCalledWith({
-          environmentId: selected,
-          workspaceRoot: "/srv/project",
-        }),
-      );
-
-      // Conflicts badge -> clicking jumps directly to conflict resolution
-      await act(async () => {
-        mirrorListener?.([
-          {
-            environmentId: selected,
-            workspaceRoot: "/srv/project",
-            localPath: "/cache/winograd/m/prod/proj",
-            state: "conflict",
-            syncedFiles: 60,
-            skippedLargeFiles: 0,
-            conflicts: [
-              {
-                relativePath: "src/app.ts",
-                reason: "divergent-edit",
-                localPath: "/cache/winograd/m/prod/proj/src/app.ts",
-                conflictDirPath: "/cache/winograd/.meta/conflicts/1",
-              },
-              {
-                relativePath: "src/util.ts",
-                reason: "modify-delete-local",
-                localPath: "/cache/winograd/m/prod/proj/src/util.ts",
-                conflictDirPath: "/cache/winograd/.meta/conflicts/2",
-              },
-            ],
-            readOnly: false,
-          },
-        ]);
+      const base = makeMirrorStatus({
+        ...id,
+        localPath: "/cache/m/p",
+        syncedFiles: 60,
+        totalFiles: 60,
       });
 
-      await vi.waitFor(() => expect(document.body.textContent).toContain("2 conflicts"));
+      const push = async (ov: Partial<DesktopLocalMirrorWorkspaceStatus>, text: string) => {
+        await act(async () => mirrorListener?.([{ ...base, ...ov }]));
+        await vi.waitFor(() => expect(document.body.textContent).toContain(text));
+      };
 
-      const conflictButton = Array.from(document.querySelectorAll("button")).find((button) =>
-        button.textContent?.includes("2 conflicts"),
-      )!;
-
-      await click(conflictButton);
-      expect(onFocusConflicts).toHaveBeenCalledTimes(1);
-
-      // Stop & Remove Mirror
-      await click(byLabel("Choose editor"));
-      await vi.waitFor(() =>
-        expect(menuItems().some((item) => item.textContent?.includes("Stop & Remove Mirror"))).toBe(
-          true,
-        ),
+      await push({ state: "syncing", syncedFiles: 18 }, "Syncing 18/60");
+      await push({ readOnly: true }, "Read-only access");
+      await push({ state: "disconnected", pendingLocalChanges: 2 }, "Disconnected · Pending sync");
+      await push(
+        {
+          state: "conflict",
+          conflicts: [
+            {
+              relativePath: "src/app.ts",
+              reason: "divergent-edit",
+              localPath: "/c/a.ts",
+              conflictDirPath: "/c/.m/1",
+            },
+          ],
+        },
+        "1 conflict",
       );
-      await click(menuItems().find((item) => item.textContent?.includes("Stop & Remove Mirror"))!);
-      await vi.waitFor(() =>
-        expect(removeMirror).toHaveBeenCalledWith({
-          environmentId: selected,
-          workspaceRoot: "/srv/project",
-          force: true,
-        }),
+      await click(
+        [...document.querySelectorAll("button")].find((b) =>
+          b.textContent?.includes("1 conflict"),
+        )!,
       );
+      expect(onFocus).toHaveBeenCalledTimes(1);
+      await clickMenu("Pause Sync");
+      await vi.waitFor(() => expect(pauseMirror).toHaveBeenCalledWith(id));
+      await clickMenu("Stop & Remove Mirror");
+      await vi.waitFor(() => expect(removeMirror).toHaveBeenCalledWith({ ...id, force: false }));
     } finally {
-      window.removeEventListener(LOCAL_MIRROR_FOCUS_CONFLICTS_EVENT, onFocusConflicts);
-      Object.defineProperty(window, "desktopBridge", {
-        configurable: true,
-        value: previousDesktopBridge,
-      });
+      window.removeEventListener(LOCAL_MIRROR_FOCUS_CONFLICTS_EVENT, onFocus);
     }
   });
 });

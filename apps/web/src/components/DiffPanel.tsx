@@ -35,7 +35,9 @@ import { useCodeViewFileReveal } from "./diffs/useCodeViewFileReveal";
 import { useCodeViewScrollRestore } from "./diffs/useCodeViewScrollRestore";
 import { useFilesystemReadAccess } from "~/state/filesystem";
 import { useOpenInPreferredEditor } from "../editorPreferences";
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useFileContextMenuHandler } from "../fileContextMenu";
+import { m } from "../i18n/messages";
 import { type DraftId, useComposerDraftStore } from "../composerDraftStore";
 import { openDiffFilePrimaryAction, resolveDiffPathForWorkspace } from "../diffFileActions";
 import { toolCallDiff } from "../lib/toolCallDiff";
@@ -112,6 +114,7 @@ import {
 } from "./ui/menu";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
+import { toastManager } from "./ui/toast";
 import { useEnvironmentQuery, useEnvironmentQueryRefresh } from "../state/query";
 import { useAtomCommand } from "../state/use-atom-command";
 import { serverEnvironment } from "../state/server";
@@ -317,6 +320,7 @@ export default function DiffPanel({
   const openInPreferredEditor = useOpenInPreferredEditor(
     activeThread?.environmentId ?? null,
     serverConfig?.availableEditors ?? [],
+    activeCwd,
   );
 
   const getDiffFileContents = useAtomCommand(reviewEnvironment.diffFileContents);
@@ -1084,17 +1088,25 @@ export default function DiffPanel({
 
   const openDiffFile = (filePath: string) => {
     const repositoryFile = repositoryFileTarget(filePath);
+
+    const effectiveCwd =
+      repositoryFile?.insideThreadFolder === false ? repositoryFile.cwd : activeCwd;
+
     openDiffFilePrimaryAction({
       // The file viewer reads below the thread's folder; a repository outside it opens in the editor.
       threadRef: repositoryFile?.insideThreadFolder === false ? null : panelThreadRef,
       filePath: repositoryFile?.insideThreadFolder === false ? repositoryFile.path : filePath,
-      activeCwd: repositoryFile?.insideThreadFolder === false ? repositoryFile.cwd : activeCwd,
+      activeCwd: effectiveCwd,
       repositoryRoot: repositoryFile ? undefined : diffPathRepositoryRoot,
       openInEditor: (targetPath) => {
         void (async () => {
-          const result = await openInPreferredEditor(targetPath, { isFile: true });
+          const result = await openInPreferredEditor(targetPath, {
+            isFile: true,
+            workspaceRoot: effectiveCwd ?? undefined,
+          });
 
           if (Predicate.isTagged(result, "Failure") && !isAtomCommandInterrupted(result)) {
+            const error = squashAtomCommandFailure(result);
             console.warn(
               "Failed to open diff file in editor.",
               routeThreadRef
@@ -1102,13 +1114,18 @@ export default function DiffPanel({
                     operation: "open-diff-file",
                     environmentId: routeThreadRef.environmentId,
                     threadId: routeThreadRef.threadId,
-                    ...safeErrorLogAttributes(squashAtomCommandFailure(result)),
+                    ...safeErrorLogAttributes(error),
                   }
                 : {
                     operation: "open-diff-file",
-                    ...safeErrorLogAttributes(squashAtomCommandFailure(result)),
+                    ...safeErrorLogAttributes(error),
                   },
             );
+            toastManager.add({
+              type: "error",
+              title: gt("Unable to open file"),
+              description: thrownErrorMessage(error, m) ?? gt("An error occurred."),
+            });
           }
         })();
       },

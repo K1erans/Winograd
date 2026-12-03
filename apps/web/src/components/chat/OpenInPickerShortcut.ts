@@ -9,15 +9,10 @@ import { useEffect } from "react";
 
 import { parseCustomOpenProfileTargetId, usePreferredOpenTarget } from "../../editorPreferences";
 import { editorLabelForPlatform } from "../../editorLabels";
-import { useClientSettings } from "../../hooks/useSettings";
 import { isOpenFavoriteEditorShortcut } from "../../keybindings";
 import { m } from "../../i18n/messages";
 import { announce } from "../../lib/announce";
-import {
-  resolveAvailableCustomOpenProfiles,
-  resolveOpenInAvailableEditors,
-  useOpenInDispatch,
-} from "../../openInDispatch";
+import { resolveOpenInAvailableEditors, useOpenInDispatch } from "../../openInDispatch";
 import { registerCommands } from "../../shortcuts/dispatcher";
 import { Predicate } from "effect";
 
@@ -62,13 +57,7 @@ export function useOpenFavoriteEditorShortcut({
   openInCwd: string | null;
 }) {
   const openIn = useOpenInDispatch(environmentId, "open in editor");
-  const configuredProfiles = useClientSettings((settings) => settings.customOpenProfiles);
-
-  const customProfiles = resolveAvailableCustomOpenProfiles({
-    mode: openIn.mode,
-    hasDesktopLocalLauncher: openIn.hasDesktopLocalLauncher,
-    customProfiles: configuredProfiles,
-  });
+  const { customProfiles } = openIn;
 
   // Matches the picker: remote editors run on the viewing machine.
   const [preferredTarget] = usePreferredOpenTarget(

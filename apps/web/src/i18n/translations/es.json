@@ -1358,7 +1358,6 @@
   "c3b46a31a4d3999b": "Abrir en el editor",
   "2efbbd9bb89efd31": "Abrir en {editor}",
   "f683a9f4ff08d092": "Ningún editor disponible puede abrir {targetPath} en el entorno {environmentId}.",
-  "a9b663922945a4fa": "Esta conexión no puede abrir un editor en este entorno.",
   "0e573160f73e19bc": "El archivo no está disponible.",
   "868596d482a1a2bd": "Abrir",
   "f58caaa68c09fbeb": "Abrir con",
@@ -1367,6 +1366,13 @@
   "1d1bbe5b700afe63": "No se puede mostrar el archivo",
   "31dc19d033af2774": "No se puede abrir el enlace.",
   "029d8d0201aed231": "No se puede abrir Ajustes del Sistema.",
+  "67fd3c00f56c013d": "No se puede abrir {targetPath} porque no hay ningún entorno seleccionado.",
+  "87381b3a5f4b5299": "Actualiza el servidor de Winograd en este entorno para habilitar Abrir localmente.",
+  "f0ab324f8fa021c9": "Abrir localmente requiere Winograd Desktop.",
+  "c2c26ea04310f1e7": "No se puede abrir {targetPath} antes de que se resuelva la conexión del entorno.",
+  "19d15710b0e24960": "No se puede abrir {targetPath} porque no hay ninguna ruta de apertura disponible.",
+  "7471ce6166150303": "No se pudo abrir {targetPath}.",
+  "6d76a78fe46d6a64": "No se pudo abrir {targetPath} en {editor}.",
   "c017d9de659f29dc": "{completed} / {total} archivos · ~{seconds}s restantes",
   "2e2f1d470d1d3baa": "~{seconds}s restantes",
   "183b8b366a49c9e3": "{completed} / {total} archivos",
@@ -1374,15 +1380,9 @@
   "1afbba86a38b5773": "Abriendo espacio de trabajo localmente…",
   "00ad8aeed0a6c461": "Cancelar",
   "debde5d60190f851": "Abrir ahora",
-  "67fd3c00f56c013d": "No se puede abrir {targetPath} porque no hay ningún entorno seleccionado.",
-  "c2c26ea04310f1e7": "No se puede abrir {targetPath} antes de que se resuelva la conexión del entorno.",
-  "87381b3a5f4b5299": "Actualiza el servidor de Winograd en este entorno para habilitar Abrir localmente.",
-  "f0ab324f8fa021c9": "Abrir localmente requiere Winograd Desktop.",
-  "19d15710b0e24960": "No se puede abrir {targetPath} porque no hay ninguna ruta de apertura disponible.",
-  "7471ce6166150303": "No se pudo abrir {targetPath}.",
-  "6d76a78fe46d6a64": "No se pudo abrir {targetPath} en {editor}.",
-  "a4d43351599654ca": "Esta conexión no puede mostrar archivos en este entorno.",
   "dcf1f23da858cb04": "No se puede determinar la ruta relativa al espacio de trabajo para {path}.",
+  "a4d43351599654ca": "Esta conexión no puede mostrar archivos en este entorno.",
+  "a9b663922945a4fa": "Esta conexión no puede abrir un editor en este entorno.",
   "9af3083226778d3c": "Open VSX devolvió detalles del tema con formato incorrecto.",
   "b42cb65fd27d4d34": "Open VSX tardó demasiado en responder.",
   "6521de72c1ad5528": "La búsqueda de Open VSX no está disponible ahora mismo.",
@@ -1985,30 +1985,6 @@
   "50582c6b45965a9f": "Navegar",
   "9db16884c1c9d324": "Atrás",
   "480646ceb98c7163": "Cerrar",
-  "2d4ad0d8c54de0c5": "Abrir espacio de trabajo localmente",
-  "5cb266754fbd8109": "Copiar ruta local del espacio de trabajo",
-  "25eceaf5c7bd78ca": "Ruta local del espacio de trabajo copiada",
-  "18bebb5d11e343e0": "Detenido",
-  "c42652f80d165f09": "{count, plural, one {{count} conflicto} other {{count} conflictos}}",
-  "0a1ab3194d17d5de": "En pausa",
-  "752fa31f9a4b7702": "Desconectado",
-  "3fa5261ce7d65629": "Sincronizando",
-  "616de1f7bbe4d596": "Error de sincronización",
-  "51c48c925d4f29a9": "Sincronizado",
-  "8cf699ae75fd8067": "Fijados",
-  "34737b06f43e064e": "Abrir",
-  "e43a7de7d09a98c5": "Mostrar",
-  "a4a37f3abd1bfa20": "Copiar ruta local",
-  "2c58a09e72c37909": "Ruta local copiada",
-  "0bbc696a1877702d": "Desfijar",
-  "fe1b97262b7c8f9f": "Fijar",
-  "7dfdea830c32e8e6": "Reanudar sincronización",
-  "07688728b21f759e": "Pausar sincronización",
-  "609a5fafd4774bc8": "Detener y eliminar",
-  "63bcab23cba1cee1": "Local Mirror detenido y eliminado",
-  "0cb0b7a1e709b572": "Espejos activos",
-  "355444b09964a761": "No hay Local Mirrors activos",
-  "644de07e61f62aa1": "Local Mirrors",
   "32fc9124998ebc18": "Local",
   "1c4158d741eec5da": "{label} (local)",
   "a12a4958ca6b924b": "Puerto {port} reenviado",
@@ -2105,6 +2081,7 @@
   "9614272348cc04cf": "Último turno",
   "605eca74c2ded999": "Carpeta del proyecto",
   "e6ae3a0fbf3eb49e": "El contenido de los archivos del diff no está disponible para esta selección.",
+  "707dcfa79035726d": "No se puede abrir el archivo",
   "70ce7bcd1b31f269": "Alcance del diff: {scope}",
   "136a9f06ea0fb95e": "Abrir el commit {sha}",
   "adf30e52bcbb12c6": "Comprobando el acceso a los archivos...",
@@ -2239,7 +2216,6 @@
   "693e5ab425b5ca03": "Se actualizó {ref} desde upstream",
   "21c91dccca84c8c7": "{ref} ya está sincronizada.",
   "b878f0bae5cf772e": "No se pueden abrir editores.",
-  "707dcfa79035726d": "No se puede abrir el archivo",
   "0282c27e763f6e1d": "Falló la inicialización de Git",
   "72941c977ef9beab": "HEAD desacoplado: crea una rama y haz checkout para activar las acciones de push y de {term, select, mr {merge request} cr {solicitud de cambios} other {pull request}}.",
   "9130ab3c1d3a51e4": "Acciones de Git para {name}",
@@ -3214,6 +3190,15 @@
   "c646366e142ba05f": "El estado de WSL del escritorio no está disponible.",
   "228dcd284ea651b3": "No se pudo cargar el estado de WSL.",
   "b08d105dd2553f8d": "El proyecto no apareció en la app de escritorio.",
+  "1dbe2aa3d4239f41": "No se pudo descargar {path}",
+  "8be428eb65cc8bc2": "Se descargó {path} en Local Mirror",
+  "717bc68558d08034": "Se descargó {path}",
+  "b4fb5b8b449aedc5": "Guardado en tu Local Mirror ({size}).",
+  "fce7a71f1eff6f2e": "¿Eliminar Local Mirror con {edits} cambios sin enviar y {conflicts} conflictos sin resolver? Los cambios locales se eliminarán de forma permanente.",
+  "c4bf2e4c6998a25f": "Este Local Mirror tiene cambios locales sin enviar o conflictos sin resolver. Eliminarlo borrará permanentemente los cambios locales. ¿Eliminar de todos modos?",
+  "63bcab23cba1cee1": "Local Mirror detenido y eliminado",
+  "cff66f5b80d7ce0b": "{size} liberados.",
+  "96ad1b961b43ca61": "No se pudo eliminar Local Mirror",
   "bf45d68027d21097": "{organization} desactivó los datos de uso del producto.",
   "d85822b18e9475df": "Gestionado por {organization}.",
   "a6dd531d58080010": "Conéctate a este servidor para comprobar las versiones.",
@@ -3863,35 +3848,6 @@
     "…"
   ],
   "c3e8cd9bf44e2f43": "Se muestra lo que se leyó antes.",
-  "5a854e60020eb481": "Sincronización de Local Mirror detenida por el interruptor de seguridad. Haz clic para revisar.",
-  "9e6ebafa310236ff": "Haz clic para revisar y resolver los conflictos de Local Mirror.",
-  "d9d97b8dfb5259ee": "La sincronización de Local Mirror está pausada. Reanúdala desde el menú Abrir en.",
-  "9a156c15dd2a6daf": "Sincronizando {completed}/{total}",
-  "4199f0f26a43a58c": "Sincronizando archivos de Local Mirror con el entorno remoto.",
-  "4a8f5b9df30a1ef6": "Local Mirror encontró un error de sincronización.",
-  "4d45a877213f5419": "{count, plural, one {{count} edición local no se sincronizará con acceso de solo lectura} other {{count} ediciones locales no se sincronizarán con acceso de solo lectura}}",
-  "6adfe09c4f9b0dc9": "Los cambios remotos se sincronizan localmente; las ediciones locales no se envían.",
-  "ed447281261f2d0e": "Acceso de solo lectura",
-  "62938a0c4780d9fb": "{count, plural, one {{count} cambio local esperando sincronizarse al reconectar} other {{count} cambios locales esperando sincronizarse al reconectar}}",
-  "12de55d3bd223398": "Desconectado · Sincronización pendiente",
-  "0c27cd5a824982df": "Los archivos locales siguen siendo editables sin conexión y se reconcilian automáticamente al reconectar.",
-  "66cc940e74b61197": "{count, plural, one {Local Mirror sincronizado ({count} archivo)} other {Local Mirror sincronizado ({count} archivos)}}",
-  "2bb9fa4175941700": "Sincronización de Local Mirror reanudada",
-  "d0969cde7b9ee9d5": "Sincronización de Local Mirror pausada",
-  "8d94e5062f4983f3": "{count, plural, one {Resolver {count} conflicto} other {Resolver {count} conflictos}}",
-  "86ded55625ff2474": "Revisar espejo detenido",
-  "d5cc694dfc533b8e": [
-    "Mostrar en ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    }
-  ],
-  "0f08a51ca474111b": "Copiar ruta local",
-  "20ef9aaa60e8b031": "Reanudar sincronización",
-  "81d0373376824c6c": "Pausar sincronización",
-  "b3a1109803f57feb": "Detener y eliminar espejo",
   "eb6e0584cf4a2a1d": "Lenguaje: {language}",
   "d76c606a3c519b78": "Desactivar ajuste de línea",
   "2b683498cee8c8a7": "Ajustar líneas",
@@ -4093,6 +4049,7 @@
   "893bb44a7b9c9094": "Actualizar",
   "9c1ae7fa9c9b2d0d": "No se muestran los pasos anteriores.",
   "19074843c7d134dc": "Aún no hay transcripción.",
+  "2c58a09e72c37909": "Ruta local copiada",
   "e1ae6781c12a346b": "Abrir",
   "29289ccea47676d9": "Actualiza el servidor de Winograd en {environment} para habilitar Abrir localmente",
   "35c551fa9463a28c": "Actualiza el servidor de Winograd para habilitar Abrir localmente",
@@ -4108,6 +4065,7 @@
   "3dc681f293a3d077": "Elegir editor",
   "a034c6eed75c3256": "No se encontraron editores instalados",
   "39ce2a154e198bcc": "Abrir en la terminal",
+  "0f08a51ca474111b": "Copiar ruta local",
   "384bf34e5448ae99": "Abrir por SSH",
   "829f3aed27fe17fb": "Abrir localmente",
   "dafffd8aabbe22d2": [
@@ -6194,11 +6152,73 @@
   "c9cae7bac5f42342": "Cargar más",
   "54f59582f641cbaf": "Issues",
   "01e7836447bcad93": "Issues asignadas a mí",
+  "18bebb5d11e343e0": "Detenido",
+  "ab49e8bc51c88d9b": "Sincronización de Local Mirror detenida por el interruptor de seguridad.",
+  "c42652f80d165f09": "{count, plural, one {{count} conflicto} other {{count} conflictos}}",
+  "9e6ebafa310236ff": "Haz clic para revisar y resolver los conflictos de Local Mirror.",
+  "0a1ab3194d17d5de": "En pausa",
+  "f111bf844014b190": "La sincronización de Local Mirror está en pausa.",
+  "12de55d3bd223398": "Desconectado · Sincronización pendiente",
+  "752fa31f9a4b7702": "Desconectado",
+  "f969e19c74b04e77": "Los archivos locales siguen siendo editables sin conexión y se sincronizan al reconectar.",
+  "616de1f7bbe4d596": "Error de sincronización",
+  "0307e971be95912e": "Error de sincronización de Local Mirror.",
+  "9a156c15dd2a6daf": "Sincronizando {completed}/{total}",
+  "3fa5261ce7d65629": "Sincronizando",
+  "8bb46945f034b9ed": "Sincronizando archivos de Local Mirror.",
+  "ed447281261f2d0e": "Acceso de solo lectura",
+  "6adfe09c4f9b0dc9": "Los cambios remotos se sincronizan localmente; las ediciones locales no se envían.",
+  "51c48c925d4f29a9": "Sincronizado",
+  "8c92d75afef92e6c": "Local Mirror sincronizado.",
+  "2bb9fa4175941700": "Sincronización de Local Mirror reanudada",
+  "d0969cde7b9ee9d5": "Sincronización de Local Mirror pausada",
+  "8d94e5062f4983f3": "{count, plural, one {Resolver {count} conflicto} other {Resolver {count} conflictos}}",
+  "86ded55625ff2474": "Revisar espejo detenido",
+  "0376bb5480ef5e61": "{count, plural, one {# archivo grande omitido} other {# archivos grandes omitidos}}",
+  "0df2b68a4e312f2e": "{count} >10 MB",
+  "ff278f12e5c8cfc1": "{size} · Supera el límite de 100 MB",
+  "393bc0976db574e9": "Eliminado en remoto",
+  "cd4b1212c2667a8a": "Eliminado localmente",
+  "c038980065605d14": "Conflicto de tipo",
+  "15acc24a0e8850e1": "Edición divergente",
+  "05f7672a479a53af": "Conflicto de mayúsculas/minúsculas",
+  "90d31025b42c4f5b": "Colisión Unicode",
+  "89ac901ecc40f317": "{count, plural, one {Local Mirror: {count} archivo retenido en conflicto} other {Local Mirror: {count} archivos retenidos en conflicto}}",
   "7f7e2a140749e0b6": "No se pudo leer el diff del conflicto.",
-  "78231996c366810b": "Eliminado en remoto",
-  "f1d76c327d6e9d59": "Eliminado localmente",
-  "faa8cc50b52563d8": "Conflicto de tipo",
-  "d07e8fcf93460f22": "Edición divergente",
+  "50b4b64b58649574": "Se excluyó {directory} para esta apertura",
+  "0a02e91e583e0311": "Esta conexión no puede guardar la configuración del proyecto, por lo que la exclusión solo se aplica a esta sesión de sincronización.",
+  "f04ed4f3ea225b80": "{count} archivos · {size}",
+  "2d4ad0d8c54de0c5": "Abrir espacio de trabajo localmente",
+  "5cb266754fbd8109": "Copiar ruta local del espacio de trabajo",
+  "25eceaf5c7bd78ca": "Ruta local del espacio de trabajo copiada",
+  "a6db9881784e85d0": "En caché",
+  "fa2435c6bda3447d": "Sincronización pendiente",
+  "8cf699ae75fd8067": "Fijados",
+  "34737b06f43e064e": "Abrir",
+  "e43a7de7d09a98c5": "Mostrar",
+  "a4a37f3abd1bfa20": "Copiar ruta local",
+  "0bbc696a1877702d": "Desfijar",
+  "fe1b97262b7c8f9f": "Fijar",
+  "7dfdea830c32e8e6": "Reanudar sincronización",
+  "07688728b21f759e": "Pausar sincronización",
+  "609a5fafd4774bc8": "Detener y eliminar",
+  "0cb0b7a1e709b572": "Espejos activos",
+  "355444b09964a761": "No hay Local Mirrors activos",
+  "644de07e61f62aa1": "Local Mirrors",
+  "d5cc694dfc533b8e": [
+    "Mostrar en ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
+  "20ef9aaa60e8b031": "Reanudar sincronización",
+  "81d0373376824c6c": "Pausar sincronización",
+  "b3a1109803f57feb": "Detener y eliminar espejo",
+  "a60c86823303fbf1": "Archivos grandes omitidos",
+  "c144df6d9d5afc6e": "Los archivos mayores de 10 MB se omiten durante la sincronización masiva de Local Mirror. Descarga archivos individuales bajo demanda hasta 100 MB.",
+  "bff944189ba9c100": "Descargar",
   "7c607e556bb854db": "Conservar modificado",
   "564918b423f6b1a9": "Conservar local",
   "e1bacc0441acc4d0": "Confirmar eliminación",
@@ -6228,43 +6248,6 @@
   ],
   "693e9e96acedeb29": "Restaurar desde remoto",
   "c0d0ee6db3127741": "Conservar archivos locales",
-  "347d957067516294": [
-    "Local Mirror:",
-    " ",
-    {
-      "t": "Plural",
-      "i": 1,
-      "d": {
-        "b": {
-          "one": {
-            "t": "C2",
-            "i": 2,
-            "c": [
-              {
-                "i": 3,
-                "k": "_gt_value_3",
-                "v": "v"
-              },
-              " archivo retenido en conflicto"
-            ]
-          },
-          "other": {
-            "t": "C2",
-            "i": 2,
-            "c": [
-              {
-                "i": 3,
-                "k": "_gt_value_3",
-                "v": "v"
-              },
-              " archivos retenidos en conflicto"
-            ]
-          }
-        },
-        "t": "p"
-      }
-    }
-  ],
   "6cd4a736cee86ad5": "Los demás archivos siguen sincronizándose con normalidad",
   "39121a3c16b564c7": "Ver diff",
   "4cca83d61036e828": [
@@ -6278,13 +6261,9 @@
   "ec235748c544b77d": "Almacenado fuera del árbol en los metadatos de Local Mirror. Resolverlo converge ambos lados y libera la retención sin interrumpir los turnos del agente en curso.",
   "465f78d09313ef0e": "Cargando diff del conflicto…",
   "cf00a4a22f957940": "Conflicto de archivo binario. Elige qué lado conservar.",
-  "6cb3a115edd5f9dd": "Ocultar ancestro común",
-  "201cefb68b79a31c": "Mostrar ancestro común",
-  "50b4b64b58649574": "Se excluyó {directory} para esta apertura",
-  "0a02e91e583e0311": "Esta conexión no puede guardar la configuración del proyecto, por lo que la exclusión solo se aplica a esta sesión de sincronización.",
-  "f04ed4f3ea225b80": "{count} archivos · {size}",
+  "195ab59085ad9eb6": "Ancestro común",
   "10504053179a3609": "Se detectó un espacio de trabajo grande antes de sincronizar Local Mirror",
-  "2aa5b84630168c1f": [
+  "eaefde08558065f1": [
     "Este espacio de trabajo tiene ",
     {
       "i": 1,
@@ -6311,19 +6290,8 @@
     },
     ". Excluye directorios pesados abajo para mantener Local Mirror rápido, o continúa de todos modos."
   ],
-  "19b0a71276a9ee3b": "Directorios más pesados",
   "2981004ff13e9cea": "Excluir directorio",
   "d2222ac9a58e8124": "Continuar de todos modos",
-  "1dbe2aa3d4239f41": "No se pudo descargar {path}",
-  "8be428eb65cc8bc2": "Se descargó {path} en Local Mirror",
-  "717bc68558d08034": "Se descargó {path}",
-  "b4fb5b8b449aedc5": "Guardado en tu Local Mirror ({size}).",
-  "0376bb5480ef5e61": "{count, plural, one {# archivo grande omitido} other {# archivos grandes omitidos}}",
-  "0df2b68a4e312f2e": "{count} >10 MB",
-  "ff278f12e5c8cfc1": "{size} · Supera el límite de 100 MB",
-  "a60c86823303fbf1": "Archivos grandes omitidos",
-  "c144df6d9d5afc6e": "Los archivos mayores de 10 MB se omiten durante la sincronización masiva de Local Mirror. Descarga archivos individuales bajo demanda hasta 100 MB.",
-  "bff944189ba9c100": "Descargar",
   "3a883fbaed8d7561": "App",
   "3cc7159b902f36ec": "Acceso",
   "a6615c82020deb59": "Conectar",
@@ -8591,56 +8559,6 @@
   "b1137657751dd7f0": "Copiar de…",
   "5bcce79726ce6ad8": "No hay opciones personalizadas. El cuadro de mensaje usa las opciones predeterminadas del proveedor.",
   "b584f8e39d1179c7": "Opción personalizada",
-  "9eb3462cbf4930d9": "Terminales y editores personalizados",
-  "8101bb8e3c7427bf": "Subir {name}",
-  "bdedd5c7764a77a0": "Bajar {name}",
-  "34901bb929deb832": "Eliminar {name}",
-  "e07b04470b953ef2": "{count, plural, one {Vista previa de argv ({count} arg)} other {Vista previa de argv ({count} args)}}",
-  "3b6d6a39e1905299": "Introduce un nombre de perfil.",
-  "44a776cb9205cc45": "Los nombres de perfil deben tener {max} caracteres o menos.",
-  "eb642334074c916b": "Introduce un nombre o ruta de ejecutable.",
-  "7c89b5b676314532": "El comando no puede contener saltos de línea ni caracteres de control.",
-  "78f00ed7f326b4b9": "Los perfiles pueden incluir como máximo {max} argumentos.",
-  "c586219e8c24ab10": "Los argumentos no pueden contener bytes nulos ni superar la longitud máxima.",
-  "093c68324c1b1280": "Añadir perfil",
-  "9032b121da1c0d55": "Perfiles de inicio locales",
-  "f92c5912dd5e4146": [
-    "Abre carpetas locales y espejos en editores de terminal o shells. Se guardan solo en este dispositivo y se ejecutan sin shell usando ",
-    {
-      "t": "code",
-      "i": 1,
-      "c": "{path}"
-    },
-    " y ",
-    {
-      "t": "code",
-      "i": 2,
-      "c": "{dir}"
-    },
-    "."
-  ],
-  "a6c875ab31ea4b8c": "Aún no hay perfiles personalizados. Añade uno para Emacs, Neovim, Helix o una shell personalizada para mostrarlo en el menú Abrir en y en los menús contextuales de archivos.",
-  "c30fb4f0a65cceb1": "Editar perfil",
-  "f256d224089a7086": "Nuevo perfil",
-  "884de2e3d3471a3a": "Ejemplos:",
-  "d57ea23193345f66": "Nombre del perfil",
-  "5772a96c29d1b1e0": "Argumentos",
-  "8266753019f92435": [
-    "Un argumento por línea. Usa ",
-    {
-      "t": "code",
-      "i": 1,
-      "c": "{path}"
-    },
-    " para el archivo o carpeta de destino, o ",
-    {
-      "t": "code",
-      "i": 2,
-      "c": "{dir}"
-    },
-    " para su carpeta."
-  ],
-  "8c30ddf6dd76a319": "Guardar perfil",
   "3e90738d0ff19a29": "Base de datos",
   "9e28cb72cb075933": "Recuperar espacio liberado de la base de datos",
   "881b21a84162fe36": "Estas bases de datos aún ocupan el espacio liberado al limpiar el historial.",
@@ -9094,6 +9012,7 @@
       "i": 1
     }
   ],
+  "093c68324c1b1280": "Añadir perfil",
   "1f404c456e5b2a0b": "Perfil en blanco",
   "d7671e975097e9e4": "Has alcanzado el límite de perfiles",
   "a56f001b70acbcf6": "Importar de",
@@ -9408,39 +9327,12 @@
   "fd4075c30c90bc03": "Winograd se reiniciará y volverá a ejecutar un servidor en este equipo.",
   "5741e027bc5d5e4c": "Reiniciar y desactivar",
   "e09686bd65886c10": "Reiniciar y activar",
-  "7379340566115c8f": "La API del portapapeles no está disponible al copiar el diagnóstico.",
-  "edba18e389556758": "No se pudo copiar el diagnóstico al portapapeles.",
-  "a6db9881784e85d0": "En caché",
-  "fa2435c6bda3447d": "Sincronización pendiente",
   "33494b671d1de9c7": "Disponible en Winograd Desktop",
   "77f4de107811865e": "Local Mirrors sincroniza espacios de trabajo remotos directamente a tu SSD sin SSH. Abre Winograd Desktop para configurar los ajustes de caché y el diagnóstico.",
-  "2b0f6a04d71b24fc": "Local Mirror eliminado",
-  "cff66f5b80d7ce0b": "{size} liberados.",
   "a8a887551da48b12": "Caché de Local Mirror vaciada",
   "04cf701d76ac8291": "{count, plural, one {Se eliminó {count} entrada ({size} liberados).} other {Se eliminaron {count} entradas ({size} liberados).}}",
-  "3d2278d986d0d95d": "Se descargó {file}",
-  "9e7c8a27177b9815": "No se pudo descargar {file}",
-  "dcefb67ed77440a8": "Uso de disco local",
-  "160b65087ea08184": "Uso de caché de Local Mirror",
-  "e6f03349a1a88b2a": "Límite de caché",
-  "329e531108bcf939": "Espacio máximo en el SSD local para espejos sincronizados. Siempre se limita automáticamente al 10 % del espacio libre en disco.",
-  "df7d7dacbae6c9f5": "{gb} GB",
-  "8634f0276a355f6d": "Limpieza automática",
-  "f134a5db3572b6f3": "Eliminar automáticamente los espejos inactivos y no fijados según TTL de frecuencia y uso reciente para mantenerse bajo el límite de caché.",
-  "ee3a66ad96763e18": "Limpiar archivos individuales al salir",
-  "cb4f90f5465c3115": "Eliminar los archivos locales bajo demanda sin cambios al cerrar Winograd Desktop.",
-  "41bd65bfe0b3b812": "Precalentamiento predictivo",
-  "a8801f5912ebc903": "Precalentar silenciosamente las cachés de Wave 0+1 y deltas de worktree en segundo plano. Desactívalo en redes medidas.",
-  "f6a3faa16f549e6d": "Preferir Abrir por SSH",
-  "5aec809b877a65ce": "Usar Abrir por SSH como acción predeterminada cuando exista una ruta SSH en lugar de Abrir localmente.",
-  "ce0e6cb04c2efdfc": "No hay espejos en caché",
-  "7508a6fc3b6d57d0": "Abre un espacio de trabajo remoto localmente desde el encabezado de cualquier hilo para crear un Local Mirror.",
-  "e5a246f241f9ed0b": "Mostrar {name}",
-  "e4d62109dcd8b51d": "No hay archivos grandes omitidos",
-  "7c4d8c0fc5c83f84": "Los archivos mayores de 10 MB se omiten durante la sincronización masiva y aparecen aquí para descargarlos bajo demanda.",
-  "f179301f4d74f94f": "{count, plural, one {{count} archivo grande omitido (> 10 MB)} other {{count} archivos grandes omitidos (> 10 MB)}}",
-  "d1b95715699c0c58": "Abre cualquier archivo omitido directamente desde el explorador de archivos para descargarlo bajo demanda (hasta 100 MB).",
-  "db166f1844e6ccef": "Actualizar diagnóstico",
+  "e309c43c39773324": "Diagnóstico copiado",
+  "edba18e389556758": "No se pudo copiar el diagnóstico al portapapeles.",
   "9cba6e7b0aefb5a4": "Wave 0 / Wave 1",
   "83373f7a24d99e1a": "Wave 2 / Wave 3",
   "dbe7b0698f6a16d5": "RTT (Último / Prom.)",
@@ -9449,174 +9341,94 @@
   "d833fdf9e5eed2d1": "Omitidos > 10 MB",
   "84b0090668809801": "Conflictos activos",
   "4d7c23d6f30c7ebd": "Búfer circular",
+  "8634f0276a355f6d": "Limpieza automática",
+  "f134a5db3572b6f3": "Eliminar automáticamente los espejos inactivos y no fijados según TTL de frecuencia y uso reciente para mantenerse bajo el límite de caché.",
+  "ee3a66ad96763e18": "Limpiar archivos individuales al salir",
+  "cb4f90f5465c3115": "Eliminar los archivos locales bajo demanda sin cambios al cerrar Winograd Desktop.",
+  "41bd65bfe0b3b812": "Precalentamiento predictivo",
+  "a8801f5912ebc903": "Precalentar silenciosamente las cachés de Wave 0+1 y deltas de worktree en segundo plano. Desactívalo en redes medidas.",
+  "f6a3faa16f549e6d": "Preferir Abrir por SSH",
+  "5aec809b877a65ce": "Usar Abrir por SSH como acción predeterminada cuando exista una ruta SSH en lugar de Abrir localmente.",
+  "e3db56e69a4201d5": "Usando {used} de {cap} de límite efectivo (limitado automáticamente al 10 % de {free} de disco libre).",
+  "9b854327491d0b29": "Usando {used} de {cap} de límite de caché.",
+  "dcefb67ed77440a8": "Uso de disco local",
+  "1e825ce284e1746e": "{mirrors, plural, one {{mirrors} espejo} other {{mirrors} espejos}} · {files, plural, one {{files} archivo individual} other {{files} archivos individuales}} · {pinned} fijados",
+  "160b65087ea08184": "Uso de caché de Local Mirror",
+  "e6f03349a1a88b2a": "Límite de caché",
+  "329e531108bcf939": "Espacio máximo en el SSD local para espejos sincronizados. Siempre se limita automáticamente al 10 % del espacio libre en disco.",
+  "df7d7dacbae6c9f5": "{gb} GB",
+  "ce0e6cb04c2efdfc": "No hay espejos en caché",
+  "7508a6fc3b6d57d0": "Abre un espacio de trabajo remoto localmente desde el encabezado de cualquier hilo para crear un Local Mirror.",
+  "0f56beaa3ee14d8f": "{size} · {opens, plural, one {{opens} apertura} other {{opens} aperturas}}",
+  "e5a246f241f9ed0b": "Mostrar {name}",
+  "e4d62109dcd8b51d": "No hay archivos grandes omitidos",
+  "7c4d8c0fc5c83f84": "Los archivos mayores de 10 MB se omiten durante la sincronización masiva y aparecen aquí para descargarlos bajo demanda.",
+  "db166f1844e6ccef": "Actualizar diagnóstico",
+  "447ba33b9aff534c": "Eliminar {pattern}",
+  "7e5581521514f45e": "Filtros de Local Mirror",
+  "b42f431d141db901": "Globs de inclusión",
+  "1452e1bda882b9ba": "Volver a incluir rutas específicas dentro de carpetas excluidas por defecto (por ejemplo, dist/public/**).",
+  "81ff6c3e02d44e99": "Borrar globs de inclusión",
+  "0f4ecb0ec4e3b788": "Globs de inclusión de Local Mirror",
+  "470657992aeea743": "dist/public/**",
+  "a124f0ee0c00496e": "Globs de exclusión",
+  "034d6b7365c050b1": "Omitir directorios pesados o patrones de archivo adicionales durante la sincronización masiva de Local Mirror (por ejemplo, datasets/** o *.parquet).",
+  "33504abc4aa73345": "Borrar globs de exclusión",
+  "78956dcc4d5e64a4": "Globs de exclusión de Local Mirror",
+  "8b288c3b43697bf3": "datasets/**",
+  "3b6d6a39e1905299": "Introduce un nombre de perfil.",
+  "eb642334074c916b": "Introduce un nombre o ruta de ejecutable.",
+  "cd870b763b1639d1": "Configuración de perfil no válida.",
+  "9eb3462cbf4930d9": "Terminales y editores personalizados",
+  "8101bb8e3c7427bf": "Subir {name}",
+  "bdedd5c7764a77a0": "Bajar {name}",
+  "34901bb929deb832": "Eliminar {name}",
   "3b14fb30ce68a37a": "Vaciar caché",
-  "c6f6b41777da3699": [
-    "Usando ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    " de ",
-    {
-      "i": 2,
-      "k": "_gt_value_2",
-      "v": "v"
-    },
-    " del límite efectivo (ajustado automáticamente al 10 % de ",
-    {
-      "i": 3,
-      "k": "_gt_value_3",
-      "v": "v"
-    },
-    " de disco libre)."
-  ],
-  "ea505a9312e3c20e": [
-    "Usando ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    " de ",
-    {
-      "i": 2,
-      "k": "_gt_value_2",
-      "v": "v"
-    },
-    " del límite de caché."
-  ],
-  "83faa99540a696f4": [
-    {
-      "t": "Plural",
-      "i": 1,
-      "d": {
-        "b": {
-          "one": {
-            "t": "C2",
-            "i": 2,
-            "c": [
-              {
-                "i": 3,
-                "k": "_gt_value_3",
-                "v": "v"
-              },
-              " espejo"
-            ]
-          },
-          "other": {
-            "t": "C2",
-            "i": 2,
-            "c": [
-              {
-                "i": 3,
-                "k": "_gt_value_3",
-                "v": "v"
-              },
-              " espejos"
-            ]
-          }
-        },
-        "t": "p"
-      }
-    },
-    " ",
-    "·",
-    " ",
-    {
-      "t": "Plural",
-      "i": 2,
-      "d": {
-        "b": {
-          "one": {
-            "t": "C3",
-            "i": 3,
-            "c": [
-              {
-                "i": 4,
-                "k": "_gt_value_4",
-                "v": "v"
-              },
-              " archivo individual"
-            ]
-          },
-          "other": {
-            "t": "C3",
-            "i": 3,
-            "c": [
-              {
-                "i": 4,
-                "k": "_gt_value_4",
-                "v": "v"
-              },
-              " archivos individuales"
-            ]
-          }
-        },
-        "t": "p"
-      }
-    },
-    " ",
-    "· ",
-    {
-      "i": 3,
-      "k": "_gt_value_3",
-      "v": "v"
-    },
-    " fijados"
-  ],
-  "3f7c3d6eb7c54eb2": [
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    " ·",
-    " ",
-    {
-      "t": "Plural",
-      "i": 2,
-      "d": {
-        "b": {
-          "one": {
-            "t": "C3",
-            "i": 3,
-            "c": [
-              {
-                "i": 4,
-                "k": "_gt_value_4",
-                "v": "v"
-              },
-              " apertura"
-            ]
-          },
-          "other": {
-            "t": "C3",
-            "i": 3,
-            "c": [
-              {
-                "i": 4,
-                "k": "_gt_value_4",
-                "v": "v"
-              },
-              " aperturas"
-            ]
-          }
-        },
-        "t": "p"
-      }
-    }
-  ],
   "fcd14f3717170dae": "Desfijar",
   "9f20632581a1de90": "Fijar",
   "111a44209dc6e701": "Quitar",
-  "eae47b398b0c1a0f": "Diagnóstico copiado",
   "c9d84e187b9dcb1f": "Copiar diagnóstico",
   "88203be72d7b9c74": "Búfer circular en memoria con tiempos de sincronización, Waves 0–3, RTT, ecos absorbidos, desbordamientos del observador, archivos omitidos y conflictos. Las rutas, nombres y contenidos de archivos se excluyen estrictamente.",
-  "2f0aa8da483ba268": "Evento",
-  "41cac52683b24940": "Wave",
-  "b8ee31bb4f485919": "Motivo",
-  "94dbf6b6f7892a76": "Aún no se han registrado eventos de sincronización de Local Mirror en esta sesión.",
+  "2c5c798252f91fdc": "Añadir",
+  "1c46c678af207488": "Local Mirror sincroniza archivos del espacio de trabajo y archivos ocultos por defecto, omitiendo carpetas pesadas de compilación o dependencias y archivos mayores de 10 MB. Los metadatos VCS (.git) y los archivos internos del servidor siempre están bloqueados.",
+  "9032b121da1c0d55": "Perfiles de inicio locales",
+  "f92c5912dd5e4146": [
+    "Abre carpetas locales y espejos en editores de terminal o shells. Se guardan solo en este dispositivo y se ejecutan sin shell usando ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "{path}"
+    },
+    " y ",
+    {
+      "t": "code",
+      "i": 2,
+      "c": "{dir}"
+    },
+    "."
+  ],
+  "a6c875ab31ea4b8c": "Aún no hay perfiles personalizados. Añade uno para Emacs, Neovim, Helix o una shell personalizada para mostrarlo en el menú Abrir en y en los menús contextuales de archivos.",
+  "c30fb4f0a65cceb1": "Editar perfil",
+  "f256d224089a7086": "Nuevo perfil",
+  "884de2e3d3471a3a": "Ejemplos:",
+  "d57ea23193345f66": "Nombre del perfil",
+  "5772a96c29d1b1e0": "Argumentos",
+  "8266753019f92435": [
+    "Un argumento por línea. Usa ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "{path}"
+    },
+    " para el archivo o carpeta de destino, o ",
+    {
+      "t": "code",
+      "i": 2,
+      "c": "{dir}"
+    },
+    " para su carpeta."
+  ],
+  "8c30ddf6dd76a319": "Guardar perfil",
   "b8c82ba62b34f0e4": "Micrófonos, el preferido primero",
   "9fe08946d6dbd618": "Micrófono guardado",
   "acae74b37388b9ba": "Olvidar {name}",
@@ -9776,20 +9588,6 @@
   "cd2acbace965052d": "Una o dos letras o números.",
   "fc10b8da35c8560e": "O pega cualquier emoji",
   "4051af9bdf152942": "Guardar icono",
-  "447ba33b9aff534c": "Eliminar {pattern}",
-  "7e5581521514f45e": "Filtros de Local Mirror",
-  "b42f431d141db901": "Globs de inclusión",
-  "1452e1bda882b9ba": "Volver a incluir rutas específicas dentro de carpetas excluidas por defecto (por ejemplo, dist/public/**).",
-  "81ff6c3e02d44e99": "Borrar globs de inclusión",
-  "0f4ecb0ec4e3b788": "Globs de inclusión de Local Mirror",
-  "470657992aeea743": "dist/public/**",
-  "a124f0ee0c00496e": "Globs de exclusión",
-  "034d6b7365c050b1": "Omitir directorios pesados o patrones de archivo adicionales durante la sincronización masiva de Local Mirror (por ejemplo, datasets/** o *.parquet).",
-  "33504abc4aa73345": "Borrar globs de exclusión",
-  "78956dcc4d5e64a4": "Globs de exclusión de Local Mirror",
-  "8b288c3b43697bf3": "datasets/**",
-  "2c5c798252f91fdc": "Añadir",
-  "1c46c678af207488": "Local Mirror sincroniza archivos del espacio de trabajo y archivos ocultos por defecto, omitiendo carpetas pesadas de compilación o dependencias y archivos mayores de 10 MB. Los metadatos VCS (.git) y los archivos internos del servidor siempre están bloqueados.",
   "6b35c88472cde70a": "Repositorio Git",
   "3dfe25dfe70c88e9": "Carpeta",
   "2eef8f0c67ab3cdd": "No encontrada",

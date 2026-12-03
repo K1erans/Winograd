@@ -273,7 +273,7 @@ import {
 import {
   LOCAL_MIRROR_GROUP_PREFIX,
   useCommandPaletteLocalMirrorItems,
-} from "./CommandPaletteLocalMirrorItems";
+} from "./localMirror/LocalMirrorConflictPanel";
 import {
   CommandPaletteVirtualizedResults,
   scrollCommandPaletteRowIntoView,
