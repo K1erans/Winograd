@@ -18,22 +18,19 @@ import * as IpcChannels from "./ipc/channels.ts";
 import { mergeLegacyLocalStorage } from "./legacyLocalStorageMerge.ts";
 
 const inv = (ch: string) => (arg?: unknown) => ipcRenderer.invoke(ch, arg);
+const isObj = (v: unknown) => typeof v === "object" && v !== null;
 
 const sub =
   <T>(ch: string, guard: (v: unknown) => boolean) =>
   (listener: (v: T) => void) => {
     const fn = (_e: Electron.IpcRendererEvent, v: unknown) => {
-      if (!guard(v)) return;
-      // SAFETY: main process only sends T on channel `ch` and `guard(v)` validated its shape.
-      listener(v as T);
+      if (guard(v))
+        // SAFETY: main process only sends T on channel `ch` and `guard(v)` validated its shape.
+        listener(v as T);
     };
 
-    ipcRenderer.on(ch, fn);
-
-    return () => ipcRenderer.removeListener(ch, fn);
+    return (ipcRenderer.on(ch, fn), () => ipcRenderer.removeListener(ch, fn));
   };
-
-const isObj = (v: unknown) => typeof v === "object" && v !== null;
 
 const SNAP_SHOT_EVENT_TYPES = new Set([
   "requested",

@@ -25,8 +25,8 @@ vi.mock("electron", () => ({
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import * as DesktopLocalMirror from "./DesktopLocalMirror.ts";
+import type { LocalMirrorMainToWorkerMessage } from "./DesktopLocalMirror.ts";
 import { createLocalMirrorCacheManager } from "./LocalMirrorCacheManager.ts";
-import type { LocalMirrorMainToWorkerMessage } from "./LocalMirrorWorkerProtocol.ts";
 
 interface FakeProc extends NodeEvents.EventEmitter {
   readonly posted: LocalMirrorMainToWorkerMessage[];
@@ -38,19 +38,11 @@ interface FakeProc extends NodeEvents.EventEmitter {
 const makeProc = (onPost: (m: LocalMirrorMainToWorkerMessage, p: FakeProc) => void): FakeProc => {
   const posted: LocalMirrorMainToWorkerMessage[] = [];
 
-  const p = Object.assign(new NodeEvents.EventEmitter(), {
+  const p: FakeProc = Object.assign(new NodeEvents.EventEmitter(), {
     posted,
     killed: false,
-    postMessage(m: LocalMirrorMainToWorkerMessage) {
-      posted.push(m);
-      onPost(m, p);
-    },
-    kill() {
-      p.killed = true;
-      p.emit("exit", 1);
-
-      return true;
-    },
+    postMessage: (m: LocalMirrorMainToWorkerMessage) => void (posted.push(m), onPost(m, p)),
+    kill: () => ((p.killed = true), p.emit("exit", 1), true),
   });
 
   return p;
@@ -59,31 +51,28 @@ const makeProc = (onPost: (m: LocalMirrorMainToWorkerMessage, p: FakeProc) => vo
 const buildSvc = (homeDirectory: string, scope: Scope.Closeable) => {
   let seq = 0;
 
-  return Layer.buildWithScope(
-    DesktopLocalMirror.layer.pipe(
-      Layer.provide(
-        Layer.mergeAll(
-          Layer.succeed(
-            DesktopEnvironment.DesktopEnvironment,
-            DesktopEnvironment.DesktopEnvironment.of(
-              // SAFETY: DesktopLocalMirror reads only platform, homeDirectory, and dirname from DesktopEnvironment.
-              {
-                platform: "linux",
-                homeDirectory,
-                dirname: "/tmp/dist",
-              } as DesktopEnvironment.DesktopEnvironment["Service"],
-            ),
-          ),
-          Layer.mock(ElectronWindow.ElectronWindow, {}),
-          Layer.mock(SecureRandom.SecureRandom, {
-            uuidV4: () =>
-              Effect.sync(() => `00000000-0000-4000-8000-${String(++seq).padStart(12, "0")}`),
-          }),
-        ),
-      ),
+  // SAFETY: DesktopLocalMirror reads only platform, homeDirectory, and dirname from DesktopEnvironment.
+  const envSvc = {
+    platform: "linux",
+    homeDirectory,
+    dirname: "/tmp/dist",
+  } as DesktopEnvironment.DesktopEnvironment["Service"];
+
+  const uuidV4 = () =>
+    Effect.sync(() => `00000000-0000-4000-8000-${String(++seq).padStart(12, "0")}`);
+
+  const deps = Layer.mergeAll(
+    Layer.succeed(
+      DesktopEnvironment.DesktopEnvironment,
+      DesktopEnvironment.DesktopEnvironment.of(envSvc),
     ),
-    scope,
-  ).pipe(Effect.map((c) => Context.get(c, DesktopLocalMirror.DesktopLocalMirror)));
+    Layer.mock(ElectronWindow.ElectronWindow, {}),
+    Layer.mock(SecureRandom.SecureRandom, { uuidV4 }),
+  );
+
+  return Layer.buildWithScope(DesktopLocalMirror.layer.pipe(Layer.provide(deps)), scope).pipe(
+    Effect.map((c) => Context.get(c, DesktopLocalMirror.DesktopLocalMirror)),
+  );
 };
 
 const STATS = {
@@ -101,6 +90,18 @@ const STATS = {
   entries: [],
 };
 
+const OPEN_OK = {
+  ok: true,
+  localPath: "/tmp/m",
+  syncedFiles: 1,
+  skippedLargeFiles: 0,
+  conflictCount: 0,
+  readOnly: false,
+  launchWave: 1,
+  backgroundSyncing: false,
+  hydrationSource: "pack",
+};
+
 describe("DesktopLocalMirror", () => {
   it.live("sweeps single files on quit and enforces Audit 3 L1 respawn + stale exit guard", () =>
     Effect.gen(function* () {
@@ -116,70 +117,46 @@ describe("DesktopLocalMirror", () => {
           let resolveReopen!: () => void;
           const reopened = new Promise<void>((r) => void (resolveReopen = r));
           forkMock.mockImplementation((_p: string, args: readonly string[]) => {
-            if (!cache) {
-              cacheRoot = args[0] ?? "";
+            if (!cache)
               cache = createLocalMirrorCacheManager({
-                cacheRoot,
+                cacheRoot: (cacheRoot = args[0] ?? ""),
                 platform: "linux",
                 sweepSingleFilesOnQuit: true,
               });
-            }
 
             const p = makeProc((m, self) => {
-              if (m.type === "rpc" && m.method === "open-workspace") {
-                self.emit("message", {
-                  type: "rpc-result",
-                  rpcId: m.rpcId,
-                  value: {
-                    ok: true,
-                    localPath: "/tmp/m",
-                    syncedFiles: 1,
-                    skippedLargeFiles: 0,
-                    conflictCount: 0,
-                    readOnly: false,
-                    launchWave: 1,
-                    backgroundSyncing: false,
-                    hydrationSource: "pack",
-                  },
-                });
+              if (m.type === "rpc" && m.method === "openWorkspace") {
+                self.emit("message", { type: "rpc-result", rpcId: m.rpcId, value: OPEN_OK });
 
                 if (procs.length >= 2) resolveReopen();
-              } else if (m.type === "rpc" && m.method === "get-cache-stats")
+              } else if (m.type === "rpc" && m.method === "getCacheStats")
                 queueMicrotask(() =>
                   self.emit("message", { type: "rpc-result", rpcId: m.rpcId, value: STATS }),
                 );
               else if (m.type === "shutdown")
-                void cache.runEvictionSweep({ trigger: "quit" }).then(() => {
-                  if (!self.killed) {
-                    swept = true;
-                    self.emit("exit", 0);
-                  }
-                });
+                void cache
+                  .runEvictionSweep({ trigger: "quit" })
+                  .then(() => !self.killed && ((swept = true), self.emit("exit", 0)));
             });
 
-            procs.push(p);
-
-            return p;
+            return (procs.push(p), p);
           });
           const s = yield* Scope.make();
           const svc = yield* buildSvc(tmp, s);
-          expect(
-            (yield* svc.openWorkspace({
-              environmentId: EnvironmentId.make("e1"),
-              workspaceRoot: "/r",
-            })).ok,
-          ).toBe(true);
+          const e1 = EnvironmentId.make("e1");
+          expect((yield* svc.openWorkspace({ environmentId: e1, workspaceRoot: "/r" })).ok).toBe(
+            true,
+          );
           // Audit 3 L1: auto-respawn + reopen active workspaces; stale exit must not fail newer RPCs.
           procs[0]!.emit("exit", 137);
           yield* Effect.promise(() => reopened);
           expect(
             procs.length === 2 &&
-              procs[1]!.posted.some((m) => m.type === "rpc" && m.method === "open-workspace"),
+              procs[1]!.posted.some((m) => m.type === "rpc" && m.method === "openWorkspace"),
           ).toBe(true);
           const statsFiber = yield* Effect.forkChild(svc.getCacheStats());
           procs[0]!.emit("exit", 137);
           expect((yield* Fiber.join(statsFiber)).mirrorCount).toBe(7);
-
           yield* Effect.promise(async () => {
             await cache.initialize();
             const f = NodePath.join(cacheRoot, "f", "e1", "r.md");
@@ -187,7 +164,7 @@ describe("DesktopLocalMirror", () => {
             await NodeFSP.writeFile(f, "hi");
             await cache.recordOpen({
               kind: "single-file",
-              environmentId: EnvironmentId.make("e1"),
+              environmentId: e1,
               workspaceRoot: "/r",
               relativePath: "r.md",
               localPath: f,
@@ -211,10 +188,14 @@ describe("DesktopLocalMirror", () => {
       let proc!: FakeProc;
       forkMock.mockImplementationOnce(
         () =>
-          (proc = makeProc((m, p) => {
-            if (m.type === "rpc" && m.method === "get-cache-stats")
-              p.emit("message", { type: "rpc-result", rpcId: m.rpcId, value: STATS });
-          })),
+          (proc = makeProc(
+            (m, p) =>
+              void (
+                m.type === "rpc" &&
+                m.method === "getCacheStats" &&
+                p.emit("message", { type: "rpc-result", rpcId: m.rpcId, value: STATS })
+              ),
+          )),
       );
       const scope = yield* Scope.make();
       yield* (yield* buildSvc("/tmp/wino-hung", scope)).getCacheStats();

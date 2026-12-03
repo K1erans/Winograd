@@ -5,61 +5,47 @@ import * as C from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
   compressZstdWithDictionary,
-  LOCAL_MIRROR_DELTA_OP,
+  LOCAL_MIRROR_DELTA_OP as OP,
 } from "@t3tools/shared/localMirrorDictDelta";
 import { describe, expect, it } from "vite-plus/test";
-import * as Layout from "./LocalMirrorCacheLayout.ts";
 import { createLocalMirrorCacheManager } from "./LocalMirrorCacheManager.ts";
-import { createLocalMirrorConnectionManager } from "./LocalMirrorConnectionManager.ts";
 import { createLocalMirrorDiagnostics } from "./LocalMirrorDiagnostics.ts";
 import { createLocalMirrorPackHydrator } from "./LocalMirrorPackHydrator.ts";
-import { createLocalMirrorPrewarmCoordinator } from "./LocalMirrorPrewarmCoordinator.ts";
 import * as SB from "./LocalMirrorStandbyPool.ts";
-import { pathExists, sha256Hex } from "./localMirrorShared.ts";
+import * as S from "./localMirrorShared.ts";
 import * as F from "./testFixture.ts";
 
-const [ENV_A, ENV_B, GiB, DAY_MS] = [
-  C.EnvironmentId.make("env-a"),
-  C.EnvironmentId.make("env-b"),
-  1024 ** 3,
-  86_400_000,
-];
+const { join, dirname, basename } = NodePath;
+const ENV_A = C.EnvironmentId.make("env-a");
+const ENV_B = C.EnvironmentId.make("env-b");
+const GiB = 1024 ** 3;
+const DAY_MS = 86_400_000;
+const ebusy = () => Object.assign(new Error("EBUSY"), { code: "EBUSY" });
 
 describe("LocalMirror core engines", () => {
   it("Layout, Diagnostics, and ConnectionManager (Audit 3 M4)", async () => {
-    const sf = (relativePath: string) =>
-      Layout.resolveSingleFileCachePaths({
-        cacheRoot: "/c",
-        environmentId: "e1",
-        workspaceRoot: "/srv/w",
-        relativePath,
-      });
-
-    const m = Layout.resolveWorkspaceMirrorCachePaths({
-      cacheRoot: "/c",
-      environmentId: "e1",
-      workspaceRoot: "/srv/w",
-    });
-
+    const base = { cacheRoot: "/c", environmentId: "e1", workspaceRoot: "/srv/w" };
+    const sf = (relativePath: string) => S.resolveSingleFileCachePaths({ ...base, relativePath });
+    const m = S.resolveWorkspaceMirrorCachePaths(base);
     expect([
-      Layout.resolveLocalMirrorCacheRoot({ platform: "darwin", homeDir: "/U/a", env: {} }),
+      S.resolveLocalMirrorCacheRoot({ platform: "darwin", homeDir: "/U/a", env: {} }),
       sf("src/a.ts").ok,
       sf("../../etc/passwd").ok,
       sf(".git/config").ok,
       !m.ancestorDbPath.startsWith(m.localPath),
-      Layout.resolveWorkspaceMirrorChildPath(m.localPath, "../x").ok,
+      S.resolveWorkspaceMirrorChildPath(m.localPath, "../x").ok,
     ]).toEqual(["/U/a/Library/Caches/Winograd", true, false, false, true, false]);
 
     await F.withTempCacheRoot("wino-core-", async (tmp) => {
-      const root = NodePath.join(tmp, "cache");
-      await Layout.ensureLocalMirrorCacheDirectories(root);
+      const root = join(tmp, "cache");
+      await S.ensureLocalMirrorCacheDirectories(root);
 
       if (HostProcess.Platform.defaultValue() !== "win32")
         expect((await NodeFSP.stat(root)).mode & 0o777).toBe(0o700);
 
       // Audit 3 M4: persisted TLS downgrade across restart.
       const mk = () =>
-        createLocalMirrorConnectionManager({
+        S.createLocalMirrorConnectionManager({
           cacheRoot: tmp,
           requestAccess: async () => null,
           fetchFn: async () => new Response("ok"),
@@ -106,7 +92,7 @@ describe("LocalMirror core engines", () => {
     let respHdr: string | null = null;
     const tickets: string[] = [];
 
-    const mgr = createLocalMirrorConnectionManager({
+    const mgr = S.createLocalMirrorConnectionManager({
       now: () => nowMs,
       requestAccess: async () => ({
         environmentId: credEnv,
@@ -128,21 +114,25 @@ describe("LocalMirror core engines", () => {
       },
     });
 
-    const get = () => mgr.authedFetch({ environmentId: ENV_A, method: "GET", path: "/p" });
-    expect(await get()).toMatchObject({ ok: false, reason: "environment-id-mismatch" });
+    const get = () => mgr.authedFetch(ENV_A, "GET", "/p");
+    const mis = { ok: false, reason: "environment-id-mismatch" };
+    expect(await get()).toMatchObject(mis);
     [credEnv, respHdr] = [ENV_A, ENV_B];
-    expect(await get()).toMatchObject({ ok: false, reason: "environment-id-mismatch" });
+    expect(await get()).toMatchObject(mis);
     respHdr = null;
-    expect(await get()).toMatchObject({ ok: false, reason: "environment-id-mismatch" });
+    expect(await get()).toMatchObject(mis);
     respHdr = ENV_A;
     expect((await get()).ok).toBe(true);
     nowMs += 275_000;
-    expect([
-      (await get()).ok && tickets.slice(-2).join(",") === "t-5,t-6",
-      await mgr.inspectForbiddenScopeNarrowing(
-        new Response(JSON.stringify({ requiredScope: "filesystem:write" }), { status: 403 }),
-      ),
-    ]).toEqual([true, true]);
+
+    const narrowed = await mgr.inspectForbiddenScopeNarrowing(
+      new Response(JSON.stringify({ requiredScope: "filesystem:write" }), { status: 403 }),
+    );
+
+    expect([(await get()).ok && tickets.slice(-2).join(",") === "t-5,t-6", narrowed]).toEqual([
+      true,
+      true,
+    ]);
     url = "http://192.168.1.99:3773";
     mgr.invalidateTicket(ENV_A);
     expect([
@@ -156,22 +146,19 @@ describe("LocalMirror core engines", () => {
 
   it("PackHydrator (Audit 1 H4, Audit 3 H2/M9) and PrewarmCoordinator (Audit 4 M6)", async () => {
     await F.withTempCacheRoot("wino-hyd-", async (cacheRoot) => {
-      const stage = NodePath.join(cacheRoot, ".meta", "stage");
+      const stage = join(cacheRoot, ".meta", "stage");
       let [inFlight, maxInFlight, bgDone, w1Rev, bgErr] = [0, 0, false, 42, ""];
 
-      const [outside, h4Dir, exDir, recDir] = [
-        NodePath.join(cacheRoot, "out"),
-        NodePath.join(cacheRoot, "m", "h4"),
-        NodePath.join(cacheRoot, "m", "ex"),
-        NodePath.join(cacheRoot, ".meta", "recovery", "p-1"),
-      ];
+      const [outside, h4Dir, exDir, recDir] = ["out", "m/h4", "m/ex", ".meta/recovery/p-1"].map(
+        (p) => join(cacheRoot, p),
+      );
 
-      await NodeFSP.mkdir(outside, { recursive: true });
-      await F.writeTxt(exDir, "wip.txt", "keep");
+      await NodeFSP.mkdir(outside!, { recursive: true });
+      await F.writeTxt(exDir!, "wip.txt", "keep");
 
       const hMain = createLocalMirrorPackHydrator({
         maxConcurrentStreamsPerEnv: 4,
-        authedFetch: async ({ path }) => {
+        authedFetch: async (_e, _m, path) => {
           maxInFlight = Math.max(maxInFlight, ++inFlight);
 
           try {
@@ -184,75 +171,48 @@ describe("LocalMirror core engines", () => {
 
             if (ws === "/r/s1")
               return w === "0"
-                ? F.buildPackResponse({
-                    files: [{ path: "p.json", content: "{}", wave: 0 }],
-                    wave1Shards: 1,
-                    waveCounts: [1, 1, 1, 0],
-                  })
-                : F.buildPackResponse({
-                    includeMeta: false,
-                    files: [{ path: `w${w}.txt`, content: w, wave: w === "1" ? 1 : 2 }],
-                  });
-
-            if (ws === "/r/h4") {
+                ? F.packResp([["p.json", "{}", 0]], { wave1Shards: 1, waveCounts: [1, 1, 1, 0] })
+                : F.packResp([[`w${w}.txt`, w, w === "1" ? 1 : 2]], { includeMeta: false });
+            else if (ws === "/r/h4") {
               if (w === "0")
-                return F.buildPackResponse({
-                  files: [{ path: "a.ts", content: "a", wave: 0 }],
-                  wave1Shards: 1,
-                  waveCounts: [1, 0, 1, 0],
-                });
-              await NodeFSP.symlink(outside, NodePath.join(h4Dir, "esc"));
+                return F.packResp([["a.ts", "a", 0]], { wave1Shards: 1, waveCounts: [1, 0, 1, 0] });
+              await NodeFSP.symlink(outside!, join(h4Dir!, "esc"));
 
-              return F.buildPackResponse({
-                includeMeta: false,
-                files: [{ path: "esc/pwn.txt", content: "bad", wave: 2 }],
-              });
+              return F.packResp([["esc/pwn.txt", "bad", 2]], { includeMeta: false });
             }
 
             return w === "0"
-              ? F.buildPackResponse({
-                  files: [{ path: "stale.ts", content: "old", wave: 0 }],
-                  overlayFiles: [{ path: "ov.ts", content: "fresh" }],
+              ? F.packResp([["stale.ts", "old", 0]], {
+                  overlayFiles: [["ov.ts", "fresh"]],
                   suppressedBasePaths: ["stale.ts"],
                   revision: 42,
                   wave1Shards: 1,
                   waveCounts: [1, 1, 0, 0],
                 })
-              : F.buildPackResponse({
-                  includeMeta: false,
-                  revision: w1Rev,
-                  files: [{ path: "ov.ts", content: "stale", wave: 1 }],
-                });
+              : F.packResp([["ov.ts", "stale", 1]], { includeMeta: false, revision: w1Rev });
           } finally {
             inFlight -= 1;
           }
         },
       });
 
-      const runHyd = (id: string, extra?: Partial<Parameters<typeof hMain.hydrateWorkspace>[0]>) =>
-        hMain.hydrateWorkspace({
-          openSessionId: id,
-          environmentId: ENV_A,
-          workspaceRoot: `/r/${id}`,
-          localPath: NodePath.join(cacheRoot, "m", id),
-          stagingDirPath: stage,
-          ancestor: new Map(),
-          ...extra,
-        });
+      const runHyd = (
+        id: string,
+        extra?: Parameters<typeof hMain.hydrateWorkspace>[6],
+        localPath = join(cacheRoot, "m", id),
+      ) => hMain.hydrateWorkspace(id, ENV_A, `/r/${id}`, localPath, stage, new Map(), extra);
 
       const r1 = await runHyd("s1", { onBackgroundComplete: () => void (bgDone = true) });
-      const rM9 = await runHyd("m9", { localPath: exDir, preserveExistingDirTo: recDir });
-      await runHyd("h4", { localPath: h4Dir, onBackgroundError: (m) => void (bgErr = m) });
+      const rM9 = await runHyd("m9", { preserveExistingDirTo: recDir! }, exDir!);
+      await runHyd("h4", { onBackgroundError: (m) => void (bgErr = m) }, h4Dir!);
       await hMain.awaitBackgroundWork();
-
       expect([
         r1.ok && r1.launchWave === 1 && r1.backgroundSyncing && maxInFlight <= 4 && bgDone,
-        (await F.readTxt(NodePath.join(cacheRoot, "m", "s1"), "w2.txt")) === "2",
-        rM9.ok && rM9.preservedDir === recDir && (await F.readTxt(recDir, "wip.txt")) === "keep",
-        !(await pathExists(NodePath.join(exDir, "stale.ts"))) &&
-          (await F.readTxt(exDir, "ov.ts")) === "fresh",
-        bgErr.includes("symlinked ancestor") &&
-          !(await pathExists(NodePath.join(outside, "pwn.txt"))),
+        (await F.readTxt(join(cacheRoot, "m", "s1"), "w2.txt")) === "2",
+        rM9.ok && rM9.preservedDir === recDir && (await F.readTxt(recDir!, "wip.txt")) === "keep",
+        !(await S.pathExists(join(exDir!, "stale.ts"))) &&
+          (await F.readTxt(exDir!, "ov.ts")) === "fresh",
+        bgErr.includes("symlinked ancestor") && !(await S.pathExists(join(outside!, "pwn.txt"))),
       ]).toEqual([true, true, true, true, true]);
       w1Rev = 99;
       expect((await runHyd("m9b")).ok).toBe(false);
@@ -266,34 +226,34 @@ describe("LocalMirror core engines", () => {
         probeCowSupport: async () => true,
       });
 
-      const coord = createLocalMirrorPrewarmCoordinator({
+      const coord = SB.createLocalMirrorPrewarmCoordinator({
         cacheRoot,
         standbyPool: sbPool,
         hasActiveMirror: () => false,
-        authedFetch: async ({ path }) => {
+        authedFetch: async (_e, _m, path) => {
           const u = new URL(`https://remote.test${path}`);
 
-          if (u.pathname === C.LOCAL_MIRROR_MANIFEST_ROUTE)
-            return new Response(
-              JSON.stringify(
-                mode === "bad"
-                  ? { unexpected: true }
-                  : {
-                      workspaceRoot: "/r/p",
-                      entries: [],
-                      skippedLargeFiles: [],
-                      totalFiles: mode === "big" ? C.LOCAL_MIRROR_SAFETY_VALVE_MAX_FILES + 5 : 2,
-                      totalBytes: 64,
-                    },
-              ),
-              { status: 200 },
-            );
+          if (u.pathname === C.LOCAL_MIRROR_MANIFEST_ROUTE) {
+            const totalFiles = mode === "big" ? C.LOCAL_MIRROR_SAFETY_VALVE_MAX_FILES + 5 : 2;
+
+            const body =
+              mode === "bad"
+                ? { unexpected: true }
+                : {
+                    workspaceRoot: "/r/p",
+                    entries: [],
+                    skippedLargeFiles: [],
+                    totalFiles,
+                    totalBytes: 64,
+                  };
+
+            return new Response(JSON.stringify(body), { status: 200 });
+          }
 
           const w = u.searchParams.get("wave") ?? "0";
           pwWaves.push(w);
 
-          return F.buildPackResponse({
-            files: [{ path: w === "0" ? "p.json" : "a.ts", content: "1", wave: w === "0" ? 0 : 1 }],
+          return F.packResp([[w === "0" ? "p.json" : "a.ts", "1", w === "0" ? 0 : 1]], {
             wave1Shards: 1,
             waveCounts: [1, 1, 5, 2],
             includeMeta: w === "0",
@@ -316,7 +276,7 @@ describe("LocalMirror core engines", () => {
 
   it("StandbyPool (Audit 3 C1/M9, Audit 4 H6), CacheManager (Audit 4 H5/H6/H7/M3/M4), and SingleFileEngine (Audit 1 H4, Audit 3 M6/L2)", async () => {
     await F.withTempCacheRoot("wino-sb-", async (cacheRoot) => {
-      const mainDir = NodePath.join(cacheRoot, "m", "main");
+      const mainDir = join(cacheRoot, "m", "main");
       const base = "export const hello = 'main';\n".repeat(6);
       const branch = base.replace("main", "feat");
       const mainAnc = await F.writeTree(mainDir, { "src/a.ts": base, "old.txt": "rm" });
@@ -327,28 +287,22 @@ describe("LocalMirror core engines", () => {
         probeCowSupport: async () => true,
       });
 
-      const warm = (projectId: string, sourceLocalPath: string, ancestor: typeof mainAnc) =>
-        pool.warmStandby({
-          projectId,
-          environmentId: ENV_A,
-          sourceWorkspaceRoot: `/r/${projectId}`,
-          sourceLocalPath,
-          ancestor,
-        });
+      const warm = (id: string, dir: string, anc: typeof mainAnc) =>
+        pool.warmStandby(id, ENV_A, `/r/${id}`, dir, anc);
 
       const hydWt = (
         projectId: string,
         name: string,
-        fetchDelta: Parameters<typeof pool.hydrateWorktree>[0]["fetchDelta"],
+        fetchDelta: Parameters<typeof pool.hydrateWorktree>[5],
       ) =>
-        pool.hydrateWorktree({
+        pool.hydrateWorktree(
           projectId,
-          environmentId: ENV_A,
-          workspaceRoot: `/r/${name}`,
-          targetLocalPath: NodePath.join(cacheRoot, "m", name),
-          ancestor: new Map(),
+          ENV_A,
+          `/r/${name}`,
+          join(cacheRoot, "m", name),
+          new Map(),
           fetchDelta,
-        });
+        );
 
       expect(await warm("p1", mainDir, mainAnc)).toBe(true);
       const reqs: C.LocalMirrorWorktreeDeltaRequest[] = [];
@@ -357,50 +311,53 @@ describe("LocalMirror core engines", () => {
       const hit = await hydWt("p1", "wt1", async (req) => {
         reqs.push(req);
 
-        return F.buildWorktreeDeltaResponse({
-          targetCommitSha: "c2",
-          records: [
+        return F.deltaResp(
+          [
             {
-              op: LOCAL_MIRROR_DELTA_OP.DICT_DELTA_ZSTD,
+              op: OP.DICT_DELTA_ZSTD,
               relativePath: "src/a.ts",
-              sha256: sha256Hex(F.toBytes(branch)),
-              baseSha256: sha256Hex(F.toBytes(base)),
+              sha256: S.sha256Hex(F.toBytes(branch)),
+              baseSha256: S.sha256Hex(F.toBytes(base)),
               executable: false,
               payload,
             },
             {
-              op: LOCAL_MIRROR_DELTA_OP.DELETE,
+              op: OP.DELETE,
               relativePath: "old.txt",
               sha256: "0".repeat(64),
               executable: false,
               payload: new Uint8Array(0),
             },
           ],
-        });
+          "c2",
+        );
       });
 
-      const wt1 = NodePath.join(cacheRoot, "m", "wt1");
+      const wt1 = join(cacheRoot, "m", "wt1");
       expect(
         hit.ok &&
           hit.hydrationSource === "standby-hit" &&
           reqs[0]?.baseEntries?.length === 2 &&
           (await F.readTxt(wt1, "src/a.ts")) === branch &&
-          !(await pathExists(NodePath.join(wt1, "old.txt"))),
+          !(await S.pathExists(join(wt1, "old.txt"))),
       ).toBe(true);
       await pool.awaitPendingReplenishments();
 
       // Audit 3 C1 + Audit 4 H6: dirty clone rejected; corrupt standby metadata trashed.
-      const dirtyDir = NodePath.join(cacheRoot, "m", "dirty");
+      const dirtyDir = join(cacheRoot, "m", "dirty");
       const dirtyAnc = await F.writeTree(dirtyDir, { "app.ts": "clean\n" });
       await F.writeTxt(dirtyDir, "app.ts", "unsynced\n");
       expect((await warm("pc1", dirtyDir, dirtyAnc)) || (await pool.hasStandby("pc1"))).toBe(false);
-      const badSlot = SB.resolveStandbySlotPath(cacheRoot, "pbad");
+
+      const [badSlot, badMeta] = [
+        SB.resolveStandbySlotPath(cacheRoot, "pbad"),
+        SB.resolveStandbyMetadataPath(cacheRoot, "pbad"),
+      ];
+
       await F.writeTree(badSlot, { "s.txt": "x" });
-      const badMeta = SB.resolveStandbyMetadataPath(cacheRoot, "pbad");
-      await F.writeTxt(NodePath.dirname(badMeta), NodePath.basename(badMeta), "{bad");
+      await F.writeTxt(dirname(badMeta), basename(badMeta), "{bad");
       expect(
-        (await hydWt("pbad", "b", async () => F.buildWorktreeDeltaResponse({ records: [] }))).ok ||
-          (await pathExists(badSlot)),
+        (await hydWt("pbad", "b", async () => F.deltaResp([]))).ok || (await S.pathExists(badSlot)),
       ).toBe(false);
       await pool.dispose();
     });
@@ -416,31 +373,31 @@ describe("LocalMirror core engines", () => {
         "m/e1/clean",
         ".meta/mirrors/dirty",
         "f/e1/n.md",
-      ].map((p) => NodePath.join(cacheRoot, p));
+      ].map((p) => join(cacheRoot, p));
 
       const [slot1, slot2, slotBad] = ["p1", "p2", "pbad"].map((id) =>
         SB.resolveStandbySlotPath(cacheRoot, id),
       );
 
-      const smDir = NodePath.join(cacheRoot, ".meta", SB.STANDBY_META_DIR_NAME);
+      const smDir = join(cacheRoot, ".meta", SB.STANDBY_META_DIR_NAME);
+
+      const smMeta = [
+        ["p1", JSON.stringify({ environmentId: ENV_A })],
+        ["p2", JSON.stringify({ environmentId: ENV_B })],
+        ["pbad", "{corrupt"],
+      ] as const;
 
       await Promise.all([
         F.writeTree(m1!, { "a.ts": "1" }),
         F.writeTree(mPin!, { "p.ts": "p" }),
         F.writeTree(mDirty!, { "app.ts": "v1\n" }),
         F.writeTree(mClean!, { "c.ts": "ok" }),
-        F.writeTree(NodePath.dirname(single!), { "n.md": "hi" }),
-        F.writeTree(NodePath.join(cacheRoot, ".meta", ".trash-crash"), { x: "1" }),
+        F.writeTree(dirname(single!), { "n.md": "hi" }),
+        F.writeTree(join(cacheRoot, ".meta", ".trash-crash"), { x: "1" }),
         F.writeTxt(metaDirty!, "ancestors.json", F.ancJson({ "app.ts": "v1\n" })),
         ...[slot1!, slot2!, slotBad!].map((s) => F.writeTree(s, { "s.ts": "x" })),
-        ...(
-          [
-            ["p1", JSON.stringify({ environmentId: ENV_A })],
-            ["p2", JSON.stringify({ environmentId: ENV_B })],
-            ["pbad", "{corrupt"],
-          ] as const
-        ).map(([id, json]) =>
-          F.writeTxt(smDir, NodePath.basename(SB.resolveStandbyMetadataPath(cacheRoot, id)), json),
+        ...smMeta.map(([id, json]) =>
+          F.writeTxt(smDir, basename(SB.resolveStandbyMetadataPath(cacheRoot, id)), json),
         ),
       ]);
 
@@ -454,12 +411,11 @@ describe("LocalMirror core engines", () => {
         yieldFn: async () => undefined,
         getFreeDiskBytes: async () => 50 * GiB,
         unlinkFileFn: async (p) => {
-          if (p.endsWith("x") && busy++ < 1)
-            throw Object.assign(new Error("busy"), { code: "EBUSY" });
+          if (p.endsWith("x") && busy++ < 1) throw ebusy();
           await NodeFSP.unlink(p);
         },
         renameFn: async (a, b) => {
-          if (a === mDirty) throw Object.assign(new Error("EBUSY"), { code: "EBUSY" });
+          if (a === mDirty) throw ebusy();
           await NodeFSP.rename(a, b);
         },
       });
@@ -500,9 +456,9 @@ describe("LocalMirror core engines", () => {
       await mgr.runEvictionSweep({ trigger: "quit" });
       await mgr.drainTrashQueue();
       expect([
-        await pathExists(single!),
-        await pathExists(mPin!),
-        await pathExists(mDirty!),
+        await S.pathExists(single!),
+        await S.pathExists(mPin!),
+        await S.pathExists(mDirty!),
         (await mgr.removeMirror({ environmentId: ENV_A, workspaceRoot: "/r/d" })).action,
       ]).toEqual([false, true, true, "protected"]);
 
@@ -516,10 +472,10 @@ describe("LocalMirror core engines", () => {
         purged.purgedCount,
         purged.preservedCount,
         await F.readTxt(purged.preservedEntries[0]!.recoveryPath, "app.ts"),
-        await pathExists(mClean!),
-        await pathExists(slot1!),
-        await pathExists(slotBad!),
-        await pathExists(slot2!),
+        await S.pathExists(mClean!),
+        await S.pathExists(slot1!),
+        await S.pathExists(slotBad!),
+        await S.pathExists(slot2!),
       ]).toEqual([2, 1, "unpushed\n", false, false, false, true]);
     });
 
@@ -527,22 +483,16 @@ describe("LocalMirror core engines", () => {
       const remote = F.createMockRemote(ENV_A);
       remote.setFile("src/app.ts", "v1\n");
       remote.setFile("scripts/run.sh", "#!/bin/sh\r\nhi\r\n", true);
-      let ebusy = 0;
+      let bCount = 0;
 
       const { engine, manual } = F.makeSfEngine(cacheRoot, remote, {
         platform: "win32",
-        fsCapabilities: {
-          dev: 1,
-          caseSensitive: false,
-          supportsSymlinks: false,
-          supportsExecBit: false,
-          supportsClone: false,
-        },
+        fsCapabilities: F.WIN_CAPS,
         renameOptions: {
           delaysMs: [1],
           sleep: async () => undefined,
           renameFn: async (s, d) => {
-            if (ebusy++ < 1) throw Object.assign(new Error("EBUSY"), { code: "EBUSY" });
+            if (bCount++ < 1) throw ebusy();
             await NodeFSP.rename(s, d);
           },
         },
@@ -556,10 +506,10 @@ describe("LocalMirror core engines", () => {
 
       if (!mat.ok || !wMat.ok) return expect(mat.ok && wMat.ok).toBe(true);
       await NodeFSP.writeFile(wMat.localPath, "#!/bin/sh\r\nedited\r\n");
-      manual.emit(NodePath.dirname(wMat.localPath), NodePath.basename(wMat.localPath));
+      manual.emit(dirname(wMat.localPath), basename(wMat.localPath));
       await engine.flushPending();
       expect(
-        ebusy >= 1 &&
+        bCount >= 1 &&
           remote.text("scripts/run.sh") === "#!/bin/sh\r\nedited\r\n" &&
           remote.files.get("scripts/run.sh")!.executable,
       ).toBe(true);
@@ -574,25 +524,22 @@ describe("LocalMirror core engines", () => {
       );
       remote.setFile("src/app.ts", "rem-v5\n");
       await NodeFSP.writeFile(mat.localPath, "loc-v5\n");
-      manual.emit(NodePath.dirname(mat.localPath), NodePath.basename(mat.localPath));
+      manual.emit(dirname(mat.localPath), basename(mat.localPath));
       await engine.flushPending();
-      const cRoot = NodePath.join(cacheRoot, ".meta", "conflicts");
+      const cRoot = join(cacheRoot, ".meta", "conflicts");
       const dirs = await NodeFSP.readdir(cRoot);
       expect(
         engine.listStatus().some((s) => s.state === "conflict") &&
-          (await F.readTxt(NodePath.join(cRoot, dirs[0]!), "remote.blob")) === "rem-v5\n",
+          (await F.readTxt(join(cRoot, dirs[0]!), "remote.blob")) === "rem-v5\n",
       ).toBe(true);
 
       // Audit 1 H4: blocks writing through symlinked ancestor.
-      const outside = NodePath.join(cacheRoot, "out");
+      const outside = join(cacheRoot, "out");
       await NodeFSP.mkdir(outside, { recursive: true });
-      await NodeFSP.symlink(
-        outside,
-        NodePath.join(NodePath.dirname(NodePath.dirname(wMat.localPath)), "esc"),
-      );
+      await NodeFSP.symlink(outside, join(dirname(dirname(wMat.localPath)), "esc"));
       remote.setFile("esc/pwn.txt", "bad");
       await expect(matFile("esc/pwn.txt")).rejects.toThrow(/symlinked ancestor/);
-      expect(await pathExists(NodePath.join(outside, "pwn.txt"))).toBe(false);
+      expect(await S.pathExists(join(outside, "pwn.txt"))).toBe(false);
       await engine.dispose();
     });
   });

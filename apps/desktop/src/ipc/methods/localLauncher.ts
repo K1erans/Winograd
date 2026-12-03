@@ -16,27 +16,17 @@ const ERR_CODES = {
   DesktopLocalLauncherSpawnError: "launch-failed",
 } as const;
 
-const mapErrors = <R>(
-  effect: Effect.Effect<void, DesktopLocalLauncher.DesktopLocalLauncherError, R>,
-): Effect.Effect<C.DesktopLocalLauncherResult, never, R> =>
-  effect.pipe(
-    Effect.as<C.DesktopLocalLauncherResult>({ ok: true }),
-    Effect.catch((e) =>
-      Effect.succeed<C.DesktopLocalLauncherResult>({
-        ok: false,
-        code: ERR_CODES[e._tag],
-        message: e.message,
-      }),
-    ),
-  );
+type Svc = DesktopLocalLauncher.DesktopLocalLauncher["Service"];
 
-const launcherMethod = <const Channel extends string, P extends Schema.Top>(
+type IpcP = Schema.Codec<unknown, DesktopIpc.DesktopIpcPayload, never, never>;
+
+const m = <const Channel extends string, P extends IpcP>(
   channel: Channel,
   name: string,
   payload: P,
   run: (
-    l: DesktopLocalLauncher.DesktopLocalLauncher["Service"],
-    input: P["Type"],
+    l: Svc,
+    i: P["Type"],
   ) => Effect.Effect<void, DesktopLocalLauncher.DesktopLocalLauncherError>,
 ) =>
   DesktopIpc.makeIpcMethod({
@@ -44,7 +34,16 @@ const launcherMethod = <const Channel extends string, P extends Schema.Top>(
     payload,
     result: C.DesktopLocalLauncherResultSchema,
     handler: Effect.fn(`desktop.ipc.localLauncher.${name}`)(function* (input) {
-      return yield* mapErrors(run(yield* DesktopLocalLauncher.DesktopLocalLauncher, input));
+      return yield* run(yield* DesktopLocalLauncher.DesktopLocalLauncher, input).pipe(
+        Effect.as<C.DesktopLocalLauncherResult>({ ok: true }),
+        Effect.catch((e) =>
+          Effect.succeed<C.DesktopLocalLauncherResult>({
+            ok: false,
+            code: ERR_CODES[e._tag],
+            message: e.message,
+          }),
+        ),
+      );
     }),
   });
 
@@ -57,22 +56,19 @@ export const LOCAL_LAUNCHER_IPC_METHODS = [
       return yield* (yield* DesktopLocalLauncher.DesktopLocalLauncher).probeEditors;
     }),
   }),
-  launcherMethod(
-    Ch.LOCAL_LAUNCHER_OPEN_PATH_CHANNEL,
-    "openPath",
-    C.DesktopOpenLocalPathInputSchema,
-    (l, i) => l.openPath(i),
+  m(Ch.LOCAL_LAUNCHER_OPEN_PATH_CHANNEL, "openPath", C.DesktopOpenLocalPathInputSchema, (l, i) =>
+    l.openPath(i),
   ),
-  launcherMethod(
+  m(
     Ch.LOCAL_LAUNCHER_OPEN_PROFILE_CHANNEL,
     "openProfile",
     C.DesktopOpenLocalProfileInputSchema,
     (l, i) => l.openProfile(i),
   ),
-  launcherMethod(Ch.LOCAL_LAUNCHER_COPY_PATH_CHANNEL, "copyPath", C.TrimmedNonEmptyString, (l, p) =>
+  m(Ch.LOCAL_LAUNCHER_COPY_PATH_CHANNEL, "copyPath", C.TrimmedNonEmptyString, (l, p) =>
     l.copyPath(p),
   ),
-  launcherMethod(
+  m(
     Ch.LOCAL_LAUNCHER_OPEN_TERMINAL_CHANNEL,
     "openInTerminal",
     C.DesktopOpenLocalTerminalInputSchema,

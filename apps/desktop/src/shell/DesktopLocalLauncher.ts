@@ -19,22 +19,14 @@ import * as DesktopShellEnvironment from "./DesktopShellEnvironment.ts";
 // cmd.exe reparses arguments after /c even with shell:false; reject control chars, quotes, and cmd metacharacters.
 const WINDOWS_SHIM_UNSAFE = /[\u0000-\u001f\u007f"&|<>^%!()@]/;
 
-const LINUX_TERMS = [
-  "x-terminal-emulator",
-  "ghostty",
-  "kitty",
-  "alacritty",
-  "wezterm",
-  "gnome-terminal",
-  "konsole",
-  "xfce4-terminal",
-  "tilix",
-  "foot",
-  "xterm",
-] as const;
+const LINUX_TERMS =
+  "x-terminal-emulator,ghostty,kitty,alacritty,wezterm,gnome-terminal,konsole,xfce4-terminal,tilix,foot,xterm".split(
+    ",",
+  );
 
 const WIN_TERMS = ["wt.exe", "pwsh.exe", "powershell.exe"] as const;
-const TARGET_KIND_3 = Schema.Literals(["editor", "terminal", "profile"]);
+const { optional: Opt, Literals: Lit } = Schema;
+const KIND3 = Lit(["editor", "terminal", "profile"]);
 
 export interface LocalSpawnSpec {
   readonly command: string;
@@ -55,7 +47,7 @@ export type LocalLaunchBuildResult =
 
 export class DesktopLocalLauncherInvalidPathError extends Schema.TaggedError<DesktopLocalLauncherInvalidPathError>()(
   "DesktopLocalLauncherInvalidPathError",
-  { reason: Schema.Literals(["empty", "not-absolute", "control-char"]) },
+  { reason: Lit(["empty", "not-absolute", "control-char"]) },
 ) {
   override get message() {
     return {
@@ -68,7 +60,7 @@ export class DesktopLocalLauncherInvalidPathError extends Schema.TaggedError<Des
 
 export class DesktopLocalLauncherTargetMissingError extends Schema.TaggedError<DesktopLocalLauncherTargetMissingError>()(
   "DesktopLocalLauncherTargetMissingError",
-  { targetKind: Schema.Literals(["file-manager", "terminal", "profile"]) },
+  { targetKind: Lit(["file-manager", "terminal", "profile"]) },
 ) {
   override get message() {
     return this.targetKind === "terminal"
@@ -79,11 +71,7 @@ export class DesktopLocalLauncherTargetMissingError extends Schema.TaggedError<D
 
 export class DesktopLocalLauncherCommandNotFoundError extends Schema.TaggedError<DesktopLocalLauncherCommandNotFoundError>()(
   "DesktopLocalLauncherCommandNotFoundError",
-  {
-    targetKind: TARGET_KIND_3,
-    editor: Schema.optional(EditorId),
-    profileId: Schema.optional(CustomOpenProfileId),
-  },
+  { targetKind: KIND3, editor: Opt(EditorId), profileId: Opt(CustomOpenProfileId) },
 ) {
   override get message() {
     if (this.targetKind === "terminal")
@@ -115,11 +103,7 @@ export class DesktopLocalLauncherUnsupportedEditorError extends Schema.TaggedErr
 
 export class DesktopLocalLauncherUnsupportedTargetError extends Schema.TaggedError<DesktopLocalLauncherUnsupportedTargetError>()(
   "DesktopLocalLauncherUnsupportedTargetError",
-  {
-    targetKind: TARGET_KIND_3,
-    editor: Schema.optional(EditorId),
-    profileId: Schema.optional(CustomOpenProfileId),
-  },
+  { targetKind: KIND3, editor: Opt(EditorId), profileId: Opt(CustomOpenProfileId) },
 ) {
   override get message() {
     return this.targetKind === "profile"
@@ -131,9 +115,9 @@ export class DesktopLocalLauncherUnsupportedTargetError extends Schema.TaggedErr
 export class DesktopLocalLauncherSpawnError extends Schema.TaggedError<DesktopLocalLauncherSpawnError>()(
   "DesktopLocalLauncherSpawnError",
   {
-    targetKind: Schema.Literals(["editor", "file-manager", "terminal", "profile"]),
-    editor: Schema.optional(EditorId),
-    profileId: Schema.optional(CustomOpenProfileId),
+    targetKind: Lit(["editor", "file-manager", "terminal", "profile"]),
+    editor: Opt(EditorId),
+    profileId: Opt(CustomOpenProfileId),
     cause: Schema.Defect(),
   },
 ) {
@@ -193,41 +177,33 @@ export interface BuildLocalEditorLaunchCommandInput {
 export function buildLocalEditorLaunchCommand(
   i: BuildLocalEditorLaunchCommandInput,
 ): LocalLaunchBuildResult {
-  const { editor, target, isDirectory, position, projectRoot } = i;
+  const { editor, target, isDirectory, position: pos, projectRoot } = i;
+  let edArgs: ReadonlyArray<string> = [target];
 
-  const edArgs =
-    editor.launchStyle === "direct-path"
-      ? position?.line === undefined || /:\d+(?=:|$)/.test(target)
-        ? [target]
-        : [fmtPos(target, position)]
-      : editor.launchStyle === "goto"
-        ? isDirectory
-          ? ["--new-window", target]
-          : position?.line === undefined ||
-              target.split(":").some((s) => s.length > 0 && !Number.isNaN(Number(s)))
-            ? [target]
-            : ["--goto", fmtPos(target, position)]
-        : position?.line === undefined
-          ? [target]
-          : [
-              ...(projectRoot ? [projectRoot] : []),
-              "--line",
-              String(position.line),
-              ...(position.column !== undefined
-                ? ["--column", String(Math.max(0, position.column - 1))]
-                : []),
-              target,
-            ];
-
+  if (editor.launchStyle === "direct-path") {
+    if (pos?.line !== undefined && !/:\d+(?=:|$)/.test(target)) edArgs = [fmtPos(target, pos)];
+  } else if (editor.launchStyle === "goto") {
+    if (isDirectory) edArgs = ["--new-window", target];
+    else if (
+      pos?.line !== undefined &&
+      !target.split(":").some((s) => s.length > 0 && !Number.isNaN(Number(s)))
+    )
+      edArgs = ["--goto", fmtPos(target, pos)];
+  } else if (pos?.line !== undefined)
+    edArgs = [
+      ...(projectRoot ? [projectRoot] : []),
+      "--line",
+      String(pos.line),
+      ...(pos.column !== undefined ? ["--column", String(Math.max(0, pos.column - 1))] : []),
+      target,
+    ];
   const args = [...i.baseArgs, ...edArgs];
 
-  if (i.platform === "win32" && isWinBatch(i.command)) {
-    if (WINDOWS_SHIM_UNSAFE.test(i.command) || args.some((a) => WINDOWS_SHIM_UNSAFE.test(a)))
-      return { ok: false, reason: "unsafe-windows-shim-arg" };
-
-    // Leading `call` keeps cmd.exe from stripping quotes around both the shim path and final arg.
-    return okSpec(winComSpec(i.env), ["/d", "/c", "call", i.command, ...args]);
-  }
+  if (i.platform === "win32" && isWinBatch(i.command))
+    return WINDOWS_SHIM_UNSAFE.test(i.command) || args.some((a) => WINDOWS_SHIM_UNSAFE.test(a))
+      ? { ok: false, reason: "unsafe-windows-shim-arg" }
+      : // Leading `call` keeps cmd.exe from stripping quotes around both the shim path and final arg.
+        okSpec(winComSpec(i.env), ["/d", "/c", "call", i.command, ...args]);
 
   return okSpec(i.command, args);
 }
@@ -237,9 +213,12 @@ const LINUX_TERM_ARGS = new Map<string, (d: string) => ReadonlyArray<string>>([
   ["alacritty", (d) => ["--working-directory", d]],
   ["wezterm", (d) => ["start", "--cwd", d]],
   ["konsole", (d) => ["--workdir", d]],
-  ...(["ghostty", "gnome-terminal", "xfce4-terminal", "tilix", "foot"] as const).map(
-    (t): [string, (d: string) => ReadonlyArray<string>] => [t, (d) => [`--working-directory=${d}`]],
-  ),
+  ..."ghostty,gnome-terminal,xfce4-terminal,tilix,foot"
+    .split(",")
+    .map((t): [string, (d: string) => ReadonlyArray<string>] => [
+      t,
+      (d) => [`--working-directory=${d}`],
+    ]),
 ]);
 
 export function buildLocalTerminalLaunchCommand(i: {
@@ -250,18 +229,15 @@ export function buildLocalTerminalLaunchCommand(i: {
 }): LocalLaunchBuildResult {
   if (i.platform === "darwin")
     return okSpec("/usr/bin/open", ["-a", "Terminal", i.directory], i.directory);
-
-  if (i.platform === "win32") {
+  else if (i.platform === "win32") {
     // Windows Terminal splits subcommands on unescaped `;`.
     if (i.resolvedTerminal && cmdBase(i.resolvedTerminal) === "wt.exe")
       return okSpec(i.resolvedTerminal, ["-d", i.directory.replace(/;/g, "\\;")], i.directory);
-    const comSpec = winComSpec(i.env);
-    const exe = i.resolvedTerminal ?? comSpec;
+    const [comSpec, exe] = [winComSpec(i.env), i.resolvedTerminal ?? winComSpec(i.env)];
 
-    if (WINDOWS_SHIM_UNSAFE.test(i.directory) || WINDOWS_SHIM_UNSAFE.test(exe))
-      return { ok: false, reason: "unsafe-windows-shim-arg" };
-
-    return okSpec(comSpec, ["/d", "/c", "start", "", "/d", i.directory, exe], i.directory);
+    return WINDOWS_SHIM_UNSAFE.test(i.directory) || WINDOWS_SHIM_UNSAFE.test(exe)
+      ? { ok: false, reason: "unsafe-windows-shim-arg" }
+      : okSpec(comSpec, ["/d", "/c", "start", "", "/d", i.directory, exe], i.directory);
   }
 
   return i.resolvedTerminal
@@ -273,26 +249,24 @@ export function buildLocalTerminalLaunchCommand(i: {
     : { ok: false, reason: "terminal-not-found" };
 }
 
-export function buildLocalProfileLaunchCommand(i: {
+export const buildLocalProfileLaunchCommand = (i: {
   readonly profile: C.CustomOpenProfile;
   readonly resolvedCommand: string;
   readonly targetPath: string;
   readonly targetDirectory: string;
   readonly platform: NodeJS.Platform;
-}): LocalLaunchBuildResult {
-  if (i.platform === "win32" && isWinBatch(i.resolvedCommand))
-    return { ok: false, reason: "windows-batch-shim-unsupported" };
-
-  return okSpec(
-    i.resolvedCommand,
-    i.profile.args.map((a) =>
-      a.replace(/\{(path|dir)\}/gu, (_m, k: string) =>
-        k === "path" ? i.targetPath : i.targetDirectory,
-      ),
-    ),
-    i.targetDirectory,
-  );
-}
+}): LocalLaunchBuildResult =>
+  i.platform === "win32" && isWinBatch(i.resolvedCommand)
+    ? { ok: false, reason: "windows-batch-shim-unsupported" }
+    : okSpec(
+        i.resolvedCommand,
+        i.profile.args.map((a) =>
+          a.replace(/\{(path|dir)\}/gu, (_m, k: string) =>
+            k === "path" ? i.targetPath : i.targetDirectory,
+          ),
+        ),
+        i.targetDirectory,
+      );
 
 const expandHome = (raw: string, home: string) =>
   raw === "~"
@@ -305,20 +279,16 @@ const resolveValidatedLocalPath = Effect.fnUntraced(function* (rawPath: string) 
   const trimmed = rawPath.trim();
 
   if (!trimmed) return yield* new DesktopLocalLauncherInvalidPathError({ reason: "empty" });
-
-  if (trimmed.includes("\0"))
+  else if (trimmed.includes("\0"))
     return yield* new DesktopLocalLauncherInvalidPathError({ reason: "control-char" });
-  const [platform, home] = [yield* HostProcess.Platform, yield* HostProcess.HomeDirectory];
-  const expanded = expandHome(trimmed, home);
+  const [plat, home] = [yield* HostProcess.Platform, yield* HostProcess.HomeDirectory];
+  const exp = expandHome(trimmed, home);
 
-  const isAbs =
-    platform === "win32"
-      ? /^[a-zA-Z]:[\\/]|^\\\\[^\\]+[\\/][^\\]+/u.test(expanded)
-      : expanded.startsWith("/");
-
-  if (!isAbs) return yield* new DesktopLocalLauncherInvalidPathError({ reason: "not-absolute" });
-
-  return expanded;
+  return (
+    plat === "win32" ? /^[a-zA-Z]:[\\/]|^\\\\[^\\]+[\\/][^\\]+/u.test(exp) : exp.startsWith("/")
+  )
+    ? exp
+    : yield* new DesktopLocalLauncherInvalidPathError({ reason: "not-absolute" });
 });
 
 export class DesktopLocalLauncher extends Context.Service<
@@ -326,29 +296,35 @@ export class DesktopLocalLauncher extends Context.Service<
   {
     readonly probeEditors: Effect.Effect<ReadonlyArray<EditorId>>;
     readonly openPath: (
-      input: C.DesktopOpenLocalPathInput,
+      i: C.DesktopOpenLocalPathInput,
     ) => Effect.Effect<void, DesktopLocalLauncherError>;
     readonly openProfile: (
-      input: C.DesktopOpenLocalProfileInput,
+      i: C.DesktopOpenLocalProfileInput,
     ) => Effect.Effect<void, DesktopLocalLauncherError>;
-    readonly copyPath: (
-      targetPath: string,
-    ) => Effect.Effect<void, DesktopLocalLauncherInvalidPathError>;
+    readonly copyPath: (p: string) => Effect.Effect<void, DesktopLocalLauncherInvalidPathError>;
     readonly openInTerminal: (
-      input: C.DesktopOpenLocalTerminalInput,
+      i: C.DesktopOpenLocalTerminalInput,
     ) => Effect.Effect<void, DesktopLocalLauncherError>;
   }
 >()("@t3tools/desktop/shell/DesktopLocalLauncher") {}
 
 const make = Effect.gen(function* () {
-  const [electronShell, shellEnv, clientSettings, fs, path, spawner] = [
+  const [shell, shellEnv, settings] = [
     yield* ElectronShell.ElectronShell,
     yield* DesktopShellEnvironment.DesktopShellEnvironment,
     yield* DesktopClientSettings.DesktopClientSettings,
+  ];
+
+  const [fs, path, spawner] = [
     yield* FileSystem.FileSystem,
     yield* Path.Path,
     yield* ChildProcessSpawner.ChildProcessSpawner,
   ];
+
+  const svcCtx = Context.make(FileSystem.FileSystem, fs).pipe(
+    Context.add(Path.Path, path),
+    Context.add(ChildProcessSpawner.ChildProcessSpawner, spawner),
+  );
 
   const provide = <A, E, R>(
     e: Effect.Effect<
@@ -356,12 +332,13 @@ const make = Effect.gen(function* () {
       E,
       R | FileSystem.FileSystem | Path.Path | ChildProcessSpawner.ChildProcessSpawner
     >,
-  ) =>
-    e.pipe(
-      Effect.provideService(FileSystem.FileSystem, fs),
-      Effect.provideService(Path.Path, path),
-      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-    );
+  ) => Effect.provide(e, svcCtx);
+
+  const loadEnv = Effect.gen(function* () {
+    yield* shellEnv.awaitDiscovery;
+
+    return [yield* HostProcess.Platform, yield* HostProcess.Environment] as const;
+  });
 
   const resolveDir = (target: string, targetKind: "terminal" | "profile") =>
     fs.stat(target).pipe(
@@ -378,24 +355,21 @@ const make = Effect.gen(function* () {
       return yield* built.reason === "terminal-not-found"
         ? new DesktopLocalLauncherCommandNotFoundError({ targetKind, ...meta })
         : new DesktopLocalLauncherUnsupportedTargetError({ targetKind, ...meta });
-
     // Inherited ELECTRON_RUN_AS_NODE makes Electron-based editors exit immediately as Node.
     const { ELECTRON_RUN_AS_NODE: _r, ...env } = yield* HostProcess.Environment;
 
-    const base = {
+    const opts: ChildProcess.CommandOptions = {
       detached: true,
-      shell: false as const,
+      shell: false,
       env,
       extendEnv: false,
-      stdin: "ignore" as const,
-      stdout: "ignore" as const,
-      stderr: "ignore" as const,
+      stdin: "ignore",
+      stdout: "ignore",
+      stderr: "ignore",
+      ...(built.spec.cwd !== undefined && { cwd: built.spec.cwd }),
     };
 
-    const spawnOpts: ChildProcess.CommandOptions =
-      built.spec.cwd !== undefined ? { ...base, cwd: built.spec.cwd } : base;
-
-    yield* spawner.spawn(ChildProcess.make(built.spec.command, built.spec.args, spawnOpts)).pipe(
+    yield* spawner.spawn(ChildProcess.make(built.spec.command, built.spec.args, opts)).pipe(
       Effect.flatMap((h) => h.unref),
       Effect.asVoid,
       Effect.scoped,
@@ -407,10 +381,9 @@ const make = Effect.gen(function* () {
 
   return DesktopLocalLauncher.of({
     probeEditors: Effect.gen(function* () {
-      yield* shellEnv.awaitDiscovery;
-      const env = yield* HostProcess.Environment;
+      const [, env] = yield* loadEnv;
 
-      const results = yield* Effect.forEach(
+      const res = yield* Effect.forEach(
         EDITORS,
         (ed) =>
           ed.commands === null
@@ -419,21 +392,19 @@ const make = Effect.gen(function* () {
         { concurrency: 8 },
       );
 
-      return EDITORS.flatMap((e, i) => (results[i] ? [e.id] : []));
+      return EDITORS.flatMap((e, i) => (res[i] ? [e.id] : []));
     }).pipe(Effect.withSpan("DesktopLocalLauncher.probeEditors")),
-    openPath: Effect.fn("DesktopLocalLauncher.openPath")(function* (input) {
-      const target = yield* resolveValidatedLocalPath(input.path);
-      const editor = EDITORS.find((e) => e.id === input.editor);
+    openPath: Effect.fn("DesktopLocalLauncher.openPath")(function* (i) {
+      const target = yield* resolveValidatedLocalPath(i.path);
+      const editor = EDITORS.find((e) => e.id === i.editor);
 
       if (!editor)
-        return yield* new DesktopLocalLauncherUnsupportedEditorError({ editor: input.editor });
-
-      if (editor.id === "file-manager") {
+        return yield* new DesktopLocalLauncherUnsupportedEditorError({ editor: i.editor });
+      else if (editor.id === "file-manager") {
         if (!(yield* fs.exists(target).pipe(Effect.orElseSucceed(() => false))))
           return yield* new DesktopLocalLauncherTargetMissingError({ targetKind: "file-manager" });
-
-        if (input.reveal) return yield* electronShell.showItemInFolder(target);
-        const err = yield* electronShell.openPath(target);
+        else if (i.reveal) return yield* shell.showItemInFolder(target);
+        const err = yield* shell.openPath(target);
 
         if (err)
           return yield* new DesktopLocalLauncherSpawnError({
@@ -443,12 +414,9 @@ const make = Effect.gen(function* () {
           });
 
         return;
-      }
-
-      if (editor.commands === null)
-        return yield* new DesktopLocalLauncherUnsupportedEditorError({ editor: input.editor });
-      yield* shellEnv.awaitDiscovery;
-      const [platform, env] = [yield* HostProcess.Platform, yield* HostProcess.Environment];
+      } else if (editor.commands === null)
+        return yield* new DesktopLocalLauncherUnsupportedEditorError({ editor: i.editor });
+      const [platform, env] = yield* loadEnv;
       const resolved = yield* provide(resolveEditorCommand(editor, env));
 
       if (Option.isNone(resolved))
@@ -464,12 +432,12 @@ const make = Effect.gen(function* () {
       const isDirectory =
         editor.launchStyle === "goto" &&
         (yield* fs.stat(target).pipe(
-          Effect.map((i) => i.type === "Directory"),
+          Effect.map((s) => s.type === "Directory"),
           Effect.orElseSucceed(() => false),
         ));
 
-      const projectRoot = input.projectRoot
-        ? yield* resolveValidatedLocalPath(input.projectRoot)
+      const projectRoot = i.projectRoot
+        ? yield* resolveValidatedLocalPath(i.projectRoot)
         : undefined;
 
       yield* spawnBuilt(
@@ -481,41 +449,35 @@ const make = Effect.gen(function* () {
           isDirectory,
           platform,
           env,
-          position: input.position,
+          position: i.position,
           projectRoot,
         }),
         "editor",
         { editor: editor.id },
       );
     }),
-    openProfile: Effect.fn("DesktopLocalLauncher.openProfile")(function* (input) {
-      const target = yield* resolveValidatedLocalPath(input.path);
+    openProfile: Effect.fn("DesktopLocalLauncher.openProfile")(function* (i) {
+      const target = yield* resolveValidatedLocalPath(i.path);
 
-      const persisted = yield* clientSettings.get.pipe(
+      const persisted = yield* settings.get.pipe(
         Effect.mapError(
           (cause) =>
             new DesktopLocalLauncherSpawnError({
               targetKind: "profile",
-              profileId: input.profileId,
+              profileId: i.profileId,
               cause,
             }),
         ),
       );
 
       const profile = Option.isSome(persisted)
-        ? findCustomOpenProfile(persisted.value.customOpenProfiles, input.profileId)
+        ? findCustomOpenProfile(persisted.value.customOpenProfiles, i.profileId)
         : undefined;
 
       if (!profile)
-        return yield* new DesktopLocalLauncherProfileNotFoundError({ profileId: input.profileId });
+        return yield* new DesktopLocalLauncherProfileNotFoundError({ profileId: i.profileId });
       const targetDirectory = yield* resolveDir(target, "profile");
-      yield* shellEnv.awaitDiscovery;
-
-      const [platform, env, home] = [
-        yield* HostProcess.Platform,
-        yield* HostProcess.Environment,
-        yield* HostProcess.HomeDirectory,
-      ];
+      const [[platform, env], home] = [yield* loadEnv, yield* HostProcess.HomeDirectory];
 
       const resolvedCommand = yield* provide(
         resolveCommandPath(expandHome(profile.command, home), { env }),
@@ -539,13 +501,11 @@ const make = Effect.gen(function* () {
       );
     }),
     copyPath: Effect.fn("DesktopLocalLauncher.copyPath")(function* (raw) {
-      yield* electronShell.copyText(yield* resolveValidatedLocalPath(raw));
+      yield* shell.copyText(yield* resolveValidatedLocalPath(raw));
     }),
-    openInTerminal: Effect.fn("DesktopLocalLauncher.openInTerminal")(function* (input) {
-      const target = yield* resolveValidatedLocalPath(input.path);
-      const directory = yield* resolveDir(target, "terminal");
-      yield* shellEnv.awaitDiscovery;
-      const [platform, env] = [yield* HostProcess.Platform, yield* HostProcess.Environment];
+    openInTerminal: Effect.fn("DesktopLocalLauncher.openInTerminal")(function* (i) {
+      const directory = yield* resolveDir(yield* resolveValidatedLocalPath(i.path), "terminal");
+      const [platform, env] = yield* loadEnv;
       let resolvedTerminal: string | null = null;
 
       if (platform === "linux" || platform === "win32") {
