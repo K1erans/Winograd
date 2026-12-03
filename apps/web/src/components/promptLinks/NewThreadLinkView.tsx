@@ -50,6 +50,7 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "../ui/empty";
 import { SidebarInset } from "../ui/sidebar";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { suggestAppAccessForRemote } from "../sourceControlAppAccessToast";
+import { WorkspaceFrame } from "../WorkspaceFrame";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
 import { placeLinkedPrompt, warnAboutHiddenCharacters } from "./linkedPrompt";
 import { Predicate } from "effect";
@@ -516,14 +517,16 @@ function LinkPage({
 }) {
   return (
     <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
-      {isElectron ? <WorkspacePageHeader electron /> : null}
-      <Empty className="flex-1">
-        <EmptyHeader className="max-w-md">
-          <EmptyTitle>{title}</EmptyTitle>
-          {description ? <EmptyDescription>{description}</EmptyDescription> : null}
-          {children ? <div className="mt-5 flex justify-center gap-2">{children}</div> : null}
-        </EmptyHeader>
-      </Empty>
+      <WorkspacePageHeader electron={isElectron} />
+      <WorkspaceFrame>
+        <Empty className="flex-1">
+          <EmptyHeader className="max-w-md">
+            <EmptyTitle>{title}</EmptyTitle>
+            {description ? <EmptyDescription>{description}</EmptyDescription> : null}
+            {children ? <div className="mt-5 flex justify-center gap-2">{children}</div> : null}
+          </EmptyHeader>
+        </Empty>
+      </WorkspaceFrame>
     </SidebarInset>
   );
 }

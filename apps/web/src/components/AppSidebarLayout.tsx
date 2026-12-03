@@ -125,6 +125,23 @@ function readWindowFullscreen(): boolean {
   return windowFullscreenSnapshot;
 }
 
+/** Moves `--workspace-controls-left` past the macOS traffic lights while they are shown. */
+export function useWindowControlsInsetStyle(): CSSProperties {
+  const isMacosDesktop = isElectron && isMacPlatform(navigator.platform);
+
+  const isWindowFullscreen = useSyncExternalStore(
+    subscribeToWindowFullscreen,
+    readWindowFullscreen,
+  );
+
+  // SAFETY: the style holds only CSS custom properties, which CSSProperties does not list.
+  return (
+    isMacosDesktop && !isWindowFullscreen
+      ? { "--workspace-controls-left": MACOS_TRAFFIC_LIGHTS_LEFT_INSET }
+      : {}
+  ) as CSSProperties;
+}
+
 function readInitialThreadSidebarWidth(): number {
   try {
     return resolveInitialThreadSidebarWidth(
@@ -477,7 +494,6 @@ export function AppSidebarLayout({
   const pathname = useLocation({ select: (location) => location.pathname });
   const panelAnimationsSuppressed = usePanelNavigationSuppression(pathname);
   const routePanelAnimationsActive = panelAnimationsActive && !panelAnimationsSuppressed;
-  const isMacosDesktop = isElectron && isMacPlatform(navigator.platform);
   const [sidebarWidth, setSidebarWidth] = useState(readInitialThreadSidebarWidth);
   // A clamped drag may not change width, so viewport changes need a separate subscription.
   const viewportWidth = useSyncExternalStore(subscribeToViewportWidth, readViewportWidth);
@@ -495,17 +511,7 @@ export function AppSidebarLayout({
     setSidebarWidth(resolveInitialThreadSidebarWidth(null));
   };
 
-  const isWindowFullscreen = useSyncExternalStore(
-    subscribeToWindowFullscreen,
-    readWindowFullscreen,
-  );
-
-  // SAFETY: the style holds only CSS custom properties, which CSSProperties does not list.
-  const windowControlsInsetStyle = (
-    isMacosDesktop && !isWindowFullscreen
-      ? { "--workspace-controls-left": MACOS_TRAFFIC_LIGHTS_LEFT_INSET }
-      : {}
-  ) as CSSProperties;
+  const windowControlsInsetStyle = useWindowControlsInsetStyle();
 
   // SAFETY: the style holds only CSS custom properties, which CSSProperties does not list.
   const sidebarProviderStyle = {

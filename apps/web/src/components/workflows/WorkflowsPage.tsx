@@ -26,6 +26,7 @@ import {
   WorkspaceBreadcrumbSeparator,
   WorkspaceBreadcrumbText,
 } from "../WorkspaceBreadcrumb";
+import { WorkspaceFrame } from "../WorkspaceFrame";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
 import { WorkflowRunsView, WorkflowsEmpty } from "./WorkflowRunsView";
 import WorkflowPane from "./WorkflowPane";
@@ -168,16 +169,9 @@ export function WorkflowsPage() {
       <div className="flex min-h-0 min-w-0 flex-1">
         {/* Below md there is room for one thing, and an open pane is that thing. */}
         <div
-          className={cn(
-            "min-h-0 min-w-0 flex-1 flex-col bg-background",
-            paneOpen ? "hidden md:flex" : "flex",
-          )}
+          className={cn("min-h-0 min-w-0 flex-1 flex-col", paneOpen ? "hidden md:flex" : "flex")}
         >
-          <WorkspacePageHeader
-            electron={isElectron}
-            reserveNativeControls={!paneOpen}
-            className="border-b"
-          >
+          <WorkspacePageHeader electron={isElectron} reserveNativeControls={!paneOpen}>
             <WorkspaceBreadcrumb ariaLabel={gt("Workflows breadcrumb")} className="flex-1">
               <WorkspaceBreadcrumbItem current={!editing}>
                 {editing ? (
@@ -277,77 +271,79 @@ export function WorkflowsPage() {
               </Button>
             )}
           </WorkspacePageHeader>
-          {editing && fileEnvironmentId !== null ? (
-            <Suspense
-              fallback={
-                <p className="p-6 text-sm text-muted-foreground" role="status">
-                  <T>Loading the editor…</T>
-                </p>
-              }
-            >
-              <WorkflowDefinitionEditor
-                key={fileEnvironmentId}
-                environmentId={fileEnvironmentId}
-                file={search.file ?? null}
-                away={away}
-                onOpen={openDefinitions}
-                actions={fileActions}
+          <WorkspaceFrame>
+            {editing && fileEnvironmentId !== null ? (
+              <Suspense
+                fallback={
+                  <p className="p-6 text-sm text-muted-foreground" role="status">
+                    <T>Loading the editor…</T>
+                  </p>
+                }
+              >
+                <WorkflowDefinitionEditor
+                  key={fileEnvironmentId}
+                  environmentId={fileEnvironmentId}
+                  file={search.file ?? null}
+                  away={away}
+                  onOpen={openDefinitions}
+                  actions={fileActions}
+                />
+              </Suspense>
+            ) : away !== null ? (
+              <WorkflowsEmpty
+                title={gt("{name} is not connected", { name: away })}
+                description={gt(
+                  "Its workflows show again when it reconnects. Pick another environment to see its runs.",
+                )}
               />
-            </Suspense>
-          ) : away !== null ? (
-            <WorkflowsEmpty
-              title={gt("{name} is not connected", { name: away })}
-              description={gt(
-                "Its workflows show again when it reconnects. Pick another environment to see its runs.",
-              )}
-            />
-          ) : turnedOff ? (
-            <WorkflowsEmpty
-              title={gt("Workflows are off")}
-              description={
-                <T>
-                  Turn them on for this server in{" "}
-                  <Link to="/settings/labs" className="underline underline-offset-2">
-                    Settings → Labs
-                  </Link>
-                  .
-                </T>
-              }
-            />
-          ) : environmentId === null ? (
-            <WorkflowsEmpty
-              title={gt("No environment connected")}
-              description={gt("Connect an environment to see its workflow runs.")}
-            />
-          ) : (
-            <WorkflowRunsView
-              key={environmentId}
-              onOpenDefinitions={() => openDefinitions(null)}
-              environmentId={environmentId}
-              selectedRunId={search.run ?? null}
-              paneOpen={paneOpen}
-              shownTab={shownTab}
-              onSelect={(runId) => select(runId === null ? { ...env } : { ...env, run: runId })}
-              onOpenThread={(runId, thread) =>
-                togglePane(
-                  runId,
-                  thread.environmentId === null
-                    ? { thread: thread.threadId }
-                    : { thread: thread.threadId, env: thread.environmentId },
-                )
-              }
-              onOpenReference={(runId, reference: WorkflowRunSubject) => {
-                // A thread opens as an agent's does, as its transcript.
-                const threadId = workflowReferenceThreadId(reference);
-                togglePane(
-                  runId,
-                  threadId === null
-                    ? { kind: reference.kind, key: reference.key }
-                    : { thread: threadId },
-                );
-              }}
-            />
-          )}
+            ) : turnedOff ? (
+              <WorkflowsEmpty
+                title={gt("Workflows are off")}
+                description={
+                  <T>
+                    Turn them on for this server in{" "}
+                    <Link to="/settings/labs" className="underline underline-offset-2">
+                      Settings → Labs
+                    </Link>
+                    .
+                  </T>
+                }
+              />
+            ) : environmentId === null ? (
+              <WorkflowsEmpty
+                title={gt("No environment connected")}
+                description={gt("Connect an environment to see its workflow runs.")}
+              />
+            ) : (
+              <WorkflowRunsView
+                key={environmentId}
+                onOpenDefinitions={() => openDefinitions(null)}
+                environmentId={environmentId}
+                selectedRunId={search.run ?? null}
+                paneOpen={paneOpen}
+                shownTab={shownTab}
+                onSelect={(runId) => select(runId === null ? { ...env } : { ...env, run: runId })}
+                onOpenThread={(runId, thread) =>
+                  togglePane(
+                    runId,
+                    thread.environmentId === null
+                      ? { thread: thread.threadId }
+                      : { thread: thread.threadId, env: thread.environmentId },
+                  )
+                }
+                onOpenReference={(runId, reference: WorkflowRunSubject) => {
+                  // A thread opens as an agent's does, as its transcript.
+                  const threadId = workflowReferenceThreadId(reference);
+                  togglePane(
+                    runId,
+                    threadId === null
+                      ? { kind: reference.kind, key: reference.key }
+                      : { thread: threadId },
+                  );
+                }}
+              />
+            )}
+          </WorkspaceFrame>
         </div>
         {environmentId === null || !paneOpen ? null : (
           <aside

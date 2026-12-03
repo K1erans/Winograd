@@ -6,6 +6,7 @@ import {
   useState,
   type ComponentType,
   type KeyboardEvent,
+  type ReactNode,
 } from "react";
 import {
   ArchiveIcon,
@@ -13,6 +14,7 @@ import {
   BotIcon,
   createLucideIcon,
   CalendarClockIcon,
+  CircleUserRoundIcon,
   FileDiffIcon,
   FolderTreeIcon,
   GitBranchIcon,
@@ -38,6 +40,7 @@ import { useLocation, useNavigate } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
 
 import { cn } from "../../lib/utils";
+import { isElectron } from "../../env";
 import { Button } from "../ui/button";
 import { Kbd } from "../ui/kbd";
 import {
@@ -94,6 +97,7 @@ const T3ConnectSidebarAvatar = lazy(() =>
 const SETTINGS_SECTION_ICONS: Readonly<
   Record<SettingsPath, ComponentType<{ className?: string }>>
 > = {
+  "/settings/profile": CircleUserRoundIcon,
   "/settings/general": Settings2Icon,
   "/settings/diagnostics": WrenchIcon,
   "/settings/voice": MicIcon,
@@ -136,7 +140,14 @@ function SettingsSectionIcon({ to }: { to: SettingsPath }) {
   return <Icon className="size-4 h-5 shrink-0 text-(--sidebar-icon-color)" />;
 }
 
-export function SettingsSidebarNav({ pathname }: { pathname: string }) {
+export function SettingsSidebarNav({
+  pathname,
+  header,
+}: {
+  pathname: string;
+  /** Sits in the frame's top strip, above search. */
+  header?: ReactNode;
+}) {
   const gt = useGT();
   const m = useMessages();
   const navArea = workspaceAreaProps("settings-nav", 0, gt("Settings sections"));
@@ -295,11 +306,22 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
       {...navArea}
       role="navigation"
       className={cn(
-        "flex w-60 shrink-0 flex-col border-e bg-sidebar text-sidebar-foreground max-md:w-14",
+        "flex w-60 shrink-0 flex-col bg-sidebar text-sidebar-foreground max-md:w-14",
         compactSearchOpen &&
           "max-md:absolute max-md:inset-y-0 max-md:start-0 max-md:z-10 max-md:w-full",
       )}
     >
+      {header ? (
+        <div
+          className={cn(
+            "flex h-(--workspace-topbar-height) shrink-0 items-center ps-(--workspace-controls-left) pe-2 max-md:justify-center max-md:ps-0 max-md:pe-0",
+            isElectron && "drag-region",
+            compactSearchOpen && "max-md:hidden",
+          )}
+        >
+          {header}
+        </div>
+      ) : null}
       <SidebarContent className="overflow-x-hidden">
         <SidebarGroup>
           <div className="flex flex-col gap-2">

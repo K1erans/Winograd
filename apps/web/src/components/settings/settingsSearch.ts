@@ -18,6 +18,7 @@ import { commandLabel } from "./KeybindingsSettings.logic";
 import type { ResolvedSettingsScope } from "./settingsScope";
 
 export type SettingsPath =
+  | "/settings/profile"
   | "/settings/projects"
   | "/settings/general"
   | "/settings/diagnostics"
@@ -98,6 +99,7 @@ export interface SettingsSearchAvailability {
 
 export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/diagnostics": msg("Diagnostics"),
+  "/settings/profile": msg("Profile"),
   "/settings/projects": msg("Projects"),
   "/settings/general": msg("General"),
   "/settings/appearance": msg("Appearance"),
@@ -139,6 +141,7 @@ type SettingsNavGroup = {
 
 /** Sidebar order. A group with a hidden heading is set apart on screen by space alone. */
 const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
+  { heading: msg("Profile"), headingHidden: true, paths: ["/settings/profile"] },
   {
     heading: msg("Preferences"),
     headingHidden: true,
@@ -1522,6 +1525,12 @@ export const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/archived",
     searchTerms: [msg("restore reopen deleted history projects")],
   },
+  {
+    id: "profile",
+    title: msg("Profile"),
+    to: "/settings/profile",
+    searchTerms: [msg("tokens activity streak stats insights account")],
+  },
 ] as const satisfies ReadonlyArray<SettingsSearchItem>;
 
 export type SettingsSearchItemId = (typeof SETTINGS_SEARCH_ITEMS)[number]["id"];
@@ -1530,6 +1539,7 @@ const SEARCH_ITEMS_BY_ID = new Map(SETTINGS_SEARCH_ITEMS.map((item) => [item.id,
 
 const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScope | null>> = {
   "/settings/diagnostics": "environment",
+  "/settings/profile": null,
   "/settings/projects": "project",
   "/settings/general": null,
   "/settings/voice": null,

@@ -1740,6 +1740,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
           : gt("Workspace panel")
       }
       mode={props.mode}
+      framed
       {...(props.maximized !== undefined ? { maximized: props.maximized } : {})}
       {...(props.open !== undefined ? { open: props.open } : {})}
       {...(props.widthStorageKey !== undefined ? { widthStorageKey: props.widthStorageKey } : {})}
@@ -1973,7 +1974,17 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
           />
         ) : null}
       </div>
-      <div className="flex min-h-0 flex-1 flex-col" data-right-panel-surface-content>
+      <div
+        className={cn(
+          "flex min-h-0 flex-1 flex-col",
+          props.mode === "inline" && "overflow-hidden border-t border-foreground/25 bg-background",
+          props.mode === "inline" &&
+            (props.maximized
+              ? "md:[[data-sidebar-state=expanded]_&]:rounded-tl-3xl md:[[data-sidebar-state=expanded]_&]:border-l"
+              : "border-l border-l-border"),
+        )}
+        data-right-panel-surface-content
+      >
         {props.activeSurfaceId === null ? (
           <RightPanelEmptyState
             onAddBrowser={props.onAddBrowser}

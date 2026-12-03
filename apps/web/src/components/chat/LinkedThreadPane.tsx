@@ -1,3 +1,4 @@
+import { WorkspaceFrame } from "../WorkspaceFrame";
 import { isLinkedThreadWorking, linkedThreadFailure } from "@t3tools/client-runtime/linked-thread";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { Match } from "effect";
@@ -112,42 +113,33 @@ export function LinkedThread(props: {
   };
 
   const connectNotice = Match.value(connectState).pipe(
-    Match.when(
-      { phase: "connecting" },
-      (): ComposerBannerStackItem => ({
-        id: "connecting",
-        variant: "info",
-        icon: <Spinner size="sm" />,
-        title: gt("Connecting to {label}…", { label }),
-      }),
-    ),
-    Match.when(
-      { phase: "unreachable" },
-      (unreachable): ComposerBannerStackItem => ({
-        id: "unreachable",
-        variant: "warning",
-        icon: <PlugIcon />,
-        title: gt("{label} is not reachable from this device", { label: unreachable.label }),
-        description: gt(
-          "Join a network it is on, such as its Tailscale network, and try again. You can keep reading here.",
-        ),
-      }),
-    ),
-    Match.when(
-      { phase: "manual" },
-      (manual): ComposerBannerStackItem => ({
-        id: "manual",
-        variant: "info",
-        icon: <PlugIcon />,
-        title: gt("{label} needs a pairing code", { label: manual.prefill.label }),
-        description: gt("Create one on it, then add it to this device as an environment."),
-        actions: (
-          <Button size="xs" variant="ghost" onClick={() => connection.addWithCode(manual.prefill)}>
-            <T>Enter code</T>
-          </Button>
-        ),
-      }),
-    ),
+    Match.when({ phase: "connecting" }, (): ComposerBannerStackItem => ({
+      id: "connecting",
+      variant: "info",
+      icon: <Spinner size="sm" />,
+      title: gt("Connecting to {label}…", { label }),
+    })),
+    Match.when({ phase: "unreachable" }, (unreachable): ComposerBannerStackItem => ({
+      id: "unreachable",
+      variant: "warning",
+      icon: <PlugIcon />,
+      title: gt("{label} is not reachable from this device", { label: unreachable.label }),
+      description: gt(
+        "Join a network it is on, such as its Tailscale network, and try again. You can keep reading here.",
+      ),
+    })),
+    Match.when({ phase: "manual" }, (manual): ComposerBannerStackItem => ({
+      id: "manual",
+      variant: "info",
+      icon: <PlugIcon />,
+      title: gt("{label} needs a pairing code", { label: manual.prefill.label }),
+      description: gt("Create one on it, then add it to this device as an environment."),
+      actions: (
+        <Button size="xs" variant="ghost" onClick={() => connection.addWithCode(manual.prefill)}>
+          <T>Enter code</T>
+        </Button>
+      ),
+    })),
     Match.orElse(() => null),
   );
 
@@ -189,6 +181,74 @@ export function LinkedThread(props: {
           onLoadEarlier: view.loadEarlier,
         };
 
+  const body =
+    projection === null ? (
+      <>
+        <div className="chat-composer-lane min-h-0 flex-1 overflow-y-auto py-3">
+          <div className="chat-content-lane">
+            {failure === null ? (
+              <div className="flex items-center gap-2 text-sm text-muted-foreground">
+                <Spinner size="sm" />
+                <T>
+                  Reading from <Var>{label}</Var>…
+                </T>
+              </div>
+            ) : (
+              <Alert variant="error">
+                <AlertTitle>{failure.title}</AlertTitle>
+                <AlertDescription>{failure.detail}</AlertDescription>
+                {retryAction}
+              </Alert>
+            )}
+          </div>
+        </div>
+        <LinkedThreadComposer
+          label={label}
+          via={via}
+          working={false}
+          notice={connectNotice}
+          action={connectAction}
+        />
+      </>
+    ) : (
+      <ReadOnlyThreadTimeline
+        // No ":" so the timeline finds no environment thread behind the key.
+        threadKey={`linked-${encodeURIComponent(surface.id)}`}
+        projection={projection}
+        historyControls={historyControls}
+        turnItemSource={turnItemSource}
+        attachmentUrls={noAttachmentUrls}
+        onImageExpand={ignore}
+        onFileOpen={ignore}
+        renderHtmlRender={renderHtmlRender}
+      >
+        {() => (
+          <>
+            {failure === null ? null : (
+              <div className="chat-composer-lane shrink-0 pb-2">
+                <div className="chat-content-lane">
+                  <Alert variant="warning">
+                    <AlertTitle>{failure.title}</AlertTitle>
+                    <AlertDescription>
+                      {failure.detail} <T>Showing what was read before.</T>
+                    </AlertDescription>
+                    {retryAction}
+                  </Alert>
+                </div>
+              </div>
+            )}
+            <LinkedThreadComposer
+              label={label}
+              via={via}
+              working={working}
+              notice={connectNotice}
+              action={connectAction}
+            />
+          </>
+        )}
+      </ReadOnlyThreadTimeline>
+    );
+
   return (
     // `data-chat-canvas` gives the timeline the side gutters it has in a thread's own chat.
     <div
@@ -201,72 +261,7 @@ export function LinkedThread(props: {
           gt("Thread on {label}", { label }),
         ),
       )}
-      {projection === null ? (
-        <>
-          <div className="chat-composer-lane min-h-0 flex-1 overflow-y-auto py-3">
-            <div className="chat-content-lane">
-              {failure === null ? (
-                <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                  <Spinner size="sm" />
-                  <T>
-                    Reading from <Var>{label}</Var>…
-                  </T>
-                </div>
-              ) : (
-                <Alert variant="error">
-                  <AlertTitle>{failure.title}</AlertTitle>
-                  <AlertDescription>{failure.detail}</AlertDescription>
-                  {retryAction}
-                </Alert>
-              )}
-            </div>
-          </div>
-          <LinkedThreadComposer
-            label={label}
-            via={via}
-            working={false}
-            notice={connectNotice}
-            action={connectAction}
-          />
-        </>
-      ) : (
-        <ReadOnlyThreadTimeline
-          // No ":" so the timeline finds no environment thread behind the key.
-          threadKey={`linked-${encodeURIComponent(surface.id)}`}
-          projection={projection}
-          historyControls={historyControls}
-          turnItemSource={turnItemSource}
-          attachmentUrls={noAttachmentUrls}
-          onImageExpand={ignore}
-          onFileOpen={ignore}
-          renderHtmlRender={renderHtmlRender}
-        >
-          {() => (
-            <>
-              {failure === null ? null : (
-                <div className="chat-composer-lane shrink-0 pb-2">
-                  <div className="chat-content-lane">
-                    <Alert variant="warning">
-                      <AlertTitle>{failure.title}</AlertTitle>
-                      <AlertDescription>
-                        {failure.detail} <T>Showing what was read before.</T>
-                      </AlertDescription>
-                      {retryAction}
-                    </Alert>
-                  </div>
-                </div>
-              )}
-              <LinkedThreadComposer
-                label={label}
-                via={via}
-                working={working}
-                notice={connectNotice}
-                action={connectAction}
-              />
-            </>
-          )}
-        </ReadOnlyThreadTimeline>
-      )}
+      {props.renderHeader ? <WorkspaceFrame>{body}</WorkspaceFrame> : body}
     </div>
   );
 }

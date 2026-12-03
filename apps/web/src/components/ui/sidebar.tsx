@@ -843,18 +843,12 @@ function SidebarInput({ className, ...props }: Omit<InputProps, "unstyled" | "va
   );
 }
 
-// The inset draws the divider beside a left sidebar, so a page whose header
-// shares the sidebar's surface can start that divider below its header instead.
-function SidebarInset({
-  className,
-  divider = true,
-  ...props
-}: React.ComponentProps<"main"> & { divider?: boolean }) {
+// Shares the sidebar's surface: pages draw their content in a WorkspaceFrame under the header.
+function SidebarInset({ className, ...props }: React.ComponentProps<"main">) {
   return (
     <main
       className={cn(
-        "relative flex min-w-0 w-full flex-1 flex-col bg-background surface-grain",
-        divider && "md:peer-data-[state=expanded]:peer-data-[variant=sidebar]:border-l",
+        "relative flex min-w-0 w-full flex-1 flex-col bg-sidebar surface-grain",
         "md:peer-data-[variant=inset]:peer-data-[state=collapsed]:ms-2 md:peer-data-[variant=inset]:m-2 md:peer-data-[variant=inset]:ms-0 md:peer-data-[variant=inset]:rounded-xl md:peer-data-[variant=inset]:shadow-sm/5",
         className,
       )}

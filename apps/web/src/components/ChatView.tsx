@@ -139,6 +139,7 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   type CSSProperties,
   type MouseEvent as ReactMouseEvent,
+  type ReactNode,
   type SetStateAction,
   use,
   useEffect,
@@ -324,6 +325,7 @@ import { ProviderSubagentBar } from "./chat/ProviderSubagentBar";
 import { getTriggerDisplayModelName } from "./chat/providerIconUtils";
 import { resolveScrollToEndClearance } from "./composerFooterLayout";
 import { ChatHeader } from "./chat/ChatHeader";
+import { WorkspaceFrame } from "./WorkspaceFrame";
 import { useSideChat } from "./chat/useSideChat";
 import { sideThreadComposer, sideThreadKindOf } from "@t3tools/client-runtime/side-thread";
 import { useOpenSurfaceInMainView } from "../hooks/useOpenSurfaceInMainView";
@@ -4082,7 +4084,7 @@ export default function ChatView(props: ChatViewProps) {
       ref={setWorkspaceLayoutElement}
       className={cn(
         "relative flex min-h-0 min-w-0 flex-1 overflow-hidden",
-        embedded ? "bg-background" : "bg-sidebar",
+        embedded && "bg-background",
       )}
     >
       {embedded ? null : (
@@ -4114,7 +4116,7 @@ export default function ChatView(props: ChatViewProps) {
             ref={threadPanelPopoverAnchorRef}
             data-chat-header
             className={cn(
-              "relative bg-sidebar [[data-panel-animations=true]_&]:motion-safe:transition-[padding-left] [[data-panel-animations=true]_&]:motion-safe:duration-(--panel-animation-duration) [[data-panel-animations=true]_&]:motion-safe:ease-out",
+              "relative [[data-panel-animations=true]_&]:motion-safe:transition-[padding-left] [[data-panel-animations=true]_&]:motion-safe:duration-(--panel-animation-duration) [[data-panel-animations=true]_&]:motion-safe:ease-out",
               isElectron
                 ? cn(
                     "drag-region flex h-[var(--workspace-topbar-height)] min-h-[var(--workspace-topbar-height)] shrink-0 items-center px-3 sm:px-5",
@@ -4153,13 +4155,7 @@ export default function ChatView(props: ChatViewProps) {
           </header>
         )}
 
-        <div
-          className={cn(
-            "relative flex min-h-0 min-w-0 flex-1 overflow-hidden bg-background",
-            !embedded &&
-              "border-t border-foreground/25 md:[[data-sidebar-state=expanded]_&]:rounded-tl-3xl md:[[data-sidebar-state=expanded]_&]:border-l",
-          )}
-        >
+        <ChatContentFrame embedded={embedded}>
           <ThreadFindCanvas
             findOptions={{
               skills: timelineSkills,
@@ -4765,7 +4761,7 @@ export default function ChatView(props: ChatViewProps) {
               </>
             )}
           </ThreadFindCanvas>
-        </div>
+        </ChatContentFrame>
 
         {embedded ? null : (
           <ChatTerminalDrawers
@@ -4888,4 +4884,14 @@ function PreviewSessionSync(props: { readonly threadRef: ScopedThreadRef }) {
   usePreviewSession(props.threadRef);
 
   return null;
+}
+
+function ChatContentFrame({ embedded, children }: { embedded: boolean; children: ReactNode }) {
+  return embedded ? (
+    <div className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden bg-background">
+      {children}
+    </div>
+  ) : (
+    <WorkspaceFrame className="flex-row">{children}</WorkspaceFrame>
+  );
 }

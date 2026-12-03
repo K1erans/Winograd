@@ -4,9 +4,12 @@ import { useState, type ReactNode } from "react";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { RotateCcwIcon } from "lucide-react";
 import { Button } from "../components/ui/button";
+import { isElectron } from "../env";
+import { cn } from "../lib/utils";
 import { useSettingsRestore } from "../components/settings/SettingsPanels";
 
-import { AppRouteModal, AppRouteModalClose } from "../components/AppRouteModal";
+import { AppRouteModal, AppRouteModalBack, AppRouteModalClose } from "../components/AppRouteModal";
+import { WorkspaceFrame } from "../components/WorkspaceFrame";
 import { SettingsBreadcrumb } from "../components/settings/SettingsBreadcrumb";
 import { SettingsSidebarNav } from "../components/settings/SettingsSidebarNav";
 import {
@@ -171,11 +174,16 @@ function SettingsContentLayout() {
   const [restoreSignal, setRestoreSignal] = useState(0);
 
   return (
-    <AppRouteModal label={gt("Settings")}>
+    <AppRouteModal label={gt("Settings")} layout="frame">
       <div className="relative flex min-h-0 flex-1">
-        <SettingsSidebarNav pathname={navPathname} />
+        <SettingsSidebarNav pathname={navPathname} header={<AppRouteModalBack />} />
         <div {...contentArea} className="flex min-h-0 min-w-0 flex-1 flex-col">
-          <header className="flex h-12 shrink-0 items-center gap-3 border-b ps-5 pe-2">
+          <header
+            className={cn(
+              "flex h-(--workspace-topbar-height) shrink-0 items-center gap-3 ps-5 pe-2",
+              isElectron && "drag-region wco:pe-(--workspace-native-controls-inset)",
+            )}
+          >
             <SettingsBreadcrumb pathname={pathname} />
             <div className="ms-auto flex shrink-0 items-center gap-1">
               {pathname === "/settings/general" ? (
@@ -186,11 +194,14 @@ function SettingsContentLayout() {
               <AppRouteModalClose />
             </div>
           </header>
-          <div key={`${contentScopeKey}:${restoreSignal}`} className="min-h-0 flex flex-1 flex-col">
+          <WorkspaceFrame
+            key={`${contentScopeKey}:${restoreSignal}`}
+            className="md:rounded-tl-3xl md:border-l"
+          >
             <SettingsScopeBoundary pathname={pathname}>
               <Outlet />
             </SettingsScopeBoundary>
-          </div>
+          </WorkspaceFrame>
         </div>
       </div>
     </AppRouteModal>

@@ -1,6 +1,6 @@
 import { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
 import { T, useGT } from "gt-react";
-import { XIcon } from "lucide-react";
+import { ArrowLeftIcon, XIcon } from "lucide-react";
 import { useRouter } from "@tanstack/react-router";
 import {
   useEffect,
@@ -16,6 +16,8 @@ import { useNativeTitlebarHeight } from "../lib/windowControlsOverlay";
 import { requestWorkspaceFocus } from "../lib/workspaceFocus";
 import { useCloseAppModal } from "./sidebar/mainAppLocation";
 import { GlobalVoiceInputIndicator } from "./chat/GlobalVoiceInputIndicator";
+import { cn } from "../lib/utils";
+import { useWindowControlsInsetStyle } from "./AppSidebarLayout";
 import { Button } from "./ui/button";
 import { DialogBackdrop } from "./ui/dialog";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
@@ -28,12 +30,16 @@ import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 export function AppRouteModal({
   label,
   actionsRef,
+  layout = "dialog",
   children,
 }: {
   label: string;
   actionsRef?: RefObject<DialogPrimitive.Root.Actions | null>;
+  /** `frame` fills the window and leaves the app's frame to the page inside it. */
+  layout?: "dialog" | "frame";
   children: ReactNode;
 }) {
+  const framed = layout === "frame";
   const closeAppModal = useCloseAppModal();
   const [open, setOpen] = useState(true);
   // Text selection that ends on the backdrop is not a dismissal.
@@ -53,6 +59,7 @@ export function AppRouteModal({
   // buttons). Below sm the modal fills the window and leaves that strip empty; up to lg its
   // 1.5rem inset is shorter than the strip.
   const nativeTitlebarHeight = useNativeTitlebarHeight();
+  const windowControlsInsetStyle = useWindowControlsInsetStyle();
   const router = useRouter();
   // Leaving the page without closing (Navigation: Back) unmounts a focused field during a
   // commit, when React no longer delivers its blur, so commit-on-blur rows would drop what was
@@ -107,11 +114,12 @@ export function AppRouteModal({
       }}
     >
       <DialogPrimitive.Portal>
-        <DialogBackdrop />
+        {framed ? null : <DialogBackdrop />}
         <DialogPrimitive.Viewport
           // SAFETY: the style holds only CSS custom properties, which CSSProperties does not list.
           style={
             {
+              ...windowControlsInsetStyle,
               "--app-modal-titlebar-height": `${nativeTitlebarHeight}px`,
               "--app-modal-top-inset": `max(env(safe-area-inset-top), ${nativeTitlebarHeight}px)`,
               "--app-modal-sm-top": `max(1.5rem, ${nativeTitlebarHeight}px)`,
@@ -119,7 +127,10 @@ export function AppRouteModal({
           }
           // Electron hit-tests drag regions under the backdrop regardless of z-index; without
           // this, presses above the modal move the window instead of dismissing it.
-          className="fixed inset-0 z-50 flex items-center justify-center [-webkit-app-region:no-drag] sm:p-6 sm:pt-(--app-modal-sm-top) lg:p-10"
+          className={cn(
+            "fixed inset-0 z-50 flex items-center justify-center [-webkit-app-region:no-drag]",
+            !framed && "sm:p-6 sm:pt-(--app-modal-sm-top) lg:p-10",
+          )}
           onPointerDown={(event) => {
             backdropPressRef.current = event.target === event.currentTarget;
           }}
@@ -147,13 +158,20 @@ export function AppRouteModal({
             aria-label={label}
             data-slot="dialog-popup"
             data-app-modal=""
-            className="relative flex size-full min-h-0 min-w-0 flex-col overflow-hidden bg-background max-sm:pt-(--app-modal-top-inset) max-sm:pb-safe text-foreground outline-none transition-[opacity,scale] duration-150 ease-out [-webkit-app-region:no-drag] data-ending-style:scale-[0.985] data-ending-style:opacity-0 data-starting-style:scale-[0.985] data-starting-style:opacity-0 sm:max-h-[60rem] sm:max-w-[80rem] sm:rounded-2xl sm:border sm:shadow-2xl/40"
+            className={cn(
+              "relative flex size-full min-h-0 min-w-0 flex-col overflow-hidden text-foreground outline-none [-webkit-app-region:no-drag] data-ending-style:opacity-0 data-starting-style:opacity-0",
+              framed
+                ? "bg-sidebar pb-safe transition-opacity duration-100 ease-out"
+                : "bg-background max-sm:pt-(--app-modal-top-inset) max-sm:pb-safe transition-[opacity,scale] duration-150 ease-out data-ending-style:scale-[0.985] data-starting-style:scale-[0.985] sm:max-h-[60rem] sm:max-w-[80rem] sm:rounded-2xl sm:border sm:shadow-2xl/40",
+            )}
           >
             {/* The emptied strip still moves the window, as the titlebar it replaces does. */}
-            <div
-              aria-hidden
-              className="absolute inset-x-0 top-0 hidden h-(--app-modal-titlebar-height) [-webkit-app-region:drag] max-sm:block"
-            />
+            {framed ? null : (
+              <div
+                aria-hidden
+                className="absolute inset-x-0 top-0 hidden h-(--app-modal-titlebar-height) [-webkit-app-region:drag] max-sm:block"
+              />
+            )}
             {children}
             <GlobalVoiceInputIndicator />
           </DialogPrimitive.Popup>
@@ -189,5 +207,22 @@ export function AppRouteModalClose() {
     >
       <XIcon />
     </SharedTooltipTrigger>
+  );
+}
+
+/** Leaves a framed route modal; it sits where the app's sidebar header would be. */
+export function AppRouteModalBack() {
+  const gt = useGT();
+
+  return (
+    <DialogPrimitive.Close
+      aria-label={gt("Back to app")}
+      render={<Button size="sm" variant="ghost-muted" />}
+    >
+      <ArrowLeftIcon />
+      <span className="max-md:sr-only">
+        <T>Back to app</T>
+      </span>
+    </DialogPrimitive.Close>
   );
 }

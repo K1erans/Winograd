@@ -50,6 +50,7 @@ import { useRenderedSettingsPathname } from "./useRenderedSettingsPathname";
 import { Predicate } from "effect";
 
 export const SETTINGS_DEVICE_ONLY_PATHS: ReadonlySet<string> = new Set([
+  "/settings/profile",
   "/settings/general",
   "/settings/appearance",
   "/settings/chat",
