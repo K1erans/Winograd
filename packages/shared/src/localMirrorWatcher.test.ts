@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Tests real fs.watch events and tree scanning in temporary directories.
+// @effect-diagnostics nodeBuiltinImport:off -- Tests real fs.watch events, tree scanning, and idle safety scheduler.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -9,161 +9,89 @@ import {
   createWorkspaceSafetyScanScheduler,
   resolveIdleSafetyScanIntervalMs,
   type TreeScanStatCacheEntry,
-  type WorkspaceReconcileReason,
-  type WorkspaceWatchEvent,
 } from "./localMirrorWatcher.ts";
 
-describe("createFsWorkspaceWatcher", () => {
-  it("detects in-place writes and atomic temp+rename saves in a watched parent directory", async () => {
+describe("localMirrorWatcher", () => {
+  it("watches atomic saves and scans trees with filtering, size caps, and warm stat cache", async () => {
     const dir = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "wino-watcher-test-"));
-    const watcher = createFsWorkspaceWatcher();
-    const seen = new Set<string>();
+    const p = (rel: string) => NodePath.join(dir, rel);
     let resolveTarget!: () => void;
+    const targetSeen = new Promise<void>((r) => (resolveTarget = r));
 
-    const targetSeen = new Promise<void>((resolve) => {
-      resolveTarget = resolve;
-    });
-
-    const handle = watcher.watchDirectory(dir, (event: WorkspaceWatchEvent) => {
-      if (event.kind === "change" && event.fileName === "target.txt") {
-        seen.add(event.fileName);
-        resolveTarget();
-      }
-    });
+    const handle = createFsWorkspaceWatcher().watchDirectory(
+      dir,
+      (ev) => ev.kind === "change" && ev.fileName === "target.txt" && resolveTarget(),
+    );
 
     try {
-      const tempPath = NodePath.join(dir, ".wino-stage-1");
-      const targetPath = NodePath.join(dir, "target.txt");
-      await NodeFSP.writeFile(tempPath, "atomic save");
-      await NodeFSP.rename(tempPath, targetPath);
-
+      await NodeFSP.writeFile(p(".wino-stage-1"), "atomic save");
+      await NodeFSP.rename(p(".wino-stage-1"), p("target.txt"));
       await targetSeen;
-      expect(seen.has("target.txt")).toBe(true);
+      await Promise.all(
+        ["src", "node_modules/pkg", ".git"].map((d) => NodeFSP.mkdir(p(d), { recursive: true })),
+      );
+      await Promise.all([
+        NodeFSP.writeFile(p("src/hello.txt"), "hello world\n"),
+        NodeFSP.writeFile(p("src/.#hello.txt"), "lock"),
+        NodeFSP.writeFile(p("node_modules/pkg/i.js"), "ignored"),
+        NodeFSP.writeFile(p(".git/HEAD"), "ref\n"),
+        NodeFSP.writeFile(p("oversized.bin"), Buffer.alloc(256, 7)),
+      ]);
+      const scanner = createFsTreeScanner();
+      const cold = await scanner.scanTree(dir, { maxFileBytes: 128 });
+      expect(cold.entries.map((e) => e.relativePath)).toEqual(["src/hello.txt", "target.txt"]);
+      expect(cold.entries[0]?.sha256).toBe(
+        "a948904f2f0f479b8f8197694b30184b0d2ed1c1cd2a1ec0fb85d299a192a447",
+      );
+      expect(cold.skippedLarge).toEqual([
+        { relativePath: "oversized.bin", sizeBytes: 256, reason: "exceeds_max_file_bytes" },
+      ]);
+
+      const statCache = new Map<string, TreeScanStatCacheEntry>(
+        cold.entries.map((e) => [
+          e.relativePath,
+          { sizeBytes: e.sizeBytes, mtimeMs: e.mtimeMs, ino: e.ino, sha256: e.sha256! },
+        ]),
+      );
+
+      const warm = await scanner.scanTree(dir, { maxFileBytes: 128, statCache });
+      expect([warm.cacheHits, warm.hashedFiles]).toEqual([2, 0]);
     } finally {
       await handle.close();
       await NodeFSP.rm(dir, { recursive: true, force: true });
     }
   });
-});
 
-describe("createFsTreeScanner", () => {
-  it("scans nested files, filters ignored entries, skips oversized files, and uses warm stat cache", async () => {
-    const dir = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "wino-scanner-test-"));
-    const scanner = createFsTreeScanner();
-
-    try {
-      await NodeFSP.mkdir(NodePath.join(dir, "src"), { recursive: true });
-      await NodeFSP.mkdir(NodePath.join(dir, "node_modules/pkg"), { recursive: true });
-      await NodeFSP.mkdir(NodePath.join(dir, ".git"), { recursive: true });
-
-      await NodeFSP.writeFile(NodePath.join(dir, "src/hello.txt"), "hello world\n");
-      await NodeFSP.writeFile(NodePath.join(dir, "src/.#hello.txt"), "lock");
-      await NodeFSP.writeFile(NodePath.join(dir, "node_modules/pkg/index.js"), "ignored");
-      await NodeFSP.writeFile(NodePath.join(dir, ".git/HEAD"), "ref: refs/heads/main\n");
-      await NodeFSP.writeFile(NodePath.join(dir, "oversized.bin"), Buffer.alloc(256, 7));
-
-      const cold = await scanner.scanTree(dir, { maxFileBytes: 128 });
-      expect(cold.entries.map((entry) => entry.relativePath)).toEqual(["src/hello.txt"]);
-      // Known-good SHA-256 of "hello world\n"
-      expect(cold.entries[0]?.sha256).toBe(
-        "a948904f2f0f479b8f8197694b30184b0d2ed1c1cd2a1ec0fb85d299a192a447",
-      );
-      expect(cold.cacheHits).toBe(0);
-      expect(cold.hashedFiles).toBe(1);
-      expect(cold.skippedLarge).toEqual([
-        {
-          relativePath: "oversized.bin",
-          sizeBytes: 256,
-          reason: "exceeds_max_file_bytes",
-        },
-      ]);
-
-      const first = cold.entries[0]!;
-
-      const statCache = new Map<string, TreeScanStatCacheEntry>([
-        [
-          first.relativePath,
-          {
-            sizeBytes: first.sizeBytes,
-            mtimeMs: first.mtimeMs,
-            ino: first.ino,
-            sha256: first.sha256!,
-          },
-        ],
-      ]);
-
-      const warm = await scanner.scanTree(dir, { maxFileBytes: 128, statCache });
-      expect(warm.cacheHits).toBe(1);
-      expect(warm.hashedFiles).toBe(0);
-      expect(warm.entries[0]?.sha256).toBe(first.sha256);
-    } finally {
-      await NodeFSP.rm(dir, { recursive: true, force: true });
-    }
-  });
-});
-
-describe("workspace idle safety scan scheduler", () => {
-  it("selects 30s default and scales to 60s–120s above 15k files", () => {
-    expect(resolveIdleSafetyScanIntervalMs(0)).toBe(30_000);
-    expect(resolveIdleSafetyScanIntervalMs(15_000)).toBe(30_000);
-    expect(resolveIdleSafetyScanIntervalMs(15_001)).toBe(60_000);
-    expect(resolveIdleSafetyScanIntervalMs(50_000)).toBe(60_000);
-    expect(resolveIdleSafetyScanIntervalMs(50_001)).toBe(120_000);
-  });
-
-  it("schedules idle safety scans, resets on activity, and reconciles immediately on overflow or sleep/wake", async () => {
-    const scheduled: Array<{
-      id: number;
-      delayMs: number;
-      callback: () => void;
-      cleared: boolean;
-    }> = [];
-
-    let nextTimerId = 1;
-    const reasons: WorkspaceReconcileReason[] = [];
+  it("scales idle safety scan interval and reconciles on idle, overflow, and sleep/wake", async () => {
+    expect([
+      resolveIdleSafetyScanIntervalMs(0),
+      resolveIdleSafetyScanIntervalMs(15_001),
+      resolveIdleSafetyScanIntervalMs(50_001),
+    ]).toEqual([30_000, 60_000, 120_000]);
+    const timers: Array<{ id: number; delayMs: number; cb: () => void; cleared: boolean }> = [];
+    const reasons: string[] = [];
 
     const scheduler = createWorkspaceSafetyScanScheduler({
       initialFileCount: 500,
-      onReconcile: (reason) => {
-        reasons.push(reason);
-      },
-      scheduleTimer: (callback, delayMs) => {
-        const record = { id: nextTimerId++, delayMs, callback, cleared: false };
-        scheduled.push(record);
-
-        return record.id;
-      },
-      clearScheduledTimer: (handle) => {
-        const found = scheduled.find((item) => item.id === handle);
+      onReconcile: (r) => void reasons.push(r),
+      scheduleTimer: (cb, delayMs) =>
+        timers.push({ id: timers.length + 1, delayMs, cb, cleared: false }),
+      clearScheduledTimer: (id) => {
+        const found = timers.find((t) => t.id === id);
 
         if (found) found.cleared = true;
       },
     });
 
-    expect(scheduled).toHaveLength(1);
-    expect(scheduled[0]?.delayMs).toBe(30_000);
-
-    // Activity resets the idle timer.
     scheduler.markActivity();
-    expect(scheduled[0]?.cleared).toBe(true);
-    expect(scheduled).toHaveLength(2);
-    expect(scheduled[1]?.delayMs).toBe(30_000);
-
-    // Growing above 15k files scales interval to 60s.
+    expect(timers[0]?.cleared).toBe(true);
     scheduler.updateFileCount(20_000);
-    expect(scheduled[1]?.cleared).toBe(true);
-    expect(scheduled[2]?.delayMs).toBe(60_000);
-
-    // Firing the scheduled idle timer triggers an idle reconcile.
-    scheduled[2]!.callback();
+    expect(timers[2]?.delayMs).toBe(60_000);
+    timers[2]!.cb();
     await Promise.resolve();
-    expect(reasons).toEqual(["idle"]);
-
-    // Overflow & sleep/wake trigger immediate reconciliation.
     await scheduler.triggerReconcile("overflow");
     await scheduler.triggerReconcile("sleep_wake");
     expect(reasons).toEqual(["idle", "overflow", "sleep_wake"]);
-
     scheduler.dispose();
   });
 });

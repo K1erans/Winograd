@@ -1,30 +1,25 @@
 import * as Predicate from "effect/Predicate";
-
 import { isNetworkPath } from "./path.ts";
 
 const WINDOWS_DRIVE_PREFIX = /^[A-Za-z]:/;
 const WINDOWS_GIT_SHORT_NAME = /^GIT~\d+$/;
 const WINDOWS_RESERVED_BASENAME = /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)/i;
-
 const NON_ASCII = /[^\x00-\x7f]/;
+const IGNORED_EXACT = new Set([".DS_Store", ".Spotlight-V100", ".fseventsd"]);
+const IGNORED_PREFIXES = ["._", ".#", ".wino-stage-", ".wino-case-", ".wino-probe-"];
+const IGNORED_SUFFIXES = ["~", ".swp", ".swo", "___jb_tmp___", "___jb_old___"];
 
 export function isBlockedLocalMirrorVcsSegment(segment: string): boolean {
-  if (segment.length === 0) return false;
-
+  if (!segment) return false;
   const first = segment.charCodeAt(0);
+  const hasNonAscii = NON_ASCII.test(segment);
 
-  // Fast reject: ASCII segments not starting with '.', 'G', or 'g' cannot match .git/.hg/.svn/GIT~N.
-  if (first !== 46 && first !== 71 && first !== 103 && !NON_ASCII.test(segment)) {
-    return false;
-  }
+  if (first !== 46 && first !== 71 && first !== 103 && !hasNonAscii) return false;
+  const normalized = hasNonAscii ? segment.normalize("NFC") : segment;
 
-  const normalized = NON_ASCII.test(segment) ? segment.normalize("NFC") : segment;
-  const candidates = normalized === segment ? [segment] : [segment, normalized];
-
-  for (const candidate of candidates) {
-    const colon = candidate.indexOf(":");
-    const beforeColon = colon === -1 ? candidate : candidate.slice(0, colon);
-    const base = beforeColon.replace(/[. ]+$/, "").toUpperCase();
+  for (const c of normalized === segment ? [segment] : [segment, normalized]) {
+    const colon = c.indexOf(":");
+    const base = (colon === -1 ? c : c.slice(0, colon)).replace(/[. ]+$/, "").toUpperCase();
 
     if (base === ".GIT" || base === ".HG" || base === ".SVN" || WINDOWS_GIT_SHORT_NAME.test(base)) {
       return true;
@@ -34,52 +29,23 @@ export function isBlockedLocalMirrorVcsSegment(segment: string): boolean {
   return false;
 }
 
-/**
- * Matches OS metadata, editor lock/temp files, Winograd staging files, and VCS directories
- * that Local Mirror watchers ignore on both client and server.
- */
-export function isIgnoredLocalMirrorFileName(name: string): boolean {
-  if (name.length === 0) return true;
-
-  if (isBlockedLocalMirrorVcsSegment(name)) return true;
-
-  if (
-    name === ".DS_Store" ||
-    name === ".Spotlight-V100" ||
-    name === ".fseventsd" ||
-    name.startsWith("._") ||
-    name.startsWith(".#") ||
-    name.startsWith(".wino-stage-") ||
-    name.startsWith(".wino-case-") ||
-    name.startsWith(".wino-probe-") ||
-    (name.startsWith("#") && name.endsWith("#") && name.length > 1) ||
-    name.endsWith("~") ||
-    name.endsWith(".swp") ||
-    name.endsWith(".swo") ||
-    name.endsWith("___jb_tmp___") ||
-    name.endsWith("___jb_old___")
-  ) {
-    return true;
-  }
-
-  return false;
-}
+export const isIgnoredLocalMirrorFileName = (name: string): boolean =>
+  !name ||
+  isBlockedLocalMirrorVcsSegment(name) ||
+  IGNORED_EXACT.has(name) ||
+  IGNORED_PREFIXES.some((p) => name.startsWith(p)) ||
+  (name.startsWith("#") && name.endsWith("#") && name.length > 1) ||
+  IGNORED_SUFFIXES.some((s) => name.endsWith(s));
 
 export type UntrustedRelativePathResult =
-  | {
-      readonly ok: true;
-      readonly normalized: string;
-      readonly segments: readonly string[];
-    }
+  | { readonly ok: true; readonly normalized: string; readonly segments: readonly string[] }
   | {
       readonly ok: false;
       readonly reason: "invalid_path" | "path_traversal" | "vcs_metadata" | "windows_reserved";
     };
 
 export function validateUntrustedRelativePath(relativePath: string): UntrustedRelativePathResult {
-  if (relativePath.length === 0 || relativePath.includes("\0")) {
-    return { ok: false, reason: "invalid_path" };
-  }
+  if (!relativePath || relativePath.includes("\0")) return { ok: false, reason: "invalid_path" };
 
   if (
     relativePath.startsWith("/") ||
@@ -90,35 +56,24 @@ export function validateUntrustedRelativePath(relativePath: string): UntrustedRe
     return { ok: false, reason: "path_traversal" };
   }
 
-  const crossPlatformSegments = relativePath.split(/[\\/]/);
+  for (const seg of relativePath.split(/[\\/]/)) {
+    if (seg === "..") return { ok: false, reason: "path_traversal" };
 
-  for (const segment of crossPlatformSegments) {
-    if (segment === "..") {
-      return { ok: false, reason: "path_traversal" };
-    }
-
-    if (segment.length > 0 && isBlockedLocalMirrorVcsSegment(segment)) {
-      return { ok: false, reason: "vcs_metadata" };
-    }
+    if (seg && isBlockedLocalMirrorVcsSegment(seg)) return { ok: false, reason: "vcs_metadata" };
   }
 
-  if (relativePath.includes("\\")) {
-    return { ok: false, reason: "invalid_path" };
-  }
-
+  if (relativePath.includes("\\")) return { ok: false, reason: "invalid_path" };
   const normalized = NON_ASCII.test(relativePath) ? relativePath.normalize("NFC") : relativePath;
   const segments = normalized.split("/");
 
-  for (const segment of segments) {
-    if (segment.length === 0 || segment === ".") {
-      return { ok: false, reason: "invalid_path" };
-    }
+  for (const seg of segments) {
+    if (!seg || seg === ".") return { ok: false, reason: "invalid_path" };
 
     if (
-      segment.endsWith(".") ||
-      segment.endsWith(" ") ||
-      segment.includes(":") ||
-      WINDOWS_RESERVED_BASENAME.test(segment)
+      seg.endsWith(".") ||
+      seg.endsWith(" ") ||
+      seg.includes(":") ||
+      WINDOWS_RESERVED_BASENAME.test(seg)
     ) {
       return { ok: false, reason: "windows_reserved" };
     }
@@ -127,38 +82,28 @@ export function validateUntrustedRelativePath(relativePath: string): UntrustedRe
   return { ok: true, normalized, segments };
 }
 
-function normalizeComparablePath(value: string): string {
-  const unified = value.replace(/\\/g, "/");
-  const stripped = unified.length > 1 ? unified.replace(/\/+$/, "") : unified;
-
-  return stripped;
-}
-
-/**
- * Computes a clean forward-slash workspace-relative path when `candidatePath` lies strictly
- * inside `workspaceRoot`. Returns `null` if outside, equal to the root, or invalid.
- */
 export function relativePathWithinWorkspace(
   workspaceRoot: string,
   candidatePath: string,
 ): string | null {
-  const root = normalizeComparablePath(workspaceRoot.trim());
-  const target = normalizeComparablePath(candidatePath.trim());
+  const norm = (v: string) => {
+    const u = v.trim().replace(/\\/g, "/");
 
-  if (root.length === 0 || target.length === 0) return null;
+    return u.length > 1 ? u.replace(/\/+$/, "") : u;
+  };
 
-  const rootWithSlash = root.endsWith("/") ? root : `${root}/`;
-  const isWindowsDrive = WINDOWS_DRIVE_PREFIX.test(root) && WINDOWS_DRIVE_PREFIX.test(target);
-  const comparableRoot = isWindowsDrive ? rootWithSlash.toLowerCase() : rootWithSlash;
-  const comparableTarget = isWindowsDrive ? target.toLowerCase() : target;
+  const root = norm(workspaceRoot);
+  const target = norm(candidatePath);
 
-  if (!comparableTarget.startsWith(comparableRoot)) return null;
+  if (!root || !target) return null;
+  const prefix = root.endsWith("/") ? root : `${root}/`;
+  const win = WINDOWS_DRIVE_PREFIX.test(root) && WINDOWS_DRIVE_PREFIX.test(target);
 
-  const rel = target.slice(rootWithSlash.length);
+  const matched = win
+    ? target.toLowerCase().startsWith(prefix.toLowerCase())
+    : target.startsWith(prefix);
 
-  if (rel.length === 0) return null;
-
-  return rel;
+  return matched && target.length > prefix.length ? target.slice(prefix.length) : null;
 }
 
 export function toReadableSlug(label: string, fallback: string, maxLength = 24): string {
@@ -170,11 +115,10 @@ export function toReadableSlug(label: string, fallback: string, maxLength = 24):
     .slice(0, maxLength)
     .replace(/-+$/g, "");
 
-  return cleaned.length > 0 ? cleaned : fallback;
+  return cleaned || fallback;
 }
 
-export function errnoCode(cause: unknown): string | undefined {
-  return Predicate.isObject(cause) && "code" in cause && Predicate.isString(cause.code)
+export const errnoCode = (cause: unknown): string | undefined =>
+  Predicate.isObject(cause) && "code" in cause && Predicate.isString(cause.code)
     ? cause.code
     : undefined;
-}

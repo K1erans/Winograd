@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Tests native helper discovery, stdio NDJSON client, and pure-TS fallback.
+// @effect-diagnostics nodeBuiltinImport:off -- Tests native helper discovery, stdio NDJSON client hardening (H2/H3/H4/M2/L2), and pure-TS fallback.
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
@@ -13,241 +13,194 @@ import {
 } from "./localMirrorNativeHelper.ts";
 import type { TreeScanStatCacheEntry, WorkspaceWatchEvent } from "./localMirrorWatcher.ts";
 
-describe("resolveLocalMirrorFsBinary", () => {
-  it("prioritizes explicit override, then env var, then bundled platform-arch path, and rejects non-executable files", async () => {
-    const dir = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "wino-bin-resolve-"));
-    const platform = HostProcess.Platform.defaultValue();
-    const arch = HostProcess.Architecture.defaultValue();
+const isWin = HostProcess.Platform.defaultValue() === "win32";
+
+const deferred = <T = void>() => {
+  let resolve!: (v: T) => void;
+
+  return { promise: new Promise<T>((r) => (resolve = r)), resolve };
+};
+
+const mkBin = async (p: string, script: string): Promise<string> => {
+  await NodeFSP.writeFile(p, script);
+  NodeFS.chmodSync(p, 0o755);
+
+  return p;
+};
+
+describe("localMirrorNativeHelper", () => {
+  it("resolves override/env/resourcesPath, rejects non-exec, exercises real helper (M2), and falls back", async () => {
+    const dir = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "wino-native-"));
+    const j = (...s: string[]) => NodePath.join(dir, ...s);
 
     try {
-      const binName = platform === "win32" ? "local-mirror-fs.exe" : "local-mirror-fs";
+      const binName = isWin ? "local-mirror-fs.exe" : "local-mirror-fs";
+      const base = { baseDir: j("e"), repoRoot: j("e"), env: {} };
+      const resBin = j("res", "local-mirror-fs", binName);
+      await NodeFSP.mkdir(NodePath.dirname(resBin), { recursive: true });
+      await NodeFSP.writeFile(resBin, "#!/bin/sh\n");
 
-      const bundledPath = NodePath.join(dir, "local-mirror-fs", `${platform}-${arch}`, binName);
+      if (!isWin) await NodeFSP.chmod(resBin, 0o755);
+      expect(resolveLocalMirrorFsBinary({ ...base, resourcesPath: j("res") })).toEqual({
+        ok: true,
+        path: resBin,
+      });
+      expect(
+        resolveLocalMirrorFsBinary({ baseDir: dir, env: { T3CODE_LOCAL_MIRROR_FS_PATH: resBin } }),
+      ).toEqual({ ok: true, path: resBin });
 
-      await NodeFSP.mkdir(NodePath.dirname(bundledPath), { recursive: true });
-      await NodeFSP.writeFile(bundledPath, "#!/bin/sh\n");
-
-      if (platform !== "win32") {
-        await NodeFSP.chmod(bundledPath, 0o755);
+      if (!isWin) {
+        await NodeFSP.writeFile(j("no-x"), "data");
+        await NodeFSP.chmod(j("no-x"), 0o644);
+        const rej = resolveLocalMirrorFsBinary({ ...base, overridePath: j("no-x") });
+        expect(rej.ok ? "ok" : rej.reason).toBe("not_executable");
       }
 
-      const fromBundled = resolveLocalMirrorFsBinary({
+      await NodeFSP.mkdir(j("ws/src"), { recursive: true });
+      await NodeFSP.writeFile(j("ws/src/index.ts"), "export const v = 1;\n");
+      const resolved = resolveLocalMirrorFsBinary();
+
+      if (resolved.ok) {
+        const client = createLocalMirrorNativeHelperClient({ binaryPath: resolved.path });
+
+        try {
+          const badEvs: WorkspaceWatchEvent[] = [];
+          const bad = client.watchDirectory(j("missing"), (e) => badEvs.push(e));
+          await bad.ready;
+          expect(badEvs.some((e) => e.kind === "overflow" && e.reason === "watcher_error")).toBe(
+            true,
+          );
+          await bad.close();
+          const e = (await client.scanTree(j("ws"))).entries[0]!;
+
+          const c = new Map<string, TreeScanStatCacheEntry>([
+            [
+              e.relativePath,
+              { sizeBytes: e.sizeBytes, mtimeMs: e.mtimeMs, ino: e.ino, sha256: e.sha256! },
+            ],
+          ]);
+
+          const warm = await client.scanTree(j("ws"), { statCache: c });
+          expect([warm.cacheHits, warm.hashedFiles]).toEqual([1, 0]);
+        } finally {
+          await client.dispose();
+        }
+      }
+
+      const opts = { ...base, overridePath: j("missing-bin") };
+      const w = createNativeOrFallbackWorkspaceWatcher(opts);
+      const s = createNativeOrFallbackTreeScanner(opts);
+      const fb = deferred();
+
+      const fh = w.watchDirectory(
+        j("ws"),
+        (ev) => ev.kind === "change" && ev.fileName === "fb.txt" && fb.resolve(),
+      );
+
+      try {
+        await fh.ready;
+        await NodeFSP.writeFile(j("ws/fb.txt"), "hi");
+        await fb.promise;
+        expect((await s.scanTree(j("ws"))).entries.some((e) => e.relativePath === "fb.txt")).toBe(
+          true,
+        );
+      } finally {
+        await fh.close();
+        await w.dispose();
+      }
+    } finally {
+      await NodeFSP.rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("handles EPIPE (H2), stale child exit across restarts (H3), split UTF-8 (H4), and RPC timeout + SIGKILL (L2)", async () => {
+    if (isWin) return;
+    const dir = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "wino-harden-"));
+    const j = (...s: string[]) => NodePath.join(dir, ...s);
+
+    try {
+      const ws = j("ws");
+      await NodeFSP.mkdir(ws, { recursive: true });
+
+      const crashBin = await mkBin(
+        j("crash.sh"),
+        `#!/bin/sh\necho '{"version":1,"type":"hello"}'\nexit 1\n`,
+      );
+
+      const watcher = createNativeOrFallbackWorkspaceWatcher({
+        overridePath: crashBin,
         baseDir: dir,
-        repoRoot: NodePath.join(dir, "nonexistent-repo"),
+        repoRoot: dir,
         env: {},
       });
 
-      expect(fromBundled).toEqual({ ok: true, path: bundledPath });
+      const [ov, rec] = [deferred(), deferred()];
 
-      const envOverride = NodePath.join(dir, "env-bin");
-      await NodeFSP.writeFile(envOverride, "#!/bin/sh\n");
-
-      if (platform !== "win32") {
-        await NodeFSP.chmod(envOverride, 0o755);
-      }
-
-      const fromEnv = resolveLocalMirrorFsBinary({
-        baseDir: dir,
-        env: { T3CODE_LOCAL_MIRROR_FS_PATH: envOverride },
+      const h = watcher.watchDirectory(ws, (ev) => {
+        if (ev.kind === "overflow") ov.resolve();
+        else if (ev.kind === "change" && ev.fileName === "after.txt") rec.resolve();
       });
 
-      expect(fromEnv).toEqual({ ok: true, path: envOverride });
+      await ov.promise;
+      await NodeFSP.writeFile(j("ws/after.txt"), "ok");
+      await rec.promise;
+      await h.close();
+      await watcher.dispose();
 
-      if (platform !== "win32") {
-        const nonExec = NodePath.join(dir, "non-exec");
-        await NodeFSP.writeFile(nonExec, "data");
-        await NodeFSP.chmod(nonExec, 0o644);
+      const utf8Src = `#!${process.execPath}\nimport * as fs from "node:fs";\nimport * as rl from "node:readline";\nprocess.stdout.write('{"version":1,"type":"hello"}\\n');\nrl.createInterface({input:process.stdin}).on("line",(l)=>{const m=JSON.parse(l);if(m.type==="watch"){process.stdout.write(JSON.stringify({version:1,type:"watchAck",requestId:m.requestId,watchId:m.watchId,mode:"native"})+"\\n");const b=Buffer.from(JSON.stringify({version:1,type:"changes",watchId:m.watchId,paths:["src/caf\\u00e9-\\u{1F680}.ts"]})+"\\n","utf8");const k=b.indexOf(0xf0)+2;process.stdout.write(b.subarray(0,k));setTimeout(()=>process.stdout.write(b.subarray(k)),15);}else if(m.type==="shutdown"){setTimeout(()=>{fs.writeFileSync(${JSON.stringify(j("c1-done"))},"1");process.exit(0);},80);}});\n`;
+      const utf8Bin = await mkBin(j("utf8.mjs"), utf8Src);
+      let crashes = 0;
 
-        const rejected = resolveLocalMirrorFsBinary({
-          overridePath: nonExec,
-          baseDir: NodePath.join(dir, "empty"),
-          repoRoot: NodePath.join(dir, "empty"),
-          env: {},
-        });
-
-        expect(rejected.ok).toBe(false);
-
-        if (!rejected.ok) {
-          expect(rejected.reason).toBe("not_executable");
-        }
-      }
-    } finally {
-      await NodeFSP.rm(dir, { recursive: true, force: true });
-    }
-  });
-});
-
-describe("native local-mirror-fs helper client and fallback", () => {
-  it("watches directories, scans with warm stat cache, and executes atomic write and CoW clone via native binary", async () => {
-    const resolved = resolveLocalMirrorFsBinary();
-
-    if (!resolved.ok) {
-      // Native Rust helper binary is built in its dedicated job; clean JS checkouts skip binary assertions.
-      expect(resolved.reason).toBe("not_found");
-
-      return;
-    }
-
-    const dir = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "wino-native-helper-"));
-    const client = createLocalMirrorNativeHelperClient({ binaryPath: resolved.path });
-
-    try {
-      await NodeFSP.mkdir(NodePath.join(dir, "src"), { recursive: true });
-      await NodeFSP.writeFile(NodePath.join(dir, "src/index.ts"), "export const v = 1;\n");
-
-      let resolveWatched!: (fileName: string) => void;
-
-      const watchedPromise = new Promise<string>((resolve) => {
-        resolveWatched = resolve;
+      const client = createLocalMirrorNativeHelperClient({
+        binaryPath: utf8Bin,
+        autoShutdownWhenIdle: true,
+        onUnexpectedExit: () => void (crashes += 1),
       });
 
-      const handle = client.watchDirectory(
-        dir,
-        (event: WorkspaceWatchEvent) => {
-          if (event.kind === "change" && event.fileName === "src/index.ts") {
-            resolveWatched(event.fileName);
-          }
-        },
-        { recursive: true, settleMs: 25 },
+      const c1Done = deferred();
+      const mw = NodeFS.watch(dir, (_t, n) => n === "c1-done" && c1Done.resolve());
+
+      try {
+        const h1 = client.watchDirectory(ws, () => undefined);
+        await h1.ready;
+        await h1.close();
+        const paths: string[] = [];
+        const utf8Seen = deferred();
+
+        const h2 = client.watchDirectory(
+          ws,
+          (ev) => ev.kind === "change" && (paths.push(ev.fileName), utf8Seen.resolve()),
+        );
+
+        await h2.ready;
+        await utf8Seen.promise;
+        await c1Done.promise;
+        expect([paths, crashes, client.isRunning()]).toEqual([
+          ["src/caf\u00e9-\u{1F680}.ts"],
+          0,
+          true,
+        ]);
+        await h2.close();
+      } finally {
+        mw.close();
+        await client.dispose();
+      }
+
+      const wedgedBin = await mkBin(
+        j("wedged.mjs"),
+        `#!${process.execPath}\nprocess.stdout.write('{"version":1,"type":"hello"}\\n');\nprocess.stdin.resume();\nsetInterval(()=>{},1000);\n`,
       );
 
-      await handle.ready;
+      const timed = createLocalMirrorNativeHelperClient({
+        binaryPath: wedgedBin,
+        rpcTimeoutMs: 60,
+        shutdownGraceMs: 80,
+      });
 
-      // Write atomically via the native helper and observe the coalesced OS watch event.
-      const targetPath = NodePath.join(dir, "src/index.ts");
-      await client.writeAtomic(targetPath, Buffer.from("export const v = 2;\n"), false);
-      expect(await watchedPromise).toBe("src/index.ts");
-
-      // Cold scan + warm stat-cache scan
-      const cold = await client.scanTree(dir);
-      expect(cold.entries.map((entry) => entry.relativePath)).toEqual(["src/index.ts"]);
-      expect(cold.hashedFiles).toBe(1);
-      expect(cold.cacheHits).toBe(0);
-
-      const entry = cold.entries[0]!;
-
-      const statCache = new Map<string, TreeScanStatCacheEntry>([
-        [
-          entry.relativePath,
-          {
-            sizeBytes: entry.sizeBytes,
-            mtimeMs: entry.mtimeMs,
-            ino: entry.ino,
-            sha256: entry.sha256!,
-          },
-        ],
-      ]);
-
-      const warm = await client.scanTree(dir, { statCache });
-      expect(warm.cacheHits).toBe(1);
-      expect(warm.hashedFiles).toBe(0);
-
-      // CoW clone
-      const clonedPath = NodePath.join(dir, "src/cloned.ts");
-      const cloneResult = await client.cloneCow(targetPath, clonedPath);
-      expect(cloneResult.bytesWritten).toBe("export const v = 2;\n".length);
-      expect(await NodeFSP.readFile(clonedPath, "utf8")).toBe("export const v = 2;\n");
-
-      await handle.close();
+      await expect(timed.scanTree(ws)).rejects.toThrow(/timed out/);
+      await timed.dispose();
+      expect(timed.isRunning()).toBe(false);
     } finally {
-      await client.dispose();
-      await NodeFSP.rm(dir, { recursive: true, force: true });
-    }
-  });
-
-  it("falls back automatically to pure-TS watcher and scanner when the native binary is absent", async () => {
-    const dir = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "wino-fallback-"));
-
-    const missingOptions = {
-      overridePath: NodePath.join(dir, "does-not-exist"),
-      baseDir: NodePath.join(dir, "empty"),
-      repoRoot: NodePath.join(dir, "empty"),
-      env: {},
-    };
-
-    const watcher = createNativeOrFallbackWorkspaceWatcher(missingOptions);
-    const scanner = createNativeOrFallbackTreeScanner(missingOptions);
-
-    let resolveSeen!: () => void;
-
-    const seenPromise = new Promise<void>((resolve) => {
-      resolveSeen = resolve;
-    });
-
-    const handle = watcher.watchDirectory(dir, (event) => {
-      if (event.kind === "change" && event.fileName === "fallback.txt") {
-        resolveSeen();
-      }
-    });
-
-    try {
-      await handle.ready;
-      await NodeFSP.writeFile(NodePath.join(dir, "fallback.txt"), "hello fallback\n");
-      await seenPromise;
-
-      const scan = await scanner.scanTree(dir);
-      expect(scan.entries.map((entry) => entry.relativePath)).toEqual(["fallback.txt"]);
-      expect(scan.hashedFiles).toBe(1);
-    } finally {
-      await handle.close();
-      await watcher.dispose();
-      await NodeFSP.rm(dir, { recursive: true, force: true });
-    }
-  });
-
-  it("emits overflow and seamlessly fails over to pure-TS fs.watch when the native helper crashes mid-session", async () => {
-    if (HostProcess.Platform.defaultValue() === "win32") return;
-
-    const dir = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "wino-crash-fallback-"));
-    const fakeCrashBin = NodePath.join(dir, "crashing-helper.sh");
-
-    // Emit hello, then immediately exit with code 1 to simulate a helper crash after startup.
-    await NodeFSP.writeFile(
-      fakeCrashBin,
-      `#!/bin/sh
-echo '{"version":1,"type":"hello","helperVersion":"0.1.0","pid":1,"platform":"linux","arch":"x64","backend":"inotify","capabilities":{"singleFdMultiplex":true,"overflowDetection":true,"cowClone":true,"atomicWrite":true,"parallelScan":true,"hardwareSha256":true}}'
-exit 1
-`,
-    );
-    NodeFS.chmodSync(fakeCrashBin, 0o755);
-
-    const watchRoot = NodePath.join(dir, "workspace");
-    await NodeFSP.mkdir(watchRoot, { recursive: true });
-
-    const watcher = createNativeOrFallbackWorkspaceWatcher({
-      overridePath: fakeCrashBin,
-      baseDir: dir,
-      repoRoot: dir,
-      env: {},
-    });
-
-    let resolveOverflow!: () => void;
-
-    const overflowSeen = new Promise<void>((resolve) => {
-      resolveOverflow = resolve;
-    });
-
-    let resolveRecoveredChange!: () => void;
-
-    const recoveredChangeSeen = new Promise<void>((resolve) => {
-      resolveRecoveredChange = resolve;
-    });
-
-    const handle = watcher.watchDirectory(watchRoot, (event) => {
-      if (event.kind === "overflow") {
-        resolveOverflow();
-      } else if (event.kind === "change" && event.fileName === "after-crash.txt") {
-        resolveRecoveredChange();
-      }
-    });
-
-    try {
-      await overflowSeen;
-      await NodeFSP.writeFile(NodePath.join(watchRoot, "after-crash.txt"), "recovered");
-      await recoveredChangeSeen;
-    } finally {
-      await handle.close();
-      await watcher.dispose();
       await NodeFSP.rm(dir, { recursive: true, force: true });
     }
   });

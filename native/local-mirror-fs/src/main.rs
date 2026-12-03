@@ -1,447 +1,239 @@
-use base64::Engine;
-use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
-use local_mirror_fs::coalesce::{CoalescedBatch, EventCoalescer};
-use local_mirror_fs::fs_ops::{clone_cow, rename_case_safe, write_atomic};
-use local_mirror_fs::protocol::{
-    Capabilities, Command, DEFAULT_SETTLE_MS, Event, PROTOCOL_VERSION,
-};
-use local_mirror_fs::scanner::{DEFAULT_MAX_FILE_BYTES, ScanOptions, scan_tree};
+use local_mirror_fs::scanner::{DEFAULT_MAX_FILE_BYTES, StatCacheEntry, scan_tree_json};
 use local_mirror_fs::watcher::{
     DEFAULT_POLL_INTERVAL_MS, RawWatchEvent, WatchManager, WatchSpec, backend_name,
 };
+use serde_json::{Value, json};
+use std::collections::{BTreeSet, HashMap};
 use std::io::{self, BufRead, BufWriter, Write};
 use std::path::PathBuf;
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-enum LoopMsg {
-    Command(Command),
-    InvalidCommand(String),
-    WatchEvent(RawWatchEvent),
-    StdinClosed,
+const VER: u64 = 1;
+const SETTLE_MS: u64 = 50;
+enum Msg {
+    Cmd(Value),
+    Bad(String),
+    Watch(RawWatchEvent),
+    Eof,
+}
+type Pending = (BTreeSet<String>, Instant, Instant, Duration);
+
+fn dl(v: &Pending) -> Instant {
+    (v.2 + v.3).min(v.1 + v.3.saturating_mul(4))
 }
 
-fn write_event<W: Write>(writer: &mut W, event: &Event) -> io::Result<()> {
-    serde_json::to_writer(&mut *writer, event).map_err(io::Error::other)?;
-    writer.write_all(b"\n")?;
-    writer.flush()
-}
-
-fn emit_batch<W: Write>(writer: &mut W, batch: CoalescedBatch) -> io::Result<()> {
-    match batch {
-        CoalescedBatch::Changes { watch_id, paths } => write_event(
-            writer,
-            &Event::Changes {
-                version: PROTOCOL_VERSION,
-                watch_id,
-                paths,
-            },
-        ),
-        CoalescedBatch::Overflow {
-            watch_id,
-            reason,
-            message,
-        } => write_event(
-            writer,
-            &Event::Overflow {
-                version: PROTOCOL_VERSION,
-                watch_id,
-                reason,
-                message,
-            },
-        ),
+fn send<W: Write>(w: &mut W, req: Option<&str>, mut v: Value) -> io::Result<()> {
+    v["version"] = json!(VER);
+    if let Some(r) = req {
+        v["requestId"] = json!(r);
     }
+    serde_json::to_writer(&mut *w, &v).map_err(io::Error::other)?;
+    w.write_all(b"\n")?;
+    w.flush()
 }
 
-fn run_loop() -> io::Result<()> {
-    let stdout = io::stdout();
-    let mut writer = BufWriter::new(stdout.lock());
+fn err<W: Write>(w: &mut W, req: Option<&str>, wid: Option<&str>, code: &str, msg: impl ToString) {
+    let mut o = json!({"type": "error", "code": code, "message": msg.to_string()});
+    if let Some(id) = wid {
+        o["watchId"] = json!(id);
+    }
+    let _ = send(w, req, o);
+}
 
-    write_event(
-        &mut writer,
-        &Event::Hello {
-            version: PROTOCOL_VERSION,
-            helper_version: env!("CARGO_PKG_VERSION"),
-            pid: std::process::id(),
-            platform: std::env::consts::OS,
-            arch: std::env::consts::ARCH,
-            backend: backend_name(),
-            capabilities: Capabilities {
-                single_fd_multiplex: cfg!(target_os = "linux"),
-                overflow_detection: true,
-                cow_clone: cfg!(any(target_os = "linux", target_os = "macos")),
-                atomic_write: true,
-                parallel_scan: true,
-                hardware_sha256: true,
-            },
-        },
-    )?;
+fn strs(v: &Value) -> Vec<String> {
+    v.as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|x| x.as_str().map(String::from))
+        .collect()
+}
 
-    let (loop_tx, loop_rx) = mpsc::channel::<LoopMsg>();
-
-    // Forward watch events into the unified event loop.
-    let (raw_watch_tx, raw_watch_rx) = mpsc::channel::<RawWatchEvent>();
-    let watch_forward_tx = loop_tx.clone();
-    thread::Builder::new()
-        .name("local-mirror-watch-fwd".to_string())
-        .spawn(move || {
-            while let Ok(ev) = raw_watch_rx.recv() {
-                if watch_forward_tx.send(LoopMsg::WatchEvent(ev)).is_err() {
-                    break;
-                }
-            }
-        })
-        .map_err(io::Error::other)?;
-
-    // Read NDJSON commands from stdin on a dedicated thread.
-    let stdin_tx = loop_tx.clone();
-    thread::Builder::new()
-        .name("local-mirror-stdin".to_string())
-        .spawn(move || {
-            let stdin = io::stdin();
-            for line in stdin.lock().lines() {
-                match line {
-                    Ok(text) => {
-                        let trimmed = text.trim();
-                        if trimmed.is_empty() {
-                            continue;
-                        }
-                        match serde_json::from_str::<Command>(trimmed) {
-                            Ok(cmd) => {
-                                if stdin_tx.send(LoopMsg::Command(cmd)).is_err() {
-                                    break;
-                                }
-                            }
-                            Err(err) => {
-                                if stdin_tx
-                                    .send(LoopMsg::InvalidCommand(err.to_string()))
-                                    .is_err()
-                                {
-                                    break;
-                                }
-                            }
-                        }
+fn handle_cmd<W: Write>(
+    w: &mut W,
+    mgr: &WatchManager,
+    settles: &mut HashMap<String, Duration>,
+    pending: &mut HashMap<String, Pending>,
+    c: Value,
+) -> bool {
+    let req = c["requestId"].as_str();
+    if c["version"].as_u64() != Some(VER) {
+        err(w, req, None, "unsupported_version", "bad version");
+        return true;
+    }
+    match c["type"].as_str().unwrap_or("") {
+        "shutdown" => return false,
+        "watch" => {
+            let (Some(wid), Some(root)) = (c["watchId"].as_str(), c["root"].as_str()) else {
+                err(w, req, None, "invalid_command", "missing watchId/root");
+                return true;
+            };
+            settles.insert(
+                wid.into(),
+                Duration::from_millis(c["settleMs"].as_u64().unwrap_or(SETTLE_MS)),
+            );
+            let pms = c["pollIntervalMs"]
+                .as_u64()
+                .unwrap_or(DEFAULT_POLL_INTERVAL_MS);
+            let spec = WatchSpec {
+                watch_id: wid.into(),
+                root: PathBuf::from(root),
+                recursive: c["recursive"].as_bool().unwrap_or(true),
+                ignore_dirs: strs(&c["ignoreDirs"]),
+                poll_interval: Duration::from_millis(pms),
+            };
+            match mgr.add_watch(spec) {
+                Ok((mode, warn)) => {
+                    let mut o = json!({"type": "watchAck", "watchId": wid, "mode": mode});
+                    if let Some(m) = warn {
+                        o["warning"] = json!(m);
                     }
-                    Err(_) => break,
+                    let _ = send(w, req, o);
+                }
+                Err(e) => {
+                    settles.remove(wid);
+                    pending.remove(wid);
+                    err(w, req, Some(wid), "watch_failed", e);
                 }
             }
-            let _ = stdin_tx.send(LoopMsg::StdinClosed);
-        })
-        .map_err(io::Error::other)?;
+        }
+        "unwatch" => {
+            if let Some(wid) = c["watchId"].as_str() {
+                mgr.remove_watch(wid);
+                settles.remove(wid);
+                pending.remove(wid);
+                let _ = send(w, req, json!({"type": "unwatchAck", "watchId": wid}));
+            }
+        }
+        "scan" => {
+            let (Some(rid), Some(root)) = (req, c["root"].as_str()) else {
+                err(w, req, None, "invalid_command", "missing requestId/root");
+                return true;
+            };
+            let cache: HashMap<String, StatCacheEntry> =
+                serde_json::from_value(c["statCache"].clone()).unwrap_or_default();
+            let max_b = c["maxFileBytes"].as_u64().unwrap_or(DEFAULT_MAX_FILE_BYTES);
+            let hash = c["computeSha256"].as_bool().unwrap_or(true);
+            let ign = strs(&c["ignoreDirs"]);
+            match scan_tree_json(&PathBuf::from(root), &cache, max_b, &ign, hash) {
+                Ok(mut res) => {
+                    res["type"] = json!("scanResult");
+                    let _ = send(w, Some(rid), res);
+                }
+                Err(e) => err(w, Some(rid), None, "scan_failed", e),
+            }
+        }
+        other => err(w, req, None, "invalid_command", format!("unknown: {other}")),
+    }
+    true
+}
 
-    let manager = WatchManager::new(raw_watch_tx);
-    let mut coalescer = EventCoalescer::new(Duration::from_millis(DEFAULT_SETTLE_MS));
+fn main() {
+    let stdout = io::stdout();
+    let mut w = BufWriter::new(stdout.lock());
+    let caps = json!({"singleFdMultiplex": cfg!(target_os = "linux"), "overflowDetection": true, "parallelScan": true, "hardwareSha256": true});
+    let hello = json!({"type": "hello", "helperVersion": env!("CARGO_PKG_VERSION"), "pid": std::process::id(), "platform": std::env::consts::OS, "arch": std::env::consts::ARCH, "backend": backend_name(), "capabilities": caps});
+    if send(&mut w, None, hello).is_err() {
+        std::process::exit(1);
+    }
+
+    let ((tx, rx), (raw_tx, raw_rx)) = (mpsc::channel(), mpsc::channel());
+    let (fwd, stx) = (tx.clone(), tx.clone());
+    thread::spawn(move || {
+        while let Ok(ev) = raw_rx.recv() {
+            if fwd.send(Msg::Watch(ev)).is_err() {
+                break;
+            }
+        }
+    });
+    thread::spawn(move || {
+        for line in io::stdin().lock().lines().map_while(Result::ok) {
+            let t = line.trim();
+            if !t.is_empty()
+                && stx
+                    .send(
+                        serde_json::from_str::<Value>(t)
+                            .map_or_else(|e| Msg::Bad(e.to_string()), Msg::Cmd),
+                    )
+                    .is_err()
+            {
+                break;
+            }
+        }
+        let _ = stx.send(Msg::Eof);
+    });
+
+    let mgr = WatchManager::new(raw_tx);
+    let (mut settles, mut pending) = (
+        HashMap::<String, Duration>::new(),
+        HashMap::<String, Pending>::new(),
+    );
 
     loop {
         let now = Instant::now();
-        for batch in coalescer.drain_ready(now) {
-            if write_batch(&mut writer, batch).is_err() {
-                return Ok(());
-            }
-        }
-
-        let msg = match coalescer.next_deadline() {
-            Some(deadline) => {
-                let timeout = deadline.saturating_duration_since(Instant::now());
-                match loop_rx.recv_timeout(timeout) {
-                    Ok(m) => m,
-                    Err(RecvTimeoutError::Timeout) => continue,
-                    Err(RecvTimeoutError::Disconnected) => break,
+        let ready: Vec<_> = pending
+            .iter()
+            .filter(|(_, v)| dl(v) <= now)
+            .map(|(k, _)| k.clone())
+            .collect();
+        for wid in ready {
+            if let Some(p) = pending.remove(&wid)
+                && !p.0.is_empty()
+            {
+                let paths: Vec<_> = p.0.into_iter().collect();
+                if send(
+                    &mut w,
+                    None,
+                    json!({"type": "changes", "watchId": wid, "paths": paths}),
+                )
+                .is_err()
+                {
+                    return;
                 }
             }
-            None => match loop_rx.recv() {
+        }
+        let msg = match pending.values().map(dl).min() {
+            Some(d) => match rx.recv_timeout(d.saturating_duration_since(Instant::now())) {
+                Ok(m) => m,
+                Err(RecvTimeoutError::Timeout) => continue,
+                Err(RecvTimeoutError::Disconnected) => break,
+            },
+            None => match rx.recv() {
                 Ok(m) => m,
                 Err(_) => break,
             },
         };
-
         match msg {
-            LoopMsg::StdinClosed => break,
-            LoopMsg::InvalidCommand(err) => {
-                let _ = write_event(
-                    &mut writer,
-                    &Event::Error {
-                        version: PROTOCOL_VERSION,
-                        request_id: None,
-                        code: "invalid_command".to_string(),
-                        message: err,
-                    },
-                );
+            Msg::Eof => break,
+            Msg::Bad(m) => err(&mut w, None, None, "invalid_command", m),
+            Msg::Watch(RawWatchEvent::Change(wid, rel)) => {
+                let now = Instant::now();
+                let s = settles
+                    .get(&wid)
+                    .copied()
+                    .unwrap_or(Duration::from_millis(SETTLE_MS));
+                let e = pending
+                    .entry(wid)
+                    .or_insert_with(|| (BTreeSet::new(), now, now, s));
+                e.0.insert(rel);
+                e.2 = e.2.max(now);
             }
-            LoopMsg::WatchEvent(RawWatchEvent::Change { watch_id, rel_path }) => {
-                coalescer.push_change(&watch_id, rel_path, Instant::now());
-            }
-            LoopMsg::WatchEvent(RawWatchEvent::Overflow {
-                watch_id,
-                reason,
-                message,
-            }) => {
-                let batch = coalescer.push_overflow(&watch_id, reason, message);
-                if write_batch(&mut writer, batch).is_err() {
+            Msg::Watch(RawWatchEvent::Overflow(wid, reason, message)) => {
+                pending.remove(&wid);
+                let mut o = json!({"type": "overflow", "watchId": wid, "reason": reason});
+                if let Some(m) = message {
+                    o["message"] = json!(m);
+                }
+                if send(&mut w, None, o).is_err() {
                     break;
                 }
             }
-            LoopMsg::Command(cmd) => {
-                if cmd.version() != PROTOCOL_VERSION {
-                    let _ = write_event(
-                        &mut writer,
-                        &Event::Error {
-                            version: PROTOCOL_VERSION,
-                            request_id: cmd.request_id().map(str::to_string),
-                            code: "unsupported_version".to_string(),
-                            message: format!(
-                                "Expected protocol version {PROTOCOL_VERSION}, got {}",
-                                cmd.version()
-                            ),
-                        },
-                    );
-                    continue;
-                }
-
-                match cmd {
-                    Command::Shutdown { .. } => break,
-                    Command::Watch {
-                        request_id,
-                        watch_id,
-                        root,
-                        recursive,
-                        settle_ms,
-                        ignore_dirs,
-                        poll_interval_ms,
-                        ..
-                    } => {
-                        let settle = Duration::from_millis(settle_ms.unwrap_or(DEFAULT_SETTLE_MS));
-                        coalescer.set_watch_settle(&watch_id, settle);
-
-                        let spec = WatchSpec {
-                            watch_id: watch_id.clone(),
-                            root: PathBuf::from(&root),
-                            recursive,
-                            ignore_dirs,
-                            poll_interval: Duration::from_millis(
-                                poll_interval_ms.unwrap_or(DEFAULT_POLL_INTERVAL_MS),
-                            ),
-                        };
-
-                        match manager.add_watch(spec) {
-                            Ok(added) => {
-                                let _ = write_event(
-                                    &mut writer,
-                                    &Event::WatchAck {
-                                        version: PROTOCOL_VERSION,
-                                        request_id,
-                                        watch_id,
-                                        mode: added.mode,
-                                        warning: added.warning,
-                                    },
-                                );
-                            }
-                            Err(err) => {
-                                coalescer.remove_watch(&watch_id);
-                                let _ = write_event(
-                                    &mut writer,
-                                    &Event::Error {
-                                        version: PROTOCOL_VERSION,
-                                        request_id,
-                                        code: "watch_failed".to_string(),
-                                        message: err.to_string(),
-                                    },
-                                );
-                            }
-                        }
-                    }
-                    Command::Unwatch {
-                        request_id,
-                        watch_id,
-                        ..
-                    } => {
-                        manager.remove_watch(&watch_id);
-                        coalescer.remove_watch(&watch_id);
-                        let _ = write_event(
-                            &mut writer,
-                            &Event::UnwatchAck {
-                                version: PROTOCOL_VERSION,
-                                request_id,
-                                watch_id,
-                            },
-                        );
-                    }
-                    Command::Scan {
-                        request_id,
-                        root,
-                        stat_cache,
-                        max_file_bytes,
-                        ignore_dirs,
-                        compute_sha256,
-                        ..
-                    } => {
-                        let options = ScanOptions {
-                            stat_cache,
-                            max_file_bytes: max_file_bytes.unwrap_or(DEFAULT_MAX_FILE_BYTES),
-                            ignore_dirs,
-                            compute_sha256,
-                        };
-                        match scan_tree(&PathBuf::from(&root), &options) {
-                            Ok(result) => {
-                                let _ = write_event(
-                                    &mut writer,
-                                    &Event::ScanResult {
-                                        version: PROTOCOL_VERSION,
-                                        request_id,
-                                        entries: result.entries,
-                                        skipped_large: result.skipped_large,
-                                        cache_hits: result.cache_hits,
-                                        hashed_files: result.hashed_files,
-                                        duration_ms: result.duration_ms,
-                                    },
-                                );
-                            }
-                            Err(err) => {
-                                let _ = write_event(
-                                    &mut writer,
-                                    &Event::Error {
-                                        version: PROTOCOL_VERSION,
-                                        request_id: Some(request_id),
-                                        code: "scan_failed".to_string(),
-                                        message: err.to_string(),
-                                    },
-                                );
-                            }
-                        }
-                    }
-                    Command::CloneCow {
-                        request_id,
-                        src,
-                        dst,
-                        ..
-                    } => match clone_cow(&PathBuf::from(&src), &PathBuf::from(&dst)) {
-                        Ok(res) => {
-                            let _ = write_event(
-                                &mut writer,
-                                &Event::OpResult {
-                                    version: PROTOCOL_VERSION,
-                                    request_id,
-                                    ok: true,
-                                    cow_used: Some(res.cow_used),
-                                    bytes_written: Some(res.bytes_written),
-                                    error: None,
-                                },
-                            );
-                        }
-                        Err(err) => {
-                            let _ = write_event(
-                                &mut writer,
-                                &Event::OpResult {
-                                    version: PROTOCOL_VERSION,
-                                    request_id,
-                                    ok: false,
-                                    cow_used: None,
-                                    bytes_written: None,
-                                    error: Some(err.to_string()),
-                                },
-                            );
-                        }
-                    },
-                    Command::WriteAtomic {
-                        request_id,
-                        path,
-                        content_base64,
-                        executable,
-                        ..
-                    } => match BASE64_STANDARD.decode(&content_base64) {
-                        Ok(bytes) => {
-                            match write_atomic(&PathBuf::from(&path), &bytes, executable) {
-                                Ok(()) => {
-                                    let _ = write_event(
-                                        &mut writer,
-                                        &Event::OpResult {
-                                            version: PROTOCOL_VERSION,
-                                            request_id,
-                                            ok: true,
-                                            cow_used: None,
-                                            bytes_written: Some(bytes.len() as u64),
-                                            error: None,
-                                        },
-                                    );
-                                }
-                                Err(err) => {
-                                    let _ = write_event(
-                                        &mut writer,
-                                        &Event::OpResult {
-                                            version: PROTOCOL_VERSION,
-                                            request_id,
-                                            ok: false,
-                                            cow_used: None,
-                                            bytes_written: None,
-                                            error: Some(err.to_string()),
-                                        },
-                                    );
-                                }
-                            }
-                        }
-                        Err(err) => {
-                            let _ = write_event(
-                                &mut writer,
-                                &Event::OpResult {
-                                    version: PROTOCOL_VERSION,
-                                    request_id,
-                                    ok: false,
-                                    cow_used: None,
-                                    bytes_written: None,
-                                    error: Some(format!("invalid base64: {err}")),
-                                },
-                            );
-                        }
-                    },
-                    Command::RenameCaseSafe {
-                        request_id,
-                        from,
-                        to,
-                        ..
-                    } => match rename_case_safe(&PathBuf::from(&from), &PathBuf::from(&to)) {
-                        Ok(_) => {
-                            let _ = write_event(
-                                &mut writer,
-                                &Event::OpResult {
-                                    version: PROTOCOL_VERSION,
-                                    request_id,
-                                    ok: true,
-                                    cow_used: None,
-                                    bytes_written: None,
-                                    error: None,
-                                },
-                            );
-                        }
-                        Err(err) => {
-                            let _ = write_event(
-                                &mut writer,
-                                &Event::OpResult {
-                                    version: PROTOCOL_VERSION,
-                                    request_id,
-                                    ok: false,
-                                    cow_used: None,
-                                    bytes_written: None,
-                                    error: Some(err.to_string()),
-                                },
-                            );
-                        }
-                    },
+            Msg::Cmd(c) => {
+                if !handle_cmd(&mut w, &mgr, &mut settles, &mut pending, c) {
+                    break;
                 }
             }
         }
-    }
-
-    Ok(())
-}
-
-fn write_batch<W: Write>(writer: &mut W, batch: CoalescedBatch) -> io::Result<()> {
-    emit_batch(writer, batch)
-}
-
-fn main() {
-    if let Err(err) = run_loop() {
-        eprintln!("local-mirror-fs fatal error: {err}");
-        std::process::exit(1);
     }
 }
