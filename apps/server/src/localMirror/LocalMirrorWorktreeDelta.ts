@@ -1,5 +1,4 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Runs git diff/cat-file and fenced O_NOFOLLOW reads to stream per-file Zstd dictionary deltas.
-import * as NodeChildProcess from "node:child_process";
 
 import * as C from "@t3tools/contracts";
 import * as DD from "@t3tools/shared/localMirrorDictDelta";
@@ -14,6 +13,7 @@ import * as Path from "effect/Path";
 import * as S from "effect/Schema";
 import * as Stream from "effect/Stream";
 
+import * as GitObjects from "./LocalMirrorGitObjects.ts";
 import * as PackCache from "./LocalMirrorPackCache.ts";
 import * as FilterResolver from "./LocalMirrorProjectFilterResolver.ts";
 import * as Fence from "./LocalMirrorWorkspaceFence.ts";
@@ -24,12 +24,12 @@ const FK = DD.LOCAL_MIRROR_WORKTREE_DELTA_FRAME_KIND;
 const SHA_RE = /^[0-9a-f]{7,40}$/i;
 const ZERO_SHA = "0".repeat(64);
 const ZERO_OID = "0".repeat(40);
-const GIT_MAX_BUF = 64 * 1024 * 1024;
-const GIT_BATCH_BYTES = 32 * 1024 * 1024;
-const GIT_TIMEOUT_MS = 30_000;
 const BATCH_RECS = 128;
 const BATCH_BYTES = 2 * 1024 * 1024;
 const CONC = 16;
+
+// Committed blobs are already in memory, so a wide fence fan-out keeps the fs threadpool busy without live reads.
+const DIFF_ENTRY_CONC = 64;
 const EMPTY_BUF = new Uint8Array(0);
 const utf8 = new TextEncoder();
 const encMetaJson = S.encodeSync(S.fromJsonString(C.LocalMirrorWorktreeDeltaMetaSchema));
@@ -116,31 +116,17 @@ const gitTimeout = <A>(
 ) =>
   eff.pipe(
     Effect.timeoutOrElse({
-      duration: Duration.millis(GIT_TIMEOUT_MS),
+      duration: Duration.millis(GitObjects.GIT_TIMEOUT_MS),
       orElse: () => Effect.fail(ioErr(w, "git")(new Error(`git ${label} timed out`))),
     }),
   );
-
-function spawnGit(cwd: string, args: readonly string[]) {
-  const child = NodeChildProcess.spawn("git", ["--no-optional-locks", ...args], {
-    cwd,
-    stdio: ["pipe", "pipe", "pipe"],
-    windowsHide: true,
-  });
-
-  const err: Buffer[] = [];
-  child.stdin.on("error", () => undefined);
-  child.stderr.on("data", (c: Buffer) => void (err.length < 16 && err.push(c)));
-
-  return { child, errMsg: () => Buffer.concat(err).toString("utf8").trim() };
-}
 
 const runGit = (cwd: string, args: readonly string[], w: string, input?: string) =>
   gitTimeout(
     w,
     args[0] ?? "",
     Effect.callback<Buffer, LocalMirrorWorktreeDeltaIoError>((resume) => {
-      const { child, errMsg } = spawnGit(cwd, args);
+      const { child, errMsg } = GitObjects.spawnGit(cwd, args);
       const out: Buffer[] = [];
       let [total, done] = [0, false];
 
@@ -153,7 +139,7 @@ const runGit = (cwd: string, args: readonly string[], w: string, input?: string)
 
       const fail = (c: Error) => finish(Effect.fail(ioErr(w, "git")(c)));
       child.stdout.on("data", (c: Buffer) => {
-        if ((total += c.byteLength) > GIT_MAX_BUF) {
+        if ((total += c.byteLength) > GitObjects.GIT_MAX_BUF) {
           child.kill("SIGKILL");
 
           return fail(new Error("git output exceeded buffer"));
@@ -180,9 +166,24 @@ const runGit = (cwd: string, args: readonly string[], w: string, input?: string)
     }),
   );
 
-function parseDiffZ(buf: Buffer, filter: C.LocalMirrorFilterOverrides) {
+const splitDiffZ = (buf: Buffer) => {
   const parts = buf.toString("utf8").split("\0");
+  const out: GitObjects.RawDiffEntry[] = [];
 
+  for (let i = 0; i + 1 < parts.length; i += 2) {
+    const [oldMode, newMode, oldOid, newOid, st] = parts[i]!.slice(1).split(" ");
+
+    if (parts[i]!.startsWith(":") && st && oldMode && newMode && oldOid && newOid)
+      out.push([oldMode, newMode, oldOid, newOid, st, parts[i + 1]!]);
+  }
+
+  return out;
+};
+
+function classifyDiff(
+  raw: readonly GitObjects.RawDiffEntry[],
+  filter: C.LocalMirrorFilterOverrides,
+) {
   const out: Array<{
     oldMode: string;
     newMode: string;
@@ -192,14 +193,10 @@ function parseDiffZ(buf: Buffer, filter: C.LocalMirrorFilterOverrides) {
     relativePath: string;
   }> = [];
 
-  for (let i = 0; i + 1 < parts.length; i += 2) {
-    const meta = parts[i]!;
-    const rel = normRel(parts[i + 1]!);
+  for (const [oldMode, newMode, oldOid, newOid, st, path] of raw) {
+    const rel = normRel(path);
 
-    if (!meta.startsWith(":") || !rel || Filter.isExcludedLocalMirrorPath(rel, filter)) continue;
-    const [oldMode, newMode, oldOid, newOid, st] = meta.slice(1).split(" ");
-
-    if (!st || !oldMode || !newMode || !oldOid || !newOid) continue;
+    if (!rel || Filter.isExcludedLocalMirrorPath(rel, filter)) continue;
     const ch = st[0];
 
     // Handle type change `T` (regular <-> symlink, Audit 2 M9).
@@ -224,143 +221,6 @@ const parseNulPaths = (buf: Buffer, filter: C.LocalMirrorFilterOverrides) =>
     .split("\0")
     .map(normRel)
     .filter((r) => Boolean(r) && !Filter.isExcludedLocalMirrorPath(r, filter));
-
-const parseCatSize = (line: string, max?: number) => {
-  const size = Number(line.split(" ")[2]);
-
-  if (!Number.isSafeInteger(size) || size < 0 || (max !== undefined && size > max))
-    throw new Error(`Malformed cat-file '${line}'`);
-
-  return size;
-};
-
-const openCatFileBatch = (cwd: string, w: string) =>
-  Effect.acquireRelease(
-    Effect.sync(() => {
-      const { child, errMsg } = spawnGit(cwd, ["cat-file", "--batch-command", "--buffer"]);
-      let buf: Buffer = Buffer.alloc(0);
-      let closed = false;
-      let exitCode: number | null = null;
-      let procErr: Error | null = null;
-      let wake: (() => void) | null = null;
-      let resolveClosed!: () => void;
-      const closedP = new Promise<void>((r) => (resolveClosed = r));
-
-      const notify = () => {
-        const fn = wake;
-        wake = null;
-        fn?.();
-      };
-
-      const done = (err?: Error, code?: number | null) => {
-        if (err) procErr = err;
-
-        if (code !== undefined) exitCode = code;
-        closed = true;
-        resolveClosed();
-        notify();
-      };
-
-      child.stdout.on("data", (c: Buffer) => {
-        buf = buf.byteLength ? Buffer.concat([buf, c]) : c;
-        notify();
-      });
-      child.on("error", (e) => done(e));
-      child.on("close", (code) => done(undefined, code));
-
-      const waitMore = () =>
-        new Promise<void>((res, rej) =>
-          procErr
-            ? rej(procErr)
-            : closed
-              ? rej(new Error(`git cat-file exited unexpectedly (${String(exitCode)})`))
-              : void (wake = res),
-        );
-
-      const readLine = async () => {
-        for (let nl = buf.indexOf(10); ; nl = buf.indexOf(10)) {
-          if (nl !== -1) {
-            const line = buf.subarray(0, nl).toString("utf8");
-            buf = buf.subarray(nl + 1);
-
-            return line;
-          }
-
-          await waitMore();
-        }
-      };
-
-      const readBytes = async (n: number) => {
-        while (buf.byteLength < n) await waitMore();
-        const out = new Uint8Array(buf.subarray(0, n));
-        buf = buf.subarray(n);
-
-        return out;
-      };
-
-      return {
-        close: () => {
-          if (!closed) {
-            child.stdin.end();
-            child.kill("SIGTERM");
-          }
-        },
-        fetchBounded: (specs: readonly string[], maxBytes: number) =>
-          gitTimeout(
-            w,
-            "cat-file",
-            tryIo(w, "git", async () => {
-              const blobs = new Map<string, Uint8Array>();
-              const oversized = new Map<string, number>();
-              const uniq = [...new Set(specs)];
-
-              if (!uniq.length) {
-                child.stdin.end();
-
-                return { blobs, oversized };
-              }
-
-              // Probe sizes first with `info` so oversized blobs never enter RAM (M8).
-              child.stdin.write(`${uniq.map((s) => `info ${s}`).join("\n")}\nflush\n`);
-              const eligible: Array<{ readonly spec: string; readonly size: number }> = [];
-
-              for (const spec of uniq) {
-                const line = (await readLine()).trim();
-
-                if (!line || line.endsWith(" missing")) continue;
-                const size = parseCatSize(line);
-
-                if (size > maxBytes) oversized.set(spec, size);
-                else eligible.push({ spec, size });
-              }
-
-              for (const batch of Scan.batchByBytes(eligible, GIT_BATCH_BYTES, (x) => x.size)) {
-                child.stdin.write(`${batch.map((x) => `contents ${x.spec}`).join("\n")}\nflush\n`);
-
-                for (const { spec } of batch) {
-                  const hdr = await readLine();
-
-                  if (hdr.endsWith(" missing")) continue;
-                  blobs.set(spec, await readBytes(parseCatSize(hdr, GIT_MAX_BUF)));
-                  await readBytes(1);
-                }
-              }
-
-              child.stdin.end();
-              await closedP;
-
-              if (procErr) throw procErr;
-
-              if (exitCode !== 0)
-                throw new Error(`git cat-file exited ${String(exitCode)}: ${errMsg()}`);
-
-              return { blobs, oversized };
-            }),
-          ),
-      };
-    }),
-    (s) => Effect.sync(() => s.close()),
-  );
 
 async function encodeFull(rel: string, bytes: Uint8Array, sha: string, exec: boolean) {
   if (!bytes.byteLength || Filter.isPrecompressedLocalMirrorPath(rel))
@@ -442,6 +302,7 @@ function frameRecords(
 const make = Effect.gen(function* () {
   const path = yield* Path.Path;
   const fence = yield* Fence.LocalMirrorWorkspaceFence;
+  const gitObjects = yield* GitObjects.LocalMirrorGitObjects;
   const packCacheOpt = yield* Effect.serviceOption(PackCache.LocalMirrorPackCache);
   const filterOpt = yield* Effect.serviceOption(FilterResolver.LocalMirrorProjectFilterResolver);
 
@@ -548,103 +409,86 @@ const make = Effect.gen(function* () {
     };
 
     if (input.baseCommitSha) {
-      const diffArgs = input.targetCommitSha
-        ? [
-            ..."diff-tree -r --raw -z --no-renames --no-abbrev".split(" "),
-            input.baseCommitSha,
-            input.targetCommitSha,
-          ]
-        : [..."diff --raw -z --no-renames --no-abbrev".split(" "), input.baseCommitSha];
-
+      const baseSha = input.baseCommitSha;
+      const target = input.targetCommitSha;
+      const store = yield* gitObjects.store(real);
       const empty = Effect.succeed(Buffer.alloc(0));
 
-      // Pre-spawn cat-file alongside diff-tree so git startup overlaps and --batch-command avoids a 3rd spawn.
-      const { gitEntries, blobs, oversized, untrackedBuf, ignoredBuf } = yield* Effect.scoped(
-        Effect.gen(function* () {
-          const catFile = yield* openCatFileBatch(real, w);
-
-          const [diffBuf, untrackedBuf, ignoredBuf] = yield* Effect.all(
-            [
-              git(diffArgs),
-              input.targetCommitSha
-                ? empty
-                : git(["ls-files", "--others", "--exclude-standard", "-z"]),
-              // Include gitignored files allowed by mirror filter (e.g. `.env`, Audit 2 H7).
-              input.targetCommitSha
-                ? empty
-                : git(["ls-files", "--others", "--ignored", "--exclude-standard", "-z"]),
-            ],
-            { concurrency: "unbounded" },
-          );
-
-          const parsedDiff = parseDiffZ(diffBuf, filter);
-
-          const specs = parsedDiff.flatMap((e) => [
-            ...(e.status === "M" && e.oldOid !== ZERO_OID ? [e.oldOid] : []),
-            ...(input.targetCommitSha && e.status !== "D" && e.newOid !== ZERO_OID
-              ? [e.newOid]
-              : []),
-          ]);
-
-          const [internalFlags, { blobs, oversized }] = yield* Effect.all(
-            [
-              Effect.forEach(parsedDiff, (e) => fence.isServerInternalPath(absOf(e.relativePath)), {
-                concurrency: CONC,
-              }),
-              catFile.fetchBounded(specs, limit),
-            ],
-            { concurrency: "unbounded" },
-          );
-
-          return {
-            gitEntries: parsedDiff.filter((_, i) => !internalFlags[i]),
-            blobs,
-            oversized,
-            untrackedBuf,
-            ignoredBuf,
-          };
-        }),
+      const [rawDiff, untrackedBuf, ignoredBuf] = yield* Effect.all(
+        [
+          target
+            ? tryIo(w, "git", () => store.diffCommits(baseSha, target))
+            : git([..."diff --raw -z --no-renames --no-abbrev".split(" "), baseSha]).pipe(
+                Effect.map(splitDiffZ),
+              ),
+          target ? empty : git(["ls-files", "--others", "--exclude-standard", "-z"]),
+          // Include gitignored files allowed by mirror filter (e.g. `.env`, Audit 2 H7).
+          target ? empty : git(["ls-files", "--others", "--ignored", "--exclude-standard", "-z"]),
+        ],
+        { concurrency: "unbounded" },
       );
 
+      const parsedDiff = classifyDiff(rawDiff, filter);
+
+      const specs = parsedDiff.flatMap((e) => [
+        ...(e.status === "M" && e.oldOid !== ZERO_OID ? [e.oldOid] : []),
+        ...(target && e.status !== "D" && e.newOid !== ZERO_OID ? [e.newOid] : []),
+      ]);
+
+      // Encode each entry once its own fence check passes, while the blobs stream in.
+      const fetched = GitObjects.fetchBoundedBlobs(store, specs, limit);
+      fetched.catch(() => undefined);
       const handled = new Set<string>();
       push(
         yield* Effect.forEach(
-          gitEntries,
+          parsedDiff,
           (e) =>
-            tryIo(w, "compress", async () => {
-              handled.add(e.relativePath);
+            Effect.flatMap(fence.isServerInternalPath(absOf(e.relativePath)), (internal) =>
+              internal
+                ? Effect.succeed(null)
+                : Effect.flatMap(
+                    tryIo(w, "git", () => fetched),
+                    ({ blobs, oversized }) =>
+                      tryIo(w, "compress", async () => {
+                        handled.add(e.relativePath);
 
-              if (e.status === "D") return delRec(e.relativePath);
-              const oldB = e.status === "M" ? blobs.get(e.oldOid) : undefined;
-              let newB: Uint8Array | undefined;
-              let exec = isExec(e.newMode);
+                        if (e.status === "D") return delRec(e.relativePath);
+                        const oldB = e.status === "M" ? blobs.get(e.oldOid) : undefined;
+                        let newB: Uint8Array | undefined;
+                        let exec = isExec(e.newMode);
 
-              if (input.targetCommitSha) {
-                const over = oversized.get(e.newOid);
+                        if (input.targetCommitSha) {
+                          const over = oversized.get(e.newOid);
 
-                if (over !== undefined) {
-                  skipped.push({ relativePath: e.relativePath, sizeBytes: over, mtimeMs: 0 });
+                          if (over !== undefined) {
+                            skipped.push({
+                              relativePath: e.relativePath,
+                              sizeBytes: over,
+                              mtimeMs: 0,
+                            });
 
-                  return null;
-                }
+                            return null;
+                          }
 
-                newB = blobs.get(e.newOid);
-              } else {
-                const live = await readLive(absOf(e.relativePath), e.relativePath);
+                          newB = blobs.get(e.newOid);
+                        } else {
+                          const live = await readLive(absOf(e.relativePath), e.relativePath);
 
-                if (!live) return null;
-                newB = live.bytes;
-                exec = live.executable;
-              }
+                          if (!live) return null;
+                          newB = live.bytes;
+                          exec = live.executable;
+                        }
 
-              if (!newB) return null;
-              const newSha = Scan.sha256Hex(newB);
+                        if (!newB) return null;
+                        const newSha = Scan.sha256Hex(newB);
 
-              return e.status === "M" && oldB
-                ? encodeMod(e.relativePath, oldB, isExec(e.oldMode), newB, newSha, exec)
-                : encodeFull(e.relativePath, newB, newSha, exec);
-            }),
-          { concurrency: CONC },
+                        return e.status === "M" && oldB
+                          ? encodeMod(e.relativePath, oldB, isExec(e.oldMode), newB, newSha, exec)
+                          : encodeFull(e.relativePath, newB, newSha, exec);
+                      }),
+                  ),
+            ),
+          { concurrency: target ? DIFF_ENTRY_CONC : CONC },
         ),
       );
 

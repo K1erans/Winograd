@@ -2,13 +2,16 @@
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as C from "@t3tools/contracts";
 import * as Dict from "@t3tools/shared/localMirrorDictDelta";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 
 import * as ServerConfig from "../config.ts";
+import * as GitObjects from "./LocalMirrorGitObjects.ts";
 import * as PackCache from "./LocalMirrorPackCache.ts";
 import * as H from "./testHarness.ts";
 
@@ -257,7 +260,124 @@ const runLiveDict = (root: string) => {
   }).pipe(Effect.provide(H.makeMirrorHttpLayer([root], { watcher: manual.watcher })));
 };
 
+const commitTree = async (repo: string, files: Record<string, readonly [string, string]>) => {
+  H.runGit(repo, ["read-tree", "--empty"]);
+
+  for (const [rel, [mode, body]] of Object.entries(files)) {
+    const blob = NodePath.join(repo, "..", "blob");
+    await NodeFSP.writeFile(blob, body);
+    const oid = mode === "160000" ? body : H.runGit(repo, ["hash-object", "-w", blob]);
+    H.runGit(repo, ["update-index", "--add", "--cacheinfo", `${mode},${oid},${rel}`]);
+  }
+
+  return H.runGit(repo, ["commit-tree", H.runGit(repo, ["write-tree"]), "-m", "x"]);
+};
+
+const runTreeDiff = (tmp: string) => {
+  const repo = NodePath.join(tmp, "repo");
+
+  const same = Object.fromEntries(
+    Array.from({ length: 30 }, (_, i) => [`same/f${i}.ts`, ["100644", `s${i}`]] as const),
+  );
+
+  return Effect.gen(function* () {
+    const { base, target } = yield* Effect.promise(async () => {
+      await NodeFSP.mkdir(repo, { recursive: true });
+      H.runGit(repo, ["init", "-b", "main"]);
+      const sub = "1".repeat(40);
+
+      return {
+        base: await commitTree(repo, {
+          ...same,
+          "keep.txt": ["100644", "k"],
+          "mod.txt": ["100644", "m1"],
+          "del.txt": ["100644", "d"],
+          "run.sh": ["100644", "echo"],
+          "to-link": ["100644", "was-file"],
+          "from-link": ["120000", "target"],
+          "dir2file/inner.txt": ["100644", "i"],
+          file2dir: ["100644", "f"],
+          "a.txt": ["100644", "a"],
+          "a/x.ts": ["100644", "ax"],
+          "a-b": ["100644", "ab"],
+          "nested/deep/a.ts": ["100644", "n1"],
+          sub: ["160000", sub],
+        }),
+        target: await commitTree(repo, {
+          ...same,
+          "keep.txt": ["100644", "k"],
+          "mod.txt": ["100644", "m2"],
+          "run.sh": ["100755", "echo"],
+          "to-link": ["120000", "keep.txt"],
+          "from-link": ["100644", "now-file"],
+          dir2file: ["100644", "now-file"],
+          "file2dir/x.txt": ["100644", "x"],
+          "a.txt": ["100644", "a2"],
+          "a/x.ts": ["100644", "ax2"],
+          "a-b": ["100644", "ab"],
+          "nested/deep/a.ts": ["100644", "n2"],
+          "nested/deep/new.ts": ["100644", "new"],
+          "added.bin": ["100755", "bin"],
+          sub: ["160000", "2".repeat(40)],
+        }),
+      };
+    });
+
+    H.runGit(repo, ["worktree", "add", "--detach", NodePath.join(tmp, "wt"), target]);
+    const objects = yield* GitObjects.LocalMirrorGitObjects;
+    const store = yield* objects.store(repo);
+    expect(yield* objects.store(NodePath.join(tmp, "wt"))).toBe(store);
+
+    const raw = H.runGit(repo, [
+      ..."diff-tree -r --raw -z --no-renames --no-abbrev".split(" "),
+      base,
+      target,
+    ]).split("\0");
+
+    const want = Array.from({ length: raw.length >> 1 }, (_, i) => [
+      ...raw[2 * i]!.slice(1).split(" "),
+      raw[2 * i + 1],
+    ]);
+
+    const diff = () => Effect.promise(() => store.diffCommits(base, target));
+    expect(yield* diff()).toEqual(want);
+    expect(yield* diff()).toEqual(want);
+    expect(new Set(want.map((e) => e[4]))).toEqual(new Set(["A", "D", "M", "T"]));
+    expect(yield* Effect.promise(() => store.diffCommits(base.slice(0, 9), target))).toEqual(want);
+
+    const missing = (sha: string) =>
+      Effect.promise(() =>
+        store.diffCommits(sha, target).then(
+          () => "ok",
+          () => "rejected",
+        ),
+      );
+
+    expect(yield* missing("f".repeat(9))).toBe("rejected");
+    expect(yield* diff()).toEqual(want);
+    // git exits on a missing full object id; the pool respawns on the next request.
+    expect(yield* missing("f".repeat(40))).toBe("rejected");
+    const respawned = yield* objects.store(repo);
+    expect(respawned.pids[0]).not.toBe(store.pids[0]);
+    expect(yield* Effect.promise(() => respawned.diffCommits(base, target))).toEqual(want);
+
+    return respawned.pids;
+  }).pipe(Effect.provide(GitObjects.layer.pipe(Layer.provide(NodeServices.layer))));
+};
+
 describe("LocalMirrorWorktreeDelta & POST /api/local-mirror/worktree-delta", () => {
+  it.live(
+    "diffs commits like git diff-tree through one batch process pair per object store, closed with the layer",
+    () =>
+      H.withTempDir("wino-wt-tree-diff-", (tmp) =>
+        runTreeDiff(tmp).pipe(
+          Effect.map((pids) =>
+            pids.forEach((pid) => expect(() => process.kill(pid!, 0)).toThrow()),
+          ),
+        ),
+      ),
+  );
+
   it.live(
     "streams git deltas with dict compression, gitignored .env (H7), project filters (M7), fenced baseEntries (M6), --batch-check skip (M8), type-change T (M9), and internal exclusion (C1)",
     () => H.withTempDir("wino-wt-delta-git-", runGitDelta),

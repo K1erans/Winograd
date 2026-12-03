@@ -104,6 +104,7 @@ import * as PeerClientPairing from "./peer/PeerClientPairing.ts";
 import * as PeerClientPairingHttp from "./peer/http.ts";
 import * as PeerLinkRequests from "./peer/PeerLinkRequests.ts";
 import * as LocalMirrorFileService from "./localMirror/LocalMirrorFileService.ts";
+import * as LocalMirrorGitObjects from "./localMirror/LocalMirrorGitObjects.ts";
 import * as LocalMirrorHttp from "./localMirror/LocalMirrorHttp.ts";
 import * as LocalMirrorPackCache from "./localMirror/LocalMirrorPackCache.ts";
 import * as LocalMirrorProjectFilterResolver from "./localMirror/LocalMirrorProjectFilterResolver.ts";
@@ -615,6 +616,7 @@ const layerLocalMirrorProjectFilterResolver = LocalMirrorProjectFilterResolver.l
 const layerLocalMirrorDeps = Layer.mergeAll(
   layerLocalMirrorFence,
   layerLocalMirrorProjectFilterResolver,
+  LocalMirrorGitObjects.layer,
 );
 
 const layerWorkspaceWatchService = WorkspaceWatchService.layer().pipe(

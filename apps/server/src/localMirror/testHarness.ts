@@ -33,6 +33,7 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as KnownWorkspaces from "../workspace/KnownWorkspaces.ts";
 import * as FileSvc from "./LocalMirrorFileService.ts";
+import * as GitObjects from "./LocalMirrorGitObjects.ts";
 import * as LocalMirrorHttp from "./LocalMirrorHttp.ts";
 import * as PackCache from "./LocalMirrorPackCache.ts";
 import * as FilterResolver from "./LocalMirrorProjectFilterResolver.ts";
@@ -184,7 +185,7 @@ function buildMirrorStack<R, E>(
 ) {
   const internal = ServerInternalPaths.layer.pipe(Layer.provide(core));
   const fence = Fence.layer.pipe(Layer.provide(Layer.mergeAll(core, internal)));
-  const deps = Layer.mergeAll(core, fence);
+  const deps = Layer.mergeAll(core, fence, GitObjects.layer.pipe(Layer.provide(core)));
   const watch = WatchSvc.layer({ watcher: opts?.watcher ?? noopWatcher }).pipe(Layer.provide(deps));
 
   const packCache = PackCache.layer(opts?.packCacheOptions).pipe(

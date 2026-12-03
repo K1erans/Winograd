@@ -572,6 +572,9 @@ export function createLocalMirrorStandbyPool(
     try {
       let clonedBytes = 0;
       const respPromise = fetchDelta(req);
+
+      // Let the request go out before the synchronous ancestor fill blocks this thread.
+      if (extra?.onBeforeApply) await new Promise((r) => setTimeout(r, 1));
       extra?.onBeforeApply?.();
 
       const resp = extra?.cloneFrom
@@ -662,12 +665,15 @@ export function createLocalMirrorStandbyPool(
       const needBase = base.baseCommitSha === undefined || extra?.targetCommitSha === undefined;
       void (needBase && populateAnc());
 
+      // Blob-cache writes would contend with apply and promote for the fs threadpool.
+      const patched: Array<readonly [string, Uint8Array]> = [];
+
       const res = await runDelta(wsRoot, base, workDir, anc, fetchDelta, {
         targetCommitSha: extra?.targetCommitSha,
         cloneFrom: sib?.localPath,
         cloneAncestor: sib?.ancestor,
         onBeforeApply: needBase ? undefined : populateAnc,
-        onPatched: extra?.onFileBlobPatched,
+        onPatched: async (sha, b) => void patched.push([sha, b]),
       });
 
       if (!res.ok) return (anc.clear(), await S.rmQuiet(workDir), failOk(res.reason));
@@ -683,6 +689,8 @@ export function createLocalMirrorStandbyPool(
         );
       }
 
+      for (const [sha, b] of patched)
+        void extra?.onFileBlobPatched?.(sha, b).catch(() => undefined);
       scheduleReplenish(
         projectId,
         envId,

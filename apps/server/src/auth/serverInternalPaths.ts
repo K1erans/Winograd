@@ -19,16 +19,28 @@ const make = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;
   const path = yield* Path.Path;
 
-  // Native realpath returns the on-disk letter case.
-  const realPath = (value: string) =>
-    Effect.promise(() => NodeFSP.realpath(value).catch(() => path.resolve(value)));
+  const inFlight = new Map<string, Promise<string>>();
+
+  // Native realpath returns the on-disk letter case. Concurrent checks share one lookup per path.
+  const realPath = (value: string) => {
+    const hit = inFlight.get(value);
+
+    if (hit) return hit;
+
+    const p = NodeFSP.realpath(value)
+      .catch(() => path.resolve(value))
+      .finally(() => inFlight.delete(value));
+
+    inFlight.set(value, p);
+
+    return p;
+  };
 
   const isServerInternalPath = Effect.fn("ServerInternalPaths.isServerInternalPath")(function* (
     filePath: string,
   ) {
-    const [file, stateDir, secretsDir] = yield* Effect.all(
-      [realPath(filePath), realPath(config.stateDir), realPath(config.secretsDir)],
-      { concurrency: "unbounded" },
+    const [file, stateDir, secretsDir] = yield* Effect.promise(() =>
+      Promise.all([realPath(filePath), realPath(config.stateDir), realPath(config.secretsDir)]),
     );
 
     return (

@@ -15,6 +15,7 @@ import * as S from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
+import * as GitObjects from "./LocalMirrorGitObjects.ts";
 import * as FilterResolver from "./LocalMirrorProjectFilterResolver.ts";
 import * as Fence from "./LocalMirrorWorkspaceFence.ts";
 import * as Scan from "./LocalMirrorWorkspaceScanner.ts";
@@ -431,6 +432,7 @@ const make = Effect.fnUntraced(function* (o?: LocalMirrorPackCacheOptions) {
   const fence = yield* Fence.LocalMirrorWorkspaceFence;
   const filterRes = yield* Effect.serviceOption(FilterResolver.LocalMirrorProjectFilterResolver);
   const watchSvc = yield* Effect.serviceOption(WatchSvc.WorkspaceWatchService);
+  const gitObjects = yield* Effect.serviceOption(GitObjects.LocalMirrorGitObjects);
   const scope = yield* Scope.Scope;
   const dirtyRatio = o?.dirtyRebuildThresholdRatio ?? 0.05;
   const dirtyFiles = o?.dirtyRebuildThresholdFiles ?? 200;
@@ -684,6 +686,9 @@ const make = Effect.fnUntraced(function* (o?: LocalMirrorPackCacheOptions) {
     if (!e) {
       e = mkEntry(realRoot, input.workspaceRoot, limit, shards, filter, ++seq);
       entries.set(key, e);
+
+      // Warm the git batch processes so a later worktree delta skips git startup.
+      if (Option.isSome(gitObjects)) yield* Effect.forkIn(gitObjects.value.store(realRoot), scope);
 
       while (entries.size > maxCached) {
         let oldK: string | null = null;
