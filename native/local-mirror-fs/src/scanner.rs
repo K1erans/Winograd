@@ -116,7 +116,8 @@ pub fn walk_tree(
 }
 
 fn sha256_file(path: &Path) -> io::Result<String> {
-    let (mut f, mut h, mut buf) = (File::open(path)?, Sha256::new(), [0u8; 64 * 1024]);
+    // Heap buffer: this inlines into rayon's recursive splitter, where a stack array costs 64 KiB per level.
+    let (mut f, mut h, mut buf) = (File::open(path)?, Sha256::new(), vec![0u8; 64 * 1024]);
     loop {
         let n = f.read(&mut buf)?;
         if n == 0 {
