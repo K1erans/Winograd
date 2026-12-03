@@ -12,7 +12,7 @@ Customize T3 Code's theme, light/dark appearance, math rendering, motion, and cu
 
 ## Composer context
 
-Git-backed projects show branch and worktree controls below the composer before the first message. Turn on **Settings → Appearance → Composer context** (web and desktop) to keep those controls visible after the thread starts.
+Git-backed projects show branch and worktree controls above the composer before the first message. Turn on **Settings → Appearance → Composer context** (web and desktop) to keep those controls visible after the thread starts.
 
 ## Math
 

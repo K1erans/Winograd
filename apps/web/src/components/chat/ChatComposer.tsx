@@ -4636,6 +4636,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     data-chat-composer-footer-controls="true"
                     className={cn(
                       "relative flex min-w-0 flex-1 items-center justify-end gap-0.5",
+                      // Permissions sit beside the attach button; the model stays by send.
+                      "[&>[data-resting-block=mode]]:order-first [&>[data-resting-block=mode]]:me-auto",
                       dictationTakesFooter && "hidden",
                     )}
                   >
