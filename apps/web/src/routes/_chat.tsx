@@ -1,3 +1,4 @@
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { Outlet, createFileRoute, redirect } from "@tanstack/react-router";
 
 import { ThreadRouteView } from "../components/ThreadRouteView";
@@ -5,6 +6,7 @@ import { GlobalVoiceInputIndicator } from "../components/chat/GlobalVoiceInputIn
 import { isAppModalPage } from "../components/sidebar/mainAppLocation";
 import { SidebarInset } from "../components/ui/sidebar";
 import { resolveThreadRouteTarget } from "../threadRoutes";
+import { recordOpenedThreadTab } from "../threadTabs";
 import { retainThreadFindForRoute } from "../components/chat/threadFindStore";
 import { ThreadLinkPrompt } from "../components/promptLinks/ThreadLinkPrompt";
 import { useShownThreadRouteTarget } from "../hooks/useShownThreadRouteTarget";
@@ -44,18 +46,18 @@ export const Route = createFileRoute("/_chat")({
   },
   component: ChatRouteLayout,
   // Every match carries the whole location's params, so this layout sees the thread route's too.
-  onEnter: ({ context, params }) => retainThreadFindForRouteMatch(context.appModalPage, params),
-  onStay: ({ context, params }) => retainThreadFindForRouteMatch(context.appModalPage, params),
+  onEnter: ({ context, params }) => followThreadRouteMatch(context.appModalPage, params),
+  onStay: ({ context, params }) => followThreadRouteMatch(context.appModalPage, params),
   onLeave: () => retainThreadFindForRoute({ modalPage: false, threadRef: null }),
 });
 
-function retainThreadFindForRouteMatch(
+function followThreadRouteMatch(
   modalPage: boolean,
   params: Partial<Record<"environmentId" | "threadId", string>>,
 ) {
   const target = resolveThreadRouteTarget(params);
-  retainThreadFindForRoute({
-    modalPage,
-    threadRef: target?.kind === "server" ? target.threadRef : null,
-  });
+  const threadRef = target?.kind === "server" ? target.threadRef : null;
+  retainThreadFindForRoute({ modalPage, threadRef });
+
+  if (threadRef && !modalPage) recordOpenedThreadTab(scopedThreadKey(threadRef));
 }

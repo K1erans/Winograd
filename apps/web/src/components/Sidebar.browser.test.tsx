@@ -152,7 +152,7 @@ describe("sidebar header new thread", () => {
       </SidebarProvider>,
     );
 
-    await userEvent.click(screen.getByRole("button", { name: "New thread", exact: true }), {
+    await userEvent.click(screen.getByTestId("sidebar-nav-new"), {
       modifiers: scenario.shift ? ["Shift"] : [],
     });
 

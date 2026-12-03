@@ -285,7 +285,7 @@ import { SidebarFolderHeader, sidebarFolderRowId } from "./sidebar/SidebarProjec
 import { SidebarBranchHeader } from "./sidebar/SidebarBranchHeader";
 import { SidebarAttentionStrip } from "./sidebar/SidebarAttentionStrip";
 import { SidebarAutomations } from "./sidebar/SidebarAutomationsList";
-import { SidebarLensTabs } from "./sidebar/SidebarLensTabs";
+import { SidebarNavMenu } from "./sidebar/SidebarNavMenu";
 import {
   mostUrgentDot,
   nestSidebarThreadsByBranch,
@@ -3657,15 +3657,44 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
 
   return (
     <SidebarFolderDrop>
-      <SidebarChromeHeader
-        isElectron={isElectron}
-        trailing={<SidebarLensTabs lens={sidebarLens} onChange={setSidebarLens} />}
-      />
+      <SidebarChromeHeader isElectron={isElectron} />
       <SidebarContent
         ref={sidebarContentRef}
         className="min-h-full"
         fixedHeader={
           <SidebarGroup className="z-[1]">
+            <div className="mb-2">
+              <SidebarNavMenu
+                newThread={{
+                  onClick: handleNewThreadClick,
+                  disabled: projects.length === 0,
+                  shortcutLabel: newThreadShortcutLabel,
+                  tooltip: shouldCreateNewThreadInCurrentProject(
+                    false,
+                    scopeGroups.length,
+                    projectGroups.length,
+                  ) ? (
+                    gt("New thread")
+                  ) : (
+                    <span className="flex flex-col gap-0.5">
+                      <span>{gt("New thread")}</span>
+                      <span className="text-muted-foreground">
+                        {newThreadInProjectShortcutLabel
+                          ? gt("New thread in current project: Shift+click ({shortcut})", {
+                              shortcut: newThreadInProjectShortcutLabel,
+                            })
+                          : gt("New thread in current project: Shift+click")}
+                      </span>
+                    </span>
+                  ),
+                }}
+                onOpenProjects={() => void router.navigate({ to: "/settings/projects" })}
+                scheduledActive={sidebarLens === "automations"}
+                onToggleScheduled={() =>
+                  setSidebarLens(sidebarLens === "automations" ? "threads" : "automations")
+                }
+              />
+            </div>
             <SidebarThreadHeader
               hasProjects={projectGroups.length > 0}
               projectScope={
@@ -3905,17 +3934,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     </ComboboxList>
                   </ComboboxPopup>
                 </Combobox>
-              }
-              onNewThread={handleNewThreadClick}
-              newThreadDisabled={projects.length === 0}
-              newThreadShortcutLabel={newThreadShortcutLabel}
-              newThreadInProjectShortcutLabel={newThreadInProjectShortcutLabel}
-              showNewThreadInProjectHint={
-                !shouldCreateNewThreadInCurrentProject(
-                  false,
-                  scopeGroups.length,
-                  projectGroups.length,
-                )
               }
               searchInputRef={threadSearchInputRef}
               {...(sidebarLens === "threads"

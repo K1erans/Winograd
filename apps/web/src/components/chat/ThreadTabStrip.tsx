@@ -1,0 +1,196 @@
+import {
+  parseScopedThreadKey,
+  scopedThreadKey,
+  scopeThreadRef,
+} from "@t3tools/client-runtime/environment";
+import { useNavigate } from "@tanstack/react-router";
+import { useGT } from "gt-react";
+import { PlusIcon, XIcon } from "lucide-react";
+import type { MouseEvent as ReactMouseEvent, ReactNode } from "react";
+
+import { cn } from "~/lib/utils";
+import { useProjects, useVisibleThreadShells } from "../../state/entities";
+import { buildThreadRouteParams } from "../../threadRoutes";
+import { threadTabAfterClose, useThreadTabKeys } from "../../threadTabs";
+import { ProjectFavicon, type ProjectFaviconProject } from "../ProjectFavicon";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+
+interface TabEntry {
+  readonly key: string;
+  readonly title: string;
+  readonly project: ProjectFaviconProject | null;
+}
+
+const DRAFT_TAB_KEY = "draft";
+
+const TAB_CLASS_NAME =
+  "group/thread-tab relative flex h-8 min-w-24 max-w-56 flex-1 items-center gap-2 rounded-md ps-2.5 pe-7";
+
+export const THREAD_TAB_TITLE_CLASS_NAME = "min-w-0 flex-1 truncate text-left font-mono text-xs";
+
+/**
+ * Tabs for the threads opened on this device, as pills in the thread header. The shown thread
+ * always has a tab; a draft gets one until it is sent and becomes a thread. The header renders
+ * the shown tab's title, which carries the thread menu and rename.
+ */
+export function ThreadTabStrip(props: {
+  /** The shown thread's scoped key, or null for a draft. */
+  activeKey: string | null;
+  activeTitle: string;
+  activeProject: ProjectFaviconProject | null;
+  activeTitleContent: ReactNode;
+  onActiveContextMenu?: ((event: ReactMouseEvent) => void) | undefined;
+  onNewThread: () => void;
+}) {
+  const gt = useGT();
+  const navigate = useNavigate();
+  const [storedKeys, setStoredKeys] = useThreadTabKeys();
+  const shells = useVisibleThreadShells();
+  const projects = useProjects();
+
+  const shellByKey = new Map(
+    shells.map(
+      (shell) => [scopedThreadKey(scopeThreadRef(shell.environmentId, shell.id)), shell] as const,
+    ),
+  );
+
+  const projectByKey = new Map(
+    projects.map((project) => [`${project.environmentId}:${project.id}`, project] as const),
+  );
+
+  const active: TabEntry = {
+    key: props.activeKey ?? DRAFT_TAB_KEY,
+    title: props.activeTitle,
+    project: props.activeProject,
+  };
+
+  // Archived or deleted threads drop out; the shown thread stays even when its shell is hidden.
+  const tabs = storedKeys.flatMap((key): TabEntry[] => {
+    if (key === active.key) return [active];
+    const shell = shellByKey.get(key);
+
+    if (!shell) return [];
+
+    return [
+      {
+        key,
+        title: shell.title,
+        project: shell.projectId
+          ? (projectByKey.get(`${shell.environmentId}:${shell.projectId}`) ?? null)
+          : null,
+      },
+    ];
+  });
+
+  if (!tabs.some((tab) => tab.key === active.key)) tabs.push(active);
+
+  const openTab = (key: string) => {
+    const ref = parseScopedThreadKey(key);
+
+    if (ref === null) return;
+    void navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(ref) });
+  };
+
+  const closeTab = (key: string) => {
+    setStoredKeys((keys) => keys.filter((stored) => stored !== key));
+
+    if (key !== active.key) return;
+
+    const next = threadTabAfterClose(
+      tabs.map((tab) => tab.key),
+      key,
+    );
+
+    // With no tab left, the index starts a fresh draft.
+    if (next === null || next === DRAFT_TAB_KEY) void navigate({ to: "/" });
+    else openTab(next);
+  };
+
+  const closeOnMiddleClick = (key: string) => (event: ReactMouseEvent) => {
+    if (event.button !== 1) return;
+    event.preventDefault();
+    closeTab(key);
+  };
+
+  return (
+    <div data-testid="thread-tab-strip" className="flex min-w-0 flex-1 items-center gap-1">
+      <div
+        role="tablist"
+        aria-label={gt("Open threads")}
+        className="flex min-w-0 flex-1 items-center gap-1"
+      >
+        {tabs.map((tab) => {
+          const selected = tab.key === active.key;
+
+          const favicon = tab.project ? (
+            <ProjectFavicon project={tab.project} className="size-4 shrink-0" />
+          ) : null;
+
+          return (
+            <div
+              key={tab.key}
+              data-thread-tab={tab.key}
+              role={selected ? "tab" : undefined}
+              aria-selected={selected ? true : undefined}
+              onAuxClick={closeOnMiddleClick(tab.key)}
+              onContextMenu={selected ? props.onActiveContextMenu : undefined}
+              className={cn(
+                TAB_CLASS_NAME,
+                selected
+                  ? "bg-accent text-foreground"
+                  : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
+              )}
+            >
+              {selected ? (
+                <>
+                  {favicon}
+                  {props.activeTitleContent}
+                </>
+              ) : (
+                <SharedTooltipTrigger
+                  label={tab.title}
+                  render={
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={false}
+                      onClick={() => openTab(tab.key)}
+                      className="absolute inset-0 flex cursor-pointer items-center gap-2 rounded-md ps-2.5 pe-7 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                    />
+                  }
+                >
+                  {favicon}
+                  <span className={THREAD_TAB_TITLE_CLASS_NAME}>{tab.title}</span>
+                </SharedTooltipTrigger>
+              )}
+              <button
+                type="button"
+                aria-label={gt("Close {title}", { title: tab.title })}
+                onClick={() => closeTab(tab.key)}
+                className={cn(
+                  "absolute end-1.5 grid size-5 cursor-pointer place-items-center rounded-sm text-muted-foreground outline-none hover:bg-background/60 hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring pointer-coarse:opacity-100",
+                  selected ? "opacity-100" : "opacity-0 group-hover/thread-tab:opacity-100",
+                )}
+              >
+                <XIcon aria-hidden className="size-3.5" />
+              </button>
+            </div>
+          );
+        })}
+      </div>
+      <SharedTooltipTrigger
+        label={gt("New thread")}
+        render={
+          <button
+            type="button"
+            aria-label={gt("New thread")}
+            onClick={props.onNewThread}
+            className="grid size-7 shrink-0 cursor-pointer place-items-center rounded-md text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+          />
+        }
+      >
+        <PlusIcon aria-hidden className="size-4" />
+      </SharedTooltipTrigger>
+    </div>
+  );
+}
