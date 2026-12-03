@@ -813,7 +813,15 @@ describe("resolveComposerProviderSelection", () => {
 describe("checkout Git memory", () => {
   it("does not confuse an environment id containing the separator with a path", () => {
     rememberCheckoutIsRepo(EnvironmentId.make("env"), "a:b", false);
-    expect(recallCheckoutIsRepo(EnvironmentId.make("env:a"), "b")).toBeUndefined();
+    expect(recallCheckoutIsRepo(EnvironmentId.make("env:a"), "b", false)).toBe(true);
+  });
+
+  it("assumes No project has no repository until its status says otherwise", () => {
+    const environmentId = EnvironmentId.make("env");
+    expect(recallCheckoutIsRepo(environmentId, null, false)).toBe(true);
+    expect(recallCheckoutIsRepo(environmentId, "/scratch/thread", true)).toBe(false);
+    rememberCheckoutIsRepo(environmentId, "/scratch/thread", true);
+    expect(recallCheckoutIsRepo(environmentId, "/scratch/thread", true)).toBe(true);
   });
 });
 

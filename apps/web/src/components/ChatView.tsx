@@ -1540,6 +1540,9 @@ export default function ChatView(props: ChatViewProps) {
       environmentById.get(activeProject.environmentId)?.serverConfig?.scratchWorkspaceRoot ?? null,
     );
 
+  // No project is a chat: no terminal, and so no project scripts, which run in one.
+  const terminalAvailable = activeProject !== null && !activeProjectIsScratch;
+
   const logicalProjectEnvironments = useLogicalProjectEnvironments(
     activeProject,
     activeProjectIsScratch && draftId !== null,
@@ -2133,6 +2136,7 @@ export default function ChatView(props: ChatViewProps) {
 
   const showOpenInPicker = shouldShowOpenInPicker({
     activeProjectName: activeProject?.title,
+    isScratchProject: activeProjectIsScratch,
     activeThreadEnvironmentId: openInEnvironmentId,
     primaryEnvironmentId: primaryEnvironment?.environmentId ?? null,
     hostEnvironmentId,
@@ -2218,7 +2222,9 @@ export default function ChatView(props: ChatViewProps) {
       rememberCheckoutIsRepo(environmentId, gitStatusCwd, liveIsGitRepo);
     }
   }, [environmentId, gitStatusCwd, liveIsGitRepo]);
-  const isGitRepo = liveIsGitRepo ?? recallCheckoutIsRepo(environmentId, gitStatusCwd) ?? true;
+
+  const isGitRepo =
+    liveIsGitRepo ?? recallCheckoutIsRepo(environmentId, gitStatusCwd, activeProjectIsScratch);
 
   // A plain folder holding tracked repositories has turn diffs without being a Git repository.
   const diffAvailable =
@@ -2263,6 +2269,7 @@ export default function ChatView(props: ChatViewProps) {
       isDraftHeroState,
       persistInActiveThreads: settings.persistComposerContextStrip,
       hasActiveProject: activeProject !== null && !showProviderSubagentBar,
+      isScratchProject: activeProjectIsScratch,
       isGitRepo,
       showEnvironmentIndicator: showComposerEnvironmentIndicator,
     });
@@ -2428,6 +2435,7 @@ export default function ChatView(props: ChatViewProps) {
     activeThreadId,
     activeThreadRef,
     activeProject,
+    terminalAvailable,
     activeRightPanelSurface,
     runningTerminalIds,
     activeServerOrderedTerminalIds,
@@ -3481,7 +3489,7 @@ export default function ChatView(props: ChatViewProps) {
     fallback: (command) => {
       const scriptId = projectScriptIdFromCommand(command);
 
-      if (!scriptId || !activeProject || !canOperateTerminal) return undefined;
+      if (!scriptId || !terminalAvailable || !canOperateTerminal) return undefined;
       const script = activeProjectScripts.find((entry) => entry.id === scriptId);
 
       return script ? () => void runProjectScriptStable(script) : undefined;
@@ -4062,7 +4070,9 @@ export default function ChatView(props: ChatViewProps) {
       : null;
 
   const panelToggleControlProps = {
-    terminalAvailable: activeProject !== null,
+    // No project has no terminal; a drawer already open there keeps its toggle so it can close.
+    showTerminalControl: !activeProjectIsScratch || terminalUiState.terminalOpen,
+    terminalAvailable: terminalAvailable || terminalUiState.terminalOpen,
     terminalOpen: terminalUiState.terminalOpen,
     terminalShortcutLabel: shortcutLabelForCommand(keybindings, "terminal.toggle"),
     threadPanelOpen,
@@ -4242,7 +4252,7 @@ export default function ChatView(props: ChatViewProps) {
                   citationHistory={citationHistory}
                   onCiteAssistantText={citeAssistantTextStable}
                   onReplyToResponse={replyToResponseStable}
-                  {...(activeProject && !runsOutsideHostCheckout
+                  {...(terminalAvailable && !runsOutsideHostCheckout
                     ? { onRunShellCommand: parentPanel?.runShellCommand ?? runShellCommandStable }
                     : {})}
                   isWorking={isWorking}
@@ -4718,7 +4728,7 @@ export default function ChatView(props: ChatViewProps) {
                   {...(draftId ? { draftId } : {})}
                   composerDraftTarget={composerDraftTarget}
                   activeProjectName={activeProject?.title}
-                  activeProjectScripts={activeProject ? activeProjectScripts : undefined}
+                  activeProjectScripts={terminalAvailable ? activeProjectScripts : undefined}
                   preferredScriptId={
                     activeProject ? (lastInvokedScriptByProjectId[activeProject.id] ?? null) : null
                   }
@@ -4866,7 +4876,7 @@ export default function ChatView(props: ChatViewProps) {
           onAddDevice={addDeviceSurfaceStable}
           onAddSideChat={sideChatsOffered ? openSideChatStable : undefined}
           browserAvailable={canOperatePreview && browserAvailable}
-          terminalAvailable={activeProject !== null && canOperateTerminal}
+          terminalAvailable={terminalAvailable && canOperateTerminal}
           diffAvailable={diffAvailable}
           filesAvailable={activeProject !== null}
           pullRequestAvailable={pullRequestSurfaceAvailable}

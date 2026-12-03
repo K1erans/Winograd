@@ -1,6 +1,7 @@
 import { StackActions, useNavigation } from "@react-navigation/native";
 import { msg, useMessages } from "gt-react-native";
 import { Platform } from "react-native";
+import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { resolveThreadReferenceCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import {
   createContext,
@@ -22,9 +23,10 @@ import {
   workspaceHasColumns,
 } from "../layout/workspace/workspace-selection-store";
 import { T3KeyboardCommands } from "../../native/T3KeyboardCommands";
-import { useThreadShell } from "../../state/entities";
+import { useProject, useThreadShell } from "../../state/entities";
 import type { GitActionProgress } from "../../state/use-vcs-action-state";
 import { GitActionProgressOverlay } from "../threads/GitActionProgressOverlay";
+import { threadHasCodingTools } from "../threads/ThreadGitControls.logic";
 import { CommandPalette } from "./CommandPalette";
 import {
   dispatchHardwareKeyboardCommand,
@@ -61,6 +63,12 @@ export function HardwareKeyboardCommandProvider({
   const closePalette = useCallback(() => setPaletteOpen(false), []);
   const activeThreadRef = useMemo(() => parseActiveThreadPath(pathname), [pathname]);
   const activeThread = useThreadShell(activeThreadRef);
+
+  const activeProject = useProject(
+    activeThread ? scopeProjectRef(activeThread.environmentId, activeThread.projectId) : null,
+  );
+
+  const activeThreadCodingTools = threadHasCodingTools(activeProject);
 
   const copyTarget = useMemo(
     () =>
@@ -135,15 +143,18 @@ export function HardwareKeyboardCommandProvider({
 
     if (activeThreadRef !== null) {
       commands.add("files");
-      commands.add("terminal");
-      commands.add("review");
+
+      if (activeThreadCodingTools) {
+        commands.add("terminal");
+        commands.add("review");
+      }
 
       if (pathname.split("/")[4] !== "terminal") commands.add("copyThreadReference");
     }
 
     return [...commands];
     // oxlint-disable-next-line react/memo-dependencies -- registrationVersion invalidates the snapshot of the external keyboard-command registry.
-  }, [activeThreadRef, pathname, registrationVersion, navigation]);
+  }, [activeThreadCodingTools, activeThreadRef, pathname, registrationVersion, navigation]);
 
   const onCommand = useCallback(
     (command: HardwareKeyboardCommand) => {

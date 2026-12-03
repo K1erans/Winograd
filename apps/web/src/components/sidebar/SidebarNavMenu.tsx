@@ -1,5 +1,5 @@
 import { useGT } from "gt-react";
-import { ClockIcon, FoldersIcon, PlusIcon } from "lucide-react";
+import { ClockIcon, FoldersIcon, MessageSquareDashedIcon, PlusIcon } from "lucide-react";
 import type { MouseEvent as ReactMouseEvent, ReactNode } from "react";
 
 import { cn } from "~/lib/utils";
@@ -11,13 +11,18 @@ const ROW_CLASS_NAME =
 
 const ICON_CLASS_NAME = "size-4 shrink-0 text-(--sidebar-icon-color)";
 
-/** The sidebar's top menu: start a thread, open projects, and switch to scheduled tasks. */
+/** The sidebar's top menu: start a thread or chat, open projects, and switch to scheduled tasks. */
 export function SidebarNavMenu(props: {
   newThread: {
     onClick: (event: ReactMouseEvent) => void;
     disabled: boolean;
     shortcutLabel: string | null | undefined;
     tooltip: ReactNode;
+  };
+  newChat: {
+    onClick: () => void;
+    disabled: boolean;
+    shortcutLabel: string | null | undefined;
   };
   onOpenProjects: () => void;
   scheduledActive: boolean;
@@ -43,6 +48,25 @@ export function SidebarNavMenu(props: {
         <PlusIcon aria-hidden className={ICON_CLASS_NAME} />
         <span className="min-w-0 flex-1 truncate">{gt("New", { $context: "new thread" })}</span>
         {props.newThread.shortcutLabel ? <Kbd>{props.newThread.shortcutLabel}</Kbd> : null}
+      </SharedTooltipTrigger>
+      <SharedTooltipTrigger
+        side="right"
+        label={gt("New thread without a project")}
+        render={
+          <button
+            type="button"
+            data-testid="sidebar-nav-new-chat"
+            disabled={props.newChat.disabled}
+            onClick={props.newChat.onClick}
+            className={ROW_CLASS_NAME}
+          />
+        }
+      >
+        <MessageSquareDashedIcon aria-hidden className={ICON_CLASS_NAME} />
+        <span className="min-w-0 flex-1 truncate">
+          {gt("New chat", { $context: "new thread without a project, sidebar menu" })}
+        </span>
+        {props.newChat.shortcutLabel ? <Kbd>{props.newChat.shortcutLabel}</Kbd> : null}
       </SharedTooltipTrigger>
       <button type="button" onClick={props.onOpenProjects} className={ROW_CLASS_NAME}>
         <FoldersIcon aria-hidden className={ICON_CLASS_NAME} />

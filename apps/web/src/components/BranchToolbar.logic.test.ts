@@ -22,6 +22,7 @@ import {
   shouldIncludeBranchPickerItem,
   isBranchHoldCurrent,
   offersWorkspaceModes,
+  shouldShowComposerContextStrip,
   toBranchActionErrorMessage,
 } from "./BranchToolbar.logic";
 
@@ -149,6 +150,33 @@ describe("offersWorkspaceModes", () => {
     expect(offersWorkspaceModes({ ...folder, isScratchProject: true, isGitRepo: true })).toBe(
       false,
     );
+  });
+});
+
+describe("shouldShowComposerContextStrip", () => {
+  it("shows on every new thread, but on a No project one only to pick a machine", () => {
+    const draft = {
+      isDraftHeroState: true,
+      persistInActiveThreads: false,
+      hasActiveProject: true,
+      isScratchProject: false,
+      isGitRepo: false,
+      showEnvironmentIndicator: false,
+    };
+
+    expect(shouldShowComposerContextStrip(draft)).toBe(true);
+    expect(shouldShowComposerContextStrip({ ...draft, hasActiveProject: false })).toBe(false);
+    // Git status assumes a repository until it loads.
+    expect(
+      shouldShowComposerContextStrip({ ...draft, isScratchProject: true, isGitRepo: true }),
+    ).toBe(false);
+    expect(
+      shouldShowComposerContextStrip({
+        ...draft,
+        isScratchProject: true,
+        showEnvironmentIndicator: true,
+      }),
+    ).toBe(true);
   });
 });
 

@@ -74,6 +74,8 @@ interface ChatTerminalActionsInput {
   readonly activeThreadId: ThreadId | null;
   readonly activeThreadRef: ScopedThreadRef | null;
   readonly activeProject: EnvironmentProject | null;
+  /** False where no terminal may open; one already open can still close. */
+  readonly terminalAvailable: boolean;
   readonly activeRightPanelSurface: RightPanelSurface | null;
   readonly runningTerminalIds: ReadonlyArray<string>;
   readonly activeServerOrderedTerminalIds: ReadonlyArray<string>;
@@ -98,6 +100,7 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
     activeThreadId,
     activeThreadRef,
     activeProject,
+    terminalAvailable,
     activeRightPanelSurface,
     runningTerminalIds,
     activeServerOrderedTerminalIds,
@@ -161,8 +164,8 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
 
     if (
       nextOpen &&
-      !readEnvironmentScope(environmentId, AuthTerminalReadScope) &&
-      !hasTerminalWriteAccess()
+      (!terminalAvailable ||
+        (!readEnvironmentScope(environmentId, AuthTerminalReadScope) && !hasTerminalWriteAccess()))
     )
       return;
 
@@ -494,8 +497,9 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
     "terminal.toggle": () => {
       if (
         !terminalUiState.terminalOpen &&
-        !readEnvironmentScope(environmentId, AuthTerminalReadScope) &&
-        !hasTerminalWriteAccess()
+        (!terminalAvailable ||
+          (!readEnvironmentScope(environmentId, AuthTerminalReadScope) &&
+            !hasTerminalWriteAccess()))
       )
         return false;
       toggleTerminalVisibility();
@@ -511,14 +515,14 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
       return cycleThreadTerminal(activeThreadRef, terminalFocusOwner, "next");
     },
     "terminal.split": ({ terminalFocusOwner }) => {
-      if (!hasTerminalWriteAccess()) return false;
+      if (!terminalAvailable || !hasTerminalWriteAccess()) return false;
 
       if (terminalFocusOwner === "right-panel") return void splitPanelTerminal();
       openTerminalIfClosed();
       splitTerminal();
     },
     "terminal.splitVertical": ({ terminalFocusOwner }) => {
-      if (!hasTerminalWriteAccess()) return false;
+      if (!terminalAvailable || !hasTerminalWriteAccess()) return false;
 
       if (terminalFocusOwner === "right-panel") return void splitPanelTerminal("vertical");
       openTerminalIfClosed();
@@ -536,7 +540,7 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
       if (terminalUiState.terminalOpen) requestCloseTerminal(terminalUiState.activeTerminalId);
     },
     "terminal.new": ({ terminalFocusOwner }) => {
-      if (!hasTerminalWriteAccess()) return false;
+      if (!terminalAvailable || !hasTerminalWriteAccess()) return false;
 
       if (terminalFocusOwner === "right-panel") return void addTerminalSurface();
       openTerminalIfClosed();
