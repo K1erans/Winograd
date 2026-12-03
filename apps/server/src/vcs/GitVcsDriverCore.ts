@@ -336,6 +336,26 @@ function parseReviewNumstat(stdout: string): ReviewDiffFileStat[] {
   return files;
 }
 
+// `check-attr -z` prints path, attribute and value per file. Linguist treats `set` and `true` as
+// generated.
+function parseGeneratedAttributes(stdout: string): Set<string> {
+  const fields = stdout.split("\0");
+  const generated = new Set<string>();
+  for (let index = 0; index + 2 < fields.length; index += 3) {
+    const value = fields[index + 2];
+    if (value === "set" || value === "true") generated.add(fields[index]!);
+  }
+  return generated;
+}
+
+function withGeneratedFlags(
+  files: ReadonlyArray<ReviewDiffFileStat>,
+  generated: ReadonlySet<string>,
+): ReadonlyArray<ReviewDiffFileStat> {
+  if (generated.size === 0) return files;
+  return files.map((file) => (generated.has(file.path) ? { ...file, generated: true } : file));
+}
+
 // Space-separated fields precede the path in each porcelain v2 record type. The path itself
 // may contain spaces, so it is everything after them.
 const PORCELAIN_V2_FIELDS_BEFORE_PATH: ReadonlyMap<string, number> = new Map([
@@ -6231,6 +6251,29 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     return entry;
   });
 
+  // One batched read for every changed path. Attributes come from the working tree's
+  // `.gitattributes`, the head side of both preview sources. A failed read flags nothing.
+  const readGeneratedPaths = Effect.fn("GitVcsDriver.readGeneratedPaths")(function* (
+    cwd: string,
+    files: ReadonlyArray<ReviewDiffFileStat>,
+  ) {
+    const paths = new Set(files.map((file) => file.path));
+    if (paths.size === 0) return new Set<string>();
+    const result = yield* executeGit(
+      "GitVcsDriver.readGeneratedPaths",
+      cwd,
+      ["check-attr", "-z", "--stdin", "linguist-generated"],
+      {
+        stdin: [...paths].map((path) => `${path}\0`).join(""),
+        allowNonZeroExit: true,
+        maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES,
+      },
+    ).pipe(Effect.orElseSucceed(() => null));
+    return result?.exitCode === 0 && !result.stdoutTruncated
+      ? parseGeneratedAttributes(result.stdout)
+      : new Set<string>();
+  });
+
   const getReviewDiffPreview = Effect.fn("getReviewDiffPreview")(function* (
     input: ReviewDiffPreviewInput,
   ) {
@@ -6468,8 +6511,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       }
 
       const metadataOnly = input.metadataOnly === true && !input.file && complete;
-
-      const [dirty, base] =
+      const [dirtyRead, baseRead] =
         review.mergeBase === dirtyRef
           ? yield* readTrackedDiff(dirtyRef, untracked?.env, metadataOnly).pipe(
               Effect.map((result) => [result, result] as const),
@@ -6481,7 +6523,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               ],
               { concurrency: 2 },
             );
-
+      // A file read's patch needs no flags. A tracked read stores its flags for the complete read.
+      const generated =
+        input.file === undefined && complete
+          ? yield* readGeneratedPaths(cwd, [...dirtyRead.files, ...baseRead.files])
+          : new Set<string>();
+      const dirty = { ...dirtyRead, files: withGeneratedFlags(dirtyRead.files, generated) };
+      const base = { ...baseRead, files: withGeneratedFlags(baseRead.files, generated) };
       if (complete) return [dirty, base] as const;
 
       const incomplete = (ref: string | null, result: typeof dirty) =>

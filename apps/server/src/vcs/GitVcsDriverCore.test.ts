@@ -4027,6 +4027,40 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
   });
 
   describe("review diff previews", () => {
+    it.effect("flags files that .gitattributes marks linguist-generated", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        yield* writeTextFile(cwd, "schema.ts", "export {};\n");
+        yield* writeTextFile(cwd, "app.ts", "run();\n");
+        const filesOf = Effect.fn(function* () {
+          const preview = yield* driver.getReviewDiffPreview({
+            cwd,
+            metadataOnly: true,
+            sourceKind: "branch-range",
+          });
+          return preview.sources[0]!.files!.map((file) => [file.path, file.generated] as const);
+        });
+
+        assert.deepStrictEqual(yield* filesOf(), [
+          ["app.ts", undefined],
+          ["schema.ts", undefined],
+        ]);
+
+        yield* writeTextFile(
+          cwd,
+          ".gitattributes",
+          "schema.ts linguist-generated\napp.ts linguist-generated=false\n",
+        );
+        assert.deepStrictEqual(yield* filesOf(), [
+          [".gitattributes", undefined],
+          ["app.ts", undefined],
+          ["schema.ts", true],
+        ]);
+      }),
+    );
+
     it.effect("diffs a root commit against the empty tree but rejects a shallow boundary", () =>
       Effect.gen(function* () {
         const upstream = yield* makeTmpDir();

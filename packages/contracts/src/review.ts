@@ -78,6 +78,8 @@ export const ReviewDiffFileStat = Schema.Struct({
   changeType: Schema.optionalKey(ReviewDiffChangeType),
   additions: Schema.Number,
   deletions: Schema.Number,
+  // Set only when `.gitattributes` marks the file linguist-generated; older servers omit it.
+  generated: Schema.optionalKey(Schema.Literal(true)),
 });
 
 export type ReviewDiffFileStat = typeof ReviewDiffFileStat.Type;
