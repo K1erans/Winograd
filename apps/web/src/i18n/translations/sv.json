@@ -13061,5 +13061,26 @@
   "f9dcd23de982fac3": "Räknar kommentarsrader…",
   "1138994fd3a6c8db": "Vissa filer var för stora att läsa, så kommentarerna kan vara underräknade.",
   "07e535578de768c5": "Kunde inte räkna kommentarsrader.",
-  "41f2920b477caeae": "Kommentarer (ungefär)"
+  "41f2920b477caeae": "Kommentarer (ungefär)",
+  "ab97863eed34ad67": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Läste diff-fördelningen ", ["count"], " gång"],
+        "other": ["Läste diff-fördelningen ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "60f58be32eab0534": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte läsa diff-fördelningen ", ["count"], " gång"],
+        "other": ["Försökte läsa diff-fördelningen ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "8ff3f56264ec4951": "Hämta trådens diff-fördelning"
 }

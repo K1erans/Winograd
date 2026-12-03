@@ -13054,5 +13054,26 @@
   "f9dcd23de982fac3": "Kommentarzeilen werden gezählt…",
   "1138994fd3a6c8db": "Einige Dateien waren zu groß zum Lesen, daher werden Kommentare eventuell zu niedrig gezählt.",
   "07e535578de768c5": "Kommentarzeilen konnten nicht gezählt werden.",
-  "41f2920b477caeae": "Kommentare (ca.)"
+  "41f2920b477caeae": "Kommentare (ca.)",
+  "ab97863eed34ad67": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Diff-Aufschlüsselung ", ["count"], "-mal gelesen"],
+        "other": ["Diff-Aufschlüsselung ", ["count"], "-mal gelesen"]
+      }
+    ]
+  ],
+  "60f58be32eab0534": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Diff-Aufschlüsselung ", ["count"], "-mal zu lesen versucht"],
+        "other": ["Diff-Aufschlüsselung ", ["count"], "-mal zu lesen versucht"]
+      }
+    ]
+  ],
+  "8ff3f56264ec4951": "Diff-Aufschlüsselung des Threads abrufen"
 }

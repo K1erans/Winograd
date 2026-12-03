@@ -2,6 +2,7 @@ import {
   WorktreeMcpFailure,
   OrchestratorMcpEnvironmentTarget,
   OrchestratorMcpFailure,
+  ReviewDiffLineBreakdownResult,
   VcsListRefsInput,
   VcsListRefsResult,
   WorktreeMcpHandoffInput,
@@ -84,9 +85,24 @@ const WorktreeListTool = Tool.make("t3_worktree_list", {
 })
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false);
+const WorktreeDiffBreakdownTool = Tool.make("t3_worktree_diff_breakdown", {
+  description:
+    "This thread's branch changes (vs base, with uncommitted files) as lines by kind: code, tests, mocks, generated, docs, plus approximate comment lines in code. `partial`: large files skipped, comments undercounted.",
+  success: ReviewDiffLineBreakdownResult,
+  failure: WorktreeToolFailure,
+  failureMode: "return",
+  dependencies,
+})
+  .annotate(Tool.Title, "Get thread diff breakdown")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
 export const WorktreeToolkit = Toolkit.make(
   WorktreeHandoffTool,
   WorktreeStatusTool,
   WorktreeListTool,
+  WorktreeDiffBreakdownTool,
 );

@@ -5728,5 +5728,8 @@
   "ad208e3e32c85029": "Hide all",
   "3328503592789bed": "Zen",
   "856812e7e1fc445e": "Tool calls in chat",
-  "8d545d54c0a9e950": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Zen shows only final answers. Approvals, questions, and errors always show."
+  "8d545d54c0a9e950": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Zen shows only final answers. Approvals, questions, and errors always show.",
+  "ab97863eed34ad67": [["count", "plural", {"one": ["Read the diff breakdown ", ["count"], " time"], "other": ["Read the diff breakdown ", ["count"], " times"]}]],
+  "60f58be32eab0534": [["count", "plural", {"one": ["Tried to read the diff breakdown ", ["count"], " time"], "other": ["Tried to read the diff breakdown ", ["count"], " times"]}]],
+  "8ff3f56264ec4951": "Get thread diff breakdown"
 }

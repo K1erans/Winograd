@@ -12,6 +12,7 @@ import {
   type WorktreeMcpStatusResult,
   type VcsListRefsInput,
   type VcsListRefsResult,
+  type ReviewDiffLineBreakdownResult,
 } from "@t3tools/contracts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import * as Cause from "effect/Cause";
@@ -27,6 +28,7 @@ import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
+import * as ReviewService from "../review/ReviewService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as VcsStatusBroadcaster from "../vcs/VcsStatusBroadcaster.ts";
 import * as TaskFolders from "../workspace/TaskFolders.ts";
@@ -49,6 +51,10 @@ export class WorktreeMcpService extends Context.Service<
         readonly workspaceRoot: string;
       },
     ) => Effect.Effect<VcsListRefsResult, GitCommandError | PlatformError.PlatformError>;
+    /** The calling thread's branch comparison by kind, with comment lines counted in code. */
+    readonly diffBreakdown: (
+      scope: McpInvocationScope,
+    ) => Effect.Effect<ReviewDiffLineBreakdownResult, WorktreeMcpFailure>;
   }
 >()("wino/mcp/WorktreeMcpService") {}
 
@@ -81,6 +87,7 @@ const make = Effect.gen(function* () {
   const setupScriptRunner = yield* ProjectSetupScriptRunner.ProjectSetupScriptRunner;
   const vcsStatusBroadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
   const taskFolders = yield* TaskFolders.TaskFolders;
+  const review = yield* ReviewService.ReviewService;
   // The administrator's limit, fixed for the server's life as it is where turns start.
   const maxRuntimeMode = serverSettings.managedPolicy?.limits?.maxRuntimeMode;
 
@@ -558,19 +565,35 @@ const make = Effect.gen(function* () {
     },
   );
 
+  // Storage cleanup removes a worktree but keeps its path on the thread.
+  const checkoutCwd = (worktreePath: string | null, workspaceRoot: string) =>
+    worktreePath === null
+      ? Effect.succeed(workspaceRoot)
+      : fileSystem
+          .exists(worktreePath)
+          .pipe(Effect.map((exists) => (exists ? worktreePath : workspaceRoot)));
+
   const listRefs: WorktreeMcpService["Service"]["listRefs"] = Effect.fn(
     "WorktreeMcpService.listRefs",
   )(function* ({ worktreePath, workspaceRoot, ...refs }) {
-    // Storage cleanup removes a worktree but keeps its path on the thread.
-    const cwd =
-      worktreePath !== null && (yield* fileSystem.exists(worktreePath))
-        ? worktreePath
-        : workspaceRoot;
-
+    const cwd = yield* checkoutCwd(worktreePath, workspaceRoot);
     return yield* gitWorkflow.listRefs({ ...refs, cwd });
   });
 
-  return WorktreeMcpService.of({ handoff, status, listRefs });
+  const diffBreakdown: WorktreeMcpService["Service"]["diffBreakdown"] = Effect.fn(
+    "WorktreeMcpService.diffBreakdown",
+  )(function* (callerScope) {
+    yield* requireCapability(callerScope);
+    const scope = yield* requireThreadScope(callerScope);
+    const { thread } = yield* loadThread(scope);
+    const project = yield* loadProject(scope, thread.projectId);
+    return yield* checkoutCwd(thread.worktreePath, project.workspaceRoot).pipe(
+      Effect.flatMap((cwd) => review.getDiffLineBreakdown({ cwd })),
+      asOperationFailed("Unable to read the diff breakdown"),
+    );
+  });
+
+  return WorktreeMcpService.of({ handoff, status, listRefs, diffBreakdown });
 });
 
 export const layer: Layer.Layer<
@@ -585,4 +608,5 @@ export const layer: Layer.Layer<
   | ProjectSetupScriptRunner.ProjectSetupScriptRunner
   | VcsStatusBroadcaster.VcsStatusBroadcaster
   | TaskFolders.TaskFolders
+  | ReviewService.ReviewService
 > = Layer.effect(WorktreeMcpService, make);

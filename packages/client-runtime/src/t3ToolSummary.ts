@@ -1197,7 +1197,29 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
-
+    case "worktree-diff-breakdown": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Read the diff breakdown ${{ count }} time`,
+                other: part`Read the diff breakdown ${{ count }} times`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to read the diff breakdown ${{ count }} time`,
+                other: part`Tried to read the diff breakdown ${{ count }} times`,
+              },
+            )}`,
+          );
+      break;
+    }
     case "project-list": {
       const count = selected.length;
       label = done

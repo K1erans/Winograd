@@ -5720,5 +5720,8 @@
   "ad208e3e32c85029": "Tout masquer",
   "3328503592789bed": "Zen",
   "856812e7e1fc445e": "Appels d’outils dans la discussion",
-  "8d545d54c0a9e950": "Masque les commandes, modifications et recherches lancées par les agents. Masquer les réussis garde les échecs. Zen n’affiche que les réponses finales. Les approbations, questions et erreurs s’affichent toujours."
+  "8d545d54c0a9e950": "Masque les commandes, modifications et recherches lancées par les agents. Masquer les réussis garde les échecs. Zen n’affiche que les réponses finales. Les approbations, questions et erreurs s’affichent toujours.",
+  "ab97863eed34ad67": [["count", "plural", {"one": ["Répartition du diff lue ", ["count"], " fois"], "other": ["Répartition du diff lue ", ["count"], " fois"]}]],
+  "60f58be32eab0534": [["count", "plural", {"one": ["Tentative de lecture de la répartition du diff ", ["count"], " fois"], "other": ["Tentative de lecture de la répartition du diff ", ["count"], " fois"]}]],
+  "8ff3f56264ec4951": "Obtenir la répartition du diff du fil"
 }

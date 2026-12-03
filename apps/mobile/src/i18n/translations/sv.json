@@ -5726,5 +5726,8 @@
   "ad208e3e32c85029": "Dölj alla",
   "3328503592789bed": "Zen",
   "856812e7e1fc445e": "Verktygsanrop i chatten",
-  "8d545d54c0a9e950": "Dölj kommandon, redigeringar och sökningar som agenter kör. Dölj lyckade behåller misslyckanden. Zen visar bara slutliga svar. Godkännanden, frågor och fel visas alltid."
+  "8d545d54c0a9e950": "Dölj kommandon, redigeringar och sökningar som agenter kör. Dölj lyckade behåller misslyckanden. Zen visar bara slutliga svar. Godkännanden, frågor och fel visas alltid.",
+  "ab97863eed34ad67": [["count", "plural", {"one": ["Läste diff-fördelningen ", ["count"], " gång"], "other": ["Läste diff-fördelningen ", ["count"], " gånger"]}]],
+  "60f58be32eab0534": [["count", "plural", {"one": ["Försökte läsa diff-fördelningen ", ["count"], " gång"], "other": ["Försökte läsa diff-fördelningen ", ["count"], " gånger"]}]],
+  "8ff3f56264ec4951": "Hämta trådens diff-fördelning"
 }

@@ -13054,5 +13054,26 @@
   "f9dcd23de982fac3": "Comptage des lignes de commentaire…",
   "1138994fd3a6c8db": "Certains fichiers étaient trop volumineux pour être lus ; les commentaires peuvent être sous-estimés.",
   "07e535578de768c5": "Impossible de compter les lignes de commentaire.",
-  "41f2920b477caeae": "Commentaires (approx.)"
+  "41f2920b477caeae": "Commentaires (approx.)",
+  "ab97863eed34ad67": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Répartition du diff lue ", ["count"], " fois"],
+        "other": ["Répartition du diff lue ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "60f58be32eab0534": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentative de lecture de la répartition du diff ", ["count"], " fois"],
+        "other": ["Tentative de lecture de la répartition du diff ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "8ff3f56264ec4951": "Obtenir la répartition du diff du fil"
 }

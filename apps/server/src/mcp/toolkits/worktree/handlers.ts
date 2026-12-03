@@ -60,6 +60,13 @@ const handlers = {
       return yield* service.status(scope);
     }),
   ),
+  t3_worktree_diff_breakdown: McpToolAccess.readsAsCaller(() =>
+    Effect.gen(function* () {
+      const scope = yield* McpInvocationContext.McpInvocationContext;
+      const service = yield* WorktreeMcpService.WorktreeMcpService;
+      return yield* service.diffBreakdown(scope);
+    }),
+  ),
 } satisfies McpToolAccess.Handlers<typeof WorktreeToolkit.tools>;
 
 export const layer = McpToolAccess.toLayer(WorktreeToolkit, handlers);

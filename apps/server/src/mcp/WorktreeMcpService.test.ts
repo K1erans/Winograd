@@ -34,6 +34,7 @@ import {
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
+import * as ReviewService from "../review/ReviewService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as VcsStatusBroadcaster from "../vcs/VcsStatusBroadcaster.ts";
 import type * as McpInvocationContext from "./McpInvocationContext.ts";
@@ -309,9 +310,20 @@ const makeHarness = (options: HarnessOptions = {}) => {
     }
   });
 
+  const getDiffLineBreakdown = vi.fn((_: { readonly cwd: string }) =>
+    Effect.succeed({
+      kinds: null,
+      comments: { additions: 0, deletions: 0 },
+      partial: false,
+    }),
+  );
+
   const layer = WorktreeMcpService.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
+        Layer.mock(ReviewService.ReviewService)({
+          getDiffLineBreakdown,
+        } satisfies Partial<ReviewService.ReviewService["Service"]>),
         Layer.mock(ThreadManagementService.ThreadManagementService)({
           dispatch,
           getThreadRecords,
@@ -381,6 +393,7 @@ const makeHarness = (options: HarnessOptions = {}) => {
     deleteLocalBranch,
     localStatus,
     runForThread,
+    getDiffLineBreakdown,
   };
 };
 
@@ -813,6 +826,40 @@ describe("t3_worktree_list", () => {
       const exit = yield* Effect.exit(listRefs(harness, "/worktrees/project/unreadable"));
       expectTypedFailure(exit, "PlatformError");
       expect(harness.listRefs).not.toHaveBeenCalled();
+    });
+  });
+});
+
+describe("t3_worktree_diff_breakdown", () => {
+  const diffBreakdown = (harness: ReturnType<typeof makeHarness>) =>
+    Effect.gen(function* () {
+      const service = yield* WorktreeMcpService.WorktreeMcpService;
+      return yield* service.diffBreakdown(harness.scope);
+    }).pipe(Effect.provide(harness.layer));
+
+  it.effect("reads the thread's worktree, or the project root once it was removed", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const worktreePath = yield* fs.makeTempDirectoryScoped({ prefix: "worktree-breakdown-" });
+      const attached = makeHarness({ thread: { worktreePath } });
+      const removed = makeHarness({ thread: { worktreePath: `${worktreePath}/removed` } });
+      yield* diffBreakdown(attached);
+      yield* diffBreakdown(removed);
+      expect(attached.getDiffLineBreakdown.mock.calls.map(([input]) => input.cwd)).toEqual([
+        worktreePath,
+      ]);
+      expect(removed.getDiffLineBreakdown.mock.calls.map(([input]) => input.cwd)).toEqual([
+        workspaceRoot,
+      ]);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("needs the worktree capability", () => {
+    const harness = makeHarness({ capabilities: new Set(["preview"]) });
+    return Effect.gen(function* () {
+      const exit = yield* Effect.exit(diffBreakdown(harness));
+      expectTypedFailure(exit, { code: "capability_denied" });
+      expect(harness.getDiffLineBreakdown).not.toHaveBeenCalled();
     });
   });
 });

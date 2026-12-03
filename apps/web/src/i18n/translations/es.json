@@ -13049,5 +13049,26 @@
   "f9dcd23de982fac3": "Contando líneas de comentario…",
   "1138994fd3a6c8db": "Algunos archivos eran demasiado grandes para leerlos, así que puede que falten comentarios en el recuento.",
   "07e535578de768c5": "No se pudieron contar las líneas de comentario.",
-  "41f2920b477caeae": "Comentarios (aprox.)"
+  "41f2920b477caeae": "Comentarios (aprox.)",
+  "ab97863eed34ad67": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Desglose del diff leído ", ["count"], " vez"],
+        "other": ["Desglose del diff leído ", ["count"], " veces"]
+      }
+    ]
+  ],
+  "60f58be32eab0534": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Se intentó leer el desglose del diff ", ["count"], " vez"],
+        "other": ["Se intentó leer el desglose del diff ", ["count"], " veces"]
+      }
+    ]
+  ],
+  "8ff3f56264ec4951": "Obtener el desglose del diff del hilo"
 }

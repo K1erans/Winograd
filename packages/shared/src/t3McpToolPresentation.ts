@@ -46,6 +46,7 @@ export type T3McpToolSummaryAction =
   | "worktree-handoff"
   | "worktree-list"
   | "worktree-status"
+  | "worktree-diff-breakdown"
   | "project-list"
   | "project-read"
   | "project-create"
@@ -251,6 +252,10 @@ const T3_MCP_TOOL_TABLE = {
     "worktree-handoff",
   ),
   t3_worktree_status: tool(["Get", "Getting", "Got", "thread worktree status"], "worktree-status"),
+  t3_worktree_diff_breakdown: tool(
+    ["Get", "Getting", "Got", "thread diff breakdown"],
+    "worktree-diff-breakdown",
+  ),
   preview_status: tool(["Get", "Getting", "Got", "preview browser status"], "browser", "browser"),
   preview_open: tool(
     ["Open", "Opening", "Opened", "a page in the preview browser"],

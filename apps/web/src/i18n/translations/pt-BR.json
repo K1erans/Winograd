@@ -13054,5 +13054,26 @@
   "f9dcd23de982fac3": "Contando linhas de comentário…",
   "1138994fd3a6c8db": "Alguns arquivos eram grandes demais para ler, então os comentários podem estar subcontados.",
   "07e535578de768c5": "Não foi possível contar as linhas de comentário.",
-  "41f2920b477caeae": "Comentários (aprox.)"
+  "41f2920b477caeae": "Comentários (aprox.)",
+  "ab97863eed34ad67": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Detalhamento do diff lido ", ["count"], " vez"],
+        "other": ["Detalhamento do diff lido ", ["count"], " vezes"]
+      }
+    ]
+  ],
+  "60f58be32eab0534": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentou ler o detalhamento do diff ", ["count"], " vez"],
+        "other": ["Tentou ler o detalhamento do diff ", ["count"], " vezes"]
+      }
+    ]
+  ],
+  "8ff3f56264ec4951": "Obter detalhamento do diff do thread"
 }
