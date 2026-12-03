@@ -24,9 +24,13 @@ interface TabEntry {
 const DRAFT_TAB_KEY = "draft";
 
 const TAB_CLASS_NAME =
-  "group/thread-tab relative flex h-8 min-w-24 max-w-56 flex-1 items-center gap-2 rounded-md ps-2.5 pe-7";
+  "group/thread-tab relative flex min-w-24 max-w-56 flex-1 items-center gap-2 rounded-md ps-2.5 pe-7";
 
-export const THREAD_TAB_TITLE_CLASS_NAME = "min-w-0 flex-1 truncate text-left font-mono text-xs";
+// The shown tab runs down over the frame's top border so the two read as one surface.
+const ACTIVE_TAB_CLASS_NAME =
+  "z-10 mt-1.5 -mb-px self-stretch rounded-b-none rounded-t-xl border border-b-0 border-foreground/25 bg-background pb-1.5 text-foreground";
+
+export const THREAD_TAB_TITLE_CLASS_NAME = "min-w-0 flex-1 truncate text-left text-sm";
 
 /**
  * Tabs for the threads opened on this device, as pills in the thread header. The shown thread
@@ -113,13 +117,16 @@ export function ThreadTabStrip(props: {
   };
 
   return (
-    <div data-testid="thread-tab-strip" className="flex min-w-0 flex-1 items-center gap-1">
+    <div
+      data-testid="thread-tab-strip"
+      className="flex min-w-0 flex-1 items-center gap-1 self-stretch"
+    >
       <div
         role="tablist"
         aria-label={gt("Open threads")}
-        className="flex min-w-0 flex-1 items-center gap-1"
+        className="flex min-w-0 flex-1 items-end gap-1 self-stretch"
       >
-        {tabs.map((tab) => {
+        {tabs.map((tab, index) => {
           const selected = tab.key === active.key;
 
           const favicon = tab.project ? (
@@ -132,13 +139,14 @@ export function ThreadTabStrip(props: {
               data-thread-tab={tab.key}
               role={selected ? "tab" : undefined}
               aria-selected={selected ? true : undefined}
+              data-joins-frame-corner={selected && index === 0 ? "" : undefined}
               onAuxClick={closeOnMiddleClick(tab.key)}
               onContextMenu={selected ? props.onActiveContextMenu : undefined}
               className={cn(
                 TAB_CLASS_NAME,
                 selected
-                  ? "bg-accent text-foreground"
-                  : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
+                  ? ACTIVE_TAB_CLASS_NAME
+                  : "mb-1.5 h-8 text-muted-foreground hover:bg-accent/60 hover:text-foreground",
               )}
             >
               {selected ? (

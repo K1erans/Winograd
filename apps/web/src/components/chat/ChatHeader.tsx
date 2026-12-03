@@ -264,7 +264,7 @@ export const ChatHeader = memo(function ChatHeader({
         label={activeThreadTitle}
       >
         <h2
-          className={cn(THREAD_TAB_TITLE_CLASS_NAME, "font-semibold")}
+          className={cn(THREAD_TAB_TITLE_CLASS_NAME, "font-medium")}
           dir={textDirection(activeThreadTitle)}
         >
           {activeThreadTitle}
@@ -277,7 +277,7 @@ export const ChatHeader = memo(function ChatHeader({
       </SharedTooltipTrigger>
     ) : (
       <h2
-        className={cn(THREAD_TAB_TITLE_CLASS_NAME, "font-semibold")}
+        className={cn(THREAD_TAB_TITLE_CLASS_NAME, "font-medium")}
         dir={textDirection(activeThreadTitle)}
       >
         {activeThreadTitle}
@@ -287,7 +287,7 @@ export const ChatHeader = memo(function ChatHeader({
   return (
     <div
       className={cn(
-        "flex min-w-0 flex-1 items-center gap-2 sm:gap-3",
+        "flex min-w-0 flex-1 items-center gap-2 self-stretch sm:gap-3",
         rightPanelOpen ? "pr-10" : "pr-24",
       )}
     >
