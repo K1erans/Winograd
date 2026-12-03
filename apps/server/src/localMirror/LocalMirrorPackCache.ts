@@ -144,7 +144,7 @@ type Svc = LocalMirrorPackCache["Service"];
 
 type Enc = C.LocalMirrorPackEncodingName;
 
-type Snapshot = ReturnType<typeof toSnapshot>;
+type Snapshot = ReturnType<typeof toSnapshot> & { readonly gen: number };
 
 type WarmPack = Effect.Success<ReturnType<typeof buildWarmPack>>;
 
@@ -168,6 +168,7 @@ const mkEntry = (
   revision: 0,
   rebuildCount: 0,
   dirtySeq: 0,
+  scanGen: 0,
   warmPacks: new Map<Enc, WarmPack>(),
   requestedEncs: new Set<Enc>(),
   dirty: new Map<string, { readonly kind: "modified" | "deleted"; readonly seq: number }>(),
@@ -440,7 +441,12 @@ const make = Effect.fnUntraced(function* (o?: LocalMirrorPackCacheOptions) {
   const svBytes = o?.safetyValveMaxBytes ?? C.LOCAL_MIRROR_SAFETY_VALVE_MAX_BYTES;
   const entries = new Map<string, Entry>();
   const watchScopes = new Map<string, Scope.Closeable>();
-  const scans = new Map<string, Deferred.Deferred<Snapshot, LocalMirrorPackCacheError>>();
+
+  const scans = new Map<
+    string,
+    { readonly gen: number; readonly def: Deferred.Deferred<Snapshot, LocalMirrorPackCacheError> }
+  >();
+
   const rebuilds = new Set<Deferred.Deferred<void>>();
   let seq = 0;
 
@@ -475,9 +481,11 @@ const make = Effect.fnUntraced(function* (o?: LocalMirrorPackCacheOptions) {
     const key = `${e.realRoot}\0${e.limit}\0${fKey(e.filter)}`;
     const cur = scans.get(key);
 
-    if (cur) return yield* Deferred.await(cur);
+    // Only join a scan that started after this entry's last dirty mark, so it already saw it.
+    if (cur && cur.gen > e.dirtySeq) return yield* Deferred.await(cur.def);
     const def = yield* Deferred.make<Snapshot, LocalMirrorPackCacheError>();
-    scans.set(key, def);
+    const gen = ++seq;
+    scans.set(key, { gen, def });
 
     const exit = yield* Scan.scanFencedWorkspace({
       path,
@@ -485,9 +493,13 @@ const make = Effect.fnUntraced(function* (o?: LocalMirrorPackCacheOptions) {
       realWorkspaceRoot: e.realRoot,
       filter: e.filter,
       maxBulkFileBytes: e.limit,
-    }).pipe(Effect.map(toSnapshot), Effect.mapError(ioErr(e.w, "readdir")), Effect.exit);
+    }).pipe(
+      Effect.map((r) => ({ ...toSnapshot(r), gen })),
+      Effect.mapError(ioErr(e.w, "readdir")),
+      Effect.exit,
+    );
 
-    scans.delete(key);
+    if (scans.get(key)?.def === def) scans.delete(key);
     yield* Deferred.done(def, exit);
 
     return yield* exit;
@@ -496,24 +508,29 @@ const make = Effect.fnUntraced(function* (o?: LocalMirrorPackCacheOptions) {
   const commit = (
     e: Entry,
     packs: readonly WarmPack[],
-    buildRev: number,
+    gen: number,
     before: ReadonlyMap<string, { readonly seq: number }>,
   ) => {
-    const rev = Math.max(e.revision + 1, buildRev);
+    if (gen < e.scanGen) return;
+    const folded = [...before.keys()].filter((p) => e.dirty.get(p)?.seq === before.get(p)?.seq);
+
+    for (const p of folded) e.dirty.delete(p);
+
+    // Folding overlay paths a warm response may have suppressed must fail pinned hydrations;
+    // any other rebuild serves the same content, so the pinned revision stays valid.
+    if (folded.length && e.warmPacks.size) e.revision++;
 
     for (const p of packs) {
-      if (rev !== buildRev) {
-        p.meta = { ...p.meta, revision: rev };
+      if (p.meta.revision !== e.revision) {
+        p.meta = { ...p.meta, revision: e.revision };
         p.metaFrame = encodeMeta(p.meta, encOf(p.encoding), 3, 3);
       }
 
       e.warmPacks.set(p.encoding, p);
     }
 
-    e.revision = rev;
+    e.scanGen = gen;
     e.rebuildCount++;
-
-    for (const [p, prev] of before) if (e.dirty.get(p)?.seq === prev.seq) e.dirty.delete(p);
   };
 
   const scheduleRebuild = Effect.fnUntraced(function* (e: Entry, encs: readonly Enc[]) {
@@ -532,12 +549,11 @@ const make = Effect.fnUntraced(function* (o?: LocalMirrorPackCacheOptions) {
         const targets = new Set<Enc>([...e.warmPacks.keys(), ...e.requestedEncs]);
 
         if (!targets.size) targets.add("zstd");
-        const rev = e.revision + 1;
         const packs: WarmPack[] = [];
 
-        for (const enc of targets) packs.push(yield* buildWarmPack(e, snap, enc, rev));
+        for (const enc of targets) packs.push(yield* buildWarmPack(e, snap, enc, e.revision));
         e.requestedEncs.clear();
-        commit(e, packs, rev, before);
+        commit(e, packs, snap.gen, before);
 
         if (!e.rebuildAgain) break;
       }
@@ -735,8 +751,12 @@ const make = Effect.fnUntraced(function* (o?: LocalMirrorPackCacheOptions) {
       const before = new Map(e.dirty);
       const snap = yield* scan(e);
       yield* checkValve(e.w, snap.totalFiles, snap.totalBytes, input.allowOverSafetyValve === true);
-      const rev = e.revision + 1;
-      commit(e, [yield* buildWarmPack(e, snap, input.encoding ?? "zstd", rev)], rev, before);
+      commit(
+        e,
+        [yield* buildWarmPack(e, snap, input.encoding ?? "zstd", e.revision)],
+        snap.gen,
+        before,
+      );
 
       return toStats(e);
     },
@@ -810,6 +830,7 @@ const make = Effect.fnUntraced(function* (o?: LocalMirrorPackCacheOptions) {
         };
       }
 
+      const rev = e.revision;
       const snap = yield* scan(e);
       yield* checkValve(e.w, snap.totalFiles, snap.totalBytes, input.allowOverSafetyValve === true);
 
@@ -821,7 +842,7 @@ const make = Effect.fnUntraced(function* (o?: LocalMirrorPackCacheOptions) {
       const meta = buildMeta(
         e,
         snap,
-        e.revision,
+        rev,
         snap.waves.map((w) => w.length),
         w1Est,
       );
@@ -864,7 +885,7 @@ const make = Effect.fnUntraced(function* (o?: LocalMirrorPackCacheOptions) {
 
       return {
         cacheStatus: "cold" as const,
-        revision: e.revision,
+        revision: rev,
         stream: parts.reduce((a, b) => Stream.concat(a, b)),
       };
     },
@@ -886,7 +907,7 @@ const make = Effect.fnUntraced(function* (o?: LocalMirrorPackCacheOptions) {
             .normalize("NFC");
 
           if (!norm || Filter.isExcludedLocalMirrorPath(norm, e.filter)) continue;
-          e.dirty.set(norm, { kind, seq: ++e.dirtySeq });
+          e.dirty.set(norm, { kind, seq: (e.dirtySeq = ++seq) });
           changed = true;
         }
 
