@@ -355,7 +355,13 @@ export const layerHttpCompression = HttpRouter.middleware(
       const pathname = request.url.split("?", 1)[0] ?? "";
 
       // Binary Local Mirror endpoints handle their own compression/framing and must not be double-compressed.
-      if (pathname.startsWith("/api/local-mirror/")) return httpEffect;
+      if (
+        pathname === "/api/local-mirror/pack" ||
+        pathname === "/api/local-mirror/worktree-delta" ||
+        (pathname === "/api/local-mirror/file" && request.method === "GET")
+      ) {
+        return httpEffect;
+      }
 
       return compressHttpResponse(httpEffect);
     }),

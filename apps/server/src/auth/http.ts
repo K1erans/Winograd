@@ -49,7 +49,7 @@ import * as SessionStore from "./SessionStore.ts";
 import { traceAuthenticatedRelayRequest, traceRelayRequest } from "../cloud/traceRelayRequest.ts";
 import { deriveAuthClientMetadata } from "./utils.ts";
 import { checkRequestDpopProof } from "./dpop.ts";
-import { requestUrl } from "../requestUrl.ts";
+import { isRequestOverTls, requestUrl } from "../requestUrl.ts";
 import { Predicate } from "effect";
 
 const CREDENTIAL_RESPONSE_HEADERS = {
@@ -616,10 +616,7 @@ export const layer = HttpApiBuilder.group(
 
             yield* appendCredentialResponseHeaders;
 
-            const requireTls = Option.exists(
-              requestUrl(request),
-              (url) => url.protocol === "https:",
-            );
+            const requireTls = isRequestOverTls(request);
 
             return yield* serverAuth.issueWebSocketTicket(
               session,

@@ -1,68 +1,61 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Runs git diff/cat-file and fenced O_NOFOLLOW reads to stream per-file Zstd dictionary deltas.
 import * as NodeChildProcess from "node:child_process";
-import * as NodeCrypto from "node:crypto";
-import * as NodeFS from "node:fs";
-import * as NodeFSP from "node:fs/promises";
 
-import {
-  LOCAL_MIRROR_DEFAULT_BULK_FILE_BYTES,
-  LocalMirrorWorktreeDeltaMetaSchema,
-  type LocalMirrorSkippedLargeFile,
-  type LocalMirrorWorktreeDeltaBaseEntry,
-  type LocalMirrorWorktreeDeltaMeta,
-  type LocalMirrorWorktreeDeltaRequest,
-} from "@t3tools/contracts";
+import * as C from "@t3tools/contracts";
 import {
   compressZstd,
   compressZstdWithDictionary,
   encodeWorktreeDeltaFrame,
   encodeWorktreeDeltaRecords,
-  LOCAL_MIRROR_DELTA_OP,
-  LOCAL_MIRROR_WORKTREE_DELTA_FRAME_KIND,
+  LOCAL_MIRROR_DELTA_OP as OP,
+  LOCAL_MIRROR_WORKTREE_DELTA_FRAME_KIND as FK,
   type LocalMirrorWorktreeDeltaRecord,
 } from "@t3tools/shared/localMirrorDictDelta";
 import {
-  isExcludedLocalMirrorDirectory,
+  clampLocalMirrorBulkFileBytes,
   isExcludedLocalMirrorPath,
   isPrecompressedLocalMirrorPath,
 } from "@t3tools/shared/localMirrorFilter";
+import { hasExecutableBit } from "@t3tools/shared/localMirrorFsTranslation";
 import { dedupeLeafDirectories } from "@t3tools/shared/localMirrorPack";
-import { errnoCode } from "@t3tools/shared/localMirrorPath";
 import * as Context from "effect/Context";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import type * as Types from "effect/Types";
 
-import * as LocalMirrorPackCache from "./LocalMirrorPackCache.ts";
-import * as LocalMirrorWorkspaceFence from "./LocalMirrorWorkspaceFence.ts";
+import * as PackCache from "./LocalMirrorPackCache.ts";
+import * as FilterResolver from "./LocalMirrorProjectFilterResolver.ts";
+import * as Fence from "./LocalMirrorWorkspaceFence.ts";
+import {
+  batchByBytes,
+  readHandleAllBytes,
+  readRegularFileNoFollow,
+  runWithConcurrency,
+  scanFencedWorkspace,
+  sha256Hex,
+} from "./LocalMirrorWorkspaceScanner.ts";
 
-const GIT_COMMIT_SHA_PATTERN = /^[0-9a-f]{7,40}$/i;
-const ZERO_SHA256 = "0".repeat(64);
-const ZERO_GIT_OID = "0".repeat(40);
-const GIT_CAT_FILE_MAX_BUFFER = 128 * 1024 * 1024;
-const DELTA_RECORD_BATCH_SIZE = 128;
-const DELTA_RECORD_BATCH_BYTES = 2 * 1024 * 1024;
-const DELTA_ENCODE_CONCURRENCY = 16;
-const READ_CONCURRENCY = 16;
-
-const textEncoder = new TextEncoder();
-
-const encodeDeltaMetaJson = Schema.encodeSync(
-  Schema.fromJsonString(LocalMirrorWorktreeDeltaMetaSchema),
-);
+const SHA_RE = /^[0-9a-f]{7,40}$/i;
+const ZERO_SHA = "0".repeat(64);
+const ZERO_OID = "0".repeat(40);
+const GIT_MAX_BUF = 64 * 1024 * 1024;
+const GIT_BATCH_BYTES = 32 * 1024 * 1024;
+const GIT_TIMEOUT_MS = 30_000;
+const BATCH_RECS = 128;
+const BATCH_BYTES = 2 * 1024 * 1024;
+const CONC = 16;
+const utf8 = new TextEncoder();
+const encMetaJson = Schema.encodeSync(Schema.fromJsonString(C.LocalMirrorWorktreeDeltaMetaSchema));
 
 export class LocalMirrorWorktreeDeltaInvalidInputError extends Schema.TaggedError<LocalMirrorWorktreeDeltaInvalidInputError>()(
   "LocalMirrorWorktreeDeltaInvalidInputError",
-  {
-    field: Schema.Literals(["baseCommitSha", "targetCommitSha"]),
-    reason: Schema.String,
-  },
+  { field: Schema.Literals(["baseCommitSha", "targetCommitSha"]), reason: Schema.String },
 ) {
-  override get message(): string {
+  override get message() {
     return `Invalid Local Mirror worktree delta '${this.field}': ${this.reason}.`;
   }
 }
@@ -75,13 +68,13 @@ export class LocalMirrorWorktreeDeltaIoError extends Schema.TaggedError<LocalMir
     cause: Schema.Defect(),
   },
 ) {
-  override get message(): string {
+  override get message() {
     return `Local Mirror worktree delta '${this.operation}' failed for '${this.workspaceRoot}'.`;
   }
 }
 
 export type LocalMirrorWorktreeDeltaError =
-  | LocalMirrorWorkspaceFence.LocalMirrorFenceError
+  | Fence.LocalMirrorFenceError
   | LocalMirrorWorktreeDeltaInvalidInputError
   | LocalMirrorWorktreeDeltaIoError;
 
@@ -94,27 +87,12 @@ export class LocalMirrorWorktreeDelta extends Context.Service<
   LocalMirrorWorktreeDelta,
   {
     readonly computeDeltaStream: (
-      input: LocalMirrorWorktreeDeltaRequest,
+      input: C.LocalMirrorWorktreeDeltaRequest,
     ) => Effect.Effect<LocalMirrorWorktreeDeltaStreamResult, LocalMirrorWorktreeDeltaError>;
   }
 >()("wino/localMirror/LocalMirrorWorktreeDelta") {}
 
-interface ScannedTreeFile {
-  readonly relativePath: string;
-  readonly absPath: string;
-  readonly sizeBytes: number;
-  readonly mtimeMs: number;
-  readonly executable: boolean;
-  readonly sha256: string;
-}
-
-interface ScannedTree {
-  readonly files: Map<string, ScannedTreeFile>;
-  readonly dirs: string[];
-  readonly skippedLargeFiles: LocalMirrorSkippedLargeFile[];
-}
-
-interface GitRawDiffEntry {
+interface GitDiffEntry {
   readonly oldMode: string;
   readonly newMode: string;
   readonly oldOid: string;
@@ -123,1111 +101,702 @@ interface GitRawDiffEntry {
   readonly relativePath: string;
 }
 
-function sha256Hex(bytes: Uint8Array): string {
-  return NodeCrypto.createHash("sha256").update(bytes).digest("hex");
-}
+const isExec = (m: string) => m === "100755";
+const isReg = (m: string) => m === "100644" || m === "100755";
 
-function isExecutableGitMode(mode: string): boolean {
-  return mode === "100755";
-}
+const ioErr = (w: string, op: LocalMirrorWorktreeDeltaIoError["operation"]) => (cause: unknown) =>
+  new LocalMirrorWorktreeDeltaIoError({ workspaceRoot: w, operation: op, cause });
 
-function isRegularGitMode(mode: string): boolean {
-  return mode === "100644" || mode === "100755";
-}
+const tryIo = <A>(
+  w: string,
+  op: LocalMirrorWorktreeDeltaIoError["operation"],
+  fn: () => Promise<A>,
+) => Effect.tryPromise({ try: fn, catch: ioErr(w, op) });
 
-function execGitBuffer(cwd: string, args: readonly string[], input?: string): Promise<Buffer> {
-  return new Promise<Buffer>((resolve, reject) => {
-    const child = NodeChildProcess.spawn("git", args, {
+const delRec = (relativePath: string): LocalMirrorWorktreeDeltaRecord => ({
+  op: OP.DELETE,
+  relativePath,
+  sha256: ZERO_SHA,
+  executable: false,
+  payload: new Uint8Array(0),
+});
+
+const chmodRec = (
+  relativePath: string,
+  sha256: string,
+  executable: boolean,
+): LocalMirrorWorktreeDeltaRecord => ({
+  op: OP.CHMOD,
+  relativePath,
+  sha256,
+  executable,
+  payload: new Uint8Array(0),
+});
+
+function runGit(cwd: string, args: readonly string[], w: string, input?: string) {
+  return Effect.callback<Buffer, LocalMirrorWorktreeDeltaIoError>((resume) => {
+    const child = NodeChildProcess.spawn("git", ["--no-optional-locks", ...args], {
       cwd,
       stdio: ["pipe", "pipe", "pipe"],
       windowsHide: true,
     });
 
-    const stdoutChunks: Buffer[] = [];
-    const stderrChunks: Buffer[] = [];
-    let totalStdout = 0;
+    const out: Buffer[] = [];
+    const err: Buffer[] = [];
+    let total = 0;
+    let done = false;
 
-    child.stdout.on("data", (chunk: Buffer) => {
-      totalStdout += chunk.byteLength;
+    const finish = (e: Effect.Effect<Buffer, LocalMirrorWorktreeDeltaIoError>) => {
+      if (!done) {
+        done = true;
+        resume(e);
+      }
+    };
 
-      if (totalStdout > GIT_CAT_FILE_MAX_BUFFER) {
-        child.kill();
-        reject(new Error("git output exceeded maximum buffer size"));
+    const fail = (c: Error) => finish(Effect.fail(ioErr(w, "git")(c)));
+    child.stdin.on("error", () => undefined);
+    child.stdout.on("data", (c: Buffer) => {
+      if ((total += c.byteLength) > GIT_MAX_BUF) {
+        child.kill("SIGKILL");
 
-        return;
+        return fail(new Error("git output exceeded buffer"));
       }
 
-      stdoutChunks.push(chunk);
+      out.push(c);
     });
-
-    child.stderr.on("data", (chunk: Buffer) => {
-      if (stderrChunks.length < 16) {
-        stderrChunks.push(chunk);
-      }
+    child.stderr.on("data", (c: Buffer) => {
+      if (err.length < 16) err.push(c);
     });
+    child.on("error", fail);
+    child.on("close", (code) =>
+      code === 0
+        ? finish(Effect.succeed(Buffer.concat(out)))
+        : fail(
+            new Error(
+              `git ${args[0] ?? ""} exited ${String(code)}: ${Buffer.concat(err).toString("utf8").trim()}`,
+            ),
+          ),
+    );
 
-    child.on("error", reject);
-
-    child.on("close", (code) => {
-      if (code === 0) {
-        resolve(Buffer.concat(stdoutChunks));
-      } else {
-        const stderrText = Buffer.concat(stderrChunks).toString("utf8").trim();
-        reject(new Error(`git ${args[0] ?? ""} exited with code ${String(code)}: ${stderrText}`));
-      }
-    });
-
-    if (input !== undefined) {
-      child.stdin.write(input);
-    }
-
+    if (input !== undefined) child.stdin.write(input);
     child.stdin.end();
-  });
+
+    return Effect.sync(() => {
+      if (!done) {
+        done = true;
+        child.kill("SIGTERM");
+      }
+    });
+  }).pipe(
+    Effect.timeoutOrElse({
+      duration: Duration.millis(GIT_TIMEOUT_MS),
+      orElse: () => Effect.fail(ioErr(w, "git")(new Error(`git ${args[0] ?? ""} timed out`))),
+    }),
+  );
 }
 
-function parseGitRawDiffZ(output: Buffer): readonly GitRawDiffEntry[] {
-  const entries: GitRawDiffEntry[] = [];
-  let offset = 0;
+function parseDiffZ(buf: Buffer, filter: C.LocalMirrorFilterOverrides): readonly GitDiffEntry[] {
+  const out: GitDiffEntry[] = [];
 
-  while (offset < output.byteLength) {
-    const nulMeta = output.indexOf(0x00, offset);
+  for (let off = 0; off < buf.byteLength;) {
+    const n1 = buf.indexOf(0, off);
+    const n2 = n1 === -1 ? -1 : buf.indexOf(0, n1 + 1);
 
-    if (nulMeta === -1) break;
+    if (n1 === -1 || n2 === -1) break;
+    const meta = buf.subarray(off, n1).toString("utf8");
 
-    const metaStr = output.subarray(offset, nulMeta).toString("utf8");
-    offset = nulMeta + 1;
+    const rel = buf
+      .subarray(n1 + 1, n2)
+      .toString("utf8")
+      .replace(/\\/g, "/")
+      .normalize("NFC");
 
-    const nulPath = output.indexOf(0x00, offset);
+    off = n2 + 1;
 
-    if (nulPath === -1) break;
+    if (!meta.startsWith(":") || !rel || isExcludedLocalMirrorPath(rel, filter)) continue;
+    const [oldMode, newMode, oldOid, newOid, st] = meta.slice(1).split(" ");
 
-    const rawPath = output.subarray(offset, nulPath).toString("utf8");
-    offset = nulPath + 1;
+    if (!st || !oldMode || !newMode || !oldOid || !newOid) continue;
+    const ch = st[0];
 
-    if (!metaStr.startsWith(":")) continue;
+    // Handle type change `T` (regular <-> symlink, Audit 2 M9).
+    const status =
+      ch === "A" && isReg(newMode)
+        ? "A"
+        : ch === "D" && isReg(oldMode)
+          ? "D"
+          : ch === "M" && isReg(newMode)
+            ? "M"
+            : ch === "T" && isReg(oldMode) && !isReg(newMode)
+              ? "D"
+              : ch === "T" && !isReg(oldMode) && isReg(newMode)
+                ? "A"
+                : null;
 
-    const parts = metaStr.slice(1).split(" ");
-
-    if (parts.length < 5) continue;
-
-    const oldMode = parts[0]!;
-    const newMode = parts[1]!;
-    const oldOid = parts[2]!;
-    const newOid = parts[3]!;
-    const statusChar = parts[4]!.slice(0, 1);
-
-    if (statusChar !== "A" && statusChar !== "M" && statusChar !== "D") {
-      continue;
-    }
-
-    const relativePath = rawPath.replace(/\\/g, "/").normalize("NFC");
-
-    if (relativePath.length === 0 || isExcludedLocalMirrorPath(relativePath)) {
-      continue;
-    }
-
-    if (
-      (statusChar === "A" && !isRegularGitMode(newMode)) ||
-      (statusChar === "D" && !isRegularGitMode(oldMode)) ||
-      (statusChar === "M" && !isRegularGitMode(newMode))
-    ) {
-      continue;
-    }
-
-    entries.push({
-      oldMode,
-      newMode,
-      oldOid,
-      newOid,
-      status: statusChar,
-      relativePath,
-    });
+    if (status) out.push({ oldMode, newMode, oldOid, newOid, status, relativePath: rel });
   }
 
-  return entries;
+  return out;
 }
 
-function parseGitNulPathList(output: Buffer): readonly string[] {
-  const paths: string[] = [];
-  let offset = 0;
+function parseNulPaths(buf: Buffer, filter: C.LocalMirrorFilterOverrides) {
+  const out: string[] = [];
 
-  while (offset < output.byteLength) {
-    const nul = output.indexOf(0x00, offset);
-    const end = nul === -1 ? output.byteLength : nul;
+  for (let off = 0; off < buf.byteLength;) {
+    const nul = buf.indexOf(0, off);
+    const end = nul === -1 ? buf.byteLength : nul;
 
-    if (end > offset) {
-      const rel = output
-        .subarray(offset, end)
-        .toString("utf8")
-        .replace(/\\/g, "/")
-        .normalize("NFC");
+    if (end > off) {
+      const rel = buf.subarray(off, end).toString("utf8").replace(/\\/g, "/").normalize("NFC");
 
-      if (rel.length > 0 && !isExcludedLocalMirrorPath(rel)) {
-        paths.push(rel);
-      }
+      if (rel && !isExcludedLocalMirrorPath(rel, filter)) out.push(rel);
     }
 
     if (nul === -1) break;
-    offset = nul + 1;
+    off = nul + 1;
   }
 
-  return paths;
+  return out;
 }
 
-async function fetchGitBlobsBatch(
+const fetchBlobsBounded = Effect.fnUntraced(function* (
   cwd: string,
   specs: readonly string[],
-): Promise<Map<string, Uint8Array>> {
-  const blobs = new Map<string, Uint8Array>();
-  const uniqueSpecs = [...new Set(specs)];
-
-  if (uniqueSpecs.length === 0) return blobs;
-
-  const rawBatch = await execGitBuffer(cwd, ["cat-file", "--batch"], `${uniqueSpecs.join("\n")}\n`);
-  let offset = 0;
-
-  for (const spec of uniqueSpecs) {
-    const nl = rawBatch.indexOf(0x0a, offset);
-
-    if (nl === -1) break;
-
-    const header = rawBatch.subarray(offset, nl).toString("utf8");
-    offset = nl + 1;
-
-    if (header.endsWith(" missing")) {
-      continue;
-    }
-
-    const parts = header.split(" ");
-    const size = Number(parts[2]);
-
-    if (!Number.isSafeInteger(size) || size < 0 || offset + size > rawBatch.byteLength) {
-      break;
-    }
-
-    blobs.set(spec, new Uint8Array(rawBatch.subarray(offset, offset + size)));
-    offset += size + 1; // trailing LF
-  }
-
-  return blobs;
-}
-
-async function readRegularFileNoFollow(
-  absPath: string,
   maxBytes: number,
-): Promise<
-  | {
-      readonly kind: "ok";
-      readonly bytes: Uint8Array;
-      readonly executable: boolean;
-      readonly mtimeMs: number;
-    }
-  | { readonly kind: "too-large"; readonly sizeBytes: number; readonly mtimeMs: number }
-  | { readonly kind: "skip" }
-> {
-  const openFlags =
-    NodeFS.constants.O_RDONLY |
-    (NodeFS.constants.O_NOFOLLOW ?? 0) |
-    (NodeFS.constants.O_NONBLOCK ?? 0);
+  w: string,
+) {
+  const blobs = new Map<string, Uint8Array>();
+  const oversized = new Map<string, number>();
+  const uniq = [...new Set(specs)];
 
-  let handle: NodeFSP.FileHandle;
+  if (!uniq.length) return { blobs, oversized };
 
-  try {
-    handle = await NodeFSP.open(absPath, openFlags);
-  } catch (error) {
-    const code = errnoCode(error);
+  // Probe sizes first with `--batch-check` so oversized blobs never enter RAM (M8).
+  const check = (yield* runGit(
+    cwd,
+    ["cat-file", "--batch-check=%(objectname) %(objecttype) %(objectsize)"],
+    w,
+    `${uniq.join("\n")}\n`,
+  ))
+    .toString("utf8")
+    .split("\n");
 
-    if (code === "ENOENT" || code === "ELOOP" || code === "EMLINK" || code === "EISDIR") {
-      return { kind: "skip" };
-    }
+  const eligible: Array<{ readonly spec: string; readonly size: number }> = [];
 
-    throw error;
+  for (let i = 0; i < uniq.length; i++) {
+    const line = (check[i] ?? "").trim();
+
+    if (!line || line.endsWith(" missing")) continue;
+    const size = Number(line.split(" ")[2]);
+
+    if (!Number.isSafeInteger(size) || size < 0)
+      return yield* ioErr(w, "git")(new Error(`Malformed batch-check '${line}'`));
+
+    if (size > maxBytes) oversized.set(uniq[i]!, size);
+    else eligible.push({ spec: uniq[i]!, size });
   }
 
-  try {
-    const stat = await handle.stat();
+  for (const batch of batchByBytes(eligible, GIT_BATCH_BYTES, (x) => x.size).map((b) =>
+    b.map((x) => x.spec),
+  )) {
+    const raw = yield* runGit(cwd, ["cat-file", "--batch"], w, `${batch.join("\n")}\n`);
+    let off = 0;
 
-    if (!stat.isFile()) return { kind: "skip" };
+    for (const spec of batch) {
+      const nl = raw.indexOf(10, off);
 
-    if (stat.size > maxBytes) {
-      return { kind: "too-large", sizeBytes: stat.size, mtimeMs: stat.mtimeMs };
+      if (nl === -1)
+        return yield* ioErr(w, "git")(new Error(`Truncated cat-file before '${spec}'`));
+      const hdr = raw.subarray(off, nl).toString("utf8");
+      off = nl + 1;
+
+      if (hdr.endsWith(" missing")) continue;
+      const size = Number(hdr.split(" ")[2]);
+
+      if (!Number.isSafeInteger(size) || size < 0 || off + size > raw.byteLength)
+        return yield* ioErr(w, "git")(new Error(`Malformed cat-file '${hdr}'`));
+      blobs.set(spec, new Uint8Array(raw.subarray(off, off + size)));
+      off += size + 1;
     }
-
-    if (stat.size === 0) {
-      return {
-        kind: "ok",
-        bytes: new Uint8Array(0),
-        executable: (stat.mode & 0o111) !== 0,
-        mtimeMs: stat.mtimeMs,
-      };
-    }
-
-    const buffer = Buffer.allocUnsafe(stat.size);
-    let offset = 0;
-
-    while (offset < stat.size) {
-      const { bytesRead } = await handle.read(buffer, offset, stat.size - offset, offset);
-
-      if (bytesRead === 0) break;
-      offset += bytesRead;
-    }
-
-    return {
-      kind: "ok",
-      bytes: new Uint8Array(buffer.buffer, buffer.byteOffset, offset),
-      executable: (stat.mode & 0o111) !== 0,
-      mtimeMs: stat.mtimeMs,
-    };
-  } finally {
-    await handle.close().catch(() => undefined);
   }
+
+  return { blobs, oversized };
+});
+
+async function encodeFull(
+  rel: string,
+  bytes: Uint8Array,
+  sha: string,
+  exec: boolean,
+): Promise<LocalMirrorWorktreeDeltaRecord> {
+  if (!bytes.byteLength || isPrecompressedLocalMirrorPath(rel))
+    return { op: OP.FULL_RAW, relativePath: rel, sha256: sha, executable: exec, payload: bytes };
+  const z = await compressZstd(bytes, { level: 3 });
+
+  return z.byteLength < bytes.byteLength
+    ? { op: OP.FULL_ZSTD, relativePath: rel, sha256: sha, executable: exec, payload: z }
+    : { op: OP.FULL_RAW, relativePath: rel, sha256: sha, executable: exec, payload: bytes };
 }
 
-async function scanWorkspaceTree(
-  path: Path.Path,
-  realRoot: string,
-  maxBulkFileBytes: number,
-): Promise<ScannedTree> {
-  const files = new Map<string, ScannedTreeFile>();
-  const dirs: string[] = [];
-  const skippedLargeFiles: LocalMirrorSkippedLargeFile[] = [];
-  const pendingFiles: Array<{ readonly abs: string; readonly rel: string }> = [];
+async function encodeMod(
+  rel: string,
+  oldB: Uint8Array,
+  oldSha: string,
+  newB: Uint8Array,
+  newSha: string,
+  exec: boolean,
+): Promise<LocalMirrorWorktreeDeltaRecord> {
+  if (!newB.byteLength)
+    return { op: OP.FULL_RAW, relativePath: rel, sha256: newSha, executable: exec, payload: newB };
+  const d = await compressZstdWithDictionary(newB, oldB, { level: 3 });
 
-  const stack: Array<{ readonly abs: string; readonly rel: string }> = [{ abs: realRoot, rel: "" }];
-
-  while (stack.length > 0) {
-    const current = stack.pop()!;
-    let dirents;
-
-    try {
-      dirents = await NodeFSP.readdir(current.abs, { withFileTypes: true });
-    } catch {
-      continue;
-    }
-
-    for (const dirent of dirents) {
-      if (dirent.isSymbolicLink()) continue;
-
-      const name = dirent.name.normalize("NFC");
-      const rel = current.rel.length === 0 ? name : `${current.rel}/${name}`;
-      const abs = path.join(current.abs, dirent.name);
-
-      if (dirent.isDirectory()) {
-        if (isExcludedLocalMirrorDirectory(rel)) continue;
-        dirs.push(rel);
-        stack.push({ abs, rel });
-        continue;
+  return d.byteLength < newB.byteLength
+    ? {
+        op: OP.DICT_DELTA_ZSTD,
+        relativePath: rel,
+        sha256: newSha,
+        baseSha256: oldSha,
+        executable: exec,
+        payload: d,
       }
-
-      if (!dirent.isFile() || isExcludedLocalMirrorPath(rel)) continue;
-
-      pendingFiles.push({ abs, rel });
-    }
-  }
-
-  for (let i = 0; i < pendingFiles.length; i += READ_CONCURRENCY) {
-    const batch = pendingFiles.slice(i, i + READ_CONCURRENCY);
-
-    await Promise.all(
-      batch.map(async (item) => {
-        const read = await readRegularFileNoFollow(item.abs, maxBulkFileBytes);
-
-        if (read.kind === "too-large") {
-          skippedLargeFiles.push({
-            relativePath: item.rel,
-            sizeBytes: read.sizeBytes,
-            mtimeMs: read.mtimeMs,
-          });
-
-          return;
-        }
-
-        if (read.kind !== "ok") return;
-
-        files.set(item.rel, {
-          relativePath: item.rel,
-          absPath: item.abs,
-          sizeBytes: read.bytes.byteLength,
-          mtimeMs: read.mtimeMs,
-          executable: read.executable,
-          sha256: sha256Hex(read.bytes),
-        });
-      }),
-    );
-  }
-
-  return { files, dirs, skippedLargeFiles };
+    : encodeFull(rel, newB, newSha, exec);
 }
 
-async function encodeAddedOrReplacedRecord(input: {
-  readonly relativePath: string;
-  readonly bytes: Uint8Array;
-  readonly sha256: string;
-  readonly executable: boolean;
-}): Promise<LocalMirrorWorktreeDeltaRecord> {
-  if (input.bytes.byteLength === 0 || isPrecompressedLocalMirrorPath(input.relativePath)) {
-    return {
-      op: LOCAL_MIRROR_DELTA_OP.FULL_RAW,
-      relativePath: input.relativePath,
-      sha256: input.sha256,
-      executable: input.executable,
-      payload: input.bytes,
-    };
-  }
+async function encodeVsBase(
+  rel: string,
+  bytes: Uint8Array,
+  exec: boolean,
+  base?: { readonly sha256: string; readonly executable: boolean },
+) {
+  const sha = sha256Hex(bytes);
 
-  const compressed = await compressZstd(input.bytes, { level: 3 });
-
-  if (compressed.byteLength < input.bytes.byteLength) {
-    return {
-      op: LOCAL_MIRROR_DELTA_OP.FULL_ZSTD,
-      relativePath: input.relativePath,
-      sha256: input.sha256,
-      executable: input.executable,
-      payload: compressed,
-    };
-  }
-
-  return {
-    op: LOCAL_MIRROR_DELTA_OP.FULL_RAW,
-    relativePath: input.relativePath,
-    sha256: input.sha256,
-    executable: input.executable,
-    payload: input.bytes,
-  };
+  return base && base.sha256 === sha
+    ? base.executable === exec
+      ? null
+      : chmodRec(rel, sha, exec)
+    : encodeFull(rel, bytes, sha, exec);
 }
 
-async function encodeModifiedRecordWithDict(input: {
-  readonly relativePath: string;
-  readonly oldBytes: Uint8Array;
-  readonly oldSha256: string;
-  readonly newBytes: Uint8Array;
-  readonly newSha256: string;
-  readonly executable: boolean;
-}): Promise<LocalMirrorWorktreeDeltaRecord> {
-  if (input.newBytes.byteLength === 0) {
-    return {
-      op: LOCAL_MIRROR_DELTA_OP.FULL_RAW,
-      relativePath: input.relativePath,
-      sha256: input.newSha256,
-      executable: input.executable,
-      payload: input.newBytes,
-    };
-  }
-
-  const dictDelta = await compressZstdWithDictionary(input.newBytes, input.oldBytes, { level: 3 });
-
-  if (dictDelta.byteLength < input.newBytes.byteLength) {
-    return {
-      op: LOCAL_MIRROR_DELTA_OP.DICT_DELTA_ZSTD,
-      relativePath: input.relativePath,
-      sha256: input.newSha256,
-      baseSha256: input.oldSha256,
-      executable: input.executable,
-      payload: dictDelta,
-    };
-  }
-
-  return encodeAddedOrReplacedRecord({
-    relativePath: input.relativePath,
-    bytes: input.newBytes,
-    sha256: input.newSha256,
-    executable: input.executable,
-  });
-}
-
-function buildFramedDeltaChunks(
-  meta: LocalMirrorWorktreeDeltaMeta,
+function frameRecords(
+  meta: C.LocalMirrorWorktreeDeltaMeta,
   records: readonly LocalMirrorWorktreeDeltaRecord[],
-): readonly Uint8Array[] {
-  const chunks: Uint8Array[] = [];
-  const metaBytes = textEncoder.encode(encodeDeltaMetaJson(meta));
-
-  chunks.push(
-    encodeWorktreeDeltaFrame(LOCAL_MIRROR_WORKTREE_DELTA_FRAME_KIND.META, metaBytes, {
-      compress: true,
-    }),
-  );
+) {
+  const chunks = [
+    encodeWorktreeDeltaFrame(FK.META, utf8.encode(encMetaJson(meta)), { compress: true }),
+  ];
 
   let batch: LocalMirrorWorktreeDeltaRecord[] = [];
-  let batchBytes = 0;
+  let bytes = 0;
 
-  const flushBatch = () => {
-    if (batch.length === 0) return;
-
-    chunks.push(
-      encodeWorktreeDeltaFrame(
-        LOCAL_MIRROR_WORKTREE_DELTA_FRAME_KIND.RECORDS,
-        encodeWorktreeDeltaRecords(batch),
-      ),
-    );
+  const flush = () => {
+    if (!batch.length) return;
+    chunks.push(encodeWorktreeDeltaFrame(FK.RECORDS, encodeWorktreeDeltaRecords(batch)));
     batch = [];
-    batchBytes = 0;
+    bytes = 0;
   };
 
-  for (const record of records) {
-    const estBytes = record.payload.byteLength + record.relativePath.length + 72;
+  for (const r of records) {
+    const est = r.payload.byteLength + r.relativePath.length + 72;
 
-    if (
-      batch.length >= DELTA_RECORD_BATCH_SIZE ||
-      (batch.length > 0 && batchBytes + estBytes > DELTA_RECORD_BATCH_BYTES)
-    ) {
-      flushBatch();
-    }
-
-    batch.push(record);
-    batchBytes += estBytes;
+    if (batch.length >= BATCH_RECS || (batch.length && bytes + est > BATCH_BYTES)) flush();
+    batch.push(r);
+    bytes += est;
   }
 
-  flushBatch();
-
-  chunks.push(
-    encodeWorktreeDeltaFrame(LOCAL_MIRROR_WORKTREE_DELTA_FRAME_KIND.DONE, new Uint8Array(0)),
-  );
+  flush();
+  chunks.push(encodeWorktreeDeltaFrame(FK.DONE, new Uint8Array(0)));
 
   return chunks;
 }
 
 const make = Effect.gen(function* () {
   const path = yield* Path.Path;
-  const fence = yield* LocalMirrorWorkspaceFence.LocalMirrorWorkspaceFence;
-  const packCacheOption = yield* Effect.serviceOption(LocalMirrorPackCache.LocalMirrorPackCache);
+  const fence = yield* Fence.LocalMirrorWorkspaceFence;
+  const packCacheOpt = yield* Effect.serviceOption(PackCache.LocalMirrorPackCache);
+  const filterOpt = yield* Effect.serviceOption(FilterResolver.LocalMirrorProjectFilterResolver);
+
+  const scanHashed = Effect.fnUntraced(function* (
+    w: string,
+    realRoot: string,
+    limit: number,
+    filter: C.LocalMirrorFilterOverrides,
+  ) {
+    const s = yield* scanFencedWorkspace({
+      path,
+      fence,
+      realWorkspaceRoot: realRoot,
+      filter,
+      maxBulkFileBytes: limit,
+      includeSymlinks: false,
+    }).pipe(Effect.mapError(ioErr(w, "readdir")));
+
+    const files = new Map<
+      string,
+      {
+        readonly relativePath: string;
+        readonly absPath: string;
+        readonly executable: boolean;
+        readonly sha256: string;
+      }
+    >();
+
+    const skipped = [...s.skippedLargeFiles];
+    yield* tryIo(w, "read", () =>
+      runWithConcurrency(s.files, CONC, async (f) => {
+        const r = await readRegularFileNoFollow(f.absolutePath, limit);
+
+        if (r.kind === "too-large")
+          skipped.push({
+            relativePath: f.relativePath,
+            sizeBytes: r.sizeBytes,
+            mtimeMs: r.mtimeMs,
+          });
+        else if (r.kind === "ok")
+          files.set(f.relativePath, {
+            relativePath: f.relativePath,
+            absPath: f.absolutePath,
+            executable: r.executable,
+            sha256: sha256Hex(r.bytes),
+          });
+      }),
+    );
+
+    return { files, dirs: s.dirs.map((d) => d.relativePath), skipped };
+  });
 
   const computeDeltaStream: LocalMirrorWorktreeDelta["Service"]["computeDeltaStream"] = Effect.fn(
     "LocalMirrorWorktreeDelta.computeDeltaStream",
   )(function* (input) {
-    const maxBulkFileBytes = input.maxBulkFileBytes ?? LOCAL_MIRROR_DEFAULT_BULK_FILE_BYTES;
+    const w = input.workspaceRoot;
+    const limit = clampLocalMirrorBulkFileBytes(input.maxBulkFileBytes);
 
-    if (input.baseCommitSha !== undefined && !GIT_COMMIT_SHA_PATTERN.test(input.baseCommitSha)) {
-      return yield* new LocalMirrorWorktreeDeltaInvalidInputError({
-        field: "baseCommitSha",
-        reason: "expected 7-40 hex characters",
-      });
-    }
+    for (const field of ["baseCommitSha", "targetCommitSha"] as const)
+      if (input[field] && !SHA_RE.test(input[field]!))
+        return yield* new LocalMirrorWorktreeDeltaInvalidInputError({
+          field,
+          reason: "expected 7-40 hex characters",
+        });
 
-    if (
-      input.targetCommitSha !== undefined &&
-      !GIT_COMMIT_SHA_PATTERN.test(input.targetCommitSha)
-    ) {
-      return yield* new LocalMirrorWorktreeDeltaInvalidInputError({
-        field: "targetCommitSha",
-        reason: "expected 7-40 hex characters",
-      });
-    }
-
-    const [authorizedTarget, authorizedBase] = yield* Effect.all(
+    const [authTarget, authBase, filter] = yield* Effect.all(
       [
-        fence.authorizeWorkspaceRoot(input.workspaceRoot),
-        input.baseWorkspaceRoot !== undefined
+        fence.authorizeWorkspaceRoot(w),
+        input.baseWorkspaceRoot
           ? fence.authorizeWorkspaceRoot(input.baseWorkspaceRoot)
           : Effect.succeed(null),
+        Option.isSome(filterOpt)
+          ? filterOpt.value.resolveForWorkspace(w)
+          : Effect.succeed(C.DEFAULT_LOCAL_MIRROR_FILTER_OVERRIDES),
       ],
       { concurrency: "unbounded" },
     );
 
     const records: LocalMirrorWorktreeDeltaRecord[] = [];
-    const skippedLargeFiles: LocalMirrorSkippedLargeFile[] = [];
+    const skipped: C.LocalMirrorSkippedLargeFile[] = [];
     const dirSet = new Set<string>();
 
-    const collectParentDirs = (relativePath: string) => {
-      const idx = relativePath.lastIndexOf("/");
+    const push = (recs: readonly (LocalMirrorWorktreeDeltaRecord | null)[]) => {
+      for (const r of recs) {
+        if (!r) continue;
+        records.push(r);
+        const i = r.relativePath.lastIndexOf("/");
 
-      if (idx > 0) {
-        dirSet.add(relativePath.slice(0, idx));
+        if (i > 0) dirSet.add(r.relativePath.slice(0, i));
       }
     };
 
-    // Always prefer Strategy 1 (O(changed) git diff + cat-file --batch, <5 ms) when baseCommitSha is
-    // provided, falling back to Strategy 2 (full base-vs-target tree scan) only when no git base commit exists.
-    if (input.baseCommitSha !== undefined) {
-      // Strategy 1: Fast git diff (--raw -z --no-renames --no-abbrev) + single git cat-file --batch.
-      const diffArgs =
-        input.targetCommitSha !== undefined
-          ? [
-              "diff",
-              "--raw",
-              "-z",
-              "--no-renames",
-              "--no-abbrev",
-              input.baseCommitSha,
-              input.targetCommitSha,
-            ]
-          : ["diff", "--raw", "-z", "--no-renames", "--no-abbrev", input.baseCommitSha];
+    const readLive = async (abs: string, rel: string) => {
+      const r = await readRegularFileNoFollow(abs, limit);
 
-      const [diffBuf, untrackedBuf] = yield* Effect.tryPromise({
-        try: () =>
-          Promise.all([
-            execGitBuffer(authorizedTarget.realWorkspaceRoot, diffArgs),
-            input.targetCommitSha === undefined
-              ? execGitBuffer(authorizedTarget.realWorkspaceRoot, [
-                  "ls-files",
-                  "--others",
-                  "--exclude-standard",
-                  "-z",
-                ])
-              : Promise.resolve(Buffer.alloc(0)),
-          ]),
-        catch: (cause) =>
-          new LocalMirrorWorktreeDeltaIoError({
-            workspaceRoot: input.workspaceRoot,
-            operation: "git",
-            cause,
-          }),
-      });
+      if (r.kind === "too-large") {
+        skipped.push({ relativePath: rel, sizeBytes: r.sizeBytes, mtimeMs: r.mtimeMs });
 
-      const gitEntries = parseGitRawDiffZ(diffBuf);
-      const batchSpecs: string[] = [];
-
-      for (const entry of gitEntries) {
-        if (entry.status === "M") {
-          if (entry.oldOid !== ZERO_GIT_OID) batchSpecs.push(entry.oldOid);
-
-          if (input.targetCommitSha !== undefined && entry.newOid !== ZERO_GIT_OID) {
-            batchSpecs.push(entry.newOid);
-          }
-        } else if (entry.status === "A" && input.targetCommitSha !== undefined) {
-          if (entry.newOid !== ZERO_GIT_OID) batchSpecs.push(entry.newOid);
-        }
+        return null;
       }
 
-      const blobMap = yield* Effect.tryPromise({
-        try: () => fetchGitBlobsBatch(authorizedTarget.realWorkspaceRoot, batchSpecs),
-        catch: (cause) =>
-          new LocalMirrorWorktreeDeltaIoError({
-            workspaceRoot: input.workspaceRoot,
-            operation: "git",
-            cause,
-          }),
-      });
+      return r.kind === "ok" ? r : null;
+    };
 
-      const handledPaths = new Set<string>();
+    if (input.baseCommitSha) {
+      const real = authTarget.realWorkspaceRoot;
 
-      const computedGit = yield* Effect.forEach(
-        gitEntries,
-        (entry) =>
-          Effect.tryPromise({
-            try: async (): Promise<LocalMirrorWorktreeDeltaRecord | null> => {
-              handledPaths.add(entry.relativePath);
+      const diffArgs = [
+        "diff",
+        "--raw",
+        "-z",
+        "--no-renames",
+        "--no-abbrev",
+        input.baseCommitSha,
+        ...(input.targetCommitSha ? [input.targetCommitSha] : []),
+      ];
 
-              if (entry.status === "D") {
-                return {
-                  op: LOCAL_MIRROR_DELTA_OP.DELETE,
-                  relativePath: entry.relativePath,
-                  sha256: ZERO_SHA256,
-                  executable: false,
-                  payload: new Uint8Array(0),
-                };
-              }
+      const empty = Effect.succeed(Buffer.alloc(0));
 
-              const oldBytes = entry.status === "M" ? blobMap.get(entry.oldOid) : undefined;
-              let newBytes: Uint8Array | undefined;
-              let executable = isExecutableGitMode(entry.newMode);
+      const [diffBuf, untrackedBuf, ignoredBuf] = yield* Effect.all(
+        [
+          runGit(real, diffArgs, w),
+          input.targetCommitSha
+            ? empty
+            : runGit(real, ["ls-files", "--others", "--exclude-standard", "-z"], w),
+          // Include gitignored files allowed by mirror filter (e.g. `.env`, Audit 2 H7).
+          input.targetCommitSha
+            ? empty
+            : runGit(real, ["ls-files", "--others", "--ignored", "--exclude-standard", "-z"], w),
+        ],
+        { concurrency: "unbounded" },
+      );
 
-              if (input.targetCommitSha !== undefined) {
-                newBytes = blobMap.get(entry.newOid);
+      const gitEntries: GitDiffEntry[] = [];
 
-                if (newBytes !== undefined && newBytes.byteLength > maxBulkFileBytes) {
-                  skippedLargeFiles.push({
-                    relativePath: entry.relativePath,
-                    sizeBytes: newBytes.byteLength,
-                    mtimeMs: 0,
-                  });
+      for (const e of parseDiffZ(diffBuf, filter))
+        if (!(yield* fence.isServerInternalPath(path.join(real, ...e.relativePath.split("/")))))
+          gitEntries.push(e);
+
+      const specs = gitEntries.flatMap((e) => [
+        ...(e.status === "M" && e.oldOid !== ZERO_OID ? [e.oldOid] : []),
+        ...(input.targetCommitSha && e.status !== "D" && e.newOid !== ZERO_OID ? [e.newOid] : []),
+      ]);
+
+      const { blobs, oversized } = yield* fetchBlobsBounded(real, specs, limit, w);
+      const handled = new Set<string>();
+
+      push(
+        yield* Effect.forEach(
+          gitEntries,
+          (e) =>
+            tryIo(w, "compress", async () => {
+              handled.add(e.relativePath);
+
+              if (e.status === "D") return delRec(e.relativePath);
+              const oldB = e.status === "M" ? blobs.get(e.oldOid) : undefined;
+              let newB: Uint8Array | undefined;
+              let exec = isExec(e.newMode);
+
+              if (input.targetCommitSha) {
+                const over = oversized.get(e.newOid);
+
+                if (over !== undefined) {
+                  skipped.push({ relativePath: e.relativePath, sizeBytes: over, mtimeMs: 0 });
 
                   return null;
                 }
+
+                newB = blobs.get(e.newOid);
               } else {
-                const abs = path.join(
-                  authorizedTarget.realWorkspaceRoot,
-                  ...entry.relativePath.split("/"),
+                const live = await readLive(
+                  path.join(real, ...e.relativePath.split("/")),
+                  e.relativePath,
                 );
 
-                const read = await readRegularFileNoFollow(abs, maxBulkFileBytes);
-
-                if (read.kind === "too-large") {
-                  skippedLargeFiles.push({
-                    relativePath: entry.relativePath,
-                    sizeBytes: read.sizeBytes,
-                    mtimeMs: read.mtimeMs,
-                  });
-
-                  return null;
-                }
-
-                if (read.kind !== "ok") return null;
-
-                newBytes = read.bytes;
-                executable = read.executable;
+                if (!live) return null;
+                newB = live.bytes;
+                exec = live.executable;
               }
 
-              if (newBytes === undefined) return null;
+              if (!newB) return null;
+              const newSha = sha256Hex(newB);
 
-              const newSha = sha256Hex(newBytes);
+              if (e.status === "M" && oldB) {
+                const oldSha = sha256Hex(oldB);
 
-              if (entry.status === "M" && oldBytes !== undefined) {
-                const oldSha = sha256Hex(oldBytes);
-
-                if (oldSha === newSha) {
-                  const oldExec = isExecutableGitMode(entry.oldMode);
-
-                  if (oldExec === executable) return null;
-
-                  return {
-                    op: LOCAL_MIRROR_DELTA_OP.CHMOD,
-                    relativePath: entry.relativePath,
-                    sha256: newSha,
-                    executable,
-                    payload: new Uint8Array(0),
-                  };
-                }
-
-                return encodeModifiedRecordWithDict({
-                  relativePath: entry.relativePath,
-                  oldBytes,
-                  oldSha256: oldSha,
-                  newBytes,
-                  newSha256: newSha,
-                  executable,
-                });
+                return oldSha === newSha
+                  ? isExec(e.oldMode) === exec
+                    ? null
+                    : chmodRec(e.relativePath, newSha, exec)
+                  : encodeMod(e.relativePath, oldB, oldSha, newB, newSha, exec);
               }
 
-              return encodeAddedOrReplacedRecord({
-                relativePath: entry.relativePath,
-                bytes: newBytes,
-                sha256: newSha,
-                executable,
-              });
-            },
-            catch: (cause) =>
-              new LocalMirrorWorktreeDeltaIoError({
-                workspaceRoot: input.workspaceRoot,
-                operation: "compress",
-                cause,
-              }),
-          }),
-        { concurrency: DELTA_ENCODE_CONCURRENCY },
-      );
-
-      for (const rec of computedGit) {
-        if (rec !== null) {
-          records.push(rec);
-          collectParentDirs(rec.relativePath);
-        }
-      }
-
-      // When diffing against the live working tree, include newly created untracked files as well.
-      if (input.targetCommitSha === undefined) {
-        const untrackedPaths = parseGitNulPathList(untrackedBuf).filter(
-          (rel) => !handledPaths.has(rel),
-        );
-
-        const baseEntryMap = new Map<string, LocalMirrorWorktreeDeltaBaseEntry>();
-
-        if (input.baseEntries !== undefined) {
-          for (const be of input.baseEntries) {
-            baseEntryMap.set(be.relativePath, be);
-          }
-        }
-
-        const untrackedRecords = yield* Effect.forEach(
-          untrackedPaths,
-          (rel) =>
-            Effect.tryPromise({
-              try: async (): Promise<LocalMirrorWorktreeDeltaRecord | null> => {
-                handledPaths.add(rel);
-                const abs = path.join(authorizedTarget.realWorkspaceRoot, ...rel.split("/"));
-                const read = await readRegularFileNoFollow(abs, maxBulkFileBytes);
-
-                if (read.kind === "too-large") {
-                  skippedLargeFiles.push({
-                    relativePath: rel,
-                    sizeBytes: read.sizeBytes,
-                    mtimeMs: read.mtimeMs,
-                  });
-
-                  return null;
-                }
-
-                if (read.kind !== "ok") return null;
-
-                const sha = sha256Hex(read.bytes);
-                const baseEntry = baseEntryMap.get(rel);
-
-                if (baseEntry !== undefined && baseEntry.sha256 === sha) {
-                  if (baseEntry.executable === read.executable) return null;
-
-                  return {
-                    op: LOCAL_MIRROR_DELTA_OP.CHMOD,
-                    relativePath: rel,
-                    sha256: sha,
-                    executable: read.executable,
-                    payload: new Uint8Array(0),
-                  };
-                }
-
-                return encodeAddedOrReplacedRecord({
-                  relativePath: rel,
-                  bytes: read.bytes,
-                  sha256: sha,
-                  executable: read.executable,
-                });
-              },
-              catch: (cause) =>
-                new LocalMirrorWorktreeDeltaIoError({
-                  workspaceRoot: input.workspaceRoot,
-                  operation: "read",
-                  cause,
-                }),
+              return encodeFull(e.relativePath, newB, newSha, exec);
             }),
-          { concurrency: DELTA_ENCODE_CONCURRENCY },
-        );
-
-        for (const rec of untrackedRecords) {
-          if (rec !== null) {
-            records.push(rec);
-            collectParentDirs(rec.relativePath);
-          }
-        }
-
-        // Catch any client baseEntries (e.g. untracked/dotfile entries) removed or modified outside git diff.
-        // Skip files tracked at baseCommitSha: git diff --raw already accounted for every change among them.
-        if (input.baseEntries !== undefined && input.baseEntries.length > 0) {
-          const baseCommitSha = input.baseCommitSha;
-
-          const trackedAtBase = yield* Effect.tryPromise({
-            try: async () => {
-              const out = await execGitBuffer(authorizedTarget.realWorkspaceRoot, [
-                "ls-tree",
-                "-r",
-                "--name-only",
-                "-z",
-                baseCommitSha,
-              ]);
-
-              return new Set(parseGitNulPathList(out));
-            },
-            catch: () => new Set<string>(),
-          }).pipe(Effect.orElseSucceed(() => new Set<string>()));
-
-          const extraChecks = input.baseEntries.filter(
-            (be) =>
-              !handledPaths.has(be.relativePath) &&
-              !trackedAtBase.has(be.relativePath) &&
-              !isExcludedLocalMirrorPath(be.relativePath),
-          );
-
-          const extraRecords = yield* Effect.forEach(
-            extraChecks,
-            (be) =>
-              Effect.tryPromise({
-                try: async (): Promise<LocalMirrorWorktreeDeltaRecord | null> => {
-                  const abs = path.join(
-                    authorizedTarget.realWorkspaceRoot,
-                    ...be.relativePath.split("/"),
-                  );
-
-                  const read = await readRegularFileNoFollow(abs, maxBulkFileBytes);
-
-                  if (read.kind === "skip") {
-                    return {
-                      op: LOCAL_MIRROR_DELTA_OP.DELETE,
-                      relativePath: be.relativePath,
-                      sha256: ZERO_SHA256,
-                      executable: false,
-                      payload: new Uint8Array(0),
-                    };
-                  }
-
-                  if (read.kind === "too-large") {
-                    skippedLargeFiles.push({
-                      relativePath: be.relativePath,
-                      sizeBytes: read.sizeBytes,
-                      mtimeMs: read.mtimeMs,
-                    });
-
-                    return null;
-                  }
-
-                  const sha = sha256Hex(read.bytes);
-
-                  if (sha === be.sha256) {
-                    if (read.executable === be.executable) return null;
-
-                    return {
-                      op: LOCAL_MIRROR_DELTA_OP.CHMOD,
-                      relativePath: be.relativePath,
-                      sha256: sha,
-                      executable: read.executable,
-                      payload: new Uint8Array(0),
-                    };
-                  }
-
-                  return encodeAddedOrReplacedRecord({
-                    relativePath: be.relativePath,
-                    bytes: read.bytes,
-                    sha256: sha,
-                    executable: read.executable,
-                  });
-                },
-                catch: (cause) =>
-                  new LocalMirrorWorktreeDeltaIoError({
-                    workspaceRoot: input.workspaceRoot,
-                    operation: "read",
-                    cause,
-                  }),
-              }),
-            { concurrency: DELTA_ENCODE_CONCURRENCY },
-          );
-
-          for (const rec of extraRecords) {
-            if (rec !== null) {
-              records.push(rec);
-              collectParentDirs(rec.relativePath);
-            }
-          }
-        }
-      }
-    } else if (authorizedBase !== null) {
-      // Strategy 2: Live fenced base worktree vs target worktree (supports dotfiles, uncommitted edits, non-git).
-      const [baseTree, targetTree] = yield* Effect.tryPromise({
-        try: () =>
-          Promise.all([
-            scanWorkspaceTree(path, authorizedBase.realWorkspaceRoot, maxBulkFileBytes),
-            scanWorkspaceTree(path, authorizedTarget.realWorkspaceRoot, maxBulkFileBytes),
-          ]),
-        catch: (cause) =>
-          new LocalMirrorWorktreeDeltaIoError({
-            workspaceRoot: input.workspaceRoot,
-            operation: "readdir",
-            cause,
-          }),
-      });
-
-      for (const d of targetTree.dirs) dirSet.add(d);
-
-      for (const skipped of targetTree.skippedLargeFiles) skippedLargeFiles.push(skipped);
-
-      const targetEntries = [...targetTree.files.values()];
-
-      const computed = yield* Effect.forEach(
-        targetEntries,
-        (targetFile) =>
-          Effect.tryPromise({
-            try: async (): Promise<LocalMirrorWorktreeDeltaRecord | null> => {
-              const baseFile = baseTree.files.get(targetFile.relativePath);
-
-              if (baseFile !== undefined && baseFile.sha256 === targetFile.sha256) {
-                if (baseFile.executable === targetFile.executable) return null;
-
-                return {
-                  op: LOCAL_MIRROR_DELTA_OP.CHMOD,
-                  relativePath: targetFile.relativePath,
-                  sha256: targetFile.sha256,
-                  executable: targetFile.executable,
-                  payload: new Uint8Array(0),
-                };
-              }
-
-              const targetRead = await readRegularFileNoFollow(
-                targetFile.absPath,
-                maxBulkFileBytes,
-              );
-
-              if (targetRead.kind !== "ok") return null;
-
-              const targetSha = sha256Hex(targetRead.bytes);
-
-              if (baseFile !== undefined) {
-                const baseRead = await readRegularFileNoFollow(baseFile.absPath, maxBulkFileBytes);
-
-                if (baseRead.kind === "ok") {
-                  return encodeModifiedRecordWithDict({
-                    relativePath: targetFile.relativePath,
-                    oldBytes: baseRead.bytes,
-                    oldSha256: sha256Hex(baseRead.bytes),
-                    newBytes: targetRead.bytes,
-                    newSha256: targetSha,
-                    executable: targetRead.executable,
-                  });
-                }
-              }
-
-              return encodeAddedOrReplacedRecord({
-                relativePath: targetFile.relativePath,
-                bytes: targetRead.bytes,
-                sha256: targetSha,
-                executable: targetRead.executable,
-              });
-            },
-            catch: (cause) =>
-              new LocalMirrorWorktreeDeltaIoError({
-                workspaceRoot: input.workspaceRoot,
-                operation: "compress",
-                cause,
-              }),
-          }),
-        { concurrency: DELTA_ENCODE_CONCURRENCY },
+          { concurrency: CONC },
+        ),
       );
 
-      for (const rec of computed) {
-        if (rec !== null) {
-          records.push(rec);
-          collectParentDirs(rec.relativePath);
-        }
-      }
+      if (!input.targetCommitSha) {
+        const safeUntracked: string[] = [];
 
-      for (const baseRel of baseTree.files.keys()) {
-        if (!targetTree.files.has(baseRel)) {
-          records.push({
-            op: LOCAL_MIRROR_DELTA_OP.DELETE,
-            relativePath: baseRel,
-            sha256: ZERO_SHA256,
-            executable: false,
-            payload: new Uint8Array(0),
-          });
+        for (const rel of new Set([
+          ...parseNulPaths(untrackedBuf, filter),
+          ...parseNulPaths(ignoredBuf, filter),
+        ]))
+          if (
+            !handled.has(rel) &&
+            !(yield* fence.isServerInternalPath(path.join(real, ...rel.split("/"))))
+          )
+            safeUntracked.push(rel);
+        const baseMap = new Map((input.baseEntries ?? []).map((b) => [b.relativePath, b]));
+        push(
+          yield* Effect.forEach(
+            safeUntracked,
+            (rel) =>
+              tryIo(w, "read", async () => {
+                handled.add(rel);
+                const live = await readLive(path.join(real, ...rel.split("/")), rel);
+
+                return live
+                  ? encodeVsBase(rel, live.bytes, live.executable, baseMap.get(rel))
+                  : null;
+              }),
+            { concurrency: CONC },
+          ),
+        );
+
+        if (input.baseEntries?.length) {
+          const tracked = yield* runGit(
+            real,
+            ["ls-tree", "-r", "--name-only", "-z", input.baseCommitSha],
+            w,
+          ).pipe(
+            Effect.map((out) => new Set(parseNulPaths(out, filter))),
+            Effect.orElseSucceed(() => new Set<string>()),
+          );
+
+          const extra = input.baseEntries.filter(
+            (b) =>
+              !handled.has(b.relativePath) &&
+              !tracked.has(b.relativePath) &&
+              !isExcludedLocalMirrorPath(b.relativePath, filter),
+          );
+
+          // Fence every untrusted baseEntry via fence.openFile (Audit 2 M6).
+          push(
+            yield* Effect.forEach(
+              extra,
+              (be) =>
+                fence
+                  .openFile({ workspaceRoot: w, relativePath: be.relativePath, mode: "read" })
+                  .pipe(
+                    Effect.flatMap((o) =>
+                      tryIo(w, "read", async () => {
+                        if (o.stat.size > limit) {
+                          skipped.push({
+                            relativePath: be.relativePath,
+                            sizeBytes: o.stat.size,
+                            mtimeMs: o.stat.mtimeMs,
+                          });
+
+                          return null;
+                        }
+
+                        return encodeVsBase(
+                          be.relativePath,
+                          await readHandleAllBytes(o.handle, o.stat.size),
+                          hasExecutableBit(o.stat.mode),
+                          be,
+                        );
+                      }),
+                    ),
+                    Effect.scoped,
+                    Effect.catchTags({
+                      LocalMirrorFileNotFoundError: () => Effect.succeed(delRec(be.relativePath)),
+                      LocalMirrorPathBlockedError: () => Effect.succeed(null),
+                      LocalMirrorWorkspaceUnauthorizedError: () => Effect.succeed(null),
+                      LocalMirrorFenceOperationError: () => Effect.succeed(null),
+                    }),
+                  ),
+              { concurrency: CONC },
+            ),
+          );
         }
       }
     } else {
-      // Strategy 3: Generic manifest baseEntries diff against live target workspace.
-      const baseEntryMap = new Map<string, LocalMirrorWorktreeDeltaBaseEntry>();
-
-      if (input.baseEntries !== undefined) {
-        for (const be of input.baseEntries) {
-          baseEntryMap.set(be.relativePath, be);
-        }
-      }
-
-      const targetTree = yield* Effect.tryPromise({
-        try: () => scanWorkspaceTree(path, authorizedTarget.realWorkspaceRoot, maxBulkFileBytes),
-        catch: (cause) =>
-          new LocalMirrorWorktreeDeltaIoError({
-            workspaceRoot: input.workspaceRoot,
-            operation: "readdir",
-            cause,
-          }),
-      });
+      const [baseTree, targetTree] = yield* Effect.all(
+        [
+          authBase
+            ? scanHashed(input.baseWorkspaceRoot!, authBase.realWorkspaceRoot, limit, filter)
+            : Effect.succeed(null),
+          scanHashed(w, authTarget.realWorkspaceRoot, limit, filter),
+        ],
+        { concurrency: "unbounded" },
+      );
 
       for (const d of targetTree.dirs) dirSet.add(d);
+      skipped.push(...targetTree.skipped);
 
-      for (const skipped of targetTree.skippedLargeFiles) skippedLargeFiles.push(skipped);
+      const baseMap = new Map<
+        string,
+        { readonly sha256: string; readonly executable: boolean; readonly absPath?: string }
+      >(
+        baseTree
+          ? [...baseTree.files.entries()]
+          : (input.baseEntries ?? []).map((b: C.LocalMirrorWorktreeDeltaBaseEntry) => [
+              b.relativePath,
+              b,
+            ]),
+      );
 
-      const computed = yield* Effect.forEach(
-        [...targetTree.files.values()],
-        (targetFile) =>
-          Effect.tryPromise({
-            try: async (): Promise<LocalMirrorWorktreeDeltaRecord | null> => {
-              const baseEntry = baseEntryMap.get(targetFile.relativePath);
+      push(
+        yield* Effect.forEach(
+          [...targetTree.files.values()],
+          (tf) =>
+            tryIo(w, "compress", async () => {
+              const base = baseMap.get(tf.relativePath);
 
-              if (baseEntry !== undefined && baseEntry.sha256 === targetFile.sha256) {
-                if (baseEntry.executable === targetFile.executable) return null;
+              if (base && base.sha256 === tf.sha256)
+                return base.executable === tf.executable
+                  ? null
+                  : chmodRec(tf.relativePath, tf.sha256, tf.executable);
+              const tr = await readRegularFileNoFollow(tf.absPath, limit);
 
-                return {
-                  op: LOCAL_MIRROR_DELTA_OP.CHMOD,
-                  relativePath: targetFile.relativePath,
-                  sha256: targetFile.sha256,
-                  executable: targetFile.executable,
-                  payload: new Uint8Array(0),
-                };
+              if (tr.kind !== "ok") return null;
+              const tSha = sha256Hex(tr.bytes);
+
+              if (base?.absPath) {
+                const br = await readRegularFileNoFollow(base.absPath, limit);
+
+                if (br.kind === "ok")
+                  return encodeMod(
+                    tf.relativePath,
+                    br.bytes,
+                    sha256Hex(br.bytes),
+                    tr.bytes,
+                    tSha,
+                    tr.executable,
+                  );
               }
 
-              const read = await readRegularFileNoFollow(targetFile.absPath, maxBulkFileBytes);
-
-              if (read.kind !== "ok") return null;
-
-              return encodeAddedOrReplacedRecord({
-                relativePath: targetFile.relativePath,
-                bytes: read.bytes,
-                sha256: sha256Hex(read.bytes),
-                executable: read.executable,
-              });
-            },
-            catch: (cause) =>
-              new LocalMirrorWorktreeDeltaIoError({
-                workspaceRoot: input.workspaceRoot,
-                operation: "compress",
-                cause,
-              }),
-          }),
-        { concurrency: DELTA_ENCODE_CONCURRENCY },
+              return encodeFull(tf.relativePath, tr.bytes, tSha, tr.executable);
+            }),
+          { concurrency: CONC },
+        ),
       );
 
-      for (const rec of computed) {
-        if (rec !== null) {
-          records.push(rec);
-          collectParentDirs(rec.relativePath);
-        }
-      }
-
-      for (const baseRel of baseEntryMap.keys()) {
-        if (!targetTree.files.has(baseRel)) {
-          records.push({
-            op: LOCAL_MIRROR_DELTA_OP.DELETE,
-            relativePath: baseRel,
-            sha256: ZERO_SHA256,
-            executable: false,
-            payload: new Uint8Array(0),
-          });
-        }
-      }
+      for (const rel of baseMap.keys()) if (!targetTree.files.has(rel)) records.push(delRec(rel));
     }
 
-    let resolvedTargetCommitSha = input.targetCommitSha;
+    let targetCommitSha = input.targetCommitSha;
 
-    if (resolvedTargetCommitSha === undefined) {
-      const headBuf = yield* Effect.promise(() =>
-        execGitBuffer(authorizedTarget.realWorkspaceRoot, ["rev-parse", "HEAD"]).catch(() => null),
-      );
+    if (!targetCommitSha) {
+      const head = (yield* runGit(authTarget.realWorkspaceRoot, ["rev-parse", "HEAD"], w).pipe(
+        Effect.orElseSucceed(() => null),
+      ))
+        ?.toString("utf8")
+        .trim();
 
-      if (headBuf !== null) {
-        const candidate = headBuf.toString("utf8").trim();
-
-        if (GIT_COMMIT_SHA_PATTERN.test(candidate)) {
-          resolvedTargetCommitSha = candidate;
-        }
-      }
+      if (head && SHA_RE.test(head)) targetCommitSha = head;
     }
 
-    let targetManifestRev: number | undefined;
+    const targetManifestRev = Option.isSome(packCacheOpt)
+      ? (yield* packCacheOpt.value.getCacheStats(w))?.revision
+      : undefined;
 
-    if (Option.isSome(packCacheOption)) {
-      const stats = yield* packCacheOption.value.getCacheStats(input.workspaceRoot);
-
-      if (stats !== null) {
-        targetManifestRev = stats.revision;
-      }
-    }
-
-    const meta: Types.Mutable<LocalMirrorWorktreeDeltaMeta> = {
-      workspaceRoot: input.workspaceRoot,
+    const meta: C.LocalMirrorWorktreeDeltaMeta = {
+      workspaceRoot: w,
       deltaCount: records.length,
-      skippedLargeFiles,
+      skippedLargeFiles: skipped,
       dirs: [...dedupeLeafDirectories([...dirSet])],
+      appliedFilter: filter,
+      ...(input.baseWorkspaceRoot !== undefined
+        ? { baseWorkspaceRoot: input.baseWorkspaceRoot }
+        : undefined),
+      ...(input.baseCommitSha !== undefined ? { baseCommitSha: input.baseCommitSha } : undefined),
+      ...(targetCommitSha !== undefined ? { targetCommitSha } : undefined),
+      ...(input.baseManifestRev !== undefined
+        ? { baseManifestRev: input.baseManifestRev }
+        : undefined),
+      ...(targetManifestRev !== undefined ? { targetManifestRev } : undefined),
     };
 
-    if (input.baseWorkspaceRoot !== undefined) {
-      meta.baseWorkspaceRoot = input.baseWorkspaceRoot;
-    }
-
-    if (input.baseCommitSha !== undefined) {
-      meta.baseCommitSha = input.baseCommitSha;
-    }
-
-    if (resolvedTargetCommitSha !== undefined) {
-      meta.targetCommitSha = resolvedTargetCommitSha;
-    }
-
-    if (input.baseManifestRev !== undefined) {
-      meta.baseManifestRev = input.baseManifestRev;
-    }
-
-    if (targetManifestRev !== undefined) {
-      meta.targetManifestRev = targetManifestRev;
-    }
-
-    const chunks = buildFramedDeltaChunks(meta, records);
-
-    return {
-      deltaCount: records.length,
-      stream: Stream.fromIterable(chunks),
-    };
+    return { deltaCount: records.length, stream: Stream.fromIterable(frameRecords(meta, records)) };
   });
 
   return LocalMirrorWorktreeDelta.of({ computeDeltaStream });

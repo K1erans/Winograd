@@ -1,613 +1,386 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Tests LocalMirrorPackCache against real temporary workspaces on disk.
 import * as NodeFSP from "node:fs/promises";
-import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
-import * as PlatformNodeCrypto from "@effect/platform-node/NodeCrypto";
-import * as NodeServices from "@effect/platform-node/NodeServices";
-import { LocalMirrorPackMetaSchema } from "@t3tools/contracts";
-import {
-  createPackFrameDecoder,
-  decodeDedupFileRecords,
-  decodePackFramePayload,
-  LOCAL_MIRROR_PACK_ENCODING,
-  LOCAL_MIRROR_PACK_FRAME_KIND,
-} from "@t3tools/shared/localMirrorPack";
-import type { WorkspaceWatchEvent, WorkspaceWatcher } from "@t3tools/shared/localMirrorWatcher";
+import * as Pack from "@t3tools/shared/localMirrorPack";
+import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 import { describe, expect, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
-import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
-import * as ServerInternalPaths from "../auth/serverInternalPaths.ts";
 import * as ServerConfig from "../config.ts";
-import * as KnownWorkspaces from "../workspace/KnownWorkspaces.ts";
-import * as LocalMirrorPackCache from "./LocalMirrorPackCache.ts";
-import * as LocalMirrorWorkspaceFence from "./LocalMirrorWorkspaceFence.ts";
-import * as WorkspaceWatchService from "./WorkspaceWatchService.ts";
+import * as PackCache from "./LocalMirrorPackCache.ts";
+import * as WatchSvc from "./WorkspaceWatchService.ts";
+import * as H from "./testHarness.ts";
 
-const decodePackMeta = Schema.decodeUnknownSync(Schema.fromJsonString(LocalMirrorPackMetaSchema));
+const E = Pack.LOCAL_MIRROR_PACK_ENCODING;
+const K = Pack.LOCAL_MIRROR_PACK_FRAME_KIND;
 
-function makePackCacheTestLayer(
-  allowedRoot: string,
-  options?: LocalMirrorPackCache.LocalMirrorPackCacheOptions,
-) {
-  const knownWorkspacesLayer = Layer.succeed(
-    KnownWorkspaces.KnownWorkspaces,
-    KnownWorkspaces.KnownWorkspaces.of({
-      contains: (candidate) =>
-        Effect.sync(() => {
-          const resolvedAllowed = NodePath.resolve(allowedRoot);
-          const resolvedCandidate = NodePath.resolve(candidate);
-
-          return (
-            resolvedCandidate === resolvedAllowed ||
-            resolvedCandidate.startsWith(`${resolvedAllowed}${NodePath.sep}`)
-          );
-        }),
-      assertContains: (candidate) =>
-        Effect.gen(function* () {
-          const resolvedAllowed = NodePath.resolve(allowedRoot);
-          const resolvedCandidate = NodePath.resolve(candidate);
-
-          if (
-            resolvedCandidate !== resolvedAllowed &&
-            !resolvedCandidate.startsWith(`${resolvedAllowed}${NodePath.sep}`)
-          ) {
-            return yield* new KnownWorkspaces.UnknownWorkspaceError({ cwd: candidate });
-          }
-
-          return resolvedCandidate;
-        }),
-    }),
-  );
-
-  const baseLayer = Layer.mergeAll(
-    NodeServices.layer,
-    ServerConfig.layerTest(allowedRoot, { prefix: "wino-pack-cache-test-" }).pipe(
-      Layer.provide(NodeServices.layer),
-    ),
-    knownWorkspacesLayer,
-  );
-
-  const fenceLayer = LocalMirrorWorkspaceFence.layer.pipe(
-    Layer.provide(
-      Layer.mergeAll(baseLayer, ServerInternalPaths.layer.pipe(Layer.provide(baseLayer))),
-    ),
-  );
-
-  return LocalMirrorPackCache.layer(options).pipe(
-    Layer.provide(Layer.mergeAll(baseLayer, fenceLayer)),
-  );
-}
-
-function collectFrames(
-  stream: Stream.Stream<Uint8Array, LocalMirrorPackCache.LocalMirrorPackCacheError>,
-) {
-  return Stream.runCollect(stream).pipe(
-    Effect.map((chunks) => {
-      const decoder = createPackFrameDecoder();
-      const frames = [];
-
-      for (const chunk of chunks) {
-        frames.push(...decoder.push(chunk));
-      }
-
-      expect(decoder.pendingBytes()).toBe(0);
-
-      return frames;
-    }),
-  );
-}
+const decMeta = (f: Pack.LocalMirrorPackFrame) =>
+  H.decodePackMeta(new TextDecoder().decode(Pack.decodePackFramePayload(f.encoding, f.payload)));
 
 describe("LocalMirrorPackCache", () => {
   it.live(
-    "serves cold on-the-fly packs then promotes to warm 4-shard Zstd packs with raw precompressed assets and compressed .glb",
+    "matches cold/warm Wave-1 shards (H1), cold includeWave0 (H2), raw .png vs zstd .glb, gzip warming (L2), and C1/M5 exclusions",
     () =>
-      Effect.gen(function* () {
-        const workspace = yield* Effect.promise(() =>
-          NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "wino-pack-cache-")),
-        );
+      H.withTempDir("wino-pack-cache-", (root) =>
+        H.withTempDir("wino-pack-outside-", (outside) => {
+          const stateBase = NodePath.join(root, ".t3-state");
 
-        const realWorkspace = yield* Effect.promise(() => NodeFSP.realpath(workspace));
-
-        yield* Effect.ensuring(
-          Effect.gen(function* () {
+          return Effect.gen(function* () {
+            const cfg = yield* ServerConfig.ServerConfig;
             yield* Effect.promise(async () => {
-              await NodeFSP.mkdir(NodePath.join(realWorkspace, "src", "nested"), {
-                recursive: true,
+              await H.writeFiles(root, {
+                "package.json": '{"name":"demo"}\n',
+                "src/nested/dup-a.ts": "export const same = 123;\n",
+                "src/nested/dup-b.ts": "export const same = 123;\n",
+                "src/mod-0.test.ts": "export const t = true;\n",
+                "assets/icon.png": Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3, 4]),
+                "assets/scene.glb": new TextEncoder().encode("glTF-vertex-".repeat(80)),
+                ...Object.fromEntries(
+                  Array.from({ length: 8 }, (_, i) => [
+                    `src/mod-${i}.ts`,
+                    `export const m${i} = "${"x".repeat(120)}";\n`,
+                  ]),
+                ),
               });
-              await NodeFSP.mkdir(NodePath.join(realWorkspace, "assets"), { recursive: true });
-              await NodeFSP.writeFile(
-                NodePath.join(realWorkspace, "package.json"),
-                '{"name":"demo"}\n',
-              );
+              await H.writeFiles(cfg.secretsDir, { "tok.key": "SECRET" });
+              await H.writeFiles(outside, { "ext.txt": "OUTSIDE" });
 
-              for (let i = 0; i < 8; i++) {
-                await NodeFSP.writeFile(
-                  NodePath.join(realWorkspace, "src", `mod-${i}.ts`),
-                  `export const mod${i} = "${"x".repeat(200)}";\n`,
+              if (symlinksSupported) {
+                await NodeFSP.symlink("../..", NodePath.join(root, "src/nested/up"));
+                await NodeFSP.symlink(
+                  `up/../${NodePath.basename(outside)}/ext.txt`,
+                  NodePath.join(root, "src/nested/chain.txt"),
                 );
               }
-
-              // Duplicate content for sha256 wire dedup
-              await NodeFSP.writeFile(
-                NodePath.join(realWorkspace, "src", "nested", "dup-a.ts"),
-                "export const same = 123;\n",
-              );
-              await NodeFSP.writeFile(
-                NodePath.join(realWorkspace, "src", "nested", "dup-b.ts"),
-                "export const same = 123;\n",
-              );
-
-              // Wave 2 test file
-              await NodeFSP.writeFile(
-                NodePath.join(realWorkspace, "src", "mod-0.test.ts"),
-                "export const testCase = true;\n",
-              );
-
-              // Wave 3 precompressed (.png -> enc=0 RAW) vs compressible binary (.glb -> enc=1 ZSTD)
-              await NodeFSP.writeFile(
-                NodePath.join(realWorkspace, "assets", "icon.png"),
-                Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3, 4, 5, 6, 7, 8]),
-              );
-              await NodeFSP.writeFile(
-                NodePath.join(realWorkspace, "assets", "scene.glb"),
-                new TextEncoder().encode("glTF-mesh-vertex-data-".repeat(80)),
-              );
             });
+            const cache = yield* PackCache.LocalMirrorPackCache;
 
-            const cache = yield* LocalMirrorPackCache.LocalMirrorPackCache;
-
-            // First cold request streams immediately as cold and kicks off async warm build.
-            const coldRes = yield* cache.streamPack({
-              workspaceRoot: realWorkspace,
+            const cold0 = yield* cache.streamPack({
+              workspaceRoot: root,
               encoding: "zstd",
-              wave: "0",
+              wave: "1",
+              shard: 0,
+              shards: 4,
+              includeWave0: true,
             });
 
-            expect(coldRes.cacheStatus).toBe("cold");
-            const coldFrames = yield* collectFrames(coldRes.stream);
-            expect(coldFrames[0]?.kind).toBe(LOCAL_MIRROR_PACK_FRAME_KIND.META);
-            expect(coldFrames.some((f) => f.kind === LOCAL_MIRROR_PACK_FRAME_KIND.WAVE0_DONE)).toBe(
-              true,
-            );
+            const cf = yield* H.collectPackFrames(cold0.stream);
+            expect([
+              cold0.cacheStatus,
+              cf[0]?.kind,
+              cf.at(-1)?.kind,
+              cf.some((f) => f.kind === K.WAVE0_DONE),
+              cf.some((f) => f.kind === K.WAVE1_DONE),
+            ]).toEqual(["cold", K.META, K.DONE, true, true]);
+            const cm = decMeta(cf[0]!);
+            expect([
+              cm.dirs.some((d) => d.includes("secrets")),
+              [...H.unpackPackFiles(cf, [K.WAVE0, K.WAVE1]).keys()].some((p) =>
+                p.includes("tok.key"),
+              ),
+            ]).toEqual([false, false]);
 
-            // Drain background warm build cleanly (no sleeps).
+            if (symlinksSupported)
+              expect([
+                Boolean(cm.symlinks?.some((s) => s.relativePath === "src/nested/chain.txt")),
+                Boolean(cm.skippedSymlinks?.some((s) => s.relativePath === "src/nested/chain.txt")),
+              ]).toEqual([false, true]);
+
+            const cold0W1 = [...H.unpackPackFiles(cf, [K.WAVE1]).keys()].sort();
             yield* cache.awaitPendingRebuilds();
+            const st = yield* cache.getCacheStats(root);
+            expect([st?.isWarm, st?.waveCounts]).toEqual([true, [1, 10, 1, 2]]);
 
-            const stats = yield* cache.getCacheStats(realWorkspace);
-            expect(stats?.isWarm).toBe(true);
-            expect(stats?.wave1Shards).toBe(4);
-            expect(stats?.waveCounts).toEqual([1, 10, 1, 2]);
+            const warm0 = yield* cache.streamPack({
+              workspaceRoot: root,
+              encoding: "zstd",
+              wave: "1",
+              shard: 0,
+              shards: 4,
+              expectedRevision: st!.revision,
+            });
 
-            // Subsequent Wave 1 sharded fetches hit the warm cache across all 4 shards.
-            const collectedWave1Paths: string[] = [];
-            let sawDedupPair = false;
+            expect([
+              warm0.cacheStatus,
+              [
+                ...H.unpackPackFiles(yield* H.collectPackFrames(warm0.stream), [K.WAVE1]).keys(),
+              ].sort(),
+            ]).toEqual(["warm", cold0W1]);
+            expect(
+              (yield* Effect.flip(
+                cache.streamPack({
+                  workspaceRoot: root,
+                  encoding: "zstd",
+                  wave: "1",
+                  shard: 0,
+                  shards: 4,
+                  expectedRevision: st!.revision + 99,
+                }),
+              ))._tag,
+            ).toBe("LocalMirrorPackRevisionMismatchError");
 
-            for (let shard = 0; shard < 4; shard++) {
-              const shardRes = yield* cache.streamPack({
-                workspaceRoot: realWorkspace,
+            const allW1: string[] = [];
+
+            for (let s = 0; s < 4; s++)
+              allW1.push(
+                ...H.unpackPackFiles(
+                  yield* H.collectPackFrames(
+                    (yield* cache.streamPack({
+                      workspaceRoot: root,
+                      encoding: "zstd",
+                      wave: "1",
+                      shard: s,
+                      shards: 4,
+                    })).stream,
+                  ),
+                  [K.WAVE1],
+                ).keys(),
+              );
+            expect([new Set(allW1).size, allW1.length]).toEqual([10, 10]);
+
+            const s1 = (yield* H.collectPackFrames(
+              (yield* cache.streamPack({
+                workspaceRoot: root,
                 encoding: "zstd",
                 wave: "1",
-                shard,
-                shards: 4,
-              });
-
-              expect(shardRes.cacheStatus).toBe("warm");
-              const frames = yield* collectFrames(shardRes.stream);
-
-              for (const frame of frames) {
-                if (frame.kind === LOCAL_MIRROR_PACK_FRAME_KIND.WAVE1) {
-                  expect(frame.encoding).toBe(LOCAL_MIRROR_PACK_ENCODING.ZSTD);
-
-                  const records = decodeDedupFileRecords(
-                    decodePackFramePayload(frame.encoding, frame.payload),
-                  );
-
-                  for (const rec of records) {
-                    collectedWave1Paths.push(...rec.paths);
-
-                    if (
-                      rec.paths.includes("src/nested/dup-a.ts") &&
-                      rec.paths.includes("src/nested/dup-b.ts")
-                    ) {
-                      sawDedupPair = true;
-                    }
-                  }
-                }
-              }
-            }
-
-            expect(collectedWave1Paths).toHaveLength(10);
-            expect(sawDedupPair).toBe(true);
-
-            // Wave 3 sends .png raw (enc=0) and keeps .glb Zstd-compressed (enc=1).
-            const wave3Res = yield* cache.streamPack({
-              workspaceRoot: realWorkspace,
-              encoding: "zstd",
-              wave: "3",
-            });
-
-            expect(wave3Res.cacheStatus).toBe("warm");
-            const wave3Frames = yield* collectFrames(wave3Res.stream);
-
-            const wave3DataFrames = wave3Frames.filter(
-              (f) => f.kind === LOCAL_MIRROR_PACK_FRAME_KIND.WAVE3,
-            );
-
-            const pngFrame = wave3DataFrames.find((frame) => {
-              const recs = decodeDedupFileRecords(
-                decodePackFramePayload(frame.encoding, frame.payload),
+                shard: 0,
+                shards: 1,
+              })).stream,
+            ))
+              .filter((f) => f.kind === K.WAVE1)
+              .flatMap((f) =>
+                Pack.decodeDedupFileRecords(Pack.decodePackFramePayload(f.encoding, f.payload)),
               );
 
-              return recs.some((r) => r.paths.includes("assets/icon.png"));
-            });
+            expect(
+              s1.some(
+                (r) =>
+                  r.paths.includes("src/nested/dup-a.ts") &&
+                  r.paths.includes("src/nested/dup-b.ts"),
+              ),
+            ).toBe(true);
 
-            const glbFrame = wave3DataFrames.find((frame) => {
-              const recs = decodeDedupFileRecords(
-                decodePackFramePayload(frame.encoding, frame.payload),
-              );
+            const w3 = (yield* H.collectPackFrames(
+              (yield* cache.streamPack({ workspaceRoot: root, encoding: "zstd", wave: "3" }))
+                .stream,
+            )).filter((f) => f.kind === K.WAVE3);
 
-              return recs.some((r) => r.paths.includes("assets/scene.glb"));
-            });
+            const encOf = (rel: string) =>
+              w3.find((f) =>
+                Pack.decodeDedupFileRecords(
+                  Pack.decodePackFramePayload(f.encoding, f.payload),
+                ).some((r) => r.paths.includes(rel)),
+              )?.encoding;
 
-            expect(pngFrame?.encoding).toBe(LOCAL_MIRROR_PACK_ENCODING.RAW);
-            expect(glbFrame?.encoding).toBe(LOCAL_MIRROR_PACK_ENCODING.ZSTD);
+            expect([encOf("assets/icon.png"), encOf("assets/scene.glb")]).toEqual([E.RAW, E.ZSTD]);
 
-            // Gzip fallback works cleanly.
-            const gzipRes = yield* cache.streamPack({
-              workspaceRoot: realWorkspace,
+            const gzCold = yield* cache.streamPack({
+              workspaceRoot: root,
               encoding: "gzip",
               wave: "all",
             });
 
-            const gzipFrames = yield* collectFrames(gzipRes.stream);
-
-            const metaPayload = decodePackFramePayload(
-              gzipFrames[0]!.encoding,
-              gzipFrames[0]!.payload,
-            );
-
-            const meta = decodePackMeta(new TextDecoder().decode(metaPayload));
-            expect(meta.leafDirs).toEqual(["assets", "src/nested"]);
+            expect(gzCold.cacheStatus).toBe("cold");
+            yield* H.collectPackFrames(gzCold.stream);
+            yield* cache.awaitPendingRebuilds();
             expect(
-              gzipFrames.some(
-                (f) =>
-                  f.kind === LOCAL_MIRROR_PACK_FRAME_KIND.WAVE1 &&
-                  f.encoding === LOCAL_MIRROR_PACK_ENCODING.GZIP,
-              ),
-            ).toBe(true);
-          }).pipe(Effect.provide(makePackCacheTestLayer(realWorkspace))),
-          Effect.promise(() => NodeFSP.rm(workspace, { recursive: true, force: true })),
-        );
-      }),
+              (yield* cache.streamPack({ workspaceRoot: root, encoding: "gzip", wave: "0" }))
+                .cacheStatus,
+            ).toBe("warm");
+          }).pipe(Effect.provide(H.makeMirrorServicesLayer([root], { configBaseDir: stateBase })));
+        }),
+      ),
   );
 
   it.live(
-    "invalidates single edits via dirty overlay without rebuilding base, and rebuilds asynchronously once dirty > 5%",
+    "emits suppressedBasePaths & sharded dirty overlay (H3), handles oversized dirty files (M3), nulls dirty warm meta (M4), and rebuilds >5% with monotonic revision (H4/L1)",
     () =>
-      Effect.gen(function* () {
-        const workspace = yield* Effect.promise(() =>
-          NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "wino-pack-dirty-")),
-        );
-
-        const realWorkspace = yield* Effect.promise(() => NodeFSP.realpath(workspace));
-
-        yield* Effect.ensuring(
-          Effect.gen(function* () {
-            yield* Effect.promise(async () => {
-              await NodeFSP.mkdir(NodePath.join(realWorkspace, "src"), { recursive: true });
-
-              // 40 files so 1 edit = 2.5% (below 5% threshold), 3 edits = 7.5% (exceeds 5% threshold).
-              for (let i = 0; i < 40; i++) {
-                await NodeFSP.writeFile(
-                  NodePath.join(realWorkspace, "src", `f-${i}.ts`),
+      H.withTempDir("wino-pack-dirty-", (root) =>
+        Effect.gen(function* () {
+          yield* Effect.promise(() =>
+            H.writeFiles(
+              root,
+              Object.fromEntries(
+                Array.from({ length: 40 }, (_, i) => [
+                  `src/f-${i}.ts`,
                   `export const v${i} = 1;\n`,
-                );
-              }
-            });
-
-            const cache = yield* LocalMirrorPackCache.LocalMirrorPackCache;
-            const initial = yield* cache.warmWorkspace({ workspaceRoot: realWorkspace });
-            expect(initial.isWarm).toBe(true);
-            expect(initial.rebuildCount).toBe(1);
-            expect(initial.dirtyCount).toBe(0);
-
-            // Modify 1 file (2.5% < 5%): should use dirty overlay WITHOUT rebuilding base pack.
-            yield* Effect.promise(() =>
-              NodeFSP.writeFile(
-                NodePath.join(realWorkspace, "src", "f-0.ts"),
-                "export const v0 = 999;\n",
+                ]),
               ),
-            );
-            yield* cache.markDirty({
-              workspaceRoot: realWorkspace,
-              paths: ["src/f-0.ts"],
-              kind: "modified",
-            });
-            yield* cache.awaitPendingRebuilds();
+            ),
+          );
+          const cache = yield* PackCache.LocalMirrorPackCache;
+          const init = yield* cache.warmWorkspace({ workspaceRoot: root, maxBulkFileBytes: 1024 });
+          expect([
+            init.isWarm,
+            init.revision,
+            (yield* cache.getWarmPackMeta(root, { maxBulkFileBytes: 1024 })) !== null,
+            yield* cache.getWarmPackMeta(root, { maxBulkFileBytes: 512 }),
+          ]).toEqual([true, 1, true, null]);
 
-            const afterSingleEdit = yield* cache.getCacheStats(realWorkspace);
-            expect(afterSingleEdit?.rebuildCount).toBe(1);
-            expect(afterSingleEdit?.dirtyCount).toBe(1);
+          const rel = "src/f-0.ts";
+          yield* Effect.promise(() =>
+            NodeFSP.writeFile(NodePath.join(root, rel), "export const v0 = 999;\n"),
+          );
+          yield* cache.markDirty({ workspaceRoot: root, paths: [rel], kind: "modified" });
+          yield* cache.awaitPendingRebuilds();
+          expect(yield* cache.getWarmPackMeta(root, { maxBulkFileBytes: 1024 })).toBeNull();
 
-            // Pack stream must include OVERLAY with the updated file content.
-            const packWithOverlay = yield* cache.streamPack({
-              workspaceRoot: realWorkspace,
-              encoding: "zstd",
-              wave: "all",
-            });
-
-            expect(packWithOverlay.cacheStatus).toBe("warm");
-            const overlayFrames = yield* collectFrames(packWithOverlay.stream);
-
-            const overlayData = overlayFrames.filter(
-              (f) => f.kind === LOCAL_MIRROR_PACK_FRAME_KIND.OVERLAY,
-            );
-
-            expect(overlayData.length).toBeGreaterThan(0);
-
-            const overlayRecords = overlayData.flatMap((f) =>
-              decodeDedupFileRecords(decodePackFramePayload(f.encoding, f.payload)),
-            );
-
-            const updatedRec = overlayRecords.find((r) => r.paths.includes("src/f-0.ts"));
-            expect(new TextDecoder().decode(updatedRec?.bytes)).toBe("export const v0 = 999;\n");
-
-            // Delete 1 file (still 2/40 = 5.0%, not > 5%) -> emits OVERLAY_DELETES without rebuild.
-            yield* Effect.promise(() =>
-              NodeFSP.unlink(NodePath.join(realWorkspace, "src", "f-1.ts")),
-            );
-            yield* cache.markDirty({
-              workspaceRoot: realWorkspace,
-              paths: ["src/f-1.ts"],
-              kind: "deleted",
-            });
-            yield* cache.awaitPendingRebuilds();
-
-            const afterDelete = yield* cache.getCacheStats(realWorkspace);
-            expect(afterDelete?.rebuildCount).toBe(1);
-            expect(afterDelete?.dirtyCount).toBe(2);
-
-            const packWithDelete = yield* cache.streamPack({
-              workspaceRoot: realWorkspace,
+          const w0 = yield* H.collectPackFrames(
+            (yield* cache.streamPack({
+              workspaceRoot: root,
               encoding: "zstd",
               wave: "0",
-            });
+              maxBulkFileBytes: 1024,
+            })).stream,
+          );
 
-            const deleteFrames = yield* collectFrames(packWithDelete.stream);
+          expect(decMeta(w0[0]!).suppressedBasePaths).toEqual([rel]);
 
-            const overlayDeleteFrame = deleteFrames.find(
-              (f) => f.kind === LOCAL_MIRROR_PACK_FRAME_KIND.OVERLAY_DELETES,
-            );
+          const sf = yield* H.collectPackFrames(
+            (yield* cache.streamPack({
+              workspaceRoot: root,
+              encoding: "zstd",
+              wave: "1",
+              shard: Pack.shardIndexForLocalMirrorPath(rel, 4),
+              shards: 4,
+              maxBulkFileBytes: 1024,
+            })).stream,
+          );
 
-            expect(overlayDeleteFrame).toBeDefined();
+          expect(new TextDecoder().decode(H.unpackPackFiles(sf, [K.OVERLAY]).get(rel))).toBe(
+            "export const v0 = 999;\n",
+          );
 
-            const deletedPaths = JSON.parse(
-              new TextDecoder().decode(
-                decodePackFramePayload(overlayDeleteFrame!.encoding, overlayDeleteFrame!.payload),
-              ),
-            );
+          yield* Effect.promise(() =>
+            NodeFSP.writeFile(NodePath.join(root, "src/f-1.ts"), Buffer.alloc(2048, 0x41)),
+          );
+          yield* cache.markDirty({ workspaceRoot: root, paths: ["src/f-1.ts"], kind: "modified" });
 
-            expect(deletedPaths).toEqual(["src/f-1.ts"]);
+          const bf = yield* H.collectPackFrames(
+            (yield* cache.streamPack({
+              workspaceRoot: root,
+              encoding: "zstd",
+              wave: "0",
+              maxBulkFileBytes: 1024,
+            })).stream,
+          );
 
-            // Third dirty file crosses > 5% (3/40 = 7.5%) -> triggers async rebuild & clears overlay!
-            yield* Effect.promise(() =>
-              NodeFSP.writeFile(
-                NodePath.join(realWorkspace, "src", "f-2.ts"),
-                "export const v2 = 42;\n",
-              ),
-            );
-            yield* cache.markDirty({
-              workspaceRoot: realWorkspace,
-              paths: ["src/f-2.ts"],
-              kind: "modified",
-            });
-            yield* cache.awaitPendingRebuilds();
+          expect(
+            decMeta(bf[0]!).skippedLargeFiles.some((s) => s.relativePath === "src/f-1.ts"),
+          ).toBe(true);
+          const delF = bf.find((f) => f.kind === K.OVERLAY_DELETES)!;
+          expect(
+            JSON.parse(
+              new TextDecoder().decode(Pack.decodePackFramePayload(delF.encoding, delF.payload)),
+            ),
+          ).toContain("src/f-1.ts");
 
-            const afterRebuild = yield* cache.getCacheStats(realWorkspace);
-            expect(afterRebuild?.rebuildCount).toBe(2);
-            expect(afterRebuild?.dirtyCount).toBe(0);
-          }).pipe(Effect.provide(makePackCacheTestLayer(realWorkspace))),
-          Effect.promise(() => NodeFSP.rm(workspace, { recursive: true, force: true })),
-        );
-      }),
+          const rev0 = (yield* cache.getCacheStats(root))!.revision;
+          yield* Effect.promise(() =>
+            NodeFSP.writeFile(NodePath.join(root, "src/f-2.ts"), "export const v2 = 42;\n"),
+          );
+          yield* cache.markDirty({ workspaceRoot: root, paths: ["src/f-2.ts"], kind: "modified" });
+          yield* cache.awaitPendingRebuilds();
+          const after = yield* cache.getCacheStats(root);
+          expect([after?.rebuildCount, after?.dirtyCount, after!.revision > rev0]).toEqual([
+            2,
+            0,
+            true,
+          ]);
+        }).pipe(
+          Effect.provide(
+            H.makeMirrorServicesLayer([root], { packCacheOptions: { safetyValveMaxFiles: 100 } }),
+          ),
+        ),
+      ),
   );
 
-  it.live(
-    "invalidates warm pack cache automatically when external remote disk edits fire through WorkspaceWatchService",
-    () =>
-      Effect.gen(function* () {
-        const workspace = yield* Effect.promise(() =>
-          NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "wino-pack-watch-")),
-        );
+  it.live("enforces safety valve (H6) and invalidates via pathsOnly watch subscription (M10)", () =>
+    H.withTempDir("wino-pack-sv-", (root) => {
+      const manual = H.createManualWatcher();
+      let sawPathsOnly = false;
+      const done = Deferred.makeUnsafe<void>();
+      let count = 0;
 
-        const realWorkspace = yield* Effect.promise(() => NodeFSP.realpath(workspace));
+      const base = H.makeMirrorServicesLayer([root], {
+        watcher: manual.watcher,
+        packCacheOptions: { safetyValveMaxFiles: 5 },
+      });
 
-        const listeners = new Map<string, Set<(event: WorkspaceWatchEvent) => void>>();
+      const wrapped = Layer.effect(
+        WatchSvc.WorkspaceWatchService,
+        Effect.map(WatchSvc.WorkspaceWatchService, (inner) =>
+          WatchSvc.WorkspaceWatchService.of({
+            watch: (input) => {
+              if (input.pathsOnly) sawPathsOnly = true;
 
-        const watcher: WorkspaceWatcher = {
-          watchDirectory(directoryPath, onEvent) {
-            let set = listeners.get(directoryPath);
-
-            if (!set) {
-              set = new Set();
-              listeners.set(directoryPath, set);
-            }
-
-            set.add(onEvent);
-
-            return {
-              close() {
-                set?.delete(onEvent);
-              },
-            };
-          },
-        };
-
-        const emit = (directoryPath: string, event: WorkspaceWatchEvent) => {
-          const set = listeners.get(directoryPath);
-
-          if (!set) return;
-
-          for (const listener of set) listener(event);
-        };
-
-        const secondEventPulled = yield* Deferred.make<void>();
-        let watchCalls = 0;
-        let pulledEvents = 0;
-
-        const knownWorkspacesLayer = Layer.succeed(
-          KnownWorkspaces.KnownWorkspaces,
-          KnownWorkspaces.KnownWorkspaces.of({
-            contains: (candidate) =>
-              Effect.sync(() => {
-                const resolvedAllowed = NodePath.resolve(realWorkspace);
-                const resolvedCandidate = NodePath.resolve(candidate);
-
-                return (
-                  resolvedCandidate === resolvedAllowed ||
-                  resolvedCandidate.startsWith(`${resolvedAllowed}${NodePath.sep}`)
-                );
-              }),
-            assertContains: (candidate) =>
-              Effect.gen(function* () {
-                const resolvedAllowed = NodePath.resolve(realWorkspace);
-                const resolvedCandidate = NodePath.resolve(candidate);
-
-                if (
-                  resolvedCandidate !== resolvedAllowed &&
-                  !resolvedCandidate.startsWith(`${resolvedAllowed}${NodePath.sep}`)
-                ) {
-                  return yield* new KnownWorkspaces.UnknownWorkspaceError({ cwd: candidate });
-                }
-
-                return resolvedCandidate;
-              }),
-          }),
-        );
-
-        const baseLayer = Layer.mergeAll(
-          NodeServices.layer,
-          PlatformNodeCrypto.layer,
-          ServerConfig.layerTest(realWorkspace, { prefix: "wino-pack-watch-test-" }).pipe(
-            Layer.provide(NodeServices.layer),
-          ),
-          knownWorkspacesLayer,
-        );
-
-        const fenceLayer = LocalMirrorWorkspaceFence.layer.pipe(
-          Layer.provide(
-            Layer.mergeAll(baseLayer, ServerInternalPaths.layer.pipe(Layer.provide(baseLayer))),
-          ),
-        );
-
-        const watchLayer = Layer.effect(
-          WorkspaceWatchService.WorkspaceWatchService,
-          Effect.gen(function* () {
-            const inner = yield* WorkspaceWatchService.WorkspaceWatchService;
-
-            return WorkspaceWatchService.WorkspaceWatchService.of({
-              watch: (input) => {
-                watchCalls += 1;
-
-                return inner.watch(input).pipe(
-                  Effect.map((stream) =>
-                    Stream.tap(stream, () =>
-                      Effect.sync(() => {
-                        pulledEvents += 1;
-
-                        if (pulledEvents >= 2) {
-                          Deferred.doneUnsafe(secondEventPulled, Exit.void);
-                        }
-                      }),
-                    ),
+              return inner.watch(input).pipe(
+                Effect.map((s) =>
+                  Stream.tap(s, () =>
+                    Effect.sync(() => {
+                      if (++count >= 2) Deferred.doneUnsafe(done, Exit.void);
+                    }),
                   ),
-                );
-              },
-            });
+                ),
+              );
+            },
           }),
-        ).pipe(
-          Layer.provide(
-            WorkspaceWatchService.layer({ watcher }).pipe(
-              Layer.provide(Layer.mergeAll(baseLayer, fenceLayer)),
+        ),
+      ).pipe(Layer.provide(base));
+
+      return Effect.gen(function* () {
+        yield* Effect.promise(() =>
+          H.writeFiles(
+            root,
+            Object.fromEntries(
+              Array.from({ length: 6 }, (_, i) => [`src/f-${i}.ts`, `export const x = ${i};\n`]),
             ),
           ),
         );
-
-        const testLayer = LocalMirrorPackCache.layer().pipe(
-          Layer.provide(Layer.mergeAll(baseLayer, fenceLayer, watchLayer)),
+        const cache = yield* PackCache.LocalMirrorPackCache;
+        expect(
+          (yield* Effect.flip(
+            cache.streamPack({ workspaceRoot: root, encoding: "zstd", wave: "all" }),
+          ))._tag,
+        ).toBe("LocalMirrorPackTooLargeError");
+        yield* cache.warmWorkspace({ workspaceRoot: root, allowOverSafetyValve: true });
+        expect(sawPathsOnly).toBe(true);
+        yield* Effect.promise(() =>
+          H.writeFiles(root, {
+            "src/f-0.ts": "export const x = 99;\n",
+            "src/f-1.ts": "export const x = 88;\n",
+          }),
         );
+        manual.emit(NodePath.join(root, "src"), { kind: "change", fileName: "f-0.ts" });
+        manual.emit(NodePath.join(root, "src"), { kind: "change", fileName: "f-1.ts" });
+        yield* Deferred.await(done);
 
-        yield* Effect.ensuring(
-          Effect.gen(function* () {
-            const srcDir = NodePath.join(realWorkspace, "src");
+        const res = yield* cache.streamPack({
+          workspaceRoot: root,
+          encoding: "zstd",
+          wave: "all",
+          allowOverSafetyValve: true,
+        });
 
-            yield* Effect.promise(async () => {
-              await NodeFSP.mkdir(srcDir, { recursive: true });
-
-              for (let i = 0; i < 40; i++) {
-                await NodeFSP.writeFile(
-                  NodePath.join(srcDir, `file-${i}.ts`),
-                  `export const v${i} = "initial";\n`,
-                );
-              }
-            });
-
-            const cache = yield* LocalMirrorPackCache.LocalMirrorPackCache;
-            const initial = yield* cache.warmWorkspace({ workspaceRoot: realWorkspace });
-            expect(initial.isWarm).toBe(true);
-            expect(watchCalls).toBe(1);
-
-            // Simulate external agent/git edits directly on disk (without calling HTTP endpoints).
-            yield* Effect.promise(() =>
-              NodeFSP.writeFile(
-                NodePath.join(srcDir, "file-0.ts"),
-                'export const v0 = "edited-by-agent";\n',
-              ),
-            );
-            emit(srcDir, { kind: "change", fileName: "file-0.ts" });
-
-            // Second event acts as a deterministic Stream.runForEach completion barrier for event 1.
-            yield* Effect.promise(() =>
-              NodeFSP.writeFile(
-                NodePath.join(srcDir, "file-1.ts"),
-                'export const v1 = "edited-by-git";\n',
-              ),
-            );
-            emit(srcDir, { kind: "change", fileName: "file-1.ts" });
-
-            yield* Deferred.await(secondEventPulled);
-
-            const statsAfterEdit = yield* cache.getCacheStats(realWorkspace);
-            expect(statsAfterEdit?.dirtyCount).toBeGreaterThanOrEqual(1);
-
-            const packRes = yield* cache.streamPack({
-              workspaceRoot: realWorkspace,
-              encoding: "zstd",
-              wave: "all",
-            });
-
-            expect(packRes.cacheStatus).toBe("warm");
-            const frames = yield* collectFrames(packRes.stream);
-
-            const overlayRecords = frames
-              .filter((f) => f.kind === LOCAL_MIRROR_PACK_FRAME_KIND.OVERLAY)
-              .flatMap((f) =>
-                decodeDedupFileRecords(decodePackFramePayload(f.encoding, f.payload)),
-              );
-
-            const editedRec = overlayRecords.find((r) => r.paths.includes("src/file-0.ts"));
-            expect(new TextDecoder().decode(editedRec?.bytes)).toBe(
-              'export const v0 = "edited-by-agent";\n',
-            );
-          }).pipe(Effect.provide(testLayer)),
-          Effect.promise(() => NodeFSP.rm(workspace, { recursive: true, force: true })),
-        );
-      }),
+        expect(
+          new TextDecoder().decode(
+            H.unpackPackFiles(yield* H.collectPackFrames(res.stream), [K.OVERLAY]).get(
+              "src/f-0.ts",
+            ),
+          ),
+        ).toBe("export const x = 99;\n");
+      }).pipe(
+        Effect.provide(
+          PackCache.layer({ safetyValveMaxFiles: 5 }).pipe(
+            Layer.provide(Layer.mergeAll(base, wrapped)),
+          ),
+        ),
+      );
+    }),
   );
 });

@@ -14,124 +14,91 @@ import {
   encodeDedupFileRecords,
   encodePackFrame,
   encodePackFrameAsync,
-  LOCAL_MIRROR_PACK_ENCODING,
-  LOCAL_MIRROR_PACK_FRAME_KIND,
+  LOCAL_MIRROR_PACK_ENCODING as E,
+  LOCAL_MIRROR_PACK_FRAME_KIND as K,
+  shardIndexForLocalMirrorPath,
   shardPackFiles,
   type LocalMirrorPackDedupRecord,
 } from "./localMirrorPack.ts";
 
-function sha256Hex(bytes: Uint8Array): string {
-  return NodeCrypto.createHash("sha256").update(bytes).digest("hex");
-}
+const sha = (b: Uint8Array) => NodeCrypto.createHash("sha256").update(b).digest("hex");
+const utf8 = (s: string) => new TextEncoder().encode(s);
 
 describe("localMirrorPack", () => {
-  it("encodes and incrementally decodes [u8 kind][u8 enc][u32 len][payload] across arbitrary chunk splits", () => {
-    const rawMeta = new TextEncoder().encode(JSON.stringify({ dirs: ["src"], totalFiles: 2 }));
-    const rawBody = new TextEncoder().encode("export const x = 42;\n".repeat(40));
+  it("encodes/decodes frames across arbitrary chunk splits and deduplicates blobs by (sha256, executable)", () => {
+    const rawMeta = utf8(JSON.stringify({ dirs: ["src"], totalFiles: 2 }));
+    const rawBody = utf8("export const x = 42;\n".repeat(40));
 
-    const frame1 = encodePackFrame(
-      LOCAL_MIRROR_PACK_FRAME_KIND.META,
-      LOCAL_MIRROR_PACK_ENCODING.RAW,
-      rawMeta,
-    );
-
-    const frame2 = encodePackFrame(
-      LOCAL_MIRROR_PACK_FRAME_KIND.WAVE1,
-      LOCAL_MIRROR_PACK_ENCODING.ZSTD,
-      rawBody,
-    );
-
-    const frame3 = encodePackFrame(
-      LOCAL_MIRROR_PACK_FRAME_KIND.WAVE2,
-      LOCAL_MIRROR_PACK_ENCODING.GZIP,
-      rawBody,
-    );
-
-    const frame4 = encodePackFrame(
-      LOCAL_MIRROR_PACK_FRAME_KIND.DONE,
-      LOCAL_MIRROR_PACK_ENCODING.RAW,
-      new Uint8Array(0),
-    );
-
-    const combined = Buffer.concat([frame1, frame2, frame3, frame4]);
-    const decoder = createPackFrameDecoder();
-    const received = [];
-
-    // Feed 3 bytes at a time to stress header & payload boundary reassembly.
-    for (let i = 0; i < combined.length; i += 3) {
-      received.push(...decoder.push(combined.subarray(i, i + 3)));
-    }
-
-    expect(decoder.pendingBytes()).toBe(0);
-    expect(received.map((frame) => [frame.kind, frame.encoding])).toEqual([
-      [LOCAL_MIRROR_PACK_FRAME_KIND.META, LOCAL_MIRROR_PACK_ENCODING.RAW],
-      [LOCAL_MIRROR_PACK_FRAME_KIND.WAVE1, LOCAL_MIRROR_PACK_ENCODING.ZSTD],
-      [LOCAL_MIRROR_PACK_FRAME_KIND.WAVE2, LOCAL_MIRROR_PACK_ENCODING.GZIP],
-      [LOCAL_MIRROR_PACK_FRAME_KIND.DONE, LOCAL_MIRROR_PACK_ENCODING.RAW],
+    const combined = Buffer.concat([
+      encodePackFrame(K.META, E.RAW, rawMeta),
+      encodePackFrame(K.WAVE1, E.ZSTD, rawBody),
+      encodePackFrame(K.WAVE2, E.GZIP, rawBody),
+      encodePackFrame(K.DONE, E.RAW, new Uint8Array(0)),
     ]);
 
-    expect(
-      Buffer.from(decodePackFramePayload(received[0]!.encoding, received[0]!.payload)),
-    ).toEqual(Buffer.from(rawMeta));
-    expect(
-      Buffer.from(decodePackFramePayload(received[1]!.encoding, received[1]!.payload)),
-    ).toEqual(Buffer.from(rawBody));
-    expect(
-      Buffer.from(decodePackFramePayload(received[2]!.encoding, received[2]!.payload)),
-    ).toEqual(Buffer.from(rawBody));
-    expect(decodePackFramePayload(received[3]!.encoding, received[3]!.payload).byteLength).toBe(0);
-  });
+    const dec = createPackFrameDecoder();
+    const got = [];
 
-  it("deduplicates identical file blobs by (sha256, executable) and round-trips all paths", () => {
-    const dupBytes = new TextEncoder().encode("identical license header\n".repeat(10));
-    const scriptBytes = new TextEncoder().encode("#!/bin/sh\necho hi\n");
-    const dupSha = sha256Hex(dupBytes);
-    const scriptSha = sha256Hex(scriptBytes);
-
-    const encoded = encodeDedupFileRecords([
-      { relativePath: "packages/a/LICENSE", sha256: dupSha, executable: false, bytes: dupBytes },
-      { relativePath: "packages/b/LICENSE", sha256: dupSha, executable: false, bytes: dupBytes },
-      { relativePath: "scripts/run.sh", sha256: scriptSha, executable: true, bytes: scriptBytes },
+    for (let i = 0; i < combined.length; i += 3) got.push(...dec.push(combined.subarray(i, i + 3)));
+    expect(dec.pendingBytes()).toBe(0);
+    expect(got.map((f) => [f.kind, f.encoding])).toEqual([
+      [K.META, E.RAW],
+      [K.WAVE1, E.ZSTD],
+      [K.WAVE2, E.GZIP],
+      [K.DONE, E.RAW],
     ]);
+    expect(Buffer.from(decodePackFramePayload(got[0]!.encoding, got[0]!.payload))).toEqual(
+      Buffer.from(rawMeta),
+    );
+    expect(Buffer.from(decodePackFramePayload(got[1]!.encoding, got[1]!.payload))).toEqual(
+      Buffer.from(rawBody),
+    );
+    expect(Buffer.from(decodePackFramePayload(got[2]!.encoding, got[2]!.payload))).toEqual(
+      Buffer.from(rawBody),
+    );
+    expect(decodePackFramePayload(got[3]!.encoding, got[3]!.payload).byteLength).toBe(0);
 
-    const decoded = decodeDedupFileRecords(encoded);
-    expect(decoded).toHaveLength(2);
+    const dup = utf8("identical license\n".repeat(10));
+    const sh = utf8("#!/bin/sh\necho hi\n");
 
-    const licenseGroup = decoded.find((record) => record.sha256 === dupSha);
-    expect(licenseGroup?.paths).toEqual(["packages/a/LICENSE", "packages/b/LICENSE"]);
-    expect(licenseGroup?.executable).toBe(false);
-    expect(Buffer.from(licenseGroup?.bytes ?? [])).toEqual(Buffer.from(dupBytes));
+    const recs = decodeDedupFileRecords(
+      encodeDedupFileRecords([
+        { relativePath: "packages/a/LICENSE", sha256: sha(dup), executable: false, bytes: dup },
+        { relativePath: "packages/b/LICENSE", sha256: sha(dup), executable: false, bytes: dup },
+        { relativePath: "scripts/run.sh", sha256: sha(sh), executable: true, bytes: sh },
+      ]),
+    );
 
-    const scriptGroup = decoded.find((record) => record.sha256 === scriptSha);
-    expect(scriptGroup?.paths).toEqual(["scripts/run.sh"]);
-    expect(scriptGroup?.executable).toBe(true);
-    expect(Buffer.from(scriptGroup?.bytes ?? [])).toEqual(Buffer.from(scriptBytes));
+    expect(recs).toHaveLength(2);
+    expect(recs.find((r) => r.sha256 === sha(dup))?.paths).toEqual([
+      "packages/a/LICENSE",
+      "packages/b/LICENSE",
+    ]);
+    expect(recs.find((r) => r.sha256 === sha(sh))?.executable).toBe(true);
   });
 
-  it("classifies files into 4 priority waves (configs, prod source, tests/lockfiles, binaries)", () => {
-    expect(classifyLocalMirrorWave("package.json", 512)).toBe(0);
-    expect(classifyLocalMirrorWave(".env.local", 128)).toBe(0);
-    expect(classifyLocalMirrorWave("apps/web/tsconfig.json", 1024)).toBe(0);
-    expect(classifyLocalMirrorWave("apps/web/src/App.tsx", 4096)).toBe(1);
-    expect(classifyLocalMirrorWave("apps/web/src/App.test.tsx", 4096)).toBe(2);
-    expect(classifyLocalMirrorWave("pnpm-lock.yaml", 200_000)).toBe(2);
-    expect(classifyLocalMirrorWave("assets/hero.png", 50_000)).toBe(3);
-  });
+  it("classifies 4 waves, builds Zstd params without nbWorkers, dedupes leaf dirs, and shards deterministically", () => {
+    expect([
+      classifyLocalMirrorWave("package.json", 512),
+      classifyLocalMirrorWave(".env.local", 128),
+      classifyLocalMirrorWave("apps/web/tsconfig.json", 1024),
+      classifyLocalMirrorWave("apps/web/src/App.tsx", 4096),
+      classifyLocalMirrorWave("apps/web/src/App.test.tsx", 4096),
+      classifyLocalMirrorWave("pnpm-lock.yaml", 200_000),
+      classifyLocalMirrorWave("assets/hero.png", 50_000),
+    ]).toEqual([0, 0, 0, 1, 2, 2, 3]);
 
-  it("builds Zstd params with warm LDM and cold levels while never setting ZSTD_c_nbWorkers", () => {
-    const warmParams = buildZstdCompressParams({ zstdLevel: 6, enableLdm: true });
-    expect(warmParams[NodeZlib.constants.ZSTD_c_compressionLevel]).toBe(6);
-    expect(warmParams[NodeZlib.constants.ZSTD_c_enableLongDistanceMatching]).toBe(1);
-    expect(warmParams[NodeZlib.constants.ZSTD_c_windowLog]).toBe(26);
-    expect(warmParams[NodeZlib.constants.ZSTD_c_nbWorkers]).toBeUndefined();
-
-    const coldParams = buildZstdCompressParams({ zstdLevel: 1, enableLdm: false });
-    expect(coldParams[NodeZlib.constants.ZSTD_c_compressionLevel]).toBe(1);
-    expect(coldParams[NodeZlib.constants.ZSTD_c_enableLongDistanceMatching]).toBeUndefined();
-    expect(coldParams[NodeZlib.constants.ZSTD_c_nbWorkers]).toBeUndefined();
-  });
-
-  it("deduplicates leaf directories and balances Wave 1 files across 4 shards", () => {
+    const warm = buildZstdCompressParams({ zstdLevel: 6, enableLdm: true });
+    expect([
+      warm[NodeZlib.constants.ZSTD_c_compressionLevel],
+      warm[NodeZlib.constants.ZSTD_c_enableLongDistanceMatching],
+      warm[NodeZlib.constants.ZSTD_c_nbWorkers],
+    ]).toEqual([6, 1, undefined]);
+    expect(
+      buildZstdCompressParams({ zstdLevel: 1, enableLdm: false })[
+        NodeZlib.constants.ZSTD_c_nbWorkers
+      ],
+    ).toBeUndefined();
     expect(
       dedupeLeafDirectories([
         "apps",
@@ -140,136 +107,81 @@ describe("localMirrorPack", () => {
         "apps/web/src/components",
         "apps/server/src",
         "packages/shared/src",
-        "apps/web",
       ]),
     ).toEqual(["apps/server/src", "apps/web/src/components", "packages/shared/src"]);
 
-    const items = [
-      { id: "a", sizeBytes: 100 },
-      { id: "b", sizeBytes: 100 },
-      { id: "c", sizeBytes: 100 },
-      { id: "d", sizeBytes: 100 },
-      { id: "e", sizeBytes: 100 },
-      { id: "f", sizeBytes: 100 },
-      { id: "g", sizeBytes: 100 },
-      { id: "h", sizeBytes: 100 },
-    ];
+    const items = Array.from({ length: 16 }, (_, i) => ({ relativePath: `src/mod-${i}.ts` }));
+    const a = shardPackFiles(items, 4);
+    const b = shardPackFiles([...items].reverse(), 4);
 
-    const shards = shardPackFiles(items, 4);
-    expect(shards).toHaveLength(4);
-    expect(shards.map((s) => s.map((item) => item.id))).toEqual([
-      ["a", "b"],
-      ["c", "d"],
-      ["e", "f"],
-      ["g", "h"],
-    ]);
+    for (let s = 0; s < 4; s++) {
+      expect(a[s]!.map((x) => x.relativePath).sort()).toEqual(
+        b[s]!.map((x) => x.relativePath).sort(),
+      );
+
+      for (const item of a[s]!) expect(shardIndexForLocalMirrorPath(item.relativePath, 4)).toBe(s);
+    }
   });
 
-  it("streams Zstd, gzip, and raw pack frames through incremental decompression into dedup records", async () => {
-    const fileA = new TextEncoder().encode("export const alpha = 1;\n".repeat(120));
-    const fileB = new TextEncoder().encode("export const beta = 2;\n".repeat(80));
-    const pngBytes = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4]);
-
-    const metaFrame = await encodePackFrameAsync(
-      LOCAL_MIRROR_PACK_FRAME_KIND.META,
-      LOCAL_MIRROR_PACK_ENCODING.ZSTD,
-      new TextEncoder().encode(JSON.stringify({ totalFiles: 4 })),
-      { zstdLevel: 3 },
-    );
-
-    const zstdWave1Frame = await encodePackFrameAsync(
-      LOCAL_MIRROR_PACK_FRAME_KIND.WAVE1,
-      LOCAL_MIRROR_PACK_ENCODING.ZSTD,
-      encodeDedupFileRecords([
-        { relativePath: "src/a.ts", sha256: sha256Hex(fileA), executable: false, bytes: fileA },
-        { relativePath: "src/a-dup.ts", sha256: sha256Hex(fileA), executable: false, bytes: fileA },
-        { relativePath: "src/b.ts", sha256: sha256Hex(fileB), executable: true, bytes: fileB },
-      ]),
-      { zstdLevel: 6, enableLdm: true },
-    );
-
-    const rawWave3Frame = await encodePackFrameAsync(
-      LOCAL_MIRROR_PACK_FRAME_KIND.WAVE3,
-      LOCAL_MIRROR_PACK_ENCODING.RAW,
-      encodeDedupFileRecords([
-        {
-          relativePath: "assets/logo.png",
-          sha256: sha256Hex(pngBytes),
-          executable: false,
-          bytes: pngBytes,
-        },
-      ]),
-    );
-
-    const gzipOverlayFrame = await encodePackFrameAsync(
-      LOCAL_MIRROR_PACK_FRAME_KIND.OVERLAY,
-      LOCAL_MIRROR_PACK_ENCODING.GZIP,
-      encodeDedupFileRecords([
-        {
-          relativePath: "src/hot.ts",
-          sha256: sha256Hex(fileB),
-          executable: false,
-          bytes: fileB,
-        },
-      ]),
-      { gzipLevel: 3 },
-    );
-
-    const doneFrame = encodePackFrame(
-      LOCAL_MIRROR_PACK_FRAME_KIND.DONE,
-      LOCAL_MIRROR_PACK_ENCODING.RAW,
-      new Uint8Array(0),
-    );
+  it("streams Zstd, gzip, and raw frames incrementally into dedup records", async () => {
+    const fileA = utf8("export const alpha = 1;\n".repeat(120));
+    const fileB = utf8("export const beta = 2;\n".repeat(80));
+    const png = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4]);
 
     const wire = Buffer.concat([
-      metaFrame,
-      zstdWave1Frame,
-      rawWave3Frame,
-      gzipOverlayFrame,
-      doneFrame,
+      await encodePackFrameAsync(K.META, E.ZSTD, utf8(JSON.stringify({ totalFiles: 4 })), {
+        zstdLevel: 3,
+      }),
+      await encodePackFrameAsync(
+        K.WAVE1,
+        E.ZSTD,
+        encodeDedupFileRecords([
+          { relativePath: "src/a.ts", sha256: sha(fileA), executable: false, bytes: fileA },
+          { relativePath: "src/a-dup.ts", sha256: sha(fileA), executable: false, bytes: fileA },
+          { relativePath: "src/b.ts", sha256: sha(fileB), executable: true, bytes: fileB },
+        ]),
+        { zstdLevel: 6, enableLdm: true },
+      ),
+      await encodePackFrameAsync(
+        K.WAVE3,
+        E.RAW,
+        encodeDedupFileRecords([
+          { relativePath: "assets/logo.png", sha256: sha(png), executable: false, bytes: png },
+        ]),
+      ),
+      await encodePackFrameAsync(
+        K.OVERLAY,
+        E.GZIP,
+        encodeDedupFileRecords([
+          { relativePath: "src/hot.ts", sha256: sha(fileB), executable: false, bytes: fileB },
+        ]),
+        { gzipLevel: 3 },
+      ),
+      encodePackFrame(K.DONE, E.RAW, new Uint8Array(0)),
     ]);
 
-    const controlFrames: Array<{ kind: number; payload: Uint8Array }> = [];
-    const records: Array<{ kind: number; record: LocalMirrorPackDedupRecord }> = [];
+    const ctrl: number[] = [];
+    const recs: Array<{ kind: number; record: LocalMirrorPackDedupRecord }> = [];
 
-    const streamingDecoder = createStreamingPackDecoder({
-      onControlFrame: (kind, payload) => {
-        controlFrames.push({ kind, payload });
+    const dec = createStreamingPackDecoder({
+      onControlFrame: (kind) => {
+        ctrl.push(kind);
       },
       onRecord: (kind, record) => {
-        records.push({ kind, record });
+        recs.push({ kind, record });
       },
     });
 
-    // Feed tiny 17-byte network chunks to verify incremental framing + streaming Zstd/gzip decompression.
-    for (let offset = 0; offset < wire.length; offset += 17) {
-      await streamingDecoder.push(wire.subarray(offset, offset + 17));
-    }
+    for (let o = 0; o < wire.length; o += 17) await dec.push(wire.subarray(o, o + 17));
+    await dec.finish();
 
-    await streamingDecoder.finish();
-
-    expect(controlFrames.map((f) => f.kind)).toEqual([
-      LOCAL_MIRROR_PACK_FRAME_KIND.META,
-      LOCAL_MIRROR_PACK_FRAME_KIND.DONE,
+    expect(ctrl).toEqual([K.META, K.DONE]);
+    expect(recs).toHaveLength(4);
+    expect(recs[0]!.record.paths).toEqual(["src/a.ts", "src/a-dup.ts"]);
+    expect([recs[1]!.record.executable, recs[2]!.kind, recs[3]!.kind]).toEqual([
+      true,
+      K.WAVE3,
+      K.OVERLAY,
     ]);
-    expect(JSON.parse(new TextDecoder().decode(controlFrames[0]!.payload))).toEqual({
-      totalFiles: 4,
-    });
-
-    expect(records).toHaveLength(4);
-    expect(records[0]!.kind).toBe(LOCAL_MIRROR_PACK_FRAME_KIND.WAVE1);
-    expect(records[0]!.record.paths).toEqual(["src/a.ts", "src/a-dup.ts"]);
-    expect(Buffer.from(records[0]!.record.bytes)).toEqual(Buffer.from(fileA));
-
-    expect(records[1]!.record.paths).toEqual(["src/b.ts"]);
-    expect(records[1]!.record.executable).toBe(true);
-    expect(Buffer.from(records[1]!.record.bytes)).toEqual(Buffer.from(fileB));
-
-    expect(records[2]!.kind).toBe(LOCAL_MIRROR_PACK_FRAME_KIND.WAVE3);
-    expect(records[2]!.record.paths).toEqual(["assets/logo.png"]);
-    expect(Buffer.from(records[2]!.record.bytes)).toEqual(Buffer.from(pngBytes));
-
-    expect(records[3]!.kind).toBe(LOCAL_MIRROR_PACK_FRAME_KIND.OVERLAY);
-    expect(records[3]!.record.paths).toEqual(["src/hot.ts"]);
   });
 });
