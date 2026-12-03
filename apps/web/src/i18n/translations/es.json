@@ -13095,6 +13095,10 @@
   "6e1cf7870eb5af9c": "En pausa",
   "b3e96afa793ade4e": "Próxima ejecución",
   "2533b25d8c3e1b48": "Ninguna tarea coincide con tu búsqueda.",
-  "067c2c2e76c19b0c": "Aún no hay tareas programadas.",
+  "383272d689d00f0e": "Agentes que se ejecutan según un horario o cuando llega un webhook.",
+  "370aa80e162adbf6": "Activas",
+  "c1a213397c0262e3": "Aún no hay tareas programadas",
+  "b575bb665281ee2f": "Empieza con una plantilla de abajo o crea una tú mismo.",
+  "f5989c53ed3ea9e9": "Empezar con una plantilla",
   "c8e9ab0cddc6190e": "Configurar manualmente"
 }

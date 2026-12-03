@@ -13107,6 +13107,10 @@
   "6e1cf7870eb5af9c": "Pausad",
   "b3e96afa793ade4e": "Nästa körning",
   "2533b25d8c3e1b48": "Inga uppgifter matchar din sökning.",
-  "067c2c2e76c19b0c": "Inga schemalagda uppgifter än.",
+  "383272d689d00f0e": "Agenter som körs enligt schema eller när en webhook tas emot.",
+  "370aa80e162adbf6": "Aktiva",
+  "c1a213397c0262e3": "Inga schemalagda uppgifter än",
+  "b575bb665281ee2f": "Börja med en mall nedan eller skapa en själv.",
+  "f5989c53ed3ea9e9": "Börja med en mall",
   "c8e9ab0cddc6190e": "Konfigurera manuellt"
 }

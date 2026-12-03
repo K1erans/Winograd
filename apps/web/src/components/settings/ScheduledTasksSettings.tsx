@@ -831,7 +831,7 @@ function ScheduledTaskEnvironmentSection({
 
 const SKELETON_ROWS = [0, 1] as const;
 
-export function ScheduledTaskRowsSkeleton() {
+function ScheduledTaskRowsSkeleton() {
   const gt = useGT();
 
   return (
@@ -861,7 +861,7 @@ export function ScheduledTaskRowsSkeleton() {
   );
 }
 
-export function ScheduledTaskRow({
+function ScheduledTaskRow({
   environmentId,
   task,
   timeZone,
