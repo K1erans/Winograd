@@ -2,11 +2,7 @@
 import * as NodeUtil from "node:util";
 import * as NodeZlib from "node:zlib";
 
-import {
-  createPackFrameDecoder,
-  encodePackFrame,
-  type LocalMirrorPackFrame,
-} from "./localMirrorPack.ts";
+import { createPackFrameDecoder, encodePackFrame } from "./localMirrorPack.ts";
 
 const zstdCompAsync = NodeUtil.promisify(NodeZlib.zstdCompress);
 const zstdDecompAsync = NodeUtil.promisify(NodeZlib.zstdDecompress);
@@ -28,8 +24,6 @@ export const LOCAL_MIRROR_DELTA_OP = {
 } as const;
 
 export type LocalMirrorDeltaOp = (typeof LOCAL_MIRROR_DELTA_OP)[keyof typeof LOCAL_MIRROR_DELTA_OP];
-
-export type LocalMirrorWorktreeDeltaFrame = LocalMirrorPackFrame;
 
 export interface LocalMirrorWorktreeDeltaRecord {
   readonly op: LocalMirrorDeltaOp;

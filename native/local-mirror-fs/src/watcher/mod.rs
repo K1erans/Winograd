@@ -271,7 +271,7 @@ mod tests {
                 OPS[1].fetch_add(1, SeqCst);
             }
         }
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::TestDir::new("pool");
         let (tx, rx) = mpsc::channel();
         let pool = RootStreamPool::<Fake>::new(tx);
         pool.add_watch(sp("root", dir.path(), true)).unwrap();
@@ -305,7 +305,7 @@ mod tests {
     #[test]
     fn linux_multiplex_overflow_enospc_eacces_and_moved_out_cleanup() {
         use std::os::unix::fs::PermissionsExt;
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = crate::TestDir::new("inotify");
         let p = |s: &str| tmp.path().join(s);
         for s in ["r1/no-access", "r1/movable", "r2", "out", "r3/s1", "r3/s2"] {
             fs::create_dir_all(p(s)).unwrap();

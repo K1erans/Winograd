@@ -280,9 +280,7 @@ export function LocalMirrorDropdownItems(p: {
       </MenuItem>
       <MenuItem density={density} onClick={onCopy}>
         <CopyIcon aria-hidden="true" className={muted} />
-        <MenuItemLabel>
-          <T>Copy Local Path</T>
-        </MenuItemLabel>
+        <MenuItemLabel>{gt("Copy Local Path")}</MenuItemLabel>
       </MenuItem>
       <MenuItem density={density} onClick={onPause}>
         {paused ? (
@@ -290,7 +288,7 @@ export function LocalMirrorDropdownItems(p: {
         ) : (
           <PauseIcon aria-hidden="true" className={muted} />
         )}
-        <MenuItemLabel>{paused ? <T>Resume Sync</T> : <T>Pause Sync</T>}</MenuItemLabel>
+        <MenuItemLabel>{paused ? gt("Resume Sync") : gt("Pause Sync")}</MenuItemLabel>
       </MenuItem>
       <MenuItem density={density} variant="destructive" onClick={onRemove}>
         <Trash2Icon aria-hidden="true" />

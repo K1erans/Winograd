@@ -9,27 +9,22 @@ const TLA_DIR = NodePath.join(REPO_ROOT, "specs", "tla");
 const TLA2TOOLS_URL = "https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar";
 const DEFAULT_CACHE_JAR = NodePath.join(NodeOS.homedir(), ".cache", "tla2tools", "tla2tools.jar");
 
-const MODELS = [
-  "ThreeWaySyncAndConflict",
-  "PackCacheAndHydration",
-  "StandbyPoolAndEviction",
-  "NativeHelperLifecycle",
-];
+const MODELS = NodeFS.readdirSync(TLA_DIR).flatMap((f) =>
+  f.endsWith(".cfg") ? [f.slice(0, -4)] : [],
+);
 
 async function ensureTla2ToolsJar() {
   const envJar = process.env.TLA2TOOLS_JAR;
 
   if (envJar) {
-    if (!NodeFS.existsSync(envJar)) {
+    if (!NodeFS.existsSync(envJar))
       throw new Error(`TLA2TOOLS_JAR points to missing file: ${envJar}`);
-    }
 
     return envJar;
   }
 
-  if (NodeFS.existsSync(DEFAULT_CACHE_JAR) && NodeFS.statSync(DEFAULT_CACHE_JAR).size > 0) {
+  if (NodeFS.existsSync(DEFAULT_CACHE_JAR) && NodeFS.statSync(DEFAULT_CACHE_JAR).size > 0)
     return DEFAULT_CACHE_JAR;
-  }
 
   NodeFS.mkdirSync(NodePath.dirname(DEFAULT_CACHE_JAR), { recursive: true });
   const tmpPath = `${DEFAULT_CACHE_JAR}.${process.pid}.tmp`;
@@ -38,15 +33,12 @@ async function ensureTla2ToolsJar() {
   try {
     const response = await fetch(TLA2TOOLS_URL, { redirect: "follow" });
 
-    if (!response.ok) {
-      throw new Error(`Failed to download tla2tools.jar: HTTP ${response.status}`);
-    }
+    if (!response.ok) throw new Error(`Failed to download tla2tools.jar: HTTP ${response.status}`);
 
     const bytes = new Uint8Array(await response.arrayBuffer());
 
-    if (bytes.length < 4 || bytes[0] !== 0x50 || bytes[1] !== 0x4b) {
+    if (bytes.length < 4 || bytes[0] !== 0x50 || bytes[1] !== 0x4b)
       throw new Error("Downloaded tla2tools.jar is not a valid JAR archive");
-    }
 
     NodeFS.writeFileSync(tmpPath, bytes);
     NodeFS.renameSync(tmpPath, DEFAULT_CACHE_JAR);
@@ -84,9 +76,7 @@ function runTlc(jarPath, modelName) {
       { cwd: TLA_DIR, encoding: "utf8", maxBuffer: 16 * 1024 * 1024 },
     );
 
-    if (result.error) {
-      throw result.error;
-    }
+    if (result.error) throw result.error;
 
     const combined = `${result.stdout ?? ""}\n${result.stderr ?? ""}`;
 
@@ -94,11 +84,9 @@ function runTlc(jarPath, modelName) {
       "Model checking completed. No error has been found.",
     );
 
-    const hasViolation = /Invariant .* is violated|Temporal properties were violated|Error:/i.test(
-      combined,
-    );
+    const hasViolation = /Invariant .* is violated|Temporal properties were violated|Error:/i;
 
-    if (result.status !== 0 || !completedCleanly || hasViolation) {
+    if (result.status !== 0 || !completedCleanly || hasViolation.test(combined)) {
       console.error(`\n[verify:tla] FAILED: ${modelName}\n${combined}`);
 
       return false;
@@ -108,8 +96,7 @@ function runTlc(jarPath, modelName) {
       /^([\d,]+)\s+states generated,\s+([\d,]+)\s+distinct states found/m,
     );
 
-    const generated = match ? match[1] : "?";
-    const distinct = match ? match[2] : "?";
+    const [generated, distinct] = match ? [match[1], match[2]] : ["?", "?"];
     console.log(
       `[verify:tla] PASS ${modelName}: ${generated} states generated, ${distinct} distinct states`,
     );
@@ -120,19 +107,6 @@ function runTlc(jarPath, modelName) {
   }
 }
 
-async function main() {
-  const jarPath = await ensureTla2ToolsJar();
-  let allPassed = true;
+const jarPath = await ensureTla2ToolsJar();
 
-  for (const modelName of MODELS) {
-    if (!runTlc(jarPath, modelName)) {
-      allPassed = false;
-    }
-  }
-
-  if (!allPassed) {
-    process.exitCode = 1;
-  }
-}
-
-await main();
+if (MODELS.map((modelName) => runTlc(jarPath, modelName)).includes(false)) process.exitCode = 1;

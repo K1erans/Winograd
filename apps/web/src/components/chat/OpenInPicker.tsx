@@ -391,9 +391,7 @@ export const OpenInPicker = memo(function OpenInPicker({
                   onClick={() => void runAux("copy-local-path")}
                 >
                   <CopyIcon aria-hidden="true" className="text-muted-foreground" />
-                  <MenuItemLabel>
-                    <T>Copy Local Path</T>
-                  </MenuItemLabel>
+                  <MenuItemLabel>{gt("Copy Local Path")}</MenuItemLabel>
                 </MenuItem>
               )}
             </>

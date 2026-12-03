@@ -235,7 +235,7 @@ mod tests {
     use super::*;
     #[test]
     fn scans_filters_skips_large_and_uses_warm_stat_cache() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::TestDir::new("scan");
         let r = dir.path();
         for d in ["src", "node_modules/pkg", ".git"] {
             fs::create_dir_all(r.join(d)).unwrap();

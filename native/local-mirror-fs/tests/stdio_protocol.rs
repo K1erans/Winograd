@@ -26,8 +26,9 @@ fn wait(r: &mut impl BufRead, kind: &str, req: &str) -> Value {
 
 #[test]
 fn stdio_ndjson_protocol_end_to_end() {
-    let dir = tempfile::tempdir().unwrap();
-    let r = dir.path();
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("stdio");
+    let _ = fs::remove_dir_all(&dir);
+    let r = dir.as_path();
     fs::create_dir_all(r.join("src")).unwrap();
     fs::write(r.join("src/index.ts"), "export const v = 1;\n").unwrap();
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_local-mirror-fs"));

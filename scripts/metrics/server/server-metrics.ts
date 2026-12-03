@@ -1054,6 +1054,19 @@ const startServer = Effect.fn("serverMetrics.startServer")(function* (
       allowExit: [0, 1, 2],
     });
 
+  const authCli = (op: "issue" | "revoke", arg: string) =>
+    cli(["auth", "session", op, arg]).pipe(
+      Effect.flatMap((r) =>
+        r.exitCode === 0
+          ? Effect.succeed(r.stdout.trim())
+          : Effect.fail(
+              new MetricsError({
+                message: `auth session ${op} failed: ${r.stderr.trim() || r.stdout.trim()}`,
+              }),
+            ),
+      ),
+    );
+
   const added = yield* cli(["project", "add", project]);
 
   if (added.exitCode !== 0) {
@@ -1173,32 +1186,14 @@ const startServer = Effect.fn("serverMetrics.startServer")(function* (
     issueToken: cli(["auth", "session", "issue", "--token-only"]).pipe(
       Effect.map(({ stdout }) => stdout.trim()),
     ),
-    issueSession: cli(["auth", "session", "issue", "--json"]).pipe(
-      Effect.flatMap((r) => {
-        if (r.exitCode !== 0)
-          return Effect.fail(
-            new MetricsError({
-              message: `auth session issue failed: ${r.stderr.trim() || r.stdout.trim()}`,
-            }),
-          );
-
-        return decodeJson(Schema.Struct({ sessionId: Schema.String, token: Schema.String }))(
-          r.stdout.trim(),
-        ).pipe(Effect.mapError((cause) => new MetricsError({ message: String(cause) })));
-      }),
-    ),
-    revokeSession: (sessionId: string) =>
-      cli(["auth", "session", "revoke", sessionId]).pipe(
-        Effect.flatMap((r) =>
-          r.exitCode !== 0
-            ? Effect.fail(
-                new MetricsError({
-                  message: `auth session revoke failed: ${r.stderr.trim() || r.stdout.trim()}`,
-                }),
-              )
-            : Effect.void,
+    issueSession: authCli("issue", "--json").pipe(
+      Effect.flatMap((stdout) =>
+        decodeJson(Schema.Struct({ sessionId: Schema.String, token: Schema.String }))(stdout).pipe(
+          Effect.mapError((cause) => new MetricsError({ message: String(cause) })),
         ),
       ),
+    ),
+    revokeSession: (sessionId: string) => Effect.asVoid(authCli("revoke", sessionId)),
     threadStart: (message: string, extra: ReadonlyArray<string> = [], root = project) =>
       cli([
         "thread",

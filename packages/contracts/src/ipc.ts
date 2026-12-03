@@ -1482,69 +1482,18 @@ const LM = {
   }),
 };
 
-export const DesktopLocalMirrorAccessRequestSchema = LM.AccessRequest;
-export const DesktopLocalMirrorAccessCredentialsSchema = LM.AccessCredentials;
-export const DesktopLocalMirrorAccessResolutionInputSchema = LM.AccessResolutionInput;
-export const DesktopLocalMirrorRouteUpdateInputSchema = LM.RouteUpdateInput;
-export const DesktopLocalMirrorMaterializeFileInputSchema = LM.MaterializeFileInput;
-export const DesktopLocalMirrorMaterializeFileResultSchema = LM.MaterializeFileResult;
-export const DesktopLocalMirrorCloseFileInputSchema = LM.CloseFileInput;
+export const DesktopLocalMirrorSchemas = LM;
 export const DesktopLocalMirrorFileSyncState = LM.FileSyncState;
-export const DesktopLocalMirrorFileStatusSchema = LM.FileStatus;
-export const DesktopLocalMirrorOpenWorkspaceInputSchema = LM.OpenWorkspaceInput;
-export const DesktopLocalMirrorOpenWorkspaceResultSchema = LM.OpenWorkspaceResult;
-export const DesktopLocalMirrorOpenProgressSchema = LM.OpenProgress;
-export const DesktopLocalMirrorOpenControlInputSchema = LM.OpenControlInput;
-export const DesktopLocalMirrorDownloadSkippedFileInputSchema = LM.DownloadSkippedFileInput;
-export const DesktopLocalMirrorStopMirrorInputSchema = LM.StopMirrorInput;
-export const DesktopLocalMirrorGetMirrorStateInputSchema = LM.GetMirrorStateInput;
 export const DesktopLocalMirrorWorkspaceConflictReason = LM.WorkspaceConflictReason;
-export const DesktopLocalMirrorWorkspaceConflictSchema = LM.WorkspaceConflict;
 export const DesktopLocalMirrorCircuitBreakerKind = LM.CircuitBreakerKind;
 export const DesktopLocalMirrorCircuitBreakerDirection = LM.CircuitBreakerDirection;
-export const DesktopLocalMirrorCircuitBreakerSchema = LM.CircuitBreaker;
-export const DesktopLocalMirrorWorkspaceStatusSchema = LM.WorkspaceStatus;
-export const DesktopLocalMirrorListConflictsInputSchema = LM.ListConflictsInput;
-export const DesktopLocalMirrorConflictDiffInputSchema = LM.ConflictDiffInput;
-export const DesktopLocalMirrorConflictDiffResultSchema = LM.ConflictDiffResult;
 export const DesktopLocalMirrorConflictResolutionAction = LM.ConflictResolutionAction;
-export const DesktopLocalMirrorResolveConflictInputSchema = LM.ResolveConflictInput;
-export const DesktopLocalMirrorResolveConflictResultSchema = LM.ResolveConflictResult;
-export const DesktopLocalMirrorCircuitBreakerActionInputSchema = LM.CircuitBreakerActionInput;
-export const DesktopLocalMirrorCircuitBreakerActionResultSchema = LM.CircuitBreakerActionResult;
-export const DesktopLocalMirrorCacheEntrySchema = LM.CacheEntry;
-export const DesktopLocalMirrorCacheStatsSchema = LM.CacheStats;
-export const DesktopLocalMirrorPinMirrorInputSchema = LM.PinMirrorInput;
-export const DesktopLocalMirrorRemoveMirrorInputSchema = LM.RemoveMirrorInput;
-export const DesktopLocalMirrorRemoveMirrorResultSchema = LM.RemoveMirrorResult;
-export const DesktopLocalMirrorClearCacheInputSchema = LM.ClearCacheInput;
-export const DesktopLocalMirrorClearCacheResultSchema = LM.ClearCacheResult;
-export const DesktopLocalMirrorPurgeEnvironmentInputSchema = LM.PurgeEnvironmentInput;
-export const DesktopLocalMirrorPreservedEntrySchema = LM.PreservedEntry;
-export const DesktopLocalMirrorPurgeEnvironmentResultSchema = LM.PurgeEnvironmentResult;
-export const DesktopLocalMirrorPrewarmProjectInputSchema = LM.PrewarmProjectInput;
-export const DesktopLocalMirrorPrewarmWorktreeInputSchema = LM.PrewarmWorktreeInput;
-export const DesktopLocalMirrorCancelPrewarmInputSchema = LM.CancelPrewarmInput;
-export const DesktopLocalMirrorSetPrewarmEnabledInputSchema = LM.SetPrewarmEnabledInput;
-export const DesktopLocalMirrorPrewarmStatusSchema = LM.PrewarmStatus;
-export const DesktopLocalMirrorPrewarmResultSchema = LM.PrewarmResult;
-export const DesktopLocalMirrorPauseMirrorInputSchema = LM.PauseMirrorInput;
-export const DesktopLocalMirrorResumeMirrorInputSchema = LM.ResumeMirrorInput;
-export const DesktopLocalMirrorDiagnosticsEventKind = LM.DiagnosticsEventKind;
-export const DesktopLocalMirrorDiagnosticsReason = LM.DiagnosticsReason;
-export const DesktopLocalMirrorWaveTimingsSchema = LM.WaveTimings;
-export const DesktopLocalMirrorDiagnosticsEntrySchema = LM.DiagnosticsEntry;
-export const DesktopLocalMirrorDiagnosticsSnapshotSchema = LM.DiagnosticsSnapshot;
-export const DesktopLocalMirrorNotifyWorktreeDeletedInputSchema = LM.NotifyWorktreeDeletedInput;
-export const DesktopLocalMirrorNotifyWorktreeDeletedResultSchema = LM.NotifyWorktreeDeletedResult;
 
 type LMT<K extends keyof typeof LM> = (typeof LM)[K]["Type"];
 
 export type DesktopLocalMirrorAccessRequest = LMT<"AccessRequest">;
 
 export type DesktopLocalMirrorAccessCredentials = LMT<"AccessCredentials">;
-
-export type DesktopLocalMirrorAccessResolutionInput = LMT<"AccessResolutionInput">;
 
 export type DesktopLocalMirrorRouteUpdateInput = LMT<"RouteUpdateInput">;
 
@@ -1563,8 +1512,6 @@ export type DesktopLocalMirrorOpenWorkspaceInput = LMT<"OpenWorkspaceInput">;
 export type DesktopLocalMirrorOpenWorkspaceResult = LMT<"OpenWorkspaceResult">;
 
 export type DesktopLocalMirrorOpenProgress = LMT<"OpenProgress">;
-
-export type DesktopLocalMirrorOpenControlInput = LMT<"OpenControlInput">;
 
 export type DesktopLocalMirrorDownloadSkippedFileInput = LMT<"DownloadSkippedFileInput">;
 
@@ -1604,21 +1551,13 @@ export type DesktopLocalMirrorCacheEntry = LMT<"CacheEntry">;
 
 export type DesktopLocalMirrorCacheStats = LMT<"CacheStats">;
 
-export type DesktopLocalMirrorPinMirrorInput = LMT<"PinMirrorInput">;
-
 export type DesktopLocalMirrorRemoveMirrorInput = LMT<"RemoveMirrorInput">;
 
-export type DesktopLocalMirrorRemoveMirrorResult = LMT<"RemoveMirrorResult">;
-
 export type DesktopLocalMirrorClearCacheInput = LMT<"ClearCacheInput">;
-
-export type DesktopLocalMirrorClearCacheResult = LMT<"ClearCacheResult">;
 
 export type DesktopLocalMirrorPurgeEnvironmentInput = LMT<"PurgeEnvironmentInput">;
 
 export type DesktopLocalMirrorPreservedEntry = LMT<"PreservedEntry">;
-
-export type DesktopLocalMirrorPurgeEnvironmentResult = LMT<"PurgeEnvironmentResult">;
 
 export type DesktopLocalMirrorPrewarmProjectInput = LMT<"PrewarmProjectInput">;
 
@@ -1626,29 +1565,17 @@ export type DesktopLocalMirrorPrewarmWorktreeInput = LMT<"PrewarmWorktreeInput">
 
 export type DesktopLocalMirrorCancelPrewarmInput = LMT<"CancelPrewarmInput">;
 
-export type DesktopLocalMirrorSetPrewarmEnabledInput = LMT<"SetPrewarmEnabledInput">;
-
-export type DesktopLocalMirrorPrewarmStatus = LMT<"PrewarmStatus">;
-
 export type DesktopLocalMirrorPrewarmResult = LMT<"PrewarmResult">;
 
 export type DesktopLocalMirrorPauseMirrorInput = LMT<"PauseMirrorInput">;
 
 export type DesktopLocalMirrorResumeMirrorInput = LMT<"ResumeMirrorInput">;
 
-export type DesktopLocalMirrorDiagnosticsEventKind = LMT<"DiagnosticsEventKind">;
-
-export type DesktopLocalMirrorDiagnosticsReason = LMT<"DiagnosticsReason">;
-
 export type DesktopLocalMirrorWaveTimings = LMT<"WaveTimings">;
 
 export type DesktopLocalMirrorDiagnosticsEntry = LMT<"DiagnosticsEntry">;
 
 export type DesktopLocalMirrorDiagnosticsSnapshot = LMT<"DiagnosticsSnapshot">;
-
-export type DesktopLocalMirrorNotifyWorktreeDeletedInput = LMT<"NotifyWorktreeDeletedInput">;
-
-export type DesktopLocalMirrorNotifyWorktreeDeletedResult = LMT<"NotifyWorktreeDeletedResult">;
 
 type LmCall<I, O> = (i: I) => Promise<O>;
 

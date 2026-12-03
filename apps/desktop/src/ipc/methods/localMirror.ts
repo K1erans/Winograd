@@ -15,11 +15,7 @@ type ChKey = keyof typeof Ch extends infer K
     : never
   : never;
 
-type ScKey = keyof typeof C extends infer K
-  ? K extends `DesktopLocalMirror${infer R}Schema`
-    ? R
-    : never
-  : never;
+type ScKey = keyof typeof C.DesktopLocalMirrorSchemas;
 
 type IpcP = Schema.Codec<unknown, DesktopIpc.DesktopIpcPayload, never, never>;
 
@@ -34,7 +30,7 @@ const [U, V, B, A, N, O] = [
   Schema.UndefinedOr,
 ];
 
-const s = <K extends ScKey>(k: K) => C[`DesktopLocalMirror${k}Schema`];
+const s = <K extends ScKey>(k: K) => C.DesktopLocalMirrorSchemas[k];
 const c = <K extends ChKey>(k: K) => Ch[`LOCAL_MIRROR_${k}_CHANNEL`];
 
 const lm = <const Channel extends string, P extends IpcP, R extends IpcR>(

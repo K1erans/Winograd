@@ -732,8 +732,6 @@ export async function fetchRemoteFileBytes(res: Response | null, rel: string) {
   };
 }
 
-export type FetchedRemoteFileResult = Awaited<ReturnType<typeof fetchRemoteFileBytes>>;
-
 export async function decodeVerifiedWsDeltaBytes(
   msg: Extract<C.LocalMirrorWatchServerMessage, { readonly type: "delta" }>,
   loadDict: (sha: string) => Promise<Uint8Array | null>,

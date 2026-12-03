@@ -19,15 +19,11 @@ import * as DesktopClientSettings from "../settings/DesktopClientSettings.ts";
 import { resolveLocalMirrorCacheRoot } from "./localMirrorShared.ts";
 import { createLocalMirrorDiagnostics } from "./LocalMirrorDiagnostics.ts";
 
-type CM = typeof import("@t3tools/contracts");
+type LMS = typeof C.DesktopLocalMirrorSchemas;
 
-type S<K extends string> = `DesktopLocalMirror${K}Schema` extends keyof CM
-  ? CM[`DesktopLocalMirror${K}Schema`] extends { readonly Type: infer A }
-    ? A
-    : never
-  : never;
+type S<K extends keyof LMS> = LMS[K]["Type"];
 
-type Pair<B extends string> = [S<`${B}Input`>, S<`${B}Result`>];
+type Pair<B extends string> = [S<`${B}Input` & keyof LMS>, S<`${B}Result` & keyof LMS>];
 
 export interface LocalMirrorWorkerRpcMap {
   readonly materializeFile: Pair<"MaterializeFile">;

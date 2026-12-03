@@ -2,6 +2,8 @@ import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 import * as C from "./index.ts";
 
+const L = C.DesktopLocalMirrorSchemas;
+
 const j = <S extends Schema.Decoder<unknown>>(s: S, raw: string) =>
   Schema.decodeSync(Schema.fromJsonString(s))(raw);
 
@@ -88,43 +90,43 @@ describe("localMirror contracts & settings", () => {
       '"path":"datasets"',
     );
     c(
-      C.DesktopLocalMirrorOpenWorkspaceInputSchema,
+      L.OpenWorkspaceInput,
       `{${ws},"proceedDespiteSafetyValve":true,"filterOverrides":${flt}}`,
       '"proceedDespiteSafetyValve":true',
     );
     c(
-      C.DesktopLocalMirrorOpenWorkspaceResultSchema,
+      L.OpenWorkspaceResult,
       `{"ok":false,"code":"safety-valve-exceeded","message":"exceeded","safetyValve":${sv}}`,
       '"code":"safety-valve-exceeded"',
     );
     c(
-      C.DesktopLocalMirrorWorkspaceStatusSchema,
+      L.WorkspaceStatus,
       `{${ws},"localPath":"/c/r","state":"synced","syncedFiles":10,"skippedLargeFiles":1,"skippedLargeFileEntries":[${big}],"conflicts":[]}`,
       '"skippedLargeFileEntries"',
     );
     c(
-      C.DesktopLocalMirrorDownloadSkippedFileInputSchema,
+      L.DownloadSkippedFileInput,
       `{${ws},"relativePath":"data/big.bin"}`,
       '"relativePath":"data/big.bin"',
     );
-    c(C.DesktopLocalMirrorPinMirrorInputSchema, `{${ws},"pinned":true}`, '"pinned":true');
+    c(L.PinMirrorInput, `{${ws},"pinned":true}`, '"pinned":true');
     c(
-      C.DesktopLocalMirrorRemoveMirrorResultSchema,
+      L.RemoveMirrorResult,
       '{"removed":true,"action":"recycled","reclaimedBytes":4096,"standbyPath":"/c/.s"}',
       '"action":"recycled"',
     );
     c(
-      C.DesktopLocalMirrorClearCacheResultSchema,
+      L.ClearCacheResult,
       '{"removedCount":2,"recycledCount":1,"skippedCount":1,"reclaimedBytes":8192}',
       '"removedCount":2',
     );
     c(
-      C.DesktopLocalMirrorCacheStatsSchema,
+      L.CacheStats,
       `{"totalBytes":4096,"configuredCapBytes":${C.DEFAULT_LOCAL_MIRROR_MAX_CACHE_BYTES},"effectiveCapBytes":2147483648,"freeDiskBytes":21474836480,"mirrorCount":1,"singleFileCount":0,"pinnedCount":1,"dirtyCount":0,"conflictedCount":0,"standbyCount":1,"pendingTrashCount":0,"entries":[{"key":"k1","kind":"mirror",${ws},"localPath":"/c/r","openCount":3,"lastOpenedAt":1000,"lastActivityAt":1200,"sizeBytes":4096,"pinned":true,"active":false,"dirty":false,"conflictCount":0}]}`,
       '"key":"k1"',
     );
     c(
-      C.DesktopLocalMirrorPurgeEnvironmentResultSchema,
+      L.PurgeEnvironmentResult,
       '{"environmentId":"env-1","purgedCount":2,"reclaimedBytes":4096,"preservedCount":1,"recoveryDirPath":"/c/rec","preservedEntries":[{"key":"d1","kind":"mirror","workspaceRoot":"/r","reason":"dirty","recoveryPath":"/c/rec/r"}],"warning":"Preserved 1."}',
       '"key":"d1"',
     );
@@ -149,23 +151,19 @@ describe("localMirror contracts & settings", () => {
       '"type":"delta"',
     );
     c(
-      C.DesktopLocalMirrorPrewarmProjectInputSchema,
+      L.PrewarmProjectInput,
       `{${ws},"projectId":"proj-1","environmentLabel":"Prod"}`,
       '"projectId":"proj-1"',
     );
     c(
-      C.DesktopLocalMirrorPrewarmWorktreeInputSchema,
+      L.PrewarmWorktreeInput,
       `{"environmentId":"env-1","projectId":"proj-1","workspaceRoot":"/wt","targetCommitSha":${s40}}`,
       '"workspaceRoot":"/wt"',
     );
+    c(L.CancelPrewarmInput, '{"environmentId":"env-1","kind":"worktree"}', '"kind":"worktree"');
+    c(L.SetPrewarmEnabledInput, '{"enabled":false}', '"enabled":false');
     c(
-      C.DesktopLocalMirrorCancelPrewarmInputSchema,
-      '{"environmentId":"env-1","kind":"worktree"}',
-      '"kind":"worktree"',
-    );
-    c(C.DesktopLocalMirrorSetPrewarmEnabledInputSchema, '{"enabled":false}', '"enabled":false');
-    c(
-      C.DesktopLocalMirrorPrewarmResultSchema,
+      L.PrewarmResult,
       '{"status":"skipped-safety-valve","reason":"exceeded"}',
       '"status":"skipped-safety-valve"',
     );

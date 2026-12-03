@@ -204,7 +204,6 @@ export const DEFAULT_LOCAL_MIRROR_FILTER_OVERRIDES: LocalMirrorFilterOverrides =
   excludeGlobs: [],
 };
 
-export const LocalMirrorHeavyDirectorySchema = M.HeavyDirectory;
 export const LocalMirrorSafetyValveSummarySchema = M.SafetyValveSummary;
 export const LocalMirrorSha256 = M.Sha256;
 export const LocalMirrorIfMatch = M.IfMatch;
@@ -215,22 +214,14 @@ export const LocalMirrorWatchClientMessageSchema = M.WatchClientMessage;
 export const LocalMirrorWatchDeltaEncoding = M.WatchDeltaEncoding;
 export const LocalMirrorWatchServerMessageSchema = M.WatchServerMessage;
 export const LocalMirrorManifestRequestSchema = M.ManifestRequest;
-export const LocalMirrorManifestFileEntrySchema = M.ManifestFileEntry;
-export const LocalMirrorManifestDirEntrySchema = M.ManifestDirEntry;
-export const LocalMirrorManifestSymlinkEntrySchema = M.ManifestSymlinkEntry;
-export const LocalMirrorManifestEntrySchema = M.ManifestEntry;
 export const LocalMirrorSkippedLargeFileSchema = M.SkippedLargeFile;
 export const LocalMirrorSkippedSymlinkReason = M.SkippedSymlinkReason;
 export const LocalMirrorSkippedSymlinkSchema = M.SkippedSymlink;
 export const LocalMirrorManifestResponseSchema = M.ManifestResponse;
 export const LocalMirrorPackEncodingName = M.PackEncodingName;
-export const LocalMirrorPackSymlinkEntrySchema = M.PackSymlinkEntry;
 export const LocalMirrorPackWaveQuery = M.PackWaveQuery;
 export const LocalMirrorPackMetaSchema = M.PackMeta;
-export const LocalMirrorDeleteFileResponseSchema = M.DeleteFileResponse;
 export const LocalMirrorOpsRequestSchema = M.OpsRequest;
-export const LocalMirrorOpsResponseSchema = M.OpsResponse;
-export const LocalMirrorWorktreeDeltaBaseEntrySchema = M.WorktreeDeltaBaseEntry;
 export const LocalMirrorWorktreeDeltaRequestSchema = M.WorktreeDeltaRequest;
 export const LocalMirrorWorktreeDeltaMetaSchema = M.WorktreeDeltaMeta;
 
@@ -260,12 +251,6 @@ export type LocalMirrorWatchServerMessage = MT<"WatchServerMessage">;
 
 export type LocalMirrorManifestRequest = MT<"ManifestRequest">;
 
-export type LocalMirrorManifestFileEntry = MT<"ManifestFileEntry">;
-
-export type LocalMirrorManifestDirEntry = MT<"ManifestDirEntry">;
-
-export type LocalMirrorManifestSymlinkEntry = MT<"ManifestSymlinkEntry">;
-
 export type LocalMirrorManifestEntry = MT<"ManifestEntry">;
 
 export type LocalMirrorSkippedLargeFile = MT<"SkippedLargeFile">;
@@ -289,8 +274,6 @@ export type LocalMirrorDeleteFileResponse = MT<"DeleteFileResponse">;
 export type LocalMirrorOpsRequest = MT<"OpsRequest">;
 
 export type LocalMirrorOpsResponse = MT<"OpsResponse">;
-
-export type LocalMirrorWorktreeDeltaBaseEntry = MT<"WorktreeDeltaBaseEntry">;
 
 export type LocalMirrorWorktreeDeltaRequest = MT<"WorktreeDeltaRequest">;
 

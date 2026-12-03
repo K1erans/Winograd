@@ -26,6 +26,7 @@ import * as HttpServerRespondable from "effect/http/HttpServerRespondable";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
 import * as ServerConfig from "../config.ts";
+import { flipTag } from "../localMirror/testHarness.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
@@ -44,9 +45,6 @@ const decTk = Schema.decodeUnknownSync(
 );
 
 const META = { label: "Local Mirror Test", deviceType: "desktop" as const, os: "linux" };
-
-const flipTag = <A, E extends { readonly _tag: string }, R>(e: Effect.Effect<A, E, R>) =>
-  Effect.flip(e).pipe(Effect.map((x) => x._tag));
 
 const makeAuthLayer = (prefix = "t3-lm-auth-") =>
   Layer.empty.pipe(

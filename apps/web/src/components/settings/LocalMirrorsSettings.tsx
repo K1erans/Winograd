@@ -772,6 +772,21 @@ export function CustomOpenProfilesSettings() {
                   save((l) => l.filter((x) => x.id !== p.id))
                 );
 
+                const name = { name: p.name };
+
+                const actions = [
+                  [gt("Move {name} up", name), ArrowUpIcon, () => move(p.id, -1), idx === 0, false],
+                  [
+                    gt("Move {name} down", name),
+                    ArrowDownIcon,
+                    () => move(p.id, 1),
+                    idx === profiles.length - 1,
+                    false,
+                  ],
+                  [gt("Edit {name}", name), PencilIcon, onEdit, false, false],
+                  [gt("Delete {name}", name), Trash2Icon, onDel, false, true],
+                ] as const;
+
                 return (
                   <li
                     key={p.id}
@@ -790,40 +805,18 @@ export function CustomOpenProfilesSettings() {
                       </div>
                     </div>
                     <div className="flex shrink-0 items-center gap-1">
-                      <Button
-                        size="icon-xs"
-                        variant="ghost-muted"
-                        aria-label={gt("Move {name} up", { name: p.name })}
-                        disabled={idx === 0}
-                        onClick={() => move(p.id, -1)}
-                      >
-                        <ArrowUpIcon aria-hidden="true" />
-                      </Button>
-                      <Button
-                        size="icon-xs"
-                        variant="ghost-muted"
-                        aria-label={gt("Move {name} down", { name: p.name })}
-                        disabled={idx === profiles.length - 1}
-                        onClick={() => move(p.id, 1)}
-                      >
-                        <ArrowDownIcon aria-hidden="true" />
-                      </Button>
-                      <Button
-                        size="icon-xs"
-                        variant="ghost-muted"
-                        aria-label={gt("Edit {name}", { name: p.name })}
-                        onClick={onEdit}
-                      >
-                        <PencilIcon aria-hidden="true" />
-                      </Button>
-                      <Button
-                        size="icon-xs"
-                        variant="ghost-destructive"
-                        aria-label={gt("Delete {name}", { name: p.name })}
-                        onClick={onDel}
-                      >
-                        <Trash2Icon aria-hidden="true" />
-                      </Button>
+                      {actions.map(([label, Icon, onClick, disabled, destructive]) => (
+                        <Button
+                          key={label}
+                          size="icon-xs"
+                          variant={destructive ? "ghost-destructive" : "ghost-muted"}
+                          aria-label={label}
+                          disabled={disabled}
+                          onClick={onClick}
+                        >
+                          <Icon aria-hidden="true" />
+                        </Button>
+                      ))}
                     </div>
                   </li>
                 );
@@ -837,7 +830,7 @@ export function CustomOpenProfilesSettings() {
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h4 className="text-xs font-medium text-foreground">
-                  {editing !== "add" ? <T>Edit profile</T> : <T>New profile</T>}
+                  {editing !== "add" ? <T>Edit profile</T> : gt("New profile")}
                 </h4>
                 {editing === "add" && (
                   <div className="flex flex-wrap items-center gap-1.5">
@@ -894,9 +887,7 @@ export function CustomOpenProfilesSettings() {
                 </div>
               </div>
               <div className="space-y-1.5">
-                <Label htmlFor={`${fid}-args`}>
-                  <T>Arguments</T>
-                </Label>
+                <Label htmlFor={`${fid}-args`}>{gt("Arguments")}</Label>
                 <Textarea
                   id={`${fid}-args`}
                   size="sm"

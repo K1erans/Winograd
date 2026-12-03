@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeSet, HashMap};
 use std::io::{self, BufRead, BufWriter, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -72,6 +72,43 @@ fn def_true() -> bool {
     true
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ScanMsg<'a> {
+    version: u64,
+    #[serde(rename = "type")]
+    kind: &'static str,
+    request_id: &'a str,
+    #[serde(flatten)]
+    result: ScanResult,
+}
+
+fn run_scan<W: Write>(
+    w: &mut W,
+    rid: &str,
+    root: &Path,
+    cache: &HashMap<String, StatCacheEntry>,
+    max_b: u64,
+    ign: &[String],
+    hash: bool,
+) {
+    match scan_tree(root, cache, max_b, ign, hash) {
+        Ok(result) => {
+            let msg = ScanMsg {
+                version: VER,
+                kind: "scanResult",
+                request_id: rid,
+                result,
+            };
+            let _ = serde_json::to_writer(&mut *w, &msg)
+                .map_err(io::Error::other)
+                .and_then(|()| w.write_all(b"\n"))
+                .and_then(|()| w.flush());
+        }
+        Err(e) => err(w, Some(rid), None, "scan_failed", e),
+    }
+}
+
 fn handle_line<W: Write>(
     w: &mut W,
     mgr: &WatchManager,
@@ -92,37 +129,15 @@ fn handle_line<W: Write>(
             );
             return true;
         }
-        #[derive(Serialize)]
-        #[serde(rename_all = "camelCase")]
-        struct ScanMsg<'a> {
-            version: u64,
-            #[serde(rename = "type")]
-            kind: &'static str,
-            request_id: &'a str,
-            #[serde(flatten)]
-            result: ScanResult,
-        }
-        match scan_tree(
+        run_scan(
+            w,
+            &sc.request_id,
             &sc.root,
             &sc.stat_cache,
             sc.max_file_bytes,
             &sc.ignore_dirs,
             sc.compute_sha256,
-        ) {
-            Ok(result) => {
-                let msg = ScanMsg {
-                    version: VER,
-                    kind: "scanResult",
-                    request_id: &sc.request_id,
-                    result,
-                };
-                let _ = serde_json::to_writer(&mut *w, &msg)
-                    .map_err(io::Error::other)
-                    .and_then(|()| w.write_all(b"\n"))
-                    .and_then(|()| w.flush());
-            }
-            Err(e) => err(w, Some(&sc.request_id), None, "scan_failed", e),
-        }
+        );
         return true;
     }
     let mut c: Value = match serde_json::from_str(line) {
@@ -182,16 +197,6 @@ fn handle_line<W: Write>(
             }
         }
         "scan" => {
-            #[derive(Serialize)]
-            #[serde(rename_all = "camelCase")]
-            struct ScanMsg<'a> {
-                version: u64,
-                #[serde(rename = "type")]
-                kind: &'static str,
-                request_id: &'a str,
-                #[serde(flatten)]
-                result: ScanResult,
-            }
             let (Some(rid), Some(root)) = (
                 req.map(str::to_owned),
                 c["root"].as_str().map(PathBuf::from),
@@ -204,21 +209,7 @@ fn handle_line<W: Write>(
             let ign = strs(&c["ignoreDirs"]);
             let cache: HashMap<String, StatCacheEntry> =
                 serde_json::from_value(c["statCache"].take()).unwrap_or_default();
-            match scan_tree(&root, &cache, max_b, &ign, hash) {
-                Ok(result) => {
-                    let msg = ScanMsg {
-                        version: VER,
-                        kind: "scanResult",
-                        request_id: &rid,
-                        result,
-                    };
-                    let _ = serde_json::to_writer(&mut *w, &msg)
-                        .map_err(io::Error::other)
-                        .and_then(|()| w.write_all(b"\n"))
-                        .and_then(|()| w.flush());
-                }
-                Err(e) => err(w, Some(&rid), None, "scan_failed", e),
-            }
+            run_scan(w, &rid, &root, &cache, max_b, &ign, hash);
         }
         other => err(w, req, None, "invalid_command", format!("unknown: {other}")),
     }
