@@ -1,336 +1,122 @@
-import type {
-  DesktopLocalMirrorAccessCredentials,
-  DesktopLocalMirrorCacheStats,
-  DesktopLocalMirrorCancelPrewarmInput,
-  DesktopLocalMirrorCircuitBreakerActionInput,
-  DesktopLocalMirrorCircuitBreakerActionResult,
-  DesktopLocalMirrorClearCacheInput,
-  DesktopLocalMirrorClearCacheResult,
-  DesktopLocalMirrorCloseFileInput,
-  DesktopLocalMirrorConflictDiffInput,
-  DesktopLocalMirrorConflictDiffResult,
-  DesktopLocalMirrorDiagnosticsSnapshot,
-  DesktopLocalMirrorDownloadSkippedFileInput,
-  DesktopLocalMirrorFileStatus,
-  DesktopLocalMirrorGetMirrorStateInput,
-  DesktopLocalMirrorListConflictsInput,
-  DesktopLocalMirrorMaterializeFileInput,
-  DesktopLocalMirrorMaterializeFileResult,
-  DesktopLocalMirrorNotifyWorktreeDeletedInput,
-  DesktopLocalMirrorNotifyWorktreeDeletedResult,
-  DesktopLocalMirrorOpenControlInput,
-  DesktopLocalMirrorOpenProgress,
-  DesktopLocalMirrorOpenWorkspaceInput,
-  DesktopLocalMirrorOpenWorkspaceResult,
-  DesktopLocalMirrorPauseMirrorInput,
-  DesktopLocalMirrorPinMirrorInput,
-  DesktopLocalMirrorPrewarmProjectInput,
-  DesktopLocalMirrorPrewarmResult,
-  DesktopLocalMirrorPrewarmWorktreeInput,
-  DesktopLocalMirrorPurgeEnvironmentInput,
-  DesktopLocalMirrorPurgeEnvironmentResult,
-  DesktopLocalMirrorRemoveMirrorInput,
-  DesktopLocalMirrorRemoveMirrorResult,
-  DesktopLocalMirrorResolveConflictInput,
-  DesktopLocalMirrorResolveConflictResult,
-  DesktopLocalMirrorResumeMirrorInput,
-  DesktopLocalMirrorRouteUpdateInput,
-  DesktopLocalMirrorStopMirrorInput,
-  DesktopLocalMirrorWorkspaceConflict,
-  DesktopLocalMirrorWorkspaceStatus,
-  EnvironmentId,
-} from "@t3tools/contracts";
+import type * as C from "@t3tools/contracts";
+
+type I = C.DesktopLocalMirrorCircuitBreakerActionInput;
+
+type O = C.DesktopLocalMirrorCircuitBreakerActionResult;
+
+type MatRes = C.DesktopLocalMirrorMaterializeFileResult;
+
+type PreRes = C.DesktopLocalMirrorPrewarmResult;
+
+export interface LocalMirrorWorkerRpcMap {
+  readonly "materialize-file": [C.DesktopLocalMirrorMaterializeFileInput, MatRes];
+  readonly "download-skipped-file": [C.DesktopLocalMirrorDownloadSkippedFileInput, MatRes];
+  readonly "close-file": [C.DesktopLocalMirrorCloseFileInput, void];
+  readonly "list-status": [undefined, readonly C.DesktopLocalMirrorFileStatus[]];
+  readonly "open-workspace": [
+    C.DesktopLocalMirrorOpenWorkspaceInput,
+    C.DesktopLocalMirrorOpenWorkspaceResult,
+  ];
+  readonly "stop-mirror": [C.DesktopLocalMirrorStopMirrorInput, void];
+  readonly "pause-mirror": [C.DesktopLocalMirrorPauseMirrorInput, boolean];
+  readonly "resume-mirror": [C.DesktopLocalMirrorResumeMirrorInput, boolean];
+  readonly "get-diagnostics": [undefined, C.DesktopLocalMirrorDiagnosticsSnapshot];
+  readonly "get-mirror-state": [
+    C.DesktopLocalMirrorGetMirrorStateInput,
+    C.DesktopLocalMirrorWorkspaceStatus | null,
+  ];
+  readonly "list-mirrors": [undefined, readonly C.DesktopLocalMirrorWorkspaceStatus[]];
+  readonly "list-conflicts": [
+    C.DesktopLocalMirrorListConflictsInput,
+    readonly C.DesktopLocalMirrorWorkspaceConflict[],
+  ];
+  readonly "get-conflict-diff": [
+    C.DesktopLocalMirrorConflictDiffInput,
+    C.DesktopLocalMirrorConflictDiffResult,
+  ];
+  readonly "resolve-conflict": [
+    C.DesktopLocalMirrorResolveConflictInput,
+    C.DesktopLocalMirrorResolveConflictResult,
+  ];
+  readonly "confirm-mass-delete": [I, O];
+  readonly "abort-mass-delete": [I, O];
+  readonly "pin-mirror": [C.DesktopLocalMirrorPinMirrorInput, boolean];
+  readonly "remove-mirror": [
+    C.DesktopLocalMirrorRemoveMirrorInput,
+    C.DesktopLocalMirrorRemoveMirrorResult,
+  ];
+  readonly "clear-cache": [
+    C.DesktopLocalMirrorClearCacheInput | undefined,
+    C.DesktopLocalMirrorClearCacheResult,
+  ];
+  readonly "get-cache-stats": [number | undefined, C.DesktopLocalMirrorCacheStats];
+  readonly "purge-environment": [
+    C.DesktopLocalMirrorPurgeEnvironmentInput,
+    C.DesktopLocalMirrorPurgeEnvironmentResult,
+  ];
+  readonly "notify-worktree-deleted": [
+    C.DesktopLocalMirrorNotifyWorktreeDeletedInput,
+    C.DesktopLocalMirrorNotifyWorktreeDeletedResult,
+  ];
+  readonly "prewarm-project": [C.DesktopLocalMirrorPrewarmProjectInput, PreRes];
+  readonly "prewarm-worktree": [C.DesktopLocalMirrorPrewarmWorktreeInput, PreRes];
+}
+
+export type LocalMirrorWorkerRpcMethod = keyof LocalMirrorWorkerRpcMap;
+
+export interface LocalMirrorWorkerNotifyMap {
+  readonly "configure-cache": {
+    readonly configuredCapBytes?: number;
+    readonly autoEvict?: boolean;
+    readonly sweepSingleFilesOnQuit?: boolean;
+  };
+  readonly "cancel-open-workspace": C.DesktopLocalMirrorOpenControlInput;
+  readonly "open-workspace-now": C.DesktopLocalMirrorOpenControlInput;
+  readonly "route-change": C.DesktopLocalMirrorRouteUpdateInput;
+  readonly "cancel-prewarm": C.DesktopLocalMirrorCancelPrewarmInput | undefined;
+  readonly "set-prewarm-enabled": boolean;
+  readonly "system-suspend": undefined;
+  readonly "system-resume": undefined;
+}
+
+export type LocalMirrorWorkerNotifyMethod = keyof LocalMirrorWorkerNotifyMap;
 
 export type LocalMirrorMainToWorkerMessage =
   | {
-      readonly type: "materialize-file";
-      readonly rpcId: string;
-      readonly input: DesktopLocalMirrorMaterializeFileInput;
-    }
+      readonly [M in LocalMirrorWorkerRpcMethod]: {
+        readonly type: "rpc";
+        readonly rpcId: string;
+        readonly method: M;
+        readonly input: LocalMirrorWorkerRpcMap[M][0];
+      };
+    }[LocalMirrorWorkerRpcMethod]
   | {
-      readonly type: "download-skipped-file";
-      readonly rpcId: string;
-      readonly input: DesktopLocalMirrorDownloadSkippedFileInput;
-    }
-  | {
-      readonly type: "close-file";
-      readonly rpcId: string;
-      readonly input: DesktopLocalMirrorCloseFileInput;
-    }
-  | {
-      readonly type: "list-status";
-      readonly rpcId: string;
-    }
-  | {
-      readonly type: "open-workspace";
-      readonly rpcId: string;
-      readonly input: DesktopLocalMirrorOpenWorkspaceInput;
-    }
-  | {
-      readonly type: "cancel-open-workspace";
-      readonly input: DesktopLocalMirrorOpenControlInput;
-    }
-  | {
-      readonly type: "open-workspace-now";
-      readonly input: DesktopLocalMirrorOpenControlInput;
-    }
-  | {
-      readonly type: "stop-mirror";
-      readonly rpcId: string;
-      readonly input: DesktopLocalMirrorStopMirrorInput;
-    }
-  | {
-      readonly type: "pause-mirror";
-      readonly rpcId: string;
-      readonly input: DesktopLocalMirrorPauseMirrorInput;
-    }
-  | {
-      readonly type: "resume-mirror";
-      readonly rpcId: string;
-      readonly input: DesktopLocalMirrorResumeMirrorInput;
-    }
-  | {
-      readonly type: "get-diagnostics";
-      readonly rpcId: string;
-    }
-  | {
-      readonly type: "get-mirror-state";
-      readonly rpcId: string;
-      readonly input: DesktopLocalMirrorGetMirrorStateInput;
-    }
-  | {
-      readonly type: "list-mirrors";
-      readonly rpcId: string;
-    }
-  | {
-      readonly type: "list-conflicts";
-      readonly rpcId: string;
-      readonly input: DesktopLocalMirrorListConflictsInput;
-    }
-  | {
-      readonly type: "get-conflict-diff";
-      readonly rpcId: string;
-      readonly input: DesktopLocalMirrorConflictDiffInput;
-    }
-  | {
-      readonly type: "resolve-conflict";
-      readonly rpcId: string;
-      readonly input: DesktopLocalMirrorResolveConflictInput;
-    }
-  | {
-      readonly type: "confirm-mass-delete";
-      readonly rpcId: string;
-      readonly input: DesktopLocalMirrorCircuitBreakerActionInput;
-    }
-  | {
-      readonly type: "abort-mass-delete";
-      readonly rpcId: string;
-      readonly input: DesktopLocalMirrorCircuitBreakerActionInput;
-    }
-  | {
-      readonly type: "pin-mirror";
-      readonly rpcId: string;
-      readonly input: DesktopLocalMirrorPinMirrorInput;
-    }
-  | {
-      readonly type: "remove-mirror";
-      readonly rpcId: string;
-      readonly input: DesktopLocalMirrorRemoveMirrorInput;
-    }
-  | {
-      readonly type: "clear-cache";
-      readonly rpcId: string;
-      readonly input?: DesktopLocalMirrorClearCacheInput;
-    }
-  | {
-      readonly type: "get-cache-stats";
-      readonly rpcId: string;
-      readonly configuredCapBytes?: number;
-    }
-  | {
-      readonly type: "purge-environment";
-      readonly rpcId: string;
-      readonly input: DesktopLocalMirrorPurgeEnvironmentInput;
-    }
-  | {
-      readonly type: "notify-worktree-deleted";
-      readonly rpcId: string;
-      readonly input: DesktopLocalMirrorNotifyWorktreeDeletedInput;
-    }
-  | {
-      readonly type: "configure-cache";
-      readonly configuredCapBytes?: number;
-      readonly autoEvict?: boolean;
-      readonly sweepSingleFilesOnQuit?: boolean;
-    }
+      readonly [M in LocalMirrorWorkerNotifyMethod]: {
+        readonly type: "notify";
+        readonly method: M;
+        readonly input: LocalMirrorWorkerNotifyMap[M];
+      };
+    }[LocalMirrorWorkerNotifyMethod]
   | {
       readonly type: "access-response";
       readonly requestId: string;
-      readonly access: DesktopLocalMirrorAccessCredentials | null;
+      readonly access: C.DesktopLocalMirrorAccessCredentials | null;
     }
-  | {
-      readonly type: "route-change";
-      readonly input: DesktopLocalMirrorRouteUpdateInput;
-    }
-  | {
-      readonly type: "prewarm-project";
-      readonly rpcId: string;
-      readonly input: DesktopLocalMirrorPrewarmProjectInput;
-    }
-  | {
-      readonly type: "prewarm-worktree";
-      readonly rpcId: string;
-      readonly input: DesktopLocalMirrorPrewarmWorktreeInput;
-    }
-  | {
-      readonly type: "cancel-prewarm";
-      readonly input?: DesktopLocalMirrorCancelPrewarmInput;
-    }
-  | {
-      readonly type: "set-prewarm-enabled";
-      readonly enabled: boolean;
-    }
-  | {
-      readonly type: "system-suspend";
-    }
-  | {
-      readonly type: "system-resume";
-    }
-  | {
-      readonly type: "shutdown";
-    };
+  | { readonly type: "shutdown" };
 
 export type LocalMirrorWorkerToMainMessage =
-  | {
-      readonly type: "materialize-file-result";
-      readonly rpcId: string;
-      readonly result: DesktopLocalMirrorMaterializeFileResult;
-    }
-  | {
-      readonly type: "close-file-result";
-      readonly rpcId: string;
-    }
-  | {
-      readonly type: "list-status-result";
-      readonly rpcId: string;
-      readonly statuses: readonly DesktopLocalMirrorFileStatus[];
-    }
-  | {
-      readonly type: "open-workspace-result";
-      readonly rpcId: string;
-      readonly result: DesktopLocalMirrorOpenWorkspaceResult;
-    }
-  | {
-      readonly type: "stop-mirror-result";
-      readonly rpcId: string;
-    }
-  | {
-      readonly type: "pause-mirror-result";
-      readonly rpcId: string;
-      readonly paused: boolean;
-    }
-  | {
-      readonly type: "resume-mirror-result";
-      readonly rpcId: string;
-      readonly resumed: boolean;
-    }
-  | {
-      readonly type: "get-diagnostics-result";
-      readonly rpcId: string;
-      readonly snapshot: DesktopLocalMirrorDiagnosticsSnapshot;
-    }
-  | {
-      readonly type: "get-mirror-state-result";
-      readonly rpcId: string;
-      readonly mirror: DesktopLocalMirrorWorkspaceStatus | null;
-    }
-  | {
-      readonly type: "list-mirrors-result";
-      readonly rpcId: string;
-      readonly mirrors: readonly DesktopLocalMirrorWorkspaceStatus[];
-    }
-  | {
-      readonly type: "list-conflicts-result";
-      readonly rpcId: string;
-      readonly conflicts: readonly DesktopLocalMirrorWorkspaceConflict[];
-    }
-  | {
-      readonly type: "get-conflict-diff-result";
-      readonly rpcId: string;
-      readonly result: DesktopLocalMirrorConflictDiffResult;
-    }
-  | {
-      readonly type: "resolve-conflict-result";
-      readonly rpcId: string;
-      readonly result: DesktopLocalMirrorResolveConflictResult;
-    }
-  | {
-      readonly type: "confirm-mass-delete-result";
-      readonly rpcId: string;
-      readonly result: DesktopLocalMirrorCircuitBreakerActionResult;
-    }
-  | {
-      readonly type: "abort-mass-delete-result";
-      readonly rpcId: string;
-      readonly result: DesktopLocalMirrorCircuitBreakerActionResult;
-    }
-  | {
-      readonly type: "pin-mirror-result";
-      readonly rpcId: string;
-      readonly pinned: boolean;
-    }
-  | {
-      readonly type: "remove-mirror-result";
-      readonly rpcId: string;
-      readonly result: DesktopLocalMirrorRemoveMirrorResult;
-    }
-  | {
-      readonly type: "clear-cache-result";
-      readonly rpcId: string;
-      readonly result: DesktopLocalMirrorClearCacheResult;
-    }
-  | {
-      readonly type: "get-cache-stats-result";
-      readonly rpcId: string;
-      readonly stats: DesktopLocalMirrorCacheStats;
-    }
-  | {
-      readonly type: "purge-environment-result";
-      readonly rpcId: string;
-      readonly result: DesktopLocalMirrorPurgeEnvironmentResult;
-    }
-  | {
-      readonly type: "notify-worktree-deleted-result";
-      readonly rpcId: string;
-      readonly result: DesktopLocalMirrorNotifyWorktreeDeletedResult;
-    }
+  | { readonly type: "rpc-result"; readonly rpcId: string; readonly value: unknown }
   | {
       readonly type: "access-request";
       readonly requestId: string;
-      readonly environmentId: EnvironmentId;
+      readonly environmentId: C.EnvironmentId;
       readonly method: "GET" | "PUT" | "POST" | "DELETE" | "WS";
       readonly path: string;
-      readonly forceRefresh?: boolean;
+      readonly forceRefresh?: boolean | undefined;
     }
-  | {
-      readonly type: "status-change";
-      readonly statuses: readonly DesktopLocalMirrorFileStatus[];
-    }
+  | { readonly type: "status-change"; readonly statuses: readonly C.DesktopLocalMirrorFileStatus[] }
   | {
       readonly type: "mirror-state-change";
-      readonly mirrors: readonly DesktopLocalMirrorWorkspaceStatus[];
+      readonly mirrors: readonly C.DesktopLocalMirrorWorkspaceStatus[];
     }
-  | {
-      readonly type: "open-progress";
-      readonly progress: DesktopLocalMirrorOpenProgress;
-    }
-  | {
-      readonly type: "prewarm-project-result";
-      readonly rpcId: string;
-      readonly result: DesktopLocalMirrorPrewarmResult;
-    }
-  | {
-      readonly type: "prewarm-worktree-result";
-      readonly rpcId: string;
-      readonly result: DesktopLocalMirrorPrewarmResult;
-    };
+  | { readonly type: "open-progress"; readonly progress: C.DesktopLocalMirrorOpenProgress };

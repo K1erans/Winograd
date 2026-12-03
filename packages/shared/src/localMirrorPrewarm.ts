@@ -7,9 +7,6 @@ import {
 
 export const LOCAL_MIRROR_PREWARM_DWELL_MS = 3_000;
 export const LOCAL_MIRROR_PREWARM_MAX_BYTES_PER_SEC = 10 * 1024 * 1024;
-export const LOCAL_MIRROR_PREWARM_MAX_CONCURRENCY = 1;
-const LOCAL_MIRROR_PREWARM_DEFAULT_BURST_BYTES = 512 * 1024;
-const LOCAL_MIRROR_PREWARM_DEFAULT_CHUNK_BYTES = 256 * 1024;
 
 export type PrewarmTimerHandle = ReturnType<typeof setTimeout> | number;
 
@@ -21,8 +18,8 @@ export interface PrewarmClock {
 
 export const defaultPrewarmClock: PrewarmClock = {
   now: () => Date.now(),
-  setTimeout: (fn, delayMs) => setTimeout(fn, delayMs),
-  clearTimeout: (handle) => clearTimeout(handle),
+  setTimeout: (fn, ms) => setTimeout(fn, ms),
+  clearTimeout: (h) => clearTimeout(h),
 };
 
 export interface MeteredConnectionSnapshot {
@@ -31,45 +28,22 @@ export interface MeteredConnectionSnapshot {
   readonly type?: string;
 }
 
-export function isMeteredConnection(connection?: MeteredConnectionSnapshot | null): boolean {
-  if (connection === null || connection === undefined) {
-    return false;
-  }
-
-  return connection.saveData === true || connection.type === "cellular";
-}
-
-export function canRunLocalMirrorPrewarm(input: {
+export const canRunLocalMirrorPrewarm = (i: {
   readonly prewarmEnabled: boolean;
   readonly connection?: MeteredConnectionSnapshot | null;
-}): boolean {
-  return input.prewarmEnabled && !isMeteredConnection(input.connection);
-}
+}) => i.prewarmEnabled && !(i.connection?.saveData === true || i.connection?.type === "cellular");
 
-export function shouldAbortPrewarmForSafetyValve(safetyValve: {
+export const shouldAbortPrewarmForSafetyValve = (v: {
   readonly exceeded?: boolean;
   readonly totalFiles: number;
   readonly totalBytes: number;
-}): boolean {
-  return (
-    safetyValve.exceeded === true ||
-    safetyValve.totalFiles > LOCAL_MIRROR_SAFETY_VALVE_MAX_FILES ||
-    safetyValve.totalBytes > LOCAL_MIRROR_SAFETY_VALVE_MAX_BYTES
-  );
-}
+}) =>
+  v.exceeded === true ||
+  v.totalFiles > LOCAL_MIRROR_SAFETY_VALVE_MAX_FILES ||
+  v.totalBytes > LOCAL_MIRROR_SAFETY_VALVE_MAX_BYTES;
 
-function createAbortError(): Error {
-  const error = new Error("Pre-warm operation was aborted.");
-  error.name = "AbortError";
-
-  return error;
-}
-
-export interface TokenBucketPacerOptions {
-  readonly maxBytesPerSec?: number;
-  readonly burstBytes?: number;
-  readonly clock?: PrewarmClock;
-}
+const abortErr = () =>
+  Object.assign(new Error("Pre-warm operation was aborted."), { name: "AbortError" });
 
 export interface TokenBucketPacer {
   readonly maxBytesPerSec: number;
@@ -77,214 +51,127 @@ export interface TokenBucketPacer {
   readonly consume: (bytes: number, signal?: AbortSignal) => Promise<void>;
 }
 
-function sleepWithAbort(clock: PrewarmClock, delayMs: number, signal?: AbortSignal): Promise<void> {
-  if (signal?.aborted) {
-    return Promise.reject(createAbortError());
-  }
-
-  if (delayMs <= 0) {
-    return Promise.resolve();
-  }
-
-  return new Promise<void>((resolve, reject) => {
-    let settled = false;
-
-    const onAbort = () => {
-      if (settled) return;
-      settled = true;
-      clock.clearTimeout(timer);
-      reject(createAbortError());
-    };
-
-    const timer = clock.setTimeout(() => {
-      if (settled) return;
-      settled = true;
-      signal?.removeEventListener("abort", onAbort);
-      resolve();
-    }, delayMs);
-
-    signal?.addEventListener("abort", onAbort, { once: true });
-  });
-}
-
-export function createTokenBucketPacer(options?: TokenBucketPacerOptions): TokenBucketPacer {
+export function createTokenBucketPacer(opts?: {
+  readonly maxBytesPerSec?: number | undefined;
+  readonly burstBytes?: number | undefined;
+  readonly clock?: PrewarmClock | undefined;
+}): TokenBucketPacer {
   const maxBytesPerSec = Math.max(
     1,
-    Math.floor(options?.maxBytesPerSec ?? LOCAL_MIRROR_PREWARM_MAX_BYTES_PER_SEC),
+    Math.floor(opts?.maxBytesPerSec ?? LOCAL_MIRROR_PREWARM_MAX_BYTES_PER_SEC),
   );
 
-  const burstBytes = Math.max(
-    1,
-    Math.min(
-      maxBytesPerSec,
-      Math.floor(options?.burstBytes ?? LOCAL_MIRROR_PREWARM_DEFAULT_BURST_BYTES),
-    ),
-  );
+  const burstBytes = Math.max(1, Math.min(maxBytesPerSec, Math.floor(opts?.burstBytes ?? 524_288)));
+  const clock = opts?.clock ?? defaultPrewarmClock;
+  let [tokens, lastRefill] = [burstBytes, clock.now()];
+  let tail = Promise.resolve();
 
-  const clock = options?.clock ?? defaultPrewarmClock;
+  const consumeSeq = async (bytes: number, signal?: AbortSignal) => {
+    for (let rem = Math.max(0, bytes); rem > 0;) {
+      if (signal?.aborted) throw abortErr();
+      const now = clock.now();
+      const dt = Math.max(0, now - lastRefill);
 
-  let tokens = burstBytes;
-  let lastRefillMs = clock.now();
-  let queueTail: Promise<void> = Promise.resolve();
-
-  const refill = () => {
-    const now = clock.now();
-    const elapsedMs = Math.max(0, now - lastRefillMs);
-
-    if (elapsedMs > 0) {
-      tokens = Math.min(burstBytes, tokens + (elapsedMs / 1000) * maxBytesPerSec);
-      lastRefillMs = now;
-    }
-  };
-
-  const consumeSequential = async (bytes: number, signal?: AbortSignal): Promise<void> => {
-    if (signal?.aborted) {
-      throw createAbortError();
-    }
-
-    let remaining = Math.max(0, bytes);
-
-    while (remaining > 0) {
-      if (signal?.aborted) {
-        throw createAbortError();
+      if (dt > 0) {
+        tokens = Math.min(burstBytes, tokens + (dt / 1000) * maxBytesPerSec);
+        lastRefill = now;
       }
 
-      refill();
-
-      if (tokens >= remaining) {
-        tokens -= remaining;
+      if (tokens >= rem) {
+        tokens -= rem;
 
         return;
       }
 
       if (tokens >= 1) {
-        const take = Math.min(remaining, Math.floor(tokens));
+        const take = Math.min(rem, Math.floor(tokens));
         tokens -= take;
-        remaining -= take;
+        rem -= take;
 
-        if (remaining <= 0) {
-          return;
-        }
+        if (rem <= 0) return;
       }
 
-      const targetChunk = Math.min(remaining, burstBytes);
-      const deficit = Math.max(0, targetChunk - tokens);
-      const waitMs = Math.max(1, Math.ceil((deficit / maxBytesPerSec) * 1000));
-      await sleepWithAbort(clock, waitMs, signal);
+      const ms = Math.max(
+        1,
+        Math.ceil((Math.max(0, Math.min(rem, burstBytes) - tokens) / maxBytesPerSec) * 1000),
+      );
+
+      await new Promise<void>((resolve, reject) => {
+        let done = false;
+
+        const finish = (ok: boolean) => {
+          if (done) return;
+          done = true;
+
+          if (ok) {
+            signal?.removeEventListener("abort", onAbort);
+            resolve();
+          } else {
+            clock.clearTimeout(timer);
+            reject(abortErr());
+          }
+        };
+
+        const onAbort = () => finish(false);
+        const timer = clock.setTimeout(() => finish(true), ms);
+        signal?.addEventListener("abort", onAbort, { once: true });
+      });
     }
-  };
-
-  const consume = (bytes: number, signal?: AbortSignal): Promise<void> => {
-    if (signal?.aborted) {
-      return Promise.reject(createAbortError());
-    }
-
-    if (bytes <= 0) {
-      return Promise.resolve();
-    }
-
-    const task = queueTail.then(() => consumeSequential(bytes, signal));
-    // Keep the serialization chain alive even if an individual caller aborts.
-    queueTail = task.catch(() => undefined);
-
-    return task;
   };
 
   return {
     maxBytesPerSec,
     burstBytes,
-    consume,
+    consume: (bytes, signal) => {
+      if (signal?.aborted) return Promise.reject(abortErr());
+
+      if (bytes <= 0) return Promise.resolve();
+      const task = tail.then(() => consumeSeq(bytes, signal));
+      tail = task.catch(() => undefined);
+
+      return task;
+    },
   };
-}
-
-export interface PaceStreamOptions {
-  readonly signal?: AbortSignal;
-  readonly maxChunkBytes?: number;
-}
-
-function paceReadableStream(
-  source: ReadableStream<Uint8Array>,
-  pacer: TokenBucketPacer,
-  options?: PaceStreamOptions,
-): ReadableStream<Uint8Array> {
-  const signal = options?.signal;
-
-  const maxChunkBytes = Math.max(
-    1,
-    Math.floor(options?.maxChunkBytes ?? LOCAL_MIRROR_PREWARM_DEFAULT_CHUNK_BYTES),
-  );
-
-  const reader = source.getReader();
-
-  return new ReadableStream<Uint8Array>({
-    async pull(controller) {
-      try {
-        if (signal?.aborted) {
-          await reader.cancel().catch(() => undefined);
-          controller.error(createAbortError());
-
-          return;
-        }
-
-        const { done, value } = await reader.read();
-
-        if (done) {
-          controller.close();
-
-          return;
-        }
-
-        if (value === undefined || value.byteLength === 0) {
-          return;
-        }
-
-        for (let offset = 0; offset < value.byteLength; offset += maxChunkBytes) {
-          const end = Math.min(value.byteLength, offset + maxChunkBytes);
-
-          const slice =
-            offset === 0 && end === value.byteLength ? value : value.subarray(offset, end);
-
-          await pacer.consume(slice.byteLength, signal);
-
-          if (signal?.aborted) {
-            await reader.cancel().catch(() => undefined);
-            controller.error(createAbortError());
-
-            return;
-          }
-
-          controller.enqueue(slice);
-        }
-      } catch (error) {
-        await reader.cancel().catch(() => undefined);
-        controller.error(error);
-      }
-    },
-    async cancel(reason) {
-      await reader.cancel(reason).catch(() => undefined);
-    },
-  });
 }
 
 export function paceFetchResponse(
   response: Response,
   pacer: TokenBucketPacer,
-  options?: PaceStreamOptions,
+  opts?: { readonly signal?: AbortSignal | undefined; readonly maxChunkBytes?: number | undefined },
 ): Response {
-  if (response.body === null) {
-    return response;
-  }
+  if (!response.body) return response;
+  const signal = opts?.signal;
+  const maxChunk = Math.max(1, Math.floor(opts?.maxChunkBytes ?? 262_144));
+  const reader = response.body.getReader();
 
-  const pacedBody = paceReadableStream(response.body, pacer, options);
+  return new Response(
+    new ReadableStream<Uint8Array>({
+      async pull(ctrl) {
+        try {
+          if (signal?.aborted) throw abortErr();
+          const { done, value } = await reader.read();
 
-  return new Response(pacedBody, {
-    status: response.status,
-    statusText: response.statusText,
-    headers: response.headers,
-  });
+          if (done) return ctrl.close();
+
+          if (!value?.byteLength) return;
+
+          for (let off = 0; off < value.byteLength; off += maxChunk) {
+            const slice = value.subarray(off, Math.min(value.byteLength, off + maxChunk));
+            await pacer.consume(slice.byteLength, signal);
+
+            if (signal?.aborted) throw abortErr();
+            ctrl.enqueue(slice);
+          }
+        } catch (e) {
+          await reader.cancel().catch(() => undefined);
+          ctrl.error(e);
+        }
+      },
+      cancel: (r) => reader.cancel(r).catch(() => undefined),
+    }),
+    { status: response.status, statusText: response.statusText, headers: response.headers },
+  );
 }
-
-export type PrewarmTaskKind = "project" | "worktree";
 
 export interface PrewarmScheduleInput {
   readonly key: string;
@@ -295,322 +182,169 @@ export interface PrewarmScheduleInput {
   readonly run: (signal: AbortSignal) => Promise<DesktopLocalMirrorPrewarmResult>;
 }
 
-export interface PrewarmCancelFilter {
-  readonly environmentId?: string;
-  readonly projectId?: string;
-  readonly workspaceRoot?: string;
-  readonly kind?: PrewarmTaskKind | "all";
+interface PrewarmCancelFilter {
+  readonly environmentId?: string | undefined;
+  readonly projectId?: string | undefined;
+  readonly workspaceRoot?: string | undefined;
+  readonly kind?: "project" | "worktree" | "all" | undefined;
 }
 
-export interface LocalMirrorPrewarmSchedulerOptions {
-  readonly clock?: PrewarmClock;
-  readonly dwellMs?: number;
-  readonly initialEnabled?: boolean;
-}
+type R = DesktopLocalMirrorPrewarmResult;
 
-interface PrewarmTaskMeta {
-  readonly kind: PrewarmTaskKind;
-  readonly key: string;
-  readonly environmentId: string;
-  readonly projectId: string;
-  readonly workspaceRoot: string;
-}
+type TaskMeta = Pick<
+  PrewarmScheduleInput,
+  "key" | "environmentId" | "projectId" | "workspaceRoot"
+> & {
+  readonly kind: "project" | "worktree";
+};
 
-interface PendingDwell extends PrewarmTaskMeta {
-  timerHandle: PrewarmTimerHandle | null;
-  readonly promise: Promise<DesktopLocalMirrorPrewarmResult>;
-  readonly resolve: (result: DesktopLocalMirrorPrewarmResult) => void;
-  cancelled: boolean;
-}
+const matches = (m: TaskMeta, f?: PrewarmCancelFilter) =>
+  !f ||
+  ((!f.kind || f.kind === "all" || m.kind === f.kind) &&
+    (!f.environmentId || m.environmentId === f.environmentId) &&
+    (!f.projectId || m.projectId === f.projectId) &&
+    (!f.workspaceRoot || m.workspaceRoot === f.workspaceRoot));
 
-interface QueuedTask extends PrewarmTaskMeta {
-  readonly run: (signal: AbortSignal) => Promise<DesktopLocalMirrorPrewarmResult>;
-  readonly promise: Promise<DesktopLocalMirrorPrewarmResult>;
-  readonly resolve: (result: DesktopLocalMirrorPrewarmResult) => void;
-}
+export function createLocalMirrorPrewarmScheduler(opts?: {
+  readonly clock?: PrewarmClock | undefined;
+  readonly dwellMs?: number | undefined;
+  readonly initialEnabled?: boolean | undefined;
+}) {
+  const clock = opts?.clock ?? defaultPrewarmClock;
+  const defaultDwell = Math.max(0, opts?.dwellMs ?? LOCAL_MIRROR_PREWARM_DWELL_MS);
+  let enabled = opts?.initialEnabled ?? true;
 
-interface ActiveTask extends PrewarmTaskMeta {
-  readonly abortController: AbortController;
-  readonly promise: Promise<DesktopLocalMirrorPrewarmResult>;
-}
+  let dwell:
+    | (TaskMeta & {
+        timer: PrewarmTimerHandle | null;
+        promise: Promise<R>;
+        resolve: (r: R) => void;
+        cancelled: boolean;
+      })
+    | null = null;
 
-function matchesFilter(meta: PrewarmTaskMeta, filter?: PrewarmCancelFilter): boolean {
-  if (filter === undefined) return true;
+  let active: (TaskMeta & { abort: AbortController; promise: Promise<R> }) | null = null;
 
-  if (filter.kind !== undefined && filter.kind !== "all" && meta.kind !== filter.kind) {
-    return false;
-  }
+  const queue: Array<
+    TaskMeta & { run: PrewarmScheduleInput["run"]; promise: Promise<R>; resolve: (r: R) => void }
+  > = [];
 
-  if (filter.environmentId !== undefined && meta.environmentId !== filter.environmentId) {
-    return false;
-  }
+  const clearDwell = () => {
+    if (!dwell) return;
+    const prev = dwell;
+    dwell = null;
+    prev.cancelled = true;
 
-  if (filter.projectId !== undefined && meta.projectId !== filter.projectId) {
-    return false;
-  }
-
-  if (filter.workspaceRoot !== undefined && meta.workspaceRoot !== filter.workspaceRoot) {
-    return false;
-  }
-
-  return true;
-}
-
-export function createLocalMirrorPrewarmScheduler(options?: LocalMirrorPrewarmSchedulerOptions) {
-  const clock = options?.clock ?? defaultPrewarmClock;
-  const defaultDwellMs = Math.max(0, options?.dwellMs ?? LOCAL_MIRROR_PREWARM_DWELL_MS);
-  let enabled = options?.initialEnabled ?? true;
-
-  let pendingDwell: PendingDwell | null = null;
-  let activeTask: ActiveTask | null = null;
-  const queuedTasks: QueuedTask[] = [];
-
-  const pumpQueue = () => {
-    if (!enabled || activeTask !== null) {
-      return;
-    }
-
-    const next = queuedTasks.shift();
-
-    if (next === undefined) {
-      return;
-    }
-
-    const abortController = new AbortController();
-
-    const active: ActiveTask = {
-      kind: next.kind,
-      key: next.key,
-      environmentId: next.environmentId,
-      projectId: next.projectId,
-      workspaceRoot: next.workspaceRoot,
-      abortController,
-      promise: next.promise,
-    };
-
-    activeTask = active;
-
-    void (async () => {
-      let result: DesktopLocalMirrorPrewarmResult;
-
-      try {
-        result = await next.run(abortController.signal);
-      } catch (error) {
-        if (
-          abortController.signal.aborted ||
-          (error instanceof Error && error.name === "AbortError")
-        ) {
-          result = { status: "cancelled" };
-        } else {
-          result = {
-            status: "failed",
-            reason: error instanceof Error ? error.message : "Pre-warm failed.",
-          };
-        }
-      }
-
-      if (abortController.signal.aborted && result.status !== "cancelled") {
-        result = { status: "cancelled" };
-      }
-
-      if (activeTask === active) {
-        activeTask = null;
-      }
-
-      next.resolve(result);
-      pumpQueue();
-    })();
+    if (prev.timer !== null) clock.clearTimeout(prev.timer);
+    prev.resolve({ status: "cancelled" });
   };
 
-  const enqueueTask = (
-    kind: PrewarmTaskKind,
-    input: PrewarmScheduleInput,
-    existingResolve?: (result: DesktopLocalMirrorPrewarmResult) => void,
-    existingPromise?: Promise<DesktopLocalMirrorPrewarmResult>,
-  ): Promise<DesktopLocalMirrorPrewarmResult> => {
-    if (!enabled) {
-      const disabledResult: DesktopLocalMirrorPrewarmResult = { status: "skipped-disabled" };
-      existingResolve?.(disabledResult);
+  const pump = () => {
+    if (!enabled || active) return;
+    const next = queue.shift();
 
-      return existingPromise ?? Promise.resolve(disabledResult);
-    }
-
-    if (activeTask !== null && activeTask.key === input.key) {
-      if (existingResolve !== undefined) {
-        void activeTask.promise.then(existingResolve);
-
-        return existingPromise ?? activeTask.promise;
-      }
-
-      return activeTask.promise;
-    }
-
-    const alreadyQueued = queuedTasks.find((task) => task.key === input.key);
-
-    if (alreadyQueued !== undefined) {
-      if (existingResolve !== undefined) {
-        void alreadyQueued.promise.then(existingResolve);
-
-        return existingPromise ?? alreadyQueued.promise;
-      }
-
-      return alreadyQueued.promise;
-    }
-
-    let resolve!: (result: DesktopLocalMirrorPrewarmResult) => void;
-    let promise: Promise<DesktopLocalMirrorPrewarmResult>;
-
-    if (existingResolve !== undefined && existingPromise !== undefined) {
-      resolve = existingResolve;
-      promise = existingPromise;
-    } else {
-      promise = new Promise<DesktopLocalMirrorPrewarmResult>((res) => {
-        resolve = res;
+    if (!next) return;
+    const abort = new AbortController();
+    const cur = { ...next, abort };
+    active = cur;
+    void next
+      .run(abort.signal)
+      .catch<R>((e) =>
+        abort.signal.aborted || (e instanceof Error && e.name === "AbortError")
+          ? { status: "cancelled" }
+          : { status: "failed", reason: e instanceof Error ? e.message : "Pre-warm failed." },
+      )
+      .then((res) => {
+        if (active === cur) active = null;
+        next.resolve(abort.signal.aborted ? { status: "cancelled" } : res);
+        pump();
       });
-    }
-
-    queuedTasks.push({
-      kind,
-      key: input.key,
-      environmentId: input.environmentId,
-      projectId: input.projectId,
-      workspaceRoot: input.workspaceRoot,
-      run: input.run,
-      promise,
-      resolve,
-    });
-
-    pumpQueue();
-
-    return promise;
   };
 
-  const scheduleProjectPrewarm = (
-    input: PrewarmScheduleInput,
-  ): Promise<DesktopLocalMirrorPrewarmResult> => {
+  const enqueue = (
+    kind: "project" | "worktree",
+    i: PrewarmScheduleInput,
+    resolve?: (r: R) => void,
+    promise?: Promise<R>,
+  ): Promise<R> => {
     if (!enabled) {
-      return Promise.resolve({ status: "skipped-disabled" });
+      const res: R = { status: "skipped-disabled" };
+      resolve?.(res);
+
+      return promise ?? Promise.resolve(res);
     }
 
-    if (activeTask !== null && activeTask.key === input.key) {
-      return activeTask.promise;
+    const dup = active?.key === i.key ? active : queue.find((t) => t.key === i.key);
+
+    if (dup) {
+      if (resolve) void dup.promise.then(resolve);
+
+      return promise ?? dup.promise;
     }
 
-    const alreadyQueued = queuedTasks.find((task) => task.key === input.key);
+    let resFn = resolve!;
+    const p = promise ?? new Promise<R>((r) => void (resFn = r));
+    queue.push({ ...i, kind, promise: p, resolve: resFn });
+    pump();
 
-    if (alreadyQueued !== undefined) {
-      return alreadyQueued.promise;
-    }
-
-    if (pendingDwell !== null && pendingDwell.key === input.key) {
-      return pendingDwell.promise;
-    }
-
-    if (pendingDwell !== null) {
-      const previous = pendingDwell;
-      pendingDwell = null;
-      previous.cancelled = true;
-
-      if (previous.timerHandle !== null) {
-        clock.clearTimeout(previous.timerHandle);
-      }
-
-      previous.resolve({ status: "cancelled" });
-    }
-
-    const dwellMs = Math.max(0, input.dwellMs ?? defaultDwellMs);
-
-    if (dwellMs === 0) {
-      return enqueueTask("project", input);
-    }
-
-    let resolve!: (result: DesktopLocalMirrorPrewarmResult) => void;
-
-    const promise = new Promise<DesktopLocalMirrorPrewarmResult>((res) => {
-      resolve = res;
-    });
-
-    const dwell: PendingDwell = {
-      kind: "project",
-      key: input.key,
-      environmentId: input.environmentId,
-      projectId: input.projectId,
-      workspaceRoot: input.workspaceRoot,
-      timerHandle: null,
-      promise,
-      resolve,
-      cancelled: false,
-    };
-
-    dwell.timerHandle = clock.setTimeout(() => {
-      if (dwell.cancelled) return;
-
-      if (pendingDwell === dwell) {
-        pendingDwell = null;
-      }
-
-      void enqueueTask("project", input, resolve, promise);
-    }, dwellMs);
-
-    pendingDwell = dwell;
-
-    return promise;
+    return p;
   };
 
-  const scheduleWorktreePrewarm = (
-    input: PrewarmScheduleInput,
-  ): Promise<DesktopLocalMirrorPrewarmResult> => enqueueTask("worktree", input);
+  const cancel = (f?: PrewarmCancelFilter) => {
+    if (dwell && matches(dwell, f)) clearDwell();
 
-  const cancel = (filter?: PrewarmCancelFilter): void => {
-    if (pendingDwell !== null && matchesFilter(pendingDwell, filter)) {
-      const target = pendingDwell;
-      pendingDwell = null;
-      target.cancelled = true;
+    for (let i = queue.length - 1; i >= 0; i -= 1)
+      if (matches(queue[i]!, f)) queue.splice(i, 1)[0]!.resolve({ status: "cancelled" });
 
-      if (target.timerHandle !== null) {
-        clock.clearTimeout(target.timerHandle);
-      }
-
-      target.resolve({ status: "cancelled" });
-    }
-
-    for (let index = queuedTasks.length - 1; index >= 0; index -= 1) {
-      const queued = queuedTasks[index]!;
-
-      if (matchesFilter(queued, filter)) {
-        queuedTasks.splice(index, 1);
-        queued.resolve({ status: "cancelled" });
-      }
-    }
-
-    if (activeTask !== null && matchesFilter(activeTask, filter)) {
-      activeTask.abortController.abort();
-    }
+    if (active && matches(active, f)) active.abort.abort();
   };
 
-  const setEnabled = (nextEnabled: boolean): void => {
-    enabled = nextEnabled;
+  const setEnabled = (v: boolean) => {
+    enabled = v;
 
-    if (!enabled) {
-      cancel({ kind: "all" });
-    }
-  };
-
-  const isEnabled = (): boolean => enabled;
-
-  const hasActiveTask = (): boolean => activeTask !== null;
-
-  const dispose = (): void => {
-    setEnabled(false);
+    if (!v) cancel({ kind: "all" });
   };
 
   return {
-    scheduleProjectPrewarm,
-    scheduleWorktreePrewarm,
+    scheduleProjectPrewarm: (i: PrewarmScheduleInput) => {
+      if (!enabled) return Promise.resolve<R>({ status: "skipped-disabled" });
+
+      const existing =
+        active?.key === i.key
+          ? active
+          : (queue.find((t) => t.key === i.key) ?? (dwell?.key === i.key ? dwell : null));
+
+      if (existing) return existing.promise;
+      clearDwell();
+      const ms = Math.max(0, i.dwellMs ?? defaultDwell);
+
+      if (ms === 0) return enqueue("project", i);
+      let resolve!: (r: R) => void;
+      const promise = new Promise<R>((r) => void (resolve = r));
+
+      const d: NonNullable<typeof dwell> = {
+        ...i,
+        kind: "project",
+        timer: null,
+        promise,
+        resolve,
+        cancelled: false,
+      };
+
+      d.timer = clock.setTimeout(() => {
+        if (!d.cancelled) {
+          if (dwell === d) dwell = null;
+          void enqueue("project", i, resolve, promise);
+        }
+      }, ms);
+      dwell = d;
+
+      return promise;
+    },
+    scheduleWorktreePrewarm: (i: PrewarmScheduleInput) => enqueue("worktree", i),
     cancel,
     setEnabled,
-    isEnabled,
-    hasActiveTask,
-    dispose,
+    isEnabled: () => enabled,
+    dispose: () => setEnabled(false),
   };
 }
