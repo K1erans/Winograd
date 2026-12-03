@@ -1,6 +1,4 @@
 import {
-  AuthFilesystemReadScope,
-  AuthOrchestrationOperateScope,
   CustomOpenProfileId,
   EDITORS,
   EditorId,
@@ -24,27 +22,16 @@ import {
   createOpenInDispatchExecutor,
   executeOpenInDispatch,
   OpenInEnvironmentRequiredError,
-  resolveAvailableCustomOpenProfiles,
-  resolveOpenInAvailableEditors,
-  resolveOpenInDispatchMode,
+  readOpenInDispatchTargets,
   type OpenInDispatchError,
   type OpenInDispatchRequest,
 } from "./openInDispatch";
-import {
-  readDesktopLocalEditors,
-  readRemoteCapableEditors,
-  readRemoteOpenResolution,
-} from "./remoteOpen";
-import { readEnvironmentScope } from "./state/session";
 import { shellEnvironment } from "./state/shell";
 import { useAtomCommand } from "./state/use-atom-command";
 
 const LAST_EDITOR_KEY = "t3code:last-editor";
-const PREFIX = "profile:";
 
-export type CustomOpenProfileTargetId = `${typeof PREFIX}${CustomOpenProfileId}`;
-
-export type OpenInTargetId = EditorId | CustomOpenProfileTargetId;
+export type OpenInTargetId = EditorId | `profile:${CustomOpenProfileId}`;
 
 const TargetSchema = Schema.Union([
   EditorId,
@@ -53,17 +40,13 @@ const TargetSchema = Schema.Union([
 
 const [isProfileId, isEditorId] = [Schema.is(CustomOpenProfileId), Schema.is(EditorId)];
 
-export const toCustomOpenProfileTargetId = (id: CustomOpenProfileId): CustomOpenProfileTargetId =>
-  `${PREFIX}${id}`;
+export const toCustomOpenProfileTargetId = (id: CustomOpenProfileId) => `profile:${id}` as const;
 
-export function parseCustomOpenProfileTargetId(
-  target: string | null | undefined,
-): CustomOpenProfileId | null {
-  if (!target?.startsWith(PREFIX)) return null;
-  const id = target.slice(PREFIX.length);
+export const parseCustomOpenProfileTargetId = (t: string | null | undefined) => {
+  const id = t?.startsWith("profile:") ? t.slice(8) : null;
 
-  return isProfileId(id) ? id : null;
-}
+  return id !== null && isProfileId(id) ? id : null;
+};
 
 class PreferredEditorUnavailableError extends Schema.TaggedError<PreferredEditorUnavailableError>()(
   "PreferredEditorUnavailableError",
@@ -73,7 +56,7 @@ class PreferredEditorUnavailableError extends Schema.TaggedError<PreferredEditor
     availableEditorIds: Schema.Array(EditorId),
   },
 ) {
-  override get message() {
+  override get message(): string {
     return m(
       msg("No available editor can open {targetPath} in environment {environmentId}.", {
         targetPath: this.targetPath,
@@ -83,45 +66,39 @@ class PreferredEditorUnavailableError extends Schema.TaggedError<PreferredEditor
   }
 }
 
-function resolvePreferredTarget(
+const resolvePreferredTarget = (
   stored: string | null,
-  availableEditors: readonly EditorId[],
-  customProfiles: readonly CustomOpenProfile[],
-): OpenInTargetId | null {
+  editors: readonly EditorId[],
+  profiles: readonly CustomOpenProfile[],
+): OpenInTargetId | null => {
   const pid = parseCustomOpenProfileTargetId(stored);
 
-  if (pid !== null && findCustomOpenProfile(customProfiles, pid))
-    return toCustomOpenProfileTargetId(pid);
-
-  if (stored !== null && isEditorId(stored) && availableEditors.includes(stored)) return stored;
-
-  return (
-    EDITORS.find((e) => availableEditors.includes(e.id))?.id ??
-    (customProfiles[0] ? toCustomOpenProfileTargetId(customProfiles[0].id) : null)
-  );
-}
+  return pid && findCustomOpenProfile(profiles, pid)
+    ? toCustomOpenProfileTargetId(pid)
+    : stored && isEditorId(stored) && editors.includes(stored)
+      ? stored
+      : (EDITORS.find((e) => editors.includes(e.id))?.id ??
+        (profiles[0] ? toCustomOpenProfileTargetId(profiles[0].id) : null));
+};
 
 export function usePreferredEditor(availableEditors: ReadonlyArray<EditorId>) {
   const [lastEditor, setLastEditor] = useLocalStorage(LAST_EDITOR_KEY, null, EditorId);
 
-  return [
+  const effectiveEditor =
     lastEditor && availableEditors.includes(lastEditor)
       ? lastEditor
-      : (EDITORS.find((e) => availableEditors.includes(e.id))?.id ?? null),
-    setLastEditor,
-  ] as const;
+      : (EDITORS.find((editor) => availableEditors.includes(editor.id))?.id ?? null);
+
+  return [effectiveEditor, setLastEditor] as const;
 }
 
 export function usePreferredOpenTarget(
   availableEditors: ReadonlyArray<EditorId>,
   customProfiles: ReadonlyArray<CustomOpenProfile>,
 ) {
-  const [lastTarget, setLastTarget] = useLocalStorage(LAST_EDITOR_KEY, null, TargetSchema);
+  const [last, setLast] = useLocalStorage(LAST_EDITOR_KEY, null, TargetSchema);
 
-  return [
-    resolvePreferredTarget(lastTarget, availableEditors, customProfiles),
-    setLastTarget,
-  ] as const;
+  return [resolvePreferredTarget(last, availableEditors, customProfiles), setLast] as const;
 }
 
 export function useOpenInPreferredEditor(
@@ -129,11 +106,11 @@ export function useOpenInPreferredEditor(
   availableEditors: readonly EditorId[],
   projectRoot?: string,
 ) {
-  const openInServerEditor = useAtomCommand(shellEnvironment.openInEditor, {
+  const openInEditor = useAtomCommand(shellEnvironment.openInEditor, {
     reportFailure: false,
   });
 
-  type OpenInEditorError = AtomCommandFailure<Awaited<ReturnType<typeof openInServerEditor>>>;
+  type OpenInEditorError = AtomCommandFailure<Awaited<ReturnType<typeof openInEditor>>>;
 
   return async (
     targetPath: string,
@@ -147,38 +124,12 @@ export function useOpenInPreferredEditor(
       OpenInEditorError | OpenInDispatchError | PreferredEditorUnavailableError
     >
   > => {
-    if (environmentId === null)
+    if (environmentId === null) {
       return AsyncResult.failure(Cause.fail(new OpenInEnvironmentRequiredError({ targetPath })));
-    const remoteOpen = readRemoteOpenResolution(environmentId);
-    const bridge = typeof window !== "undefined" ? window.desktopBridge : undefined;
-    const hasDesktopLocalLauncher = bridge?.localLauncher !== undefined;
-    const settings = getClientSettings();
-    const preferSshOpen = settings.preferSshOpen === true;
+    }
 
-    const mode = resolveOpenInDispatchMode({
-      environmentId,
-      remoteOpen,
-      canOperateHost: readEnvironmentScope(environmentId, AuthOrchestrationOperateScope),
-      canReadRemoteFiles: readEnvironmentScope(environmentId, AuthFilesystemReadScope),
-      serverSupportsLocalMirror: remoteOpen.serverSupportsLocalMirror,
-      hasDesktopLocalLauncher,
-      hasDesktopLocalMirror: bridge?.localMirror !== undefined,
-      preferSshOpen,
-    });
-
-    const effectiveEditors = resolveOpenInAvailableEditors({
-      mode,
-      serverAvailableEditors: availableEditors,
-      remoteCapableEditors: readRemoteCapableEditors(),
-      desktopLocalEditors: readDesktopLocalEditors(),
-      includeWhenUnauthorized: true,
-    });
-
-    const availableProfiles = resolveAvailableCustomOpenProfiles({
-      mode,
-      hasDesktopLocalLauncher,
-      customProfiles: settings.customOpenProfiles,
-    });
+    const { mode, remoteOpen, preferSshOpen, effectiveEditors, availableProfiles } =
+      readOpenInDispatchTargets(environmentId, availableEditors, getClientSettings());
 
     let stored: string | null = null;
 
@@ -188,17 +139,17 @@ export function useOpenInPreferredEditor(
       console.warn("Could not read the preferred editor.", error);
     }
 
-    const target = resolvePreferredTarget(stored, effectiveEditors, availableProfiles);
+    const editor = resolvePreferredTarget(stored, effectiveEditors, availableProfiles);
 
-    if (target !== null && target !== stored) {
+    if (editor && editor !== stored && mode.kind !== "unavailable") {
       try {
-        setLocalStorageItem(LAST_EDITOR_KEY, target, TargetSchema);
+        setLocalStorageItem(LAST_EDITOR_KEY, editor, TargetSchema);
       } catch (error) {
         console.warn("Could not save the preferred editor.", error);
       }
     }
 
-    if (!target)
+    if (!editor) {
       return AsyncResult.failure(
         Cause.fail(
           new PreferredEditorUnavailableError({
@@ -208,32 +159,31 @@ export function useOpenInPreferredEditor(
           }),
         ),
       );
+    }
 
-    const common = {
+    const base = {
       targetPath,
       projectRoot: (options?.workspaceRoot ?? projectRoot) || undefined,
       isFile: options?.isFile,
     };
 
-    const profileId = parseCustomOpenProfileTargetId(target);
+    const pid = parseCustomOpenProfileTargetId(editor);
 
-    const request: OpenInDispatchRequest =
-      profileId !== null
-        ? { action: "open-profile", profileId, ...common }
-        : // SAFETY: target is not a custom profile id, so it is a built-in EditorId.
-          { action: "open-editor", editor: target as EditorId, ...common };
+    const req: OpenInDispatchRequest = pid
+      ? { action: "open-profile", profileId: pid, ...base }
+      : // SAFETY: editor is not a custom profile id, so it is a built-in EditorId.
+        { action: "open-editor", editor: editor as EditorId, ...base };
 
-    return mapAtomCommandResult(
-      await executeOpenInDispatch(
-        request,
-        createOpenInDispatchExecutor({
-          environmentId,
-          remoteOpen,
-          preferSshOpen,
-          openInServerEditor,
-        }),
-      ),
-      () => target,
+    const result = await executeOpenInDispatch(
+      req,
+      createOpenInDispatchExecutor({
+        environmentId,
+        remoteOpen,
+        preferSshOpen,
+        openInServerEditor: openInEditor,
+      }),
     );
+
+    return mapAtomCommandResult(result, () => editor);
   };
 }

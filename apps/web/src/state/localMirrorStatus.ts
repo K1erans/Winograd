@@ -2,21 +2,8 @@ import {
   createLocalMirrorAccessReader,
   createLocalMirrorRouteWatcher,
 } from "@t3tools/client-runtime/state/localMirrorAccess";
-import type {
-  DesktopLocalMirrorBridge,
-  DesktopLocalMirrorFileStatus,
-  DesktopLocalMirrorWorkspaceStatus,
-  EnvironmentId,
-  LocalMirrorFilterOverrides,
-  LocalMirrorSafetyValveSummary,
-} from "@t3tools/contracts";
-import {
-  canRunLocalMirrorPrewarm,
-  defaultPrewarmClock,
-  LOCAL_MIRROR_PREWARM_DWELL_MS,
-  type MeteredConnectionSnapshot,
-  type PrewarmTimerHandle,
-} from "@t3tools/shared/localMirrorPrewarm";
+import type * as C from "@t3tools/contracts";
+import * as PW from "@t3tools/shared/localMirrorPrewarm";
 import { msg } from "gt-react";
 import { useEffect, useRef, useSyncExternalStore } from "react";
 
@@ -32,14 +19,16 @@ import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentSession } from "./session";
 
 export type LocalMirrorSnapshot = {
-  readonly mirrors: readonly DesktopLocalMirrorWorkspaceStatus[];
-  readonly files: readonly DesktopLocalMirrorFileStatus[];
+  readonly mirrors: readonly C.DesktopLocalMirrorWorkspaceStatus[];
+  readonly files: readonly C.DesktopLocalMirrorFileStatus[];
 };
 
 const EMPTY: LocalMirrorSnapshot = { mirrors: [], files: [] };
 
 const getBridge = () =>
   typeof window !== "undefined" ? window.desktopBridge?.localMirror : undefined;
+
+const noop = () => undefined;
 
 export const normalizeWorkspaceRoot = (v: string) => {
   const u = v.replace(/\\/g, "/");
@@ -48,20 +37,18 @@ export const normalizeWorkspaceRoot = (v: string) => {
 };
 
 export const findLocalMirror = (
-  mirrors: readonly DesktopLocalMirrorWorkspaceStatus[],
-  envId: EnvironmentId | null,
+  mirrors: readonly C.DesktopLocalMirrorWorkspaceStatus[],
+  envId: C.EnvironmentId | null,
   root: string | null,
 ) => {
-  const trimmed = root?.trim();
+  const t = envId !== null ? root?.trim() : "";
+  const target = t ? normalizeWorkspaceRoot(t) : "";
 
-  if (envId === null || !trimmed) return null;
-  const target = normalizeWorkspaceRoot(trimmed);
-
-  return (
-    mirrors.find(
-      (m) => m.environmentId === envId && normalizeWorkspaceRoot(m.workspaceRoot) === target,
-    ) ?? null
-  );
+  return target
+    ? (mirrors.find(
+        (x) => x.environmentId === envId && normalizeWorkspaceRoot(x.workspaceRoot) === target,
+      ) ?? null)
+    : null;
 };
 
 type BridgeStore = {
@@ -73,45 +60,43 @@ type BridgeStore = {
   fVer: number;
 };
 
-const stores = new WeakMap<DesktopLocalMirrorBridge, BridgeStore>();
+const stores = new WeakMap<C.DesktopLocalMirrorBridge, BridgeStore>();
 
-const getStore = (b: DesktopLocalMirrorBridge) =>
+const getStore = (b: C.DesktopLocalMirrorBridge) =>
   stores.get(b) ??
   stores
     .set(b, { snapshot: EMPTY, listeners: new Set(), stops: [], hydrated: false, mVer: 0, fVer: 0 })
     .get(b)!;
 
-function subscribeToBridge(bridge: DesktopLocalMirrorBridge | undefined, listener: () => void) {
-  if (!bridge) return () => {};
-
+function subscribeToBridge(bridge: C.DesktopLocalMirrorBridge | undefined, listener: () => void) {
+  if (!bridge) return noop;
   const s = getStore(bridge);
   const emit = () => s.listeners.forEach((fn) => fn());
   s.listeners.add(listener);
 
   if (s.stops.length === 0) {
     s.stops = [
-      bridge.onMirrorStateChange((mirrors) => {
-        s.mVer += 1;
-        s.snapshot = { ...s.snapshot, mirrors };
-        emit();
-      }),
-      bridge.onStatusChange((files) => {
-        s.fVer += 1;
-        s.snapshot = { ...s.snapshot, files };
-        emit();
-      }),
+      bridge.onMirrorStateChange(
+        (mirrors) => ((s.mVer += 1), (s.snapshot = { ...s.snapshot, mirrors }), emit()),
+      ),
+      bridge.onStatusChange(
+        (files) => ((s.fVer += 1), (s.snapshot = { ...s.snapshot, files }), emit()),
+      ),
     ];
   }
 
   if (!s.hydrated) {
     s.hydrated = true;
     const [mVer, fVer] = [s.mVer, s.fVer];
-    void Promise.all([
+
+    const reqs = [
       bridge.listMirrors().catch(() => null),
       bridge.listStatus().catch(() => null),
-    ]).then(([mirrors, files]) => {
-      const nextM = mirrors !== null && s.mVer === mVer ? mirrors : s.snapshot.mirrors;
-      const nextF = files !== null && s.fVer === fVer ? files : s.snapshot.files;
+    ] as const;
+
+    void Promise.all(reqs).then(([ms, fs]) => {
+      const nextM = ms !== null && s.mVer === mVer ? ms : s.snapshot.mirrors;
+      const nextF = fs !== null && s.fVer === fVer ? fs : s.snapshot.files;
 
       if (nextM === s.snapshot.mirrors && nextF === s.snapshot.files) return;
       s.snapshot = { mirrors: nextM, files: nextF };
@@ -120,25 +105,24 @@ function subscribeToBridge(bridge: DesktopLocalMirrorBridge | undefined, listene
   }
 
   return () => {
-    if (s.listeners.delete(listener) && s.listeners.size === 0) {
-      s.stops.forEach((stop) => stop());
-      s.stops = [];
-      s.hydrated = false;
-    }
+    if (!s.listeners.delete(listener) || s.listeners.size > 0) return;
+    s.stops.forEach((stop) => stop());
+    s.stops = [];
+    s.hydrated = false;
   };
 }
 
 export function useLocalMirrorSnapshot(): LocalMirrorSnapshot {
-  const bridge = getBridge();
+  const b = getBridge();
 
   return useSyncExternalStore(
-    (l) => subscribeToBridge(bridge, l),
-    () => (bridge ? getStore(bridge).snapshot : EMPTY),
+    (l) => subscribeToBridge(b, l),
+    () => (b ? getStore(b).snapshot : EMPTY),
     () => EMPTY,
   );
 }
 
-export const useLocalMirrorWorkspaceStatus = (envId: EnvironmentId | null, root: string | null) =>
+export const useLocalMirrorWorkspaceStatus = (envId: C.EnvironmentId | null, root: string | null) =>
   findLocalMirror(useLocalMirrorSnapshot().mirrors, envId, root);
 
 const sessionAtoms = {
@@ -155,14 +139,13 @@ const readLocalMirrorAccess = createLocalMirrorAccessReader({
 export function startDesktopLocalMirrorHost(): () => void {
   const lm = getBridge();
 
-  if (!lm) return () => {};
+  if (!lm) return noop;
 
-  const watcher = createLocalMirrorRouteWatcher({
-    ...sessionAtoms,
-    onRouteChange: (u) => void lm.notifyRouteChange?.(u).catch(() => undefined),
-  });
+  const onRouteChange = (u: C.DesktopLocalMirrorRouteUpdateInput) =>
+    void lm.notifyRouteChange?.(u).catch(noop);
 
-  let [mEnvs, fEnvs] = [new Set<EnvironmentId>(), new Set<EnvironmentId>()];
+  const watcher = createLocalMirrorRouteWatcher({ ...sessionAtoms, onRouteChange });
+  let [mEnvs, fEnvs] = [new Set<C.EnvironmentId>(), new Set<C.EnvironmentId>()];
   const sync = () => watcher.syncWatchedEnvironments(new Set([...mEnvs, ...fEnvs]));
 
   const stops = [
@@ -172,20 +155,11 @@ export function startDesktopLocalMirrorHost(): () => void {
         lm.resolveAccess({ requestId: req.requestId, access }),
       );
     }),
-    lm.onMirrorStateChange((ms) => {
-      mEnvs = new Set(ms.map((m) => m.environmentId));
-      sync();
-    }),
-    lm.onStatusChange((fs) => {
-      fEnvs = new Set(fs.map((f) => f.environmentId));
-      sync();
-    }),
+    lm.onMirrorStateChange((ms) => ((mEnvs = new Set(ms.map((x) => x.environmentId))), sync())),
+    lm.onStatusChange((fs) => ((fEnvs = new Set(fs.map((x) => x.environmentId))), sync())),
   ];
 
-  return () => {
-    stops.forEach((stop) => stop());
-    watcher.dispose();
-  };
+  return () => (stops.forEach((stop) => stop()), watcher.dispose());
 }
 
 export type LocalMirrorSafetyValveDecision =
@@ -193,15 +167,15 @@ export type LocalMirrorSafetyValveDecision =
   | {
       readonly action: "exclude-directory";
       readonly directoryPath: string;
-      readonly nextFilter: LocalMirrorFilterOverrides;
+      readonly nextFilter: C.LocalMirrorFilterOverrides;
     };
 
 export type LocalMirrorSafetyValveRequest = {
   readonly id: number;
-  readonly environmentId: EnvironmentId;
+  readonly environmentId: C.EnvironmentId;
   readonly environmentLabel: string | null;
   readonly workspaceRoot: string;
-  readonly safetyValve: LocalMirrorSafetyValveSummary;
+  readonly safetyValve: C.LocalMirrorSafetyValveSummary;
   readonly excludedDirectories: readonly string[];
 };
 
@@ -211,22 +185,17 @@ let svState: SvState = { request: null, open: false };
 let svResolve: ((d: LocalMirrorSafetyValveDecision) => void) | null = null;
 let svId = 0;
 const svListeners = new Set<() => void>();
-
-const publishSv = (next: SvState) => {
-  svState = next;
-  svListeners.forEach((l) => l());
-};
+const publishSv = (next: SvState) => ((svState = next), svListeners.forEach((l) => l()));
 
 export const readLocalMirrorSafetyValveState = () => svState;
 
-export const subscribeLocalMirrorSafetyValveHost = (l: () => void) => {
-  svListeners.add(l);
-
-  return () => {
+export const subscribeLocalMirrorSafetyValveHost = (l: () => void) => (
+  svListeners.add(l),
+  () => {
     if (svListeners.delete(l) && svListeners.size === 0 && svState.request !== null)
       respondToLocalMirrorSafetyValve(svState.request.id, { action: "cancel" });
-  };
-};
+  }
+);
 
 export function respondToLocalMirrorSafetyValve(
   id: number,
@@ -247,11 +216,15 @@ export function requestLocalMirrorSafetyValveDecision(
   svResolve?.({ action: "cancel" });
   const request: LocalMirrorSafetyValveRequest = { ...input, id: ++svId };
 
-  return new Promise((resolve) => {
-    svResolve = resolve;
-    publishSv({ request, open: true });
-  });
+  return new Promise((resolve) => ((svResolve = resolve), publishSv({ request, open: true })));
 }
+
+export const revealLocalMirrorPath = (path: string) =>
+  void window.desktopBridge?.localLauncher?.openPath({
+    path,
+    editor: "file-manager",
+    reveal: true,
+  });
 
 export async function copyLocalMirrorPath(localPath: string): Promise<void> {
   const launcher = window.desktopBridge?.localLauncher;
@@ -259,8 +232,8 @@ export async function copyLocalMirrorPath(localPath: string): Promise<void> {
   if (!launcher || !(await launcher.copyPath(localPath)).ok) await writeTextToClipboard(localPath);
 }
 
-export async function downloadSkippedLocalMirrorFile(input: {
-  readonly environmentId: EnvironmentId;
+export async function downloadSkippedLocalMirrorFile(i: {
+  readonly environmentId: C.EnvironmentId;
   readonly workspaceRoot: string;
   readonly relativePath: string;
   readonly environmentLabel?: string | null;
@@ -268,33 +241,42 @@ export async function downloadSkippedLocalMirrorFile(input: {
   const mirror = getBridge();
 
   if (!mirror) return;
+  const envLbl = i.environmentLabel ? { environmentLabel: i.environmentLabel } : {};
+  const fn = mirror.downloadSkippedFile ?? mirror.materializeFile;
 
-  const res = await (mirror.downloadSkippedFile ?? mirror.materializeFile)({
-    environmentId: input.environmentId,
-    workspaceRoot: input.workspaceRoot,
-    relativePath: input.relativePath,
-    ...(input.environmentLabel && { environmentLabel: input.environmentLabel }),
+  const res = await fn({
+    environmentId: i.environmentId,
+    workspaceRoot: i.workspaceRoot,
+    relativePath: i.relativePath,
+    ...envLbl,
   });
 
-  if (!res.ok)
-    return void toastManager.add({
+  if (!res.ok) {
+    toastManager.add({
       type: "error",
-      title: m(msg("Failed to download {path}", { path: input.relativePath })),
+      title: m(msg("Failed to download {path}", { path: i.relativePath })),
       description: res.message,
     });
-  announce(m(msg("Downloaded {path} into Local Mirror", { path: input.relativePath })));
+
+    return;
+  }
+
+  announce(m(msg("Downloaded {path} into Local Mirror", { path: i.relativePath })));
+
+  const description = m(
+    msg("Saved into your Local Mirror ({size}).", { size: formatBytes(res.sizeBytes) }),
+  );
+
   toastManager.add({
     type: "success",
-    title: m(msg("Downloaded {path}", { path: input.relativePath })),
-    description: m(
-      msg("Saved into your Local Mirror ({size}).", { size: formatBytes(res.sizeBytes) }),
-    ),
+    title: m(msg("Downloaded {path}", { path: i.relativePath })),
+    description,
   });
 }
 
 /** Attempts guarded (`force: false`) removal first, prompts destructive confirm on dirty/conflicted mirrors, retries `force: true` only on confirm. */
-export async function removeLocalMirror(input: {
-  readonly environmentId: EnvironmentId;
+export async function removeLocalMirror(i: {
+  readonly environmentId: C.EnvironmentId;
   readonly workspaceRoot: string;
   readonly pendingLocalChanges?: number;
   readonly conflictCount?: number;
@@ -304,16 +286,16 @@ export async function removeLocalMirror(input: {
   if (!bridge) return { removed: false as const };
 
   try {
-    const id = { environmentId: input.environmentId, workspaceRoot: input.workspaceRoot };
+    const id = { environmentId: i.environmentId, workspaceRoot: i.workspaceRoot };
     let reclaimedBytes = 0;
 
     if (bridge.removeMirror) {
       let res = await bridge.removeMirror({ ...id, force: false });
 
       if (res.action === "protected") {
-        const [edits, conflicts] = [input.pendingLocalChanges ?? 0, input.conflictCount ?? 0];
+        const [edits, conflicts] = [i.pendingLocalChanges ?? 0, i.conflictCount ?? 0];
 
-        const message = m(
+        const msgDesc =
           edits > 0 && conflicts > 0
             ? msg(
                 "Remove Local Mirror with {edits} unpushed edits and {conflicts} unresolved conflicts? Local changes will be permanently deleted.",
@@ -321,8 +303,9 @@ export async function removeLocalMirror(input: {
               )
             : msg(
                 "This Local Mirror has unpushed local edits or unresolved conflicts. Removing it will permanently delete local changes. Remove anyway?",
-              ),
-        );
+              );
+
+        const message = m(msgDesc);
 
         const ok =
           (await requestConfirmDialog(message, {
@@ -338,40 +321,52 @@ export async function removeLocalMirror(input: {
       reclaimedBytes = res.reclaimedBytes;
     } else await bridge.stopMirror({ ...id, removeFiles: true });
 
+    const desc =
+      reclaimedBytes > 0
+        ? m(msg("Reclaimed {size}.", { size: formatBytes(reclaimedBytes) }))
+        : undefined;
+
     toastManager.add({
       type: "success",
       title: m(msg("Stopped and removed Local Mirror")),
-      ...(reclaimedBytes > 0 && {
-        description: m(msg("Reclaimed {size}.", { size: formatBytes(reclaimedBytes) })),
-      }),
+      ...(desc && { description: desc }),
     });
 
     return { removed: true as const, reclaimedBytes };
   } catch (error) {
+    const description = error instanceof Error ? error.message : String(error);
     toastManager.add({
       type: "error",
       title: m(msg("Could not remove Local Mirror")),
-      description: error instanceof Error ? error.message : String(error),
+      description,
     });
 
     return { removed: false as const };
   }
 }
 
-export type WebLocalMirrorPrewarmBridge = Pick<
-  DesktopLocalMirrorBridge,
+export const removeMirrorStatus = (ms: C.DesktopLocalMirrorWorkspaceStatus) =>
+  removeLocalMirror({
+    environmentId: ms.environmentId,
+    workspaceRoot: ms.workspaceRoot,
+    pendingLocalChanges: ms.pendingLocalChanges ?? 0,
+    conflictCount: ms.conflicts.length,
+  });
+
+type PrewarmBridge = Pick<
+  C.DesktopLocalMirrorBridge,
   "prewarmProject" | "prewarmWorktree" | "cancelPrewarm" | "setPrewarmEnabled"
 >;
 
 type PrewarmTarget = {
-  readonly environmentId: EnvironmentId;
+  readonly environmentId: C.EnvironmentId;
   readonly projectId: string;
   readonly workspaceRoot: string;
   readonly environmentLabel?: string | null | undefined;
   readonly workspaceLabel?: string | null | undefined;
 };
 
-type NetConn = MeteredConnectionSnapshot & {
+type NetConn = PW.MeteredConnectionSnapshot & {
   readonly addEventListener?: (t: "change", fn: () => void) => void;
   readonly removeEventListener?: (t: "change", fn: () => void) => void;
 };
@@ -387,17 +382,18 @@ const isDistinctWorktree = (a?: string | null, b?: string | null) =>
   Boolean(a?.trim() && b?.trim() && normalizeWorkspaceRoot(a) !== normalizeWorkspaceRoot(b));
 
 export function createWebLocalMirrorPrewarmController(opts: {
-  readonly bridge: WebLocalMirrorPrewarmBridge | undefined;
-  readonly getConnection?: () => MeteredConnectionSnapshot | null;
+  readonly bridge: PrewarmBridge | undefined;
+  readonly getConnection?: () => PW.MeteredConnectionSnapshot | null;
   readonly initialEnabled?: boolean;
 }) {
+  const b = opts.bridge;
   const getConn = opts.getConnection ?? getNetConn;
   let enabled = opts.initialEnabled ?? true;
   let lastSynced: boolean | null = null;
-  let dwell: PrewarmTimerHandle | null = null;
+  let dwell: PW.PrewarmTimerHandle | null = null;
 
   const allowed = () =>
-    canRunLocalMirrorPrewarm({ prewarmEnabled: enabled, connection: getConn() });
+    PW.canRunLocalMirrorPrewarm({ prewarmEnabled: enabled, connection: getConn() });
 
   const payload = (t: PrewarmTarget) => ({
     environmentId: t.environmentId,
@@ -408,40 +404,39 @@ export function createWebLocalMirrorPrewarmController(opts: {
   });
 
   const cancel = (t: PrewarmTarget, kind: "project" | "worktree") =>
-    void opts.bridge
+    void b
       ?.cancelPrewarm?.({
         environmentId: t.environmentId,
         projectId: t.projectId,
         workspaceRoot: t.workspaceRoot,
         kind,
       })
-      .catch(() => undefined);
+      .catch(noop);
 
   const clearDwell = () => {
-    if (dwell !== null) defaultPrewarmClock.clearTimeout(dwell);
+    if (dwell !== null) PW.defaultPrewarmClock.clearTimeout(dwell);
     dwell = null;
   };
 
   const cancelIfBlocked = () => {
     if (allowed()) return;
     clearDwell();
-    void opts.bridge?.cancelPrewarm?.({ kind: "all" }).catch(() => undefined);
+    void b?.cancelPrewarm?.({ kind: "all" }).catch(noop);
   };
 
   const enterProject = (t: PrewarmTarget) => {
     clearDwell();
 
-    if (!opts.bridge?.prewarmProject || !allowed()) return () => {};
-
+    if (!b?.prewarmProject || !allowed()) return noop;
     let [active, dispatched] = [true, false];
 
-    const timer = (dwell = defaultPrewarmClock.setTimeout(() => {
+    const timer = (dwell = PW.defaultPrewarmClock.setTimeout(() => {
       if (dwell === timer) dwell = null;
 
       if (!active || !allowed()) return;
       dispatched = true;
-      void opts.bridge?.prewarmProject?.(payload(t)).catch(() => undefined);
-    }, LOCAL_MIRROR_PREWARM_DWELL_MS));
+      void b.prewarmProject?.(payload(t)).catch(noop);
+    }, PW.LOCAL_MIRROR_PREWARM_DWELL_MS));
 
     return () => {
       active = false;
@@ -453,14 +448,9 @@ export function createWebLocalMirrorPrewarmController(opts: {
   };
 
   const enterWorktree = (t: PrewarmTarget & { readonly targetCommitSha?: string | null }) => {
-    if (!opts.bridge?.prewarmWorktree || !allowed()) return () => {};
-
-    void opts.bridge
-      .prewarmWorktree({
-        ...payload(t),
-        ...(t.targetCommitSha?.trim() && { targetCommitSha: t.targetCommitSha.trim() }),
-      })
-      .catch(() => undefined);
+    if (!b?.prewarmWorktree || !allowed()) return noop;
+    const sha = t.targetCommitSha?.trim();
+    void b.prewarmWorktree({ ...payload(t), ...(sha && { targetCommitSha: sha }) }).catch(noop);
 
     return () => cancel(t, "worktree");
   };
@@ -471,7 +461,7 @@ export function createWebLocalMirrorPrewarmController(opts: {
 
       if (lastSynced !== next) {
         lastSynced = next;
-        void opts.bridge?.setPrewarmEnabled?.({ enabled: next }).catch(() => undefined);
+        void b?.setPrewarmEnabled?.({ enabled: next }).catch(noop);
       }
 
       cancelIfBlocked();
@@ -482,17 +472,17 @@ export function createWebLocalMirrorPrewarmController(opts: {
     triggerOpenInHover: (
       t: PrewarmTarget & { readonly projectWorkspaceRoot?: string | null | undefined },
     ) => {
-      if (!allowed()) return () => {};
+      if (!allowed()) return noop;
 
       if (
         t.projectWorkspaceRoot == null ||
         isDistinctWorktree(t.workspaceRoot, t.projectWorkspaceRoot)
       )
         return enterWorktree(t);
-      void opts.bridge?.prewarmProject?.(payload(t)).catch(() => undefined);
+      void b?.prewarmProject?.(payload(t)).catch(noop);
 
       // Do not cancel project pre-warm on hover cleanup so dwell-started project warms survive.
-      return () => {};
+      return noop;
     },
     dispose: clearDwell,
   };
@@ -500,7 +490,7 @@ export function createWebLocalMirrorPrewarmController(opts: {
 
 export function useLocalMirrorPrewarm(p: {
   readonly enabled: boolean;
-  readonly environmentId: EnvironmentId | null;
+  readonly environmentId: C.EnvironmentId | null;
   readonly environmentLabel?: string | null;
   readonly projectId: string | null;
   readonly projectWorkspaceRoot: string | null;
@@ -518,24 +508,22 @@ export function useLocalMirrorPrewarm(p: {
     conn?.addEventListener?.("change", ctrl.handleConnectionChange);
     const ok = p.enabled && prewarmEnabled && p.environmentId && p.projectId;
 
+    const base = ok
+      ? {
+          environmentId: p.environmentId,
+          projectId: p.projectId,
+          environmentLabel: p.environmentLabel,
+        }
+      : null;
+
+    const pRoot = p.projectWorkspaceRoot;
+
     const leaveP =
-      ok && p.projectWorkspaceRoot?.trim()
-        ? ctrl.enterProject({
-            environmentId: p.environmentId,
-            projectId: p.projectId,
-            workspaceRoot: p.projectWorkspaceRoot,
-            environmentLabel: p.environmentLabel,
-          })
-        : undefined;
+      base && pRoot?.trim() ? ctrl.enterProject({ ...base, workspaceRoot: pRoot }) : undefined;
 
     const leaveW =
-      ok && p.worktreePath && isDistinctWorktree(p.worktreePath, p.projectWorkspaceRoot)
-        ? ctrl.enterWorktree({
-            environmentId: p.environmentId,
-            projectId: p.projectId,
-            workspaceRoot: p.worktreePath,
-            environmentLabel: p.environmentLabel,
-          })
+      base && p.worktreePath && isDistinctWorktree(p.worktreePath, pRoot)
+        ? ctrl.enterWorktree({ ...base, workspaceRoot: p.worktreePath })
         : undefined;
 
     return () => {
@@ -557,7 +545,7 @@ export function useLocalMirrorPrewarm(p: {
 
 export function useOpenInPrewarmHover(p: {
   readonly enabled: boolean;
-  readonly environmentId: EnvironmentId;
+  readonly environmentId: C.EnvironmentId;
   readonly environmentLabel?: string | null;
   readonly projectId?: string | null;
   readonly workspaceRoot: string | null;
@@ -591,15 +579,11 @@ export function useOpenInPrewarmHover(p: {
     )
       return;
     triggeredRef.current = key;
-    cancelRef.current = createWebLocalMirrorPrewarmController({
-      bridge,
-      initialEnabled: prewarmEnabled,
-    }).triggerOpenInHover({
-      environmentId: p.environmentId,
-      environmentLabel: p.environmentLabel,
+    const ctrl = createWebLocalMirrorPrewarmController({ bridge, initialEnabled: prewarmEnabled });
+    cancelRef.current = ctrl.triggerOpenInHover({
+      ...p,
       projectId: p.projectId,
       workspaceRoot: p.workspaceRoot,
-      projectWorkspaceRoot: p.projectWorkspaceRoot,
     });
   };
 }

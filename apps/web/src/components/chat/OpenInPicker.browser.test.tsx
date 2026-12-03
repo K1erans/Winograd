@@ -7,12 +7,6 @@ import {
   type DesktopLocalMirrorWorkspaceStatus,
   type EditorId,
 } from "@t3tools/contracts";
-import {
-  installMockDesktopBridge,
-  makeMirrorStatus,
-  makeMockLocalLauncher,
-  makeMockLocalMirror,
-} from "../../test-localMirror";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import { Cause } from "effect";
 import { AsyncResult } from "effect/reactivity";
@@ -21,33 +15,36 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { act, fakeTimers, render as renderUi } from "../../../test/render";
 import type { OpenInDispatchTransport } from "../../openInDispatch";
 import type { RemoteOpenState } from "../../remoteOpen";
+import {
+  installMockDesktopBridge,
+  makeMirrorStatus,
+  makeMockLocalLauncher,
+  makeMockLocalMirror,
+} from "../../test-localMirror";
 
-const state = vi.hoisted(() => {
-  const customProfiles: CustomOpenProfile[] = [];
+const state = vi.hoisted(() => ({
+  allowed: new Set<string>(),
+  allowedRead: new Set<string>(),
+  // SAFETY: widens the literal to the full union so tests can switch remote modes.
+  remote: { mode: "local-exec" } as RemoteOpenState,
+  // SAFETY: widens boolean literal so tests can simulate unresolved/loading config.
+  serverSupportsLocalMirror: false as boolean | undefined,
+  preferSshOpen: false,
+  // SAFETY: widens the literal to the editor id union so tests can swap editors.
+  clientEditors: ["vscode"] as readonly EditorId[],
+  // SAFETY: widens the literal to the editor id union so tests can swap local editors.
+  desktopLocalEditors: ["vscode", "file-manager"] as readonly EditorId[],
+  // SAFETY: initializes typed empty array for test profile overrides.
+  customProfiles: [] as CustomOpenProfile[],
+  run: vi.fn(),
+  openUrl: vi.fn(),
+  setPreferred: vi.fn(),
+  markHintSeen: vi.fn(),
+  listeners: new Set<() => void>(),
+}));
 
-  return {
-    allowed: new Set<string>(),
-    allowedRead: new Set<string>(),
-    // SAFETY: widens the literal to the full union so tests can switch remote modes.
-    remote: { mode: "local-exec" } as RemoteOpenState,
-    // SAFETY: widens boolean literal so tests can simulate unresolved/loading config.
-    serverSupportsLocalMirror: false as boolean | undefined,
-    preferSshOpen: false,
-    // SAFETY: widens the literal to the editor id union so tests can swap editors.
-    clientEditors: ["vscode"] as readonly EditorId[],
-    // SAFETY: widens the literal to the editor id union so tests can swap local editors.
-    desktopLocalEditors: ["vscode", "file-manager"] as readonly EditorId[],
-    customProfiles,
-    run: vi.fn(),
-    openUrl: vi.fn(),
-    setPreferred: vi.fn(),
-    markHintSeen: vi.fn(),
-    listeners: new Set<() => void>(),
-  };
-});
-
-vi.mock(import("../../hooks/useSettings"), async (o) => ({
-  ...(await o()),
+vi.mock(import("../../hooks/useSettings"), async (importOriginal) => ({
+  ...(await importOriginal()),
   // SAFETY: test stub returns fixed DEFAULT_CLIENT_SETTINGS shape.
   useClientSettings: (<T = typeof DEFAULT_CLIENT_SETTINGS,>(
     sel?: (s: typeof DEFAULT_CLIENT_SETTINGS) => T,
@@ -62,66 +59,72 @@ vi.mock(import("../../hooks/useSettings"), async (o) => ({
   }) as never,
 }));
 
-vi.mock(import("../../state/session"), async (o) => {
+vi.mock(import("../../state/session"), async (importOriginal) => {
   const { useSyncExternalStore } = await import("react");
 
-  const readEnvironmentScope = (id: string, scope: string) =>
-    (scope === AuthOrchestrationOperateScope && state.allowed.has(id)) ||
-    (scope === AuthFilesystemReadScope && state.allowedRead.has(id));
+  const readEnvironmentScope = (environmentId: string, scope: string) =>
+    (scope === AuthOrchestrationOperateScope && state.allowed.has(environmentId)) ||
+    (scope === AuthFilesystemReadScope && state.allowedRead.has(environmentId));
 
   return {
-    ...(await o()),
-    // SAFETY: test stub matches runtime signature for string EnvironmentId.
+    ...(await importOriginal()),
+    // SAFETY: the stub has the real signature with plain strings in place of branded ids.
     readEnvironmentScope: readEnvironmentScope as never,
-    // SAFETY: test stub subscribes to state.listeners for live scope changes.
-    useEnvironmentScope: ((id: string, scope: string) =>
+    // SAFETY: the stub has the real signature with plain strings in place of branded ids.
+    useEnvironmentScope: ((environmentId: string, scope: string) =>
       useSyncExternalStore(
-        (l) => {
-          state.listeners.add(l);
+        (listener) => {
+          state.listeners.add(listener);
 
-          return () => state.listeners.delete(l);
+          return () => state.listeners.delete(listener);
         },
-        () => readEnvironmentScope(id, scope),
+        () => readEnvironmentScope(environmentId, scope),
       )) as never,
     // SAFETY: test stub reports no denied scopes by default.
     useEnvironmentScopeDenied: (() => false) as never,
   };
 });
 
-vi.mock(import("../../state/use-atom-command"), async (o) => ({
-  ...(await o()),
-  // SAFETY: test stub forwards server editor command to state.run spy.
+vi.mock(import("../../state/use-atom-command"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  // SAFETY: the picker only calls the returned command runner, which this spy records.
   useAtomCommand: (() => state.run) as never,
 }));
 
-vi.mock(import("../../state/environments"), async (o) => ({
-  ...(await o()),
-  // SAFETY: test stub provides fixed environment label.
+vi.mock(import("../../state/environments"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  // SAFETY: the picker reads only the environment label.
   useEnvironment: (() => ({ label: "Test host" })) as never,
 }));
 
-vi.mock(import("../../editorPreferences"), async (o) => {
-  const a = await o();
-
-  const spy = <T, U>(pair: readonly [T, (next: U) => void]) =>
-    [
-      pair[0],
-      (next: U) => {
-        state.setPreferred(next);
-        pair[1](next);
-      },
-    ] as const;
+vi.mock(import("../../editorPreferences"), async (importOriginal) => {
+  const actual = await importOriginal();
 
   return {
-    ...a,
-    usePreferredEditor: (av: readonly EditorId[]) => spy(a.usePreferredEditor(av)),
-    usePreferredOpenTarget: (av: readonly EditorId[], cp: readonly CustomOpenProfile[]) =>
-      spy(a.usePreferredOpenTarget(av, cp)),
+    ...actual,
+    usePreferredEditor: (available: readonly EditorId[]) => {
+      const [preferred, setPreferred] = actual.usePreferredEditor(available);
+
+      const recordPreferred: typeof setPreferred = (editor) => {
+        state.setPreferred(editor);
+        setPreferred(editor);
+      };
+
+      return [preferred, recordPreferred] as const;
+    },
+    usePreferredOpenTarget: (av: readonly EditorId[], cp: readonly CustomOpenProfile[]) => {
+      const [p, setP] = actual.usePreferredOpenTarget(av, cp);
+
+      return [
+        p,
+        (next: Parameters<typeof setP>[0]) => (state.setPreferred(next), setP(next)),
+      ] as const;
+    },
   };
 });
 
-vi.mock(import("../../remoteOpen"), async (o) => ({
-  ...(await o()),
+vi.mock(import("../../remoteOpen"), async (importOriginal) => ({
+  ...(await importOriginal()),
   useRemoteOpenState: () => state.remote,
   useRemoteOpenResolution: () => ({
     state: state.remote,
@@ -480,23 +483,27 @@ describe("custom profiles, Local Mirror default, SSH coexistence, and badge reve
         await vi.waitFor(() => expect(document.body.textContent).toContain(text));
       };
 
-      await push({ state: "syncing", syncedFiles: 18 }, "Syncing 18/60");
-      await push({ readOnly: true }, "Read-only access");
-      await push({ state: "disconnected", pendingLocalChanges: 2 }, "Disconnected · Pending sync");
-      await push(
-        {
-          state: "conflict",
-          conflicts: [
-            {
-              relativePath: "src/app.ts",
-              reason: "divergent-edit",
-              localPath: "/c/a.ts",
-              conflictDirPath: "/c/.m/1",
-            },
-          ],
-        },
-        "1 conflict",
-      );
+      for (const [ov, txt] of [
+        [{ state: "syncing", syncedFiles: 18 }, "Syncing 18/60"],
+        [{ readOnly: true }, "Read-only access"],
+        [{ state: "disconnected", pendingLocalChanges: 2 }, "Disconnected · Pending sync"],
+        [
+          {
+            state: "conflict",
+            conflicts: [
+              {
+                relativePath: "src/app.ts",
+                reason: "divergent-edit",
+                localPath: "/c/a.ts",
+                conflictDirPath: "/c/.m/1",
+              },
+            ],
+          },
+          "1 conflict",
+        ],
+      ] as const)
+        await push(ov, txt);
+
       await click(
         [...document.querySelectorAll("button")].find((b) =>
           b.textContent?.includes("1 conflict"),
