@@ -49,7 +49,7 @@ import {
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "../ui/empty";
-import { Input } from "../ui/input";
+import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
 import {
   Menu,
   MenuGroupLabel,
@@ -148,7 +148,6 @@ function ScheduledTasksPageContent() {
   const gt = useGT();
   const { environments, connectedEnvironments, environment } = useSettingsScope();
   const [tab, setTab] = useState<Tab>("yours");
-  const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState<Status>("all");
   const [sort, setSort] = useState<Sort>("next-run");
@@ -189,8 +188,11 @@ function ScheduledTasksPageContent() {
         : (a.task.nextRunAt ?? "￿").localeCompare(b.task.nextRunAt ?? "￿"),
     );
 
-  const active = status === "paused" ? [] : entries.filter(({ task }) => task.enabled);
-  const paused = status === "active" ? [] : entries.filter(({ task }) => !task.enabled);
+  const visible = [
+    ...(status === "paused" ? [] : entries.filter(({ task }) => task.enabled)),
+    ...(status === "active" ? [] : entries.filter(({ task }) => !task.enabled)),
+  ];
+
   const filtering = normalizedQuery !== "" || status !== "all";
 
   const startTask = (template?: ScheduledTaskTemplateDraft) => {
@@ -226,12 +228,17 @@ function ScheduledTasksPageContent() {
         </EmptyHeader>
       </Empty>
     );
-  } else if (active.length > 0 || paused.length > 0) {
+  } else if (visible.length > 0) {
     body = (
-      <div className="flex flex-col gap-6">
-        <ScheduledTaskGroup label={gt("Active")} entries={active} onEdit={editTask} />
-        <ScheduledTaskGroup label={gt("Paused")} entries={paused} onEdit={editTask} />
-      </div>
+      <ul className="grid gap-3 sm:grid-cols-2">
+        {visible.map((entry) => (
+          <ScheduledTaskListItem
+            key={`${entry.environmentId}:${entry.task.id}`}
+            entry={entry}
+            onEdit={() => editTask(entry)}
+          />
+        ))}
+      </ul>
     );
   } else if (loading) {
     body = <ScheduledTaskListSkeleton />;
@@ -273,149 +280,129 @@ function ScheduledTasksPageContent() {
   return (
     <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden">
-        <WorkspacePageHeader electron={isElectron} />
+        <WorkspacePageHeader electron={isElectron} className="gap-2">
+          <span className="grid size-6 shrink-0 place-items-center rounded-md bg-muted">
+            <Clock3Icon aria-hidden className="size-3.5 text-muted-foreground" />
+          </span>
+          <h1 className="shrink-0 text-sm font-semibold">
+            <T>Scheduled tasks</T>
+          </h1>
+          <ToggleGroup
+            variant="pill"
+            size="sm"
+            className="ms-2"
+            value={[tab]}
+            onValueChange={(value) => {
+              const next = value[0];
+
+              if (next === "yours" || next === "templates") setTab(next);
+            }}
+          >
+            <ToggleGroupItem value="yours">
+              <T>Yours</T>
+            </ToggleGroupItem>
+            <ToggleGroupItem value="templates">
+              <T>Templates</T>
+            </ToggleGroupItem>
+          </ToggleGroup>
+          <div className="ms-auto flex min-w-0 items-center gap-1">
+            {tab === "yours" ? (
+              <>
+                <InputGroup className="w-52 max-sm:hidden">
+                  <InputGroupAddon>
+                    <SearchIcon aria-hidden />
+                  </InputGroupAddon>
+                  <InputGroupInput
+                    size="sm"
+                    type="text"
+                    role="searchbox"
+                    value={query}
+                    placeholder={gt("Search tasks")}
+                    aria-label={gt("Search tasks")}
+                    onChange={(event) => setQuery(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key === "Escape") setQuery("");
+                    }}
+                  />
+                </InputGroup>
+                <Menu>
+                  <MenuTrigger
+                    render={
+                      <Button
+                        size="icon-sm"
+                        variant={status === "all" ? "ghost-muted" : "secondary"}
+                        aria-label={gt("Filter tasks")}
+                      />
+                    }
+                  >
+                    <ListFilterIcon />
+                  </MenuTrigger>
+                  <MenuPopup align="end">
+                    <MenuGroupLabel>
+                      <T>Show</T>
+                    </MenuGroupLabel>
+                    <MenuRadioGroup
+                      value={status}
+                      onValueChange={(value) =>
+                        setStatus(STATUSES.find((entry) => entry === value) ?? "all")
+                      }
+                    >
+                      <MenuRadioItem value="all">
+                        <T>All tasks</T>
+                      </MenuRadioItem>
+                      <MenuRadioItem value="active">
+                        <T>Active</T>
+                      </MenuRadioItem>
+                      <MenuRadioItem value="paused">
+                        <T>Paused</T>
+                      </MenuRadioItem>
+                    </MenuRadioGroup>
+                  </MenuPopup>
+                </Menu>
+                <Menu>
+                  <MenuTrigger
+                    render={
+                      <Button size="icon-sm" variant="ghost-muted" aria-label={gt("Sort tasks")} />
+                    }
+                  >
+                    <ArrowUpDownIcon />
+                  </MenuTrigger>
+                  <MenuPopup align="end">
+                    <MenuGroupLabel>
+                      <T>Sort by</T>
+                    </MenuGroupLabel>
+                    <MenuRadioGroup
+                      value={sort}
+                      onValueChange={(value) =>
+                        setSort(SORTS.find((entry) => entry === value) ?? "next-run")
+                      }
+                    >
+                      <MenuRadioItem value="next-run">
+                        <T>Next run</T>
+                      </MenuRadioItem>
+                      <MenuRadioItem value="name">
+                        <T>Name</T>
+                      </MenuRadioItem>
+                    </MenuRadioGroup>
+                  </MenuPopup>
+                </Menu>
+              </>
+            ) : null}
+            <Button
+              size="sm"
+              variant="outline"
+              className="ms-1"
+              disabled={!creationEnvironmentId}
+              onClick={() => startTask()}
+            >
+              <PlusIcon />
+              <T>New task</T>
+            </Button>
+          </div>
+        </WorkspacePageHeader>
         <WorkspaceFrame>
           <ScrollArea className="min-h-0 flex-1" observeContent>
-            <WorkspacePageContainer className="gap-8 pt-14">
-              <div className="flex flex-col gap-1.5 px-3">
-                <h1 className="text-3xl font-semibold tracking-tight">
-                  <T>Scheduled tasks</T>
-                </h1>
-                <p className="text-sm text-muted-foreground">
-                  <T>Agents that run on a schedule, or when a webhook arrives.</T>
-                </p>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2 px-3">
-                <ToggleGroup
-                  variant="pill"
-                  value={[tab]}
-                  onValueChange={(value) => {
-                    const next = value[0];
-
-                    if (next === "yours" || next === "templates") setTab(next);
-                  }}
-                >
-                  <ToggleGroupItem value="yours">
-                    <T>Yours</T>
-                  </ToggleGroupItem>
-                  <ToggleGroupItem value="templates">
-                    <T>Templates</T>
-                  </ToggleGroupItem>
-                </ToggleGroup>
-                <div className="ms-auto flex items-center gap-1">
-                  {tab === "yours" ? (
-                    <>
-                      {searchOpen ? (
-                        <Input
-                          autoFocus
-                          size="sm"
-                          className="w-48"
-                          value={query}
-                          placeholder={gt("Search tasks")}
-                          aria-label={gt("Search tasks")}
-                          onChange={(event) => setQuery(event.target.value)}
-                          onBlur={() => {
-                            if (query === "") setSearchOpen(false);
-                          }}
-                          onKeyDown={(event) => {
-                            if (event.key !== "Escape") return;
-                            setQuery("");
-                            setSearchOpen(false);
-                          }}
-                        />
-                      ) : (
-                        <Button
-                          size="icon-sm"
-                          variant="ghost-muted"
-                          aria-label={gt("Search tasks")}
-                          onClick={() => setSearchOpen(true)}
-                        >
-                          <SearchIcon />
-                        </Button>
-                      )}
-                      <Menu>
-                        <MenuTrigger
-                          render={
-                            <Button
-                              size="icon-sm"
-                              variant={status === "all" ? "ghost-muted" : "secondary"}
-                              aria-label={gt("Filter tasks")}
-                            />
-                          }
-                        >
-                          <ListFilterIcon />
-                        </MenuTrigger>
-                        <MenuPopup align="end">
-                          <MenuGroupLabel>
-                            <T>Show</T>
-                          </MenuGroupLabel>
-                          <MenuRadioGroup
-                            value={status}
-                            onValueChange={(value) =>
-                              setStatus(STATUSES.find((entry) => entry === value) ?? "all")
-                            }
-                          >
-                            <MenuRadioItem value="all">
-                              <T>All tasks</T>
-                            </MenuRadioItem>
-                            <MenuRadioItem value="active">
-                              <T>Active</T>
-                            </MenuRadioItem>
-                            <MenuRadioItem value="paused">
-                              <T>Paused</T>
-                            </MenuRadioItem>
-                          </MenuRadioGroup>
-                        </MenuPopup>
-                      </Menu>
-                      <Menu>
-                        <MenuTrigger
-                          render={
-                            <Button
-                              size="icon-sm"
-                              variant="ghost-muted"
-                              aria-label={gt("Sort tasks")}
-                            />
-                          }
-                        >
-                          <ArrowUpDownIcon />
-                        </MenuTrigger>
-                        <MenuPopup align="end">
-                          <MenuGroupLabel>
-                            <T>Sort by</T>
-                          </MenuGroupLabel>
-                          <MenuRadioGroup
-                            value={sort}
-                            onValueChange={(value) =>
-                              setSort(SORTS.find((entry) => entry === value) ?? "next-run")
-                            }
-                          >
-                            <MenuRadioItem value="next-run">
-                              <T>Next run</T>
-                            </MenuRadioItem>
-                            <MenuRadioItem value="name">
-                              <T>Name</T>
-                            </MenuRadioItem>
-                          </MenuRadioGroup>
-                        </MenuPopup>
-                      </Menu>
-                    </>
-                  ) : null}
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    className="ms-2"
-                    disabled={!creationEnvironmentId}
-                    onClick={() => startTask()}
-                  >
-                    <PlusIcon />
-                    <T>New task</T>
-                  </Button>
-                </div>
-              </div>
-
-              {body}
-            </WorkspacePageContainer>
+            <WorkspacePageContainer className="gap-8 pt-8">{body}</WorkspacePageContainer>
           </ScrollArea>
         </WorkspaceFrame>
       </div>
@@ -429,32 +416,6 @@ function ScheduledTasksPageContent() {
         />
       ) : null}
     </SidebarInset>
-  );
-}
-
-function ScheduledTaskGroup(props: {
-  label: string;
-  entries: ReadonlyArray<TaskEntry>;
-  onEdit: (entry: TaskEntry) => void;
-}) {
-  if (props.entries.length === 0) return null;
-
-  return (
-    <section className="flex flex-col gap-1">
-      <h2 className="flex items-center gap-2 px-3 pb-1 text-xs font-medium text-muted-foreground">
-        {props.label}
-        <span className="tabular-nums text-muted-foreground/70">{props.entries.length}</span>
-      </h2>
-      <ul className="flex flex-col gap-1">
-        {props.entries.map((entry) => (
-          <ScheduledTaskListItem
-            key={`${entry.environmentId}:${entry.task.id}`}
-            entry={entry}
-            onEdit={() => props.onEdit(entry)}
-          />
-        ))}
-      </ul>
-    </section>
   );
 }
 
@@ -522,90 +483,96 @@ function ScheduledTaskListItem({ entry, onEdit }: { entry: TaskEntry; onEdit: ()
   };
 
   return (
-    <li className="group/task flex items-center gap-3 rounded-xl pe-3 transition-colors hover:bg-accent/50">
-      <button
-        type="button"
-        onClick={onEdit}
-        className="flex min-w-0 flex-1 cursor-pointer items-center gap-4 rounded-xl p-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-      >
+    <li
+      className={cn(
+        "relative flex flex-col rounded-xl border bg-card text-card-foreground shadow-xs/5 transition-colors hover:border-foreground/20 has-[[data-card-open]:focus-visible]:ring-2 has-[[data-card-open]:focus-visible]:ring-inset has-[[data-card-open]:focus-visible]:ring-ring",
+        !task.enabled && "bg-transparent",
+      )}
+    >
+      <div className="flex items-start gap-3 p-4">
         <span
           className={cn(
-            "grid size-10 shrink-0 place-items-center rounded-lg bg-muted",
+            "grid size-9 shrink-0 place-items-center rounded-lg border bg-background",
             !task.enabled && "opacity-60",
           )}
         >
-          <Icon aria-hidden className="size-5 text-muted-foreground" />
+          <Icon aria-hidden className="size-4 text-muted-foreground" />
         </span>
-        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <span className="flex min-w-0 items-center gap-2">
-            <span
+        <div className="flex min-w-0 flex-1 flex-col gap-1">
+          <div className="flex min-w-0 items-center gap-2">
+            <button
+              type="button"
+              data-card-open=""
+              onClick={onEdit}
               className={cn(
-                "truncate text-sm font-medium",
+                "min-w-0 cursor-pointer truncate text-left text-sm font-semibold outline-none after:absolute after:inset-0 after:rounded-xl",
                 !task.enabled && "text-muted-foreground",
               )}
             >
               {task.title}
-            </span>
+            </button>
             <ScheduledTaskRunBadge status={task.lastRunStatus} />
-          </span>
-          <span className="truncate text-sm text-muted-foreground">{task.prompt}</span>
-          <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
-            <Clock3Icon aria-hidden className="size-3.5 shrink-0" />
-            <span className="truncate">
-              {scheduleLabel(
-                task.schedule,
-                timestampFormat,
-                timeZone,
-                task.nextRunAt,
-                messages,
-                locale,
-              )}
-              {" · "}
-              <ScheduledTaskTiming task={task} />
-            </span>
-          </span>
+          </div>
+          <p className="line-clamp-2 text-sm text-muted-foreground">{task.prompt}</p>
           {task.lastRunError ? (
-            <span className="truncate text-xs text-destructive">{task.lastRunError}</span>
+            <p className="truncate text-xs text-destructive">{task.lastRunError}</p>
           ) : null}
-        </span>
-      </button>
-      <Switch
-        checked={task.enabled}
-        disabled={busy || !canOperate}
-        aria-label={gt("Enable {title}", { title: task.title })}
-        onCheckedChange={() => void act("toggle")}
-      />
-      <Menu>
-        <MenuTrigger
-          render={
-            <Button
-              size="icon-sm"
-              variant="ghost-muted"
-              disabled={busy || !canOperate}
-              aria-label={gt("Actions for {title}", { title: task.title })}
-            />
-          }
-        >
-          <MoreHorizontalIcon />
-        </MenuTrigger>
-        <MenuPopup align="end">
-          <MenuItem onClick={onEdit}>
-            <PencilIcon />
-            <T>Edit</T>
-          </MenuItem>
-          {isWebhook ? null : (
-            <MenuItem onClick={() => void act("run")}>
-              <PlayIcon />
-              <T>Run now</T>
-            </MenuItem>
+        </div>
+        <Switch
+          className="relative z-10 mt-0.5"
+          checked={task.enabled}
+          disabled={busy || !canOperate}
+          aria-label={gt("Enable {title}", { title: task.title })}
+          onCheckedChange={() => void act("toggle")}
+        />
+      </div>
+      <div className="mt-auto flex items-center gap-2 border-t px-4 py-2 text-xs text-muted-foreground">
+        <Clock3Icon aria-hidden className="size-3.5 shrink-0" />
+        <span className="min-w-0 flex-1 truncate">
+          {scheduleLabel(
+            task.schedule,
+            timestampFormat,
+            timeZone,
+            task.nextRunAt,
+            messages,
+            locale,
           )}
-          <MenuSeparator />
-          <MenuItem onClick={() => void act("delete")}>
-            <Trash2Icon />
-            <T context="verb, delete the scheduled task">Delete</T>
-          </MenuItem>
-        </MenuPopup>
-      </Menu>
+          {" · "}
+          <ScheduledTaskTiming task={task} />
+        </span>
+        <Menu>
+          <MenuTrigger
+            render={
+              <Button
+                size="icon-xs"
+                variant="ghost-muted"
+                className="relative z-10 -me-1.5"
+                disabled={busy || !canOperate}
+                aria-label={gt("Actions for {title}", { title: task.title })}
+              />
+            }
+          >
+            <MoreHorizontalIcon />
+          </MenuTrigger>
+          <MenuPopup align="end">
+            <MenuItem onClick={onEdit}>
+              <PencilIcon />
+              <T>Edit</T>
+            </MenuItem>
+            {isWebhook ? null : (
+              <MenuItem onClick={() => void act("run")}>
+                <PlayIcon />
+                <T>Run now</T>
+              </MenuItem>
+            )}
+            <MenuSeparator />
+            <MenuItem onClick={() => void act("delete")}>
+              <Trash2Icon />
+              <T context="verb, delete the scheduled task">Delete</T>
+            </MenuItem>
+          </MenuPopup>
+        </Menu>
+      </div>
     </li>
   );
 }
@@ -679,7 +646,7 @@ function ScheduledTaskTemplates(props: {
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
 
   return (
-    <div className="grid gap-1 sm:grid-cols-2">
+    <div className="grid gap-3 sm:grid-cols-2">
       {TEMPLATES.map((template) => (
         <ScheduledTaskTemplateCard
           key={template.id}
@@ -722,18 +689,24 @@ function ScheduledTaskTemplateCard(props: {
       type="button"
       disabled={props.disabled}
       onClick={props.onPick}
-      className="flex cursor-pointer items-start gap-4 rounded-xl p-3 text-left outline-none transition-colors hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-default disabled:opacity-50"
+      className="group/template flex cursor-pointer flex-col rounded-xl border border-dashed text-left outline-none transition-colors hover:border-solid hover:border-foreground/20 hover:bg-card focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-default disabled:opacity-50"
     >
-      <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-muted">
-        <props.Icon className="size-5 text-muted-foreground" />
-      </span>
-      <span className="flex min-w-0 flex-col gap-1">
-        <span className="text-sm font-medium">{props.title}</span>
-        <span className="line-clamp-2 text-sm text-muted-foreground">{props.prompt}</span>
-        <span className="mt-0.5 flex items-center gap-1.5 text-xs text-muted-foreground">
-          <Clock3Icon aria-hidden className="size-3.5" />
-          {props.schedule}
+      <span className="flex items-start gap-3 p-4">
+        <span className="grid size-9 shrink-0 place-items-center rounded-lg border bg-background">
+          <props.Icon className="size-4 text-muted-foreground" />
         </span>
+        <span className="flex min-w-0 flex-1 flex-col gap-1">
+          <span className="text-sm font-semibold">{props.title}</span>
+          <span className="line-clamp-2 text-sm text-muted-foreground">{props.prompt}</span>
+        </span>
+        <PlusIcon
+          aria-hidden
+          className="mt-0.5 size-4 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover/template:opacity-100"
+        />
+      </span>
+      <span className="mt-auto flex items-center gap-2 border-t border-dashed px-4 py-2.5 text-xs text-muted-foreground group-hover/template:border-solid">
+        <Clock3Icon aria-hidden className="size-3.5" />
+        {props.schedule}
       </span>
     </button>
   );
