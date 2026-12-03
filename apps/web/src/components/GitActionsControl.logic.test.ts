@@ -7,6 +7,7 @@ import {
   type DefaultBranchConfirmableAction,
   hasUsableGitMenuContent,
   requiresDefaultBranchConfirmation,
+  changeBreakdownSegments,
   resolveChangesTotals,
   resolveDefaultBranchActionDialogCopy,
   resolveFeatureBranchUnavailableReason,
@@ -432,6 +433,36 @@ describe("resolveChangesTotals", () => {
         }),
       ),
       { insertions: 2, deletions: 0 },
+    );
+  });
+});
+
+describe("changeBreakdownSegments", () => {
+  it("shares every changed line between the non-empty kinds, in order", () => {
+    const none = { additions: 0, deletions: 0 };
+    assert.deepEqual(
+      changeBreakdownSegments({
+        code: { additions: 20, deletions: 5 },
+        tests: none,
+        mocks: none,
+        generated: { additions: 70, deletions: 0 },
+        docs: { additions: 5, deletions: 0 },
+      }),
+      [
+        { kind: "code", percent: 25 },
+        { kind: "generated", percent: 70 },
+        { kind: "docs", percent: 5 },
+      ],
+    );
+    assert.deepEqual(
+      changeBreakdownSegments({
+        code: none,
+        tests: none,
+        mocks: none,
+        generated: none,
+        docs: none,
+      }),
+      [],
     );
   });
 });

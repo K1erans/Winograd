@@ -135,6 +135,12 @@ export function createReviewEnvironmentAtoms<R, E>(
       staleTimeMs: 5_000,
     }),
     diffPreview,
+    // Read only while a reader asks for comment lines; the server caches it per comparison.
+    diffLineBreakdown: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:review:diff-line-breakdown",
+      tag: WS_METHODS.reviewGetDiffLineBreakdown,
+      staleTimeMs: 60_000,
+    }),
     diffFilePatch: createEnvironmentQueryAtomFamily(runtime, {
       label: "environment-data:review:diff-file-patch",
       staleTimeMs: 5 * 60_000,

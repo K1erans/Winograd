@@ -731,3 +731,22 @@ export function resolveChangesTotals(
         : null,
   };
 }
+
+export interface ChangeBreakdownSegment {
+  readonly kind: keyof NonNullable<PullRequestChangeBreakdown>;
+  /** Share of all changed lines (added plus removed), 0 to 100. */
+  readonly percent: number;
+}
+
+/** The kinds a breakdown bar draws, in the breakdown's order, leaving out empty kinds. */
+export function changeBreakdownSegments(
+  breakdown: NonNullable<PullRequestChangeBreakdown>,
+): ChangeBreakdownSegment[] {
+  const kinds = Object.keys(breakdown) as Array<keyof typeof breakdown>;
+  const lines = kinds.map((kind) => breakdown[kind].additions + breakdown[kind].deletions);
+  const total = lines.reduce((sum, count) => sum + count, 0);
+  if (total === 0) return [];
+  return kinds.flatMap((kind, index) =>
+    lines[index]! > 0 ? [{ kind, percent: (lines[index]! / total) * 100 }] : [],
+  );
+}

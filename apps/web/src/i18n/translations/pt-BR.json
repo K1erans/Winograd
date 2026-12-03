@@ -13048,5 +13048,11 @@
   "27d76249d09eb69f": "Guia de revisão pronto",
   "faa3bb26abb39c93": "O guia de revisão falhou",
   "b7df38b7d8792d78": "Abrir guia",
-  "9e91e9a77b664e4e": "Não foi possível iniciar um guia de revisão"
+  "9e91e9a77b664e4e": "Não foi possível iniciar um guia de revisão",
+  "c0c06f6e2ddcaf07": "Ocultar detalhamento de linhas",
+  "d2c09f9ce6d27568": "Mostrar detalhamento de linhas",
+  "f9dcd23de982fac3": "Contando linhas de comentário…",
+  "1138994fd3a6c8db": "Alguns arquivos eram grandes demais para ler, então os comentários podem estar subcontados.",
+  "07e535578de768c5": "Não foi possível contar as linhas de comentário.",
+  "41f2920b477caeae": "Comentários (aprox.)"
 }

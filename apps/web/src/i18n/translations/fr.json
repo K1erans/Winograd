@@ -13048,5 +13048,11 @@
   "27d76249d09eb69f": "Guide de revue prêt",
   "faa3bb26abb39c93": "Échec du guide de revue",
   "b7df38b7d8792d78": "Ouvrir le guide",
-  "9e91e9a77b664e4e": "Impossible de démarrer un guide de revue"
+  "9e91e9a77b664e4e": "Impossible de démarrer un guide de revue",
+  "c0c06f6e2ddcaf07": "Masquer la répartition des lignes",
+  "d2c09f9ce6d27568": "Afficher la répartition des lignes",
+  "f9dcd23de982fac3": "Comptage des lignes de commentaire…",
+  "1138994fd3a6c8db": "Certains fichiers étaient trop volumineux pour être lus ; les commentaires peuvent être sous-estimés.",
+  "07e535578de768c5": "Impossible de compter les lignes de commentaire.",
+  "41f2920b477caeae": "Commentaires (approx.)"
 }

@@ -13055,5 +13055,11 @@
   "27d76249d09eb69f": "Granskningsguiden är klar",
   "faa3bb26abb39c93": "Granskningsguiden misslyckades",
   "b7df38b7d8792d78": "Öppna guiden",
-  "9e91e9a77b664e4e": "Kunde inte starta en granskningsguide"
+  "9e91e9a77b664e4e": "Kunde inte starta en granskningsguide",
+  "c0c06f6e2ddcaf07": "Dölj radfördelning",
+  "d2c09f9ce6d27568": "Visa radfördelning",
+  "f9dcd23de982fac3": "Räknar kommentarsrader…",
+  "1138994fd3a6c8db": "Vissa filer var för stora att läsa, så kommentarerna kan vara underräknade.",
+  "07e535578de768c5": "Kunde inte räkna kommentarsrader.",
+  "41f2920b477caeae": "Kommentarer (ungefär)"
 }
