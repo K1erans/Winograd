@@ -165,6 +165,7 @@ export class LocalMirrorPackCache extends Context.Service<
         readonly maxBulkFileBytes?: number;
         readonly shards?: number;
         readonly filterOverrides?: C.LocalMirrorFilterOverrides;
+        readonly allowBoundedDirty?: { readonly maxFiles: number; readonly maxBytes: number };
       },
     ) => Effect.Effect<C.LocalMirrorPackMeta | null>;
     readonly awaitPendingRebuilds: () => Effect.Effect<void>;
@@ -1068,9 +1069,24 @@ const make = Effect.fnUntraced(function* (options?: LocalMirrorPackCacheOptions)
       ),
     );
 
-    if (!e || e.dirty.size > 0) return null;
+    if (!e) return null;
+    const meta = (e.warmPacks.get("zstd") ?? e.warmPacks.values().next().value)?.meta ?? null;
 
-    return (e.warmPacks.get("zstd") ?? e.warmPacks.values().next().value)?.meta ?? null;
+    if (!meta) return null;
+
+    if (e.dirty.size > 0) {
+      const b = o?.allowBoundedDirty;
+
+      if (
+        !b ||
+        e.dirty.size > 32 ||
+        meta.totalFiles + e.dirty.size > b.maxFiles ||
+        meta.totalBytes + e.dirty.size * e.limit > b.maxBytes
+      )
+        return null;
+    }
+
+    return meta;
   });
 
   const awaitPendingRebuilds: LocalMirrorPackCache["Service"]["awaitPendingRebuilds"] = Effect.fn(

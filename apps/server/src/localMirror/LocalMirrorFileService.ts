@@ -896,13 +896,14 @@ const make = Effect.fnUntraced(function* (options?: LocalMirrorFileServiceOption
         input.filterOverrides,
       );
 
+      const maxFiles = input.safetyValveMaxFiles ?? C.LOCAL_MIRROR_SAFETY_VALVE_MAX_FILES;
+      const maxBytes = input.safetyValveMaxBytes ?? C.LOCAL_MIRROR_SAFETY_VALVE_MAX_BYTES;
+
       const warm = yield* packCache.value.getWarmPackMeta(input.workspaceRoot, {
         maxBulkFileBytes: clampLocalMirrorBulkFileBytes(input.maxBulkFileBytes),
         filterOverrides: filter,
+        allowBoundedDirty: { maxFiles, maxBytes },
       });
-
-      const maxFiles = input.safetyValveMaxFiles ?? C.LOCAL_MIRROR_SAFETY_VALVE_MAX_FILES;
-      const maxBytes = input.safetyValveMaxBytes ?? C.LOCAL_MIRROR_SAFETY_VALVE_MAX_BYTES;
 
       if (warm && warm.totalFiles <= maxFiles && warm.totalBytes <= maxBytes) {
         return {
@@ -928,7 +929,15 @@ const make = Effect.fnUntraced(function* (options?: LocalMirrorFileServiceOption
       }
     }
 
-    return { manifest: yield* scanManifest(input) };
+    const manifest = yield* scanManifest(input);
+
+    if (Option.isSome(packCache) && input.summaryOnly === true) {
+      const stats = yield* packCache.value.getCacheStats(input.workspaceRoot);
+
+      if (stats?.isWarm) return { manifest, warmPackWave1Shards: stats.wave1Shards };
+    }
+
+    return { manifest };
   });
 
   return LocalMirrorFileService.of({

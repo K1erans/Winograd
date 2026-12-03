@@ -1153,50 +1153,64 @@ export const SystemSettingsPaneSchema = Schema.Literals(["full-disk-access"]);
 
 export type SystemSettingsPane = typeof SystemSettingsPaneSchema.Type;
 
-export const DesktopOpenLocalPathInputSchema = Schema.Struct({
-  path: TrimmedNonEmptyString,
+const S = Schema;
+const T = TrimmedNonEmptyString;
+const OptT = S.optional(T);
+const OptB = S.optional(S.Boolean);
+const OptN = S.optional(NonNegativeInt);
+const OptStr = S.optional(S.String);
+const OptNum = S.optional(S.Number);
+const NullStr = S.NullOr(S.String);
+const NullNum = S.NullOr(S.Number);
+const WsKey = { environmentId: EnvironmentId, workspaceRoot: T };
+const FileKey = { ...WsKey, relativePath: T };
+const WsKeySchema = S.Struct(WsKey);
+const FileKeySchema = S.Struct(FileKey);
+
+const okErr = <
+  const Ok extends Schema.Struct.Fields,
+  const Codes extends readonly [string, ...string[]],
+>(
+  ok: Ok,
+  codes: Codes,
+) =>
+  S.Union([
+    S.Struct({ ok: S.Literal(true), ...ok }),
+    S.Struct({ ok: S.Literal(false), code: S.Literals(codes), message: S.String }),
+  ]);
+
+export const DesktopOpenLocalPathInputSchema = S.Struct({
+  path: T,
   editor: EditorId,
-  position: Schema.optional(
-    Schema.Struct({
-      line: Schema.optional(PositiveInt),
-      column: Schema.optional(PositiveInt),
-    }),
+  position: S.optional(
+    S.Struct({ line: S.optional(PositiveInt), column: S.optional(PositiveInt) }),
   ),
-  projectRoot: Schema.optional(TrimmedNonEmptyString),
-  reveal: Schema.optional(Schema.Boolean),
+  projectRoot: OptT,
+  reveal: OptB,
 });
 
 export type DesktopOpenLocalPathInput = typeof DesktopOpenLocalPathInputSchema.Type;
 
-export const DesktopOpenLocalTerminalInputSchema = Schema.Struct({
-  path: TrimmedNonEmptyString,
-});
+export const DesktopOpenLocalTerminalInputSchema = S.Struct({ path: T });
 
 export type DesktopOpenLocalTerminalInput = typeof DesktopOpenLocalTerminalInputSchema.Type;
 
-export const DesktopOpenLocalProfileInputSchema = Schema.Struct({
-  path: TrimmedNonEmptyString,
+export const DesktopOpenLocalProfileInputSchema = S.Struct({
+  path: T,
   profileId: CustomOpenProfileId,
-  isFile: Schema.optional(Schema.Boolean),
+  isFile: OptB,
 });
 
 export type DesktopOpenLocalProfileInput = typeof DesktopOpenLocalProfileInputSchema.Type;
 
-export const DesktopLocalLauncherResultSchema = Schema.Union([
-  Schema.Struct({ ok: Schema.Literal(true) }),
-  Schema.Struct({
-    ok: Schema.Literal(false),
-    code: Schema.Literals([
-      "invalid-path",
-      "missing-target",
-      "command-not-found",
-      "profile-not-found",
-      "unsupported-editor",
-      "unsupported-target",
-      "launch-failed",
-    ]),
-    message: Schema.String,
-  }),
+export const DesktopLocalLauncherResultSchema = okErr({}, [
+  "invalid-path",
+  "missing-target",
+  "command-not-found",
+  "profile-not-found",
+  "unsupported-editor",
+  "unsupported-target",
+  "launch-failed",
 ]);
 
 export type DesktopLocalLauncherResult = typeof DesktopLocalLauncherResultSchema.Type;
@@ -1209,99 +1223,74 @@ export interface DesktopLocalLauncherBridge {
   openInTerminal: (input: DesktopOpenLocalTerminalInput) => Promise<DesktopLocalLauncherResult>;
 }
 
-export const DesktopLocalMirrorAccessRequestSchema = Schema.Struct({
-  requestId: TrimmedNonEmptyString,
+export const DesktopLocalMirrorAccessRequestSchema = S.Struct({
+  requestId: T,
   environmentId: EnvironmentId,
-  method: Schema.optional(Schema.Literals(["GET", "PUT", "POST", "DELETE", "WS"])),
-  /** Path + query string (e.g. `/api/local-mirror/file?...`) for per-request DPoP proof signing. */
-  path: Schema.optional(TrimmedNonEmptyString),
-  /** Forces minting a fresh 5-minute sync ticket (e.g. after 401 expiry or route switch). */
-  forceRefresh: Schema.optional(Schema.Boolean),
+  method: S.optional(S.Literals(["GET", "PUT", "POST", "DELETE", "WS"])),
+  path: OptT,
+  forceRefresh: OptB,
 });
 
 export type DesktopLocalMirrorAccessRequest = typeof DesktopLocalMirrorAccessRequestSchema.Type;
 
-export const DesktopLocalMirrorAccessCredentialsSchema = Schema.Struct({
-  httpBaseUrl: TrimmedNonEmptyString,
-  ticket: TrimmedNonEmptyString,
-  expiresAtMillis: Schema.Number,
-  dpopProof: Schema.optional(TrimmedNonEmptyString),
-  /** Environment ID verified by the prepared connection for route-switch identity checks. */
-  environmentId: Schema.optional(EnvironmentId),
-  /** True when the active session holds `filesystem:read` without `filesystem:write`. */
-  readOnly: Schema.optional(Schema.Boolean),
+export const DesktopLocalMirrorAccessCredentialsSchema = S.Struct({
+  httpBaseUrl: T,
+  ticket: T,
+  expiresAtMillis: S.Number,
+  dpopProof: OptT,
+  environmentId: S.optional(EnvironmentId),
+  readOnly: OptB,
 });
 
 export type DesktopLocalMirrorAccessCredentials =
   typeof DesktopLocalMirrorAccessCredentialsSchema.Type;
 
-export const DesktopLocalMirrorAccessResolutionInputSchema = Schema.Struct({
-  requestId: TrimmedNonEmptyString,
-  access: Schema.NullOr(DesktopLocalMirrorAccessCredentialsSchema),
+export const DesktopLocalMirrorAccessResolutionInputSchema = S.Struct({
+  requestId: T,
+  access: S.NullOr(DesktopLocalMirrorAccessCredentialsSchema),
 });
 
 export type DesktopLocalMirrorAccessResolutionInput =
   typeof DesktopLocalMirrorAccessResolutionInputSchema.Type;
 
-export const DesktopLocalMirrorRouteUpdateInputSchema = Schema.Struct({
+export const DesktopLocalMirrorRouteUpdateInputSchema = S.Struct({
   environmentId: EnvironmentId,
-  /** `null` when the environment has no active route (offline / disconnected). */
-  httpBaseUrl: Schema.NullOr(TrimmedNonEmptyString),
-  /** Verified environment ID from the prepared connection descriptor, if available. */
-  verifiedEnvironmentId: Schema.optional(EnvironmentId),
-  readOnly: Schema.optional(Schema.Boolean),
+  httpBaseUrl: S.NullOr(T),
+  verifiedEnvironmentId: S.optional(EnvironmentId),
+  readOnly: OptB,
 });
 
 export type DesktopLocalMirrorRouteUpdateInput =
   typeof DesktopLocalMirrorRouteUpdateInputSchema.Type;
 
-export const DesktopLocalMirrorMaterializeFileInputSchema = Schema.Struct({
-  environmentId: EnvironmentId,
-  environmentLabel: Schema.optional(TrimmedNonEmptyString),
-  workspaceRoot: TrimmedNonEmptyString,
-  relativePath: TrimmedNonEmptyString,
+export const DesktopLocalMirrorMaterializeFileInputSchema = S.Struct({
+  ...FileKey,
+  environmentLabel: OptT,
 });
 
 export type DesktopLocalMirrorMaterializeFileInput =
   typeof DesktopLocalMirrorMaterializeFileInputSchema.Type;
 
-export const DesktopLocalMirrorMaterializeFileResultSchema = Schema.Union([
-  Schema.Struct({
-    ok: Schema.Literal(true),
-    localPath: TrimmedNonEmptyString,
-    sha256: Schema.String,
-    executable: Schema.Boolean,
+export const DesktopLocalMirrorMaterializeFileResultSchema = okErr(
+  {
+    localPath: T,
+    sha256: S.String,
+    executable: S.Boolean,
     sizeBytes: NonNegativeInt,
-    reusedWorkspaceMirror: Schema.optional(Schema.Boolean),
-    readOnly: Schema.optional(Schema.Boolean),
-  }),
-  Schema.Struct({
-    ok: Schema.Literal(false),
-    code: Schema.Literals([
-      "no-access",
-      "not-found",
-      "too-large",
-      "blocked",
-      "unauthorized",
-      "conflict",
-      "sync-failed",
-    ]),
-    message: Schema.String,
-  }),
-]);
+    reusedWorkspaceMirror: OptB,
+    readOnly: OptB,
+  },
+  ["no-access", "not-found", "too-large", "blocked", "unauthorized", "conflict", "sync-failed"],
+);
 
 export type DesktopLocalMirrorMaterializeFileResult =
   typeof DesktopLocalMirrorMaterializeFileResultSchema.Type;
 
-export const DesktopLocalMirrorCloseFileInputSchema = Schema.Struct({
-  environmentId: EnvironmentId,
-  workspaceRoot: TrimmedNonEmptyString,
-  relativePath: TrimmedNonEmptyString,
-});
+export const DesktopLocalMirrorCloseFileInputSchema = FileKeySchema;
 
 export type DesktopLocalMirrorCloseFileInput = typeof DesktopLocalMirrorCloseFileInputSchema.Type;
 
-export const DesktopLocalMirrorFileSyncState = Schema.Literals([
+export const DesktopLocalMirrorFileSyncState = S.Literals([
   "synced",
   "syncing",
   "paused",
@@ -1313,64 +1302,59 @@ export const DesktopLocalMirrorFileSyncState = Schema.Literals([
 
 export type DesktopLocalMirrorFileSyncState = typeof DesktopLocalMirrorFileSyncState.Type;
 
-export const DesktopLocalMirrorFileStatusSchema = Schema.Struct({
-  environmentId: EnvironmentId,
-  workspaceRoot: TrimmedNonEmptyString,
-  relativePath: TrimmedNonEmptyString,
-  localPath: TrimmedNonEmptyString,
+export const DesktopLocalMirrorFileStatusSchema = S.Struct({
+  ...FileKey,
+  localPath: T,
   state: DesktopLocalMirrorFileSyncState,
-  ancestorSha256: Schema.String,
-  readOnly: Schema.optional(Schema.Boolean),
-  pendingLocalChanges: Schema.optional(NonNegativeInt),
-  lastError: Schema.optional(Schema.String),
+  ancestorSha256: S.String,
+  readOnly: OptB,
+  pendingLocalChanges: OptN,
+  lastError: OptStr,
 });
 
 export type DesktopLocalMirrorFileStatus = typeof DesktopLocalMirrorFileStatusSchema.Type;
 
-export const DesktopLocalMirrorOpenWorkspaceInputSchema = Schema.Struct({
-  environmentId: EnvironmentId,
-  environmentLabel: Schema.optional(TrimmedNonEmptyString),
-  workspaceRoot: TrimmedNonEmptyString,
-  workspaceLabel: Schema.optional(TrimmedNonEmptyString),
-  projectId: Schema.optional(TrimmedNonEmptyString),
-  baseWorkspaceRoot: Schema.optional(TrimmedNonEmptyString),
-  baseCommitSha: Schema.optional(TrimmedNonEmptyString),
-  targetCommitSha: Schema.optional(TrimmedNonEmptyString),
-  openSessionId: Schema.optional(TrimmedNonEmptyString),
-  editor: Schema.optional(TrimmedNonEmptyString),
-  isCustomTerminalProfile: Schema.optional(Schema.Boolean),
-  isSingleFile: Schema.optional(Schema.Boolean),
-  isTerminal: Schema.optional(Schema.Boolean),
-  proceedDespiteSafetyValve: Schema.optional(Schema.Boolean),
-  filterOverrides: Schema.optional(LocalMirrorFilterOverridesSchema),
+export const DesktopLocalMirrorOpenWorkspaceInputSchema = S.Struct({
+  ...WsKey,
+  environmentLabel: OptT,
+  workspaceLabel: OptT,
+  projectId: OptT,
+  baseWorkspaceRoot: OptT,
+  baseCommitSha: OptT,
+  targetCommitSha: OptT,
+  openSessionId: OptT,
+  editor: OptT,
+  isCustomTerminalProfile: OptB,
+  isSingleFile: OptB,
+  isTerminal: OptB,
+  proceedDespiteSafetyValve: OptB,
+  filterOverrides: S.optional(LocalMirrorFilterOverridesSchema),
 });
 
 export type DesktopLocalMirrorOpenWorkspaceInput =
   typeof DesktopLocalMirrorOpenWorkspaceInputSchema.Type;
 
-export const DesktopLocalMirrorOpenWorkspaceResultSchema = Schema.Union([
-  Schema.Struct({
-    ok: Schema.Literal(true),
-    localPath: TrimmedNonEmptyString,
+export const DesktopLocalMirrorOpenWorkspaceResultSchema = S.Union([
+  S.Struct({
+    ok: S.Literal(true),
+    localPath: T,
     syncedFiles: NonNegativeInt,
     skippedLargeFiles: NonNegativeInt,
     conflictCount: NonNegativeInt,
-    readOnly: Schema.optional(Schema.Boolean),
-    launchWave: Schema.optional(Schema.Literals([0, 1])),
-    backgroundSyncing: Schema.optional(Schema.Boolean),
-    hydrationSource: Schema.optional(
-      Schema.Literals(["warm", "pack", "standby-hit", "standby-miss-cow"]),
-    ),
+    readOnly: OptB,
+    launchWave: S.optional(S.Literals([0, 1])),
+    backgroundSyncing: OptB,
+    hydrationSource: S.optional(S.Literals(["warm", "pack", "standby-hit", "standby-miss-cow"])),
   }),
-  Schema.Struct({
-    ok: Schema.Literal(false),
-    code: Schema.Literal("safety-valve-exceeded"),
-    message: Schema.String,
+  S.Struct({
+    ok: S.Literal(false),
+    code: S.Literal("safety-valve-exceeded"),
+    message: S.String,
     safetyValve: LocalMirrorSafetyValveSummarySchema,
   }),
-  Schema.Struct({
-    ok: Schema.Literal(false),
-    code: Schema.Literals([
+  S.Struct({
+    ok: S.Literal(false),
+    code: S.Literals([
       "no-access",
       "not-found",
       "blocked",
@@ -1378,18 +1362,17 @@ export const DesktopLocalMirrorOpenWorkspaceResultSchema = Schema.Union([
       "cancelled",
       "sync-failed",
     ]),
-    message: Schema.String,
+    message: S.String,
   }),
 ]);
 
 export type DesktopLocalMirrorOpenWorkspaceResult =
   typeof DesktopLocalMirrorOpenWorkspaceResultSchema.Type;
 
-export const DesktopLocalMirrorOpenProgressSchema = Schema.Struct({
-  openSessionId: TrimmedNonEmptyString,
-  environmentId: EnvironmentId,
-  workspaceRoot: TrimmedNonEmptyString,
-  phase: Schema.Literals([
+export const DesktopLocalMirrorOpenProgressSchema = S.Struct({
+  openSessionId: T,
+  ...WsKey,
+  phase: S.Literals([
     "wave0",
     "wave1",
     "launching",
@@ -1398,55 +1381,42 @@ export const DesktopLocalMirrorOpenProgressSchema = Schema.Struct({
     "cancelled",
     "error",
   ]),
-  wave0Complete: Schema.Boolean,
-  wave1Complete: Schema.Boolean,
+  wave0Complete: S.Boolean,
+  wave1Complete: S.Boolean,
   completedFiles: NonNegativeInt,
   totalFiles: NonNegativeInt,
   wave1BytesReceived: NonNegativeInt,
   wave1TotalBytes: NonNegativeInt,
-  etaMs: Schema.NullOr(NonNegativeInt),
-  editorClass: Schema.Literals(["lightweight", "heavy-indexer"]),
-  isSlowWan: Schema.Boolean,
-  showProgressUi: Schema.Boolean,
-  canOpenNow: Schema.Boolean,
+  etaMs: S.NullOr(NonNegativeInt),
+  editorClass: S.Literals(["lightweight", "heavy-indexer"]),
+  isSlowWan: S.Boolean,
+  showProgressUi: S.Boolean,
+  canOpenNow: S.Boolean,
 });
 
 export type DesktopLocalMirrorOpenProgress = typeof DesktopLocalMirrorOpenProgressSchema.Type;
 
-export const DesktopLocalMirrorOpenControlInputSchema = Schema.Struct({
-  openSessionId: TrimmedNonEmptyString,
-});
+export const DesktopLocalMirrorOpenControlInputSchema = S.Struct({ openSessionId: T });
 
 export type DesktopLocalMirrorOpenControlInput =
   typeof DesktopLocalMirrorOpenControlInputSchema.Type;
 
-export const DesktopLocalMirrorDownloadSkippedFileInputSchema = Schema.Struct({
-  environmentId: EnvironmentId,
-  environmentLabel: Schema.optional(TrimmedNonEmptyString),
-  workspaceRoot: TrimmedNonEmptyString,
-  relativePath: TrimmedNonEmptyString,
-});
+export const DesktopLocalMirrorDownloadSkippedFileInputSchema =
+  DesktopLocalMirrorMaterializeFileInputSchema;
 
 export type DesktopLocalMirrorDownloadSkippedFileInput =
   typeof DesktopLocalMirrorDownloadSkippedFileInputSchema.Type;
 
-export const DesktopLocalMirrorStopMirrorInputSchema = Schema.Struct({
-  environmentId: EnvironmentId,
-  workspaceRoot: TrimmedNonEmptyString,
-  removeFiles: Schema.optional(Schema.Boolean),
-});
+export const DesktopLocalMirrorStopMirrorInputSchema = S.Struct({ ...WsKey, removeFiles: OptB });
 
 export type DesktopLocalMirrorStopMirrorInput = typeof DesktopLocalMirrorStopMirrorInputSchema.Type;
 
-export const DesktopLocalMirrorGetMirrorStateInputSchema = Schema.Struct({
-  environmentId: EnvironmentId,
-  workspaceRoot: TrimmedNonEmptyString,
-});
+export const DesktopLocalMirrorGetMirrorStateInputSchema = WsKeySchema;
 
 export type DesktopLocalMirrorGetMirrorStateInput =
   typeof DesktopLocalMirrorGetMirrorStateInputSchema.Type;
 
-export const DesktopLocalMirrorWorkspaceConflictReason = Schema.Literals([
+export const DesktopLocalMirrorWorkspaceConflictReason = S.Literals([
   "divergent-edit",
   "modify-delete-local",
   "modify-delete-remote",
@@ -1458,26 +1428,26 @@ export const DesktopLocalMirrorWorkspaceConflictReason = Schema.Literals([
 export type DesktopLocalMirrorWorkspaceConflictReason =
   typeof DesktopLocalMirrorWorkspaceConflictReason.Type;
 
-export const DesktopLocalMirrorWorkspaceConflictSchema = Schema.Struct({
-  relativePath: TrimmedNonEmptyString,
+export const DesktopLocalMirrorWorkspaceConflictSchema = S.Struct({
+  relativePath: T,
   reason: DesktopLocalMirrorWorkspaceConflictReason,
-  localPath: TrimmedNonEmptyString,
-  conflictDirPath: TrimmedNonEmptyString,
-  collidingPaths: Schema.optionalKey(Schema.Array(Schema.String)),
-  detectedAtMs: Schema.optional(Schema.Number),
+  localPath: T,
+  conflictDirPath: T,
+  collidingPaths: S.optionalKey(S.Array(S.String)),
+  detectedAtMs: OptNum,
 });
 
 export type DesktopLocalMirrorWorkspaceConflict =
   typeof DesktopLocalMirrorWorkspaceConflictSchema.Type;
 
-export const DesktopLocalMirrorCircuitBreakerKind = Schema.Literals([
+export const DesktopLocalMirrorCircuitBreakerKind = S.Literals([
   "root-emptied",
   "local-mass-delete",
 ]);
 
 export type DesktopLocalMirrorCircuitBreakerKind = typeof DesktopLocalMirrorCircuitBreakerKind.Type;
 
-export const DesktopLocalMirrorCircuitBreakerDirection = Schema.Literals([
+export const DesktopLocalMirrorCircuitBreakerDirection = S.Literals([
   "local-to-remote",
   "remote-to-local",
 ]);
@@ -1485,84 +1455,71 @@ export const DesktopLocalMirrorCircuitBreakerDirection = Schema.Literals([
 export type DesktopLocalMirrorCircuitBreakerDirection =
   typeof DesktopLocalMirrorCircuitBreakerDirection.Type;
 
-export const DesktopLocalMirrorCircuitBreakerSchema = Schema.Struct({
+export const DesktopLocalMirrorCircuitBreakerSchema = S.Struct({
   kind: DesktopLocalMirrorCircuitBreakerKind,
   direction: DesktopLocalMirrorCircuitBreakerDirection,
   ancestorFileCount: NonNegativeInt,
   deletedFileCount: NonNegativeInt,
   remainingFileCount: NonNegativeInt,
-  ratio: Schema.Number,
-  sampleDeletedPaths: Schema.Array(TrimmedNonEmptyString),
-  triggeredAtMs: Schema.Number,
+  ratio: S.Number,
+  sampleDeletedPaths: S.Array(T),
+  triggeredAtMs: S.Number,
 });
 
 export type DesktopLocalMirrorCircuitBreaker = typeof DesktopLocalMirrorCircuitBreakerSchema.Type;
 
-export const DesktopLocalMirrorWorkspaceStatusSchema = Schema.Struct({
-  environmentId: EnvironmentId,
-  workspaceRoot: TrimmedNonEmptyString,
-  localPath: TrimmedNonEmptyString,
+export const DesktopLocalMirrorWorkspaceStatusSchema = S.Struct({
+  ...WsKey,
+  localPath: T,
   state: DesktopLocalMirrorFileSyncState,
   syncedFiles: NonNegativeInt,
-  totalFiles: Schema.optional(NonNegativeInt),
+  totalFiles: OptN,
   skippedLargeFiles: NonNegativeInt,
-  skippedSymlinks: Schema.optionalKey(Schema.Array(LocalMirrorSkippedSymlinkSchema)),
-  notices: Schema.optionalKey(Schema.Array(Schema.String)),
-  skippedLargeFileEntries: Schema.optionalKey(Schema.Array(LocalMirrorSkippedLargeFileSchema)),
-  conflicts: Schema.Array(DesktopLocalMirrorWorkspaceConflictSchema),
-  readOnly: Schema.optional(Schema.Boolean),
-  pendingLocalChanges: Schema.optional(NonNegativeInt),
-  circuitBreaker: Schema.optional(Schema.NullOr(DesktopLocalMirrorCircuitBreakerSchema)),
-  lastError: Schema.optional(Schema.String),
+  skippedSymlinks: S.optionalKey(S.Array(LocalMirrorSkippedSymlinkSchema)),
+  notices: S.optionalKey(S.Array(S.String)),
+  skippedLargeFileEntries: S.optionalKey(S.Array(LocalMirrorSkippedLargeFileSchema)),
+  conflicts: S.Array(DesktopLocalMirrorWorkspaceConflictSchema),
+  readOnly: OptB,
+  pendingLocalChanges: OptN,
+  circuitBreaker: S.optional(S.NullOr(DesktopLocalMirrorCircuitBreakerSchema)),
+  lastError: OptStr,
 });
 
 export type DesktopLocalMirrorWorkspaceStatus = typeof DesktopLocalMirrorWorkspaceStatusSchema.Type;
 
-export const DesktopLocalMirrorListConflictsInputSchema = Schema.Struct({
-  environmentId: EnvironmentId,
-  workspaceRoot: TrimmedNonEmptyString,
-});
+export const DesktopLocalMirrorListConflictsInputSchema = WsKeySchema;
 
 export type DesktopLocalMirrorListConflictsInput =
   typeof DesktopLocalMirrorListConflictsInputSchema.Type;
 
-export const DesktopLocalMirrorConflictDiffInputSchema = Schema.Struct({
-  environmentId: EnvironmentId,
-  workspaceRoot: TrimmedNonEmptyString,
-  relativePath: TrimmedNonEmptyString,
-});
+export const DesktopLocalMirrorConflictDiffInputSchema = FileKeySchema;
 
 export type DesktopLocalMirrorConflictDiffInput =
   typeof DesktopLocalMirrorConflictDiffInputSchema.Type;
 
-export const DesktopLocalMirrorConflictDiffResultSchema = Schema.Union([
-  Schema.Struct({
-    ok: Schema.Literal(true),
-    relativePath: TrimmedNonEmptyString,
+export const DesktopLocalMirrorConflictDiffResultSchema = okErr(
+  {
+    relativePath: T,
     reason: DesktopLocalMirrorWorkspaceConflictReason,
-    localExists: Schema.Boolean,
-    remoteExists: Schema.Boolean,
-    ancestorExists: Schema.Boolean,
-    isBinary: Schema.Boolean,
-    localContent: Schema.NullOr(Schema.String),
-    remoteContent: Schema.NullOr(Schema.String),
-    ancestorContent: Schema.NullOr(Schema.String),
-    unifiedDiff: Schema.NullOr(Schema.String),
-    localSha256: Schema.NullOr(Schema.String),
-    remoteSha256: Schema.NullOr(Schema.String),
-    ancestorSha256: Schema.NullOr(Schema.String),
-  }),
-  Schema.Struct({
-    ok: Schema.Literal(false),
-    code: Schema.Literals(["not-found", "read-failed"]),
-    message: Schema.String,
-  }),
-]);
+    localExists: S.Boolean,
+    remoteExists: S.Boolean,
+    ancestorExists: S.Boolean,
+    isBinary: S.Boolean,
+    localContent: NullStr,
+    remoteContent: NullStr,
+    ancestorContent: NullStr,
+    unifiedDiff: NullStr,
+    localSha256: NullStr,
+    remoteSha256: NullStr,
+    ancestorSha256: NullStr,
+  },
+  ["not-found", "read-failed"],
+);
 
 export type DesktopLocalMirrorConflictDiffResult =
   typeof DesktopLocalMirrorConflictDiffResultSchema.Type;
 
-export const DesktopLocalMirrorConflictResolutionAction = Schema.Literals([
+export const DesktopLocalMirrorConflictResolutionAction = S.Literals([
   "keep-local",
   "keep-remote",
   "keep-modified",
@@ -1572,80 +1529,61 @@ export const DesktopLocalMirrorConflictResolutionAction = Schema.Literals([
 export type DesktopLocalMirrorConflictResolutionAction =
   typeof DesktopLocalMirrorConflictResolutionAction.Type;
 
-export const DesktopLocalMirrorResolveConflictInputSchema = Schema.Struct({
-  environmentId: EnvironmentId,
-  workspaceRoot: TrimmedNonEmptyString,
-  relativePath: TrimmedNonEmptyString,
+export const DesktopLocalMirrorResolveConflictInputSchema = S.Struct({
+  ...FileKey,
   action: DesktopLocalMirrorConflictResolutionAction,
 });
 
 export type DesktopLocalMirrorResolveConflictInput =
   typeof DesktopLocalMirrorResolveConflictInputSchema.Type;
 
-export const DesktopLocalMirrorResolveConflictResultSchema = Schema.Union([
-  Schema.Struct({
-    ok: Schema.Literal(true),
-    relativePath: TrimmedNonEmptyString,
-    resolvedAction: Schema.Literals(["keep-local", "keep-remote"]),
-  }),
-  Schema.Struct({
-    ok: Schema.Literal(false),
-    code: Schema.Literals(["not-found", "no-access", "sync-failed", "conflict-changed"]),
-    message: Schema.String,
-  }),
-]);
+export const DesktopLocalMirrorResolveConflictResultSchema = okErr(
+  { relativePath: T, resolvedAction: S.Literals(["keep-local", "keep-remote"]) },
+  ["not-found", "no-access", "sync-failed", "conflict-changed"],
+);
 
 export type DesktopLocalMirrorResolveConflictResult =
   typeof DesktopLocalMirrorResolveConflictResultSchema.Type;
 
-export const DesktopLocalMirrorCircuitBreakerActionInputSchema = Schema.Struct({
-  environmentId: EnvironmentId,
-  workspaceRoot: TrimmedNonEmptyString,
-});
+export const DesktopLocalMirrorCircuitBreakerActionInputSchema = WsKeySchema;
 
 export type DesktopLocalMirrorCircuitBreakerActionInput =
   typeof DesktopLocalMirrorCircuitBreakerActionInputSchema.Type;
 
-export const DesktopLocalMirrorCircuitBreakerActionResultSchema = Schema.Union([
-  Schema.Struct({
-    ok: Schema.Literal(true),
-  }),
-  Schema.Struct({
-    ok: Schema.Literal(false),
-    code: Schema.Literals(["not-found", "no-access", "sync-failed"]),
-    message: Schema.String,
-  }),
+export const DesktopLocalMirrorCircuitBreakerActionResultSchema = okErr({}, [
+  "not-found",
+  "no-access",
+  "sync-failed",
 ]);
 
 export type DesktopLocalMirrorCircuitBreakerActionResult =
   typeof DesktopLocalMirrorCircuitBreakerActionResultSchema.Type;
 
-export const DesktopLocalMirrorCacheEntrySchema = Schema.Struct({
-  key: TrimmedNonEmptyString,
-  kind: Schema.Literals(["mirror", "single-file"]),
-  environmentId: EnvironmentId,
-  environmentLabel: Schema.optional(TrimmedNonEmptyString),
-  workspaceRoot: TrimmedNonEmptyString,
-  relativePath: Schema.optional(TrimmedNonEmptyString),
-  projectId: Schema.optional(TrimmedNonEmptyString),
-  localPath: TrimmedNonEmptyString,
+export const DesktopLocalMirrorCacheEntrySchema = S.Struct({
+  key: T,
+  kind: S.Literals(["mirror", "single-file"]),
+  ...WsKey,
+  environmentLabel: OptT,
+  relativePath: OptT,
+  projectId: OptT,
+  localPath: T,
   openCount: NonNegativeInt,
-  lastOpenedAt: Schema.Number,
-  lastActivityAt: Schema.Number,
+  lastOpenedAt: S.Number,
+  lastActivityAt: S.Number,
   sizeBytes: NonNegativeInt,
-  pinned: Schema.Boolean,
-  active: Schema.Boolean,
-  dirty: Schema.Boolean,
+  pinned: S.Boolean,
+  active: S.Boolean,
+  dirty: S.Boolean,
   conflictCount: NonNegativeInt,
 });
 
 export type DesktopLocalMirrorCacheEntry = typeof DesktopLocalMirrorCacheEntrySchema.Type;
 
-export const DesktopLocalMirrorCacheStatsSchema = Schema.Struct({
+export const DesktopLocalMirrorCacheStatsSchema = S.Struct({
   totalBytes: NonNegativeInt,
   configuredCapBytes: NonNegativeInt,
   effectiveCapBytes: NonNegativeInt,
-  freeDiskBytes: Schema.NullOr(NonNegativeInt),
+  freeDiskBytes: S.NullOr(NonNegativeInt),
   mirrorCount: NonNegativeInt,
   singleFileCount: NonNegativeInt,
   pinnedCount: NonNegativeInt,
@@ -1653,46 +1591,36 @@ export const DesktopLocalMirrorCacheStatsSchema = Schema.Struct({
   conflictedCount: NonNegativeInt,
   standbyCount: NonNegativeInt,
   pendingTrashCount: NonNegativeInt,
-  entries: Schema.Array(DesktopLocalMirrorCacheEntrySchema),
+  entries: S.Array(DesktopLocalMirrorCacheEntrySchema),
 });
 
 export type DesktopLocalMirrorCacheStats = typeof DesktopLocalMirrorCacheStatsSchema.Type;
 
-export const DesktopLocalMirrorPinMirrorInputSchema = Schema.Struct({
-  environmentId: EnvironmentId,
-  workspaceRoot: TrimmedNonEmptyString,
-  pinned: Schema.Boolean,
-});
+export const DesktopLocalMirrorPinMirrorInputSchema = S.Struct({ ...WsKey, pinned: S.Boolean });
 
 export type DesktopLocalMirrorPinMirrorInput = typeof DesktopLocalMirrorPinMirrorInputSchema.Type;
 
-export const DesktopLocalMirrorRemoveMirrorInputSchema = Schema.Struct({
-  environmentId: EnvironmentId,
-  workspaceRoot: TrimmedNonEmptyString,
-  force: Schema.optional(Schema.Boolean),
-});
+export const DesktopLocalMirrorRemoveMirrorInputSchema = S.Struct({ ...WsKey, force: OptB });
 
 export type DesktopLocalMirrorRemoveMirrorInput =
   typeof DesktopLocalMirrorRemoveMirrorInputSchema.Type;
 
-export const DesktopLocalMirrorRemoveMirrorResultSchema = Schema.Struct({
-  removed: Schema.Boolean,
-  action: Schema.Literals(["trashed", "recycled", "not-found", "protected"]),
+export const DesktopLocalMirrorRemoveMirrorResultSchema = S.Struct({
+  removed: S.Boolean,
+  action: S.Literals(["trashed", "recycled", "not-found", "protected"]),
   reclaimedBytes: NonNegativeInt,
-  standbyPath: Schema.optional(TrimmedNonEmptyString),
-  reason: Schema.optional(Schema.String),
+  standbyPath: OptT,
+  reason: OptStr,
 });
 
 export type DesktopLocalMirrorRemoveMirrorResult =
   typeof DesktopLocalMirrorRemoveMirrorResultSchema.Type;
 
-export const DesktopLocalMirrorClearCacheInputSchema = Schema.Struct({
-  includePinned: Schema.optional(Schema.Boolean),
-});
+export const DesktopLocalMirrorClearCacheInputSchema = S.Struct({ includePinned: OptB });
 
 export type DesktopLocalMirrorClearCacheInput = typeof DesktopLocalMirrorClearCacheInputSchema.Type;
 
-export const DesktopLocalMirrorClearCacheResultSchema = Schema.Struct({
+export const DesktopLocalMirrorClearCacheResultSchema = S.Struct({
   removedCount: NonNegativeInt,
   recycledCount: NonNegativeInt,
   skippedCount: NonNegativeInt,
@@ -1702,82 +1630,74 @@ export const DesktopLocalMirrorClearCacheResultSchema = Schema.Struct({
 export type DesktopLocalMirrorClearCacheResult =
   typeof DesktopLocalMirrorClearCacheResultSchema.Type;
 
-export const DesktopLocalMirrorPurgeEnvironmentInputSchema = Schema.Struct({
+export const DesktopLocalMirrorPurgeEnvironmentInputSchema = S.Struct({
   environmentId: EnvironmentId,
-  environmentLabel: Schema.optional(TrimmedNonEmptyString),
-  reason: Schema.optional(Schema.Literals(["revoked", "unlinked", "signed-out"])),
+  environmentLabel: OptT,
+  reason: S.optional(S.Literals(["revoked", "unlinked", "signed-out"])),
 });
 
 export type DesktopLocalMirrorPurgeEnvironmentInput =
   typeof DesktopLocalMirrorPurgeEnvironmentInputSchema.Type;
 
-export const DesktopLocalMirrorPreservedEntrySchema = Schema.Struct({
-  key: TrimmedNonEmptyString,
-  kind: Schema.Literals(["mirror", "single-file"]),
-  workspaceRoot: TrimmedNonEmptyString,
-  relativePath: Schema.optional(TrimmedNonEmptyString),
-  reason: Schema.Literals(["dirty", "conflicted", "dirty-and-conflicted"]),
-  recoveryPath: TrimmedNonEmptyString,
+export const DesktopLocalMirrorPreservedEntrySchema = S.Struct({
+  key: T,
+  kind: S.Literals(["mirror", "single-file"]),
+  workspaceRoot: T,
+  relativePath: OptT,
+  reason: S.Literals(["dirty", "conflicted", "dirty-and-conflicted"]),
+  recoveryPath: T,
 });
 
 export type DesktopLocalMirrorPreservedEntry = typeof DesktopLocalMirrorPreservedEntrySchema.Type;
 
-export const DesktopLocalMirrorPurgeEnvironmentResultSchema = Schema.Struct({
+export const DesktopLocalMirrorPurgeEnvironmentResultSchema = S.Struct({
   environmentId: EnvironmentId,
   purgedCount: NonNegativeInt,
   reclaimedBytes: NonNegativeInt,
   preservedCount: NonNegativeInt,
-  recoveryDirPath: Schema.NullOr(TrimmedNonEmptyString),
-  preservedEntries: Schema.Array(DesktopLocalMirrorPreservedEntrySchema),
-  warning: Schema.NullOr(Schema.String),
+  recoveryDirPath: S.NullOr(T),
+  preservedEntries: S.Array(DesktopLocalMirrorPreservedEntrySchema),
+  warning: NullStr,
 });
 
 export type DesktopLocalMirrorPurgeEnvironmentResult =
   typeof DesktopLocalMirrorPurgeEnvironmentResultSchema.Type;
 
-export const DesktopLocalMirrorPrewarmProjectInputSchema = Schema.Struct({
-  environmentId: EnvironmentId,
-  projectId: TrimmedNonEmptyString,
-  workspaceRoot: TrimmedNonEmptyString,
-  environmentLabel: Schema.optional(TrimmedNonEmptyString),
-  workspaceLabel: Schema.optional(TrimmedNonEmptyString),
-  filterOverrides: Schema.optional(LocalMirrorFilterOverridesSchema),
-  baseCommitSha: Schema.optional(TrimmedNonEmptyString),
+const PrewarmBase = { ...WsKey, projectId: T, environmentLabel: OptT, workspaceLabel: OptT };
+
+export const DesktopLocalMirrorPrewarmProjectInputSchema = S.Struct({
+  ...PrewarmBase,
+  filterOverrides: S.optional(LocalMirrorFilterOverridesSchema),
+  baseCommitSha: OptT,
 });
 
 export type DesktopLocalMirrorPrewarmProjectInput =
   typeof DesktopLocalMirrorPrewarmProjectInputSchema.Type;
 
-export const DesktopLocalMirrorPrewarmWorktreeInputSchema = Schema.Struct({
-  environmentId: EnvironmentId,
-  projectId: TrimmedNonEmptyString,
-  workspaceRoot: TrimmedNonEmptyString,
-  environmentLabel: Schema.optional(TrimmedNonEmptyString),
-  workspaceLabel: Schema.optional(TrimmedNonEmptyString),
-  targetCommitSha: Schema.optional(TrimmedNonEmptyString),
+export const DesktopLocalMirrorPrewarmWorktreeInputSchema = S.Struct({
+  ...PrewarmBase,
+  targetCommitSha: OptT,
 });
 
 export type DesktopLocalMirrorPrewarmWorktreeInput =
   typeof DesktopLocalMirrorPrewarmWorktreeInputSchema.Type;
 
-export const DesktopLocalMirrorCancelPrewarmInputSchema = Schema.Struct({
-  environmentId: Schema.optional(EnvironmentId),
-  projectId: Schema.optional(TrimmedNonEmptyString),
-  workspaceRoot: Schema.optional(TrimmedNonEmptyString),
-  kind: Schema.optional(Schema.Literals(["project", "worktree", "all"])),
+export const DesktopLocalMirrorCancelPrewarmInputSchema = S.Struct({
+  environmentId: S.optional(EnvironmentId),
+  projectId: OptT,
+  workspaceRoot: OptT,
+  kind: S.optional(S.Literals(["project", "worktree", "all"])),
 });
 
 export type DesktopLocalMirrorCancelPrewarmInput =
   typeof DesktopLocalMirrorCancelPrewarmInputSchema.Type;
 
-export const DesktopLocalMirrorSetPrewarmEnabledInputSchema = Schema.Struct({
-  enabled: Schema.Boolean,
-});
+export const DesktopLocalMirrorSetPrewarmEnabledInputSchema = S.Struct({ enabled: S.Boolean });
 
 export type DesktopLocalMirrorSetPrewarmEnabledInput =
   typeof DesktopLocalMirrorSetPrewarmEnabledInputSchema.Type;
 
-export const DesktopLocalMirrorPrewarmStatusSchema = Schema.Literals([
+export const DesktopLocalMirrorPrewarmStatusSchema = S.Literals([
   "warmed",
   "already-warm",
   "skipped-disabled",
@@ -1789,30 +1709,24 @@ export const DesktopLocalMirrorPrewarmStatusSchema = Schema.Literals([
 
 export type DesktopLocalMirrorPrewarmStatus = typeof DesktopLocalMirrorPrewarmStatusSchema.Type;
 
-export const DesktopLocalMirrorPrewarmResultSchema = Schema.Struct({
+export const DesktopLocalMirrorPrewarmResultSchema = S.Struct({
   status: DesktopLocalMirrorPrewarmStatusSchema,
-  reason: Schema.optional(Schema.String),
+  reason: OptStr,
 });
 
 export type DesktopLocalMirrorPrewarmResult = typeof DesktopLocalMirrorPrewarmResultSchema.Type;
 
-export const DesktopLocalMirrorPauseMirrorInputSchema = Schema.Struct({
-  environmentId: EnvironmentId,
-  workspaceRoot: TrimmedNonEmptyString,
-});
+export const DesktopLocalMirrorPauseMirrorInputSchema = WsKeySchema;
 
 export type DesktopLocalMirrorPauseMirrorInput =
   typeof DesktopLocalMirrorPauseMirrorInputSchema.Type;
 
-export const DesktopLocalMirrorResumeMirrorInputSchema = Schema.Struct({
-  environmentId: EnvironmentId,
-  workspaceRoot: TrimmedNonEmptyString,
-});
+export const DesktopLocalMirrorResumeMirrorInputSchema = WsKeySchema;
 
 export type DesktopLocalMirrorResumeMirrorInput =
   typeof DesktopLocalMirrorResumeMirrorInputSchema.Type;
 
-export const DesktopLocalMirrorDiagnosticsEventKind = Schema.Literals([
+export const DesktopLocalMirrorDiagnosticsEventKind = S.Literals([
   "pack-hydrate",
   "wave-complete",
   "manifest-reconcile",
@@ -1832,7 +1746,7 @@ export const DesktopLocalMirrorDiagnosticsEventKind = Schema.Literals([
 export type DesktopLocalMirrorDiagnosticsEventKind =
   typeof DesktopLocalMirrorDiagnosticsEventKind.Type;
 
-export const DesktopLocalMirrorDiagnosticsReason = Schema.Literals([
+export const DesktopLocalMirrorDiagnosticsReason = S.Literals([
   "backpressure",
   "watcher_overflow",
   "watcher_error",
@@ -1848,38 +1762,35 @@ export const DesktopLocalMirrorDiagnosticsReason = Schema.Literals([
 
 export type DesktopLocalMirrorDiagnosticsReason = typeof DesktopLocalMirrorDiagnosticsReason.Type;
 
-export const DesktopLocalMirrorWaveTimingsSchema = Schema.Struct({
-  wave0Ms: Schema.NullOr(Schema.Number),
-  wave1Ms: Schema.NullOr(Schema.Number),
-  wave2Ms: Schema.NullOr(Schema.Number),
-  wave3Ms: Schema.NullOr(Schema.Number),
-  totalMs: Schema.NullOr(Schema.Number),
+export const DesktopLocalMirrorWaveTimingsSchema = S.Struct({
+  wave0Ms: NullNum,
+  wave1Ms: NullNum,
+  wave2Ms: NullNum,
+  wave3Ms: NullNum,
+  totalMs: NullNum,
 });
 
 export type DesktopLocalMirrorWaveTimings = typeof DesktopLocalMirrorWaveTimingsSchema.Type;
 
-/**
- * Strictly PII-safe diagnostic entry: omits file paths, filenames, workspace roots,
- * environment names, and file contents by construction.
- */
-export const DesktopLocalMirrorDiagnosticsEntrySchema = Schema.Struct({
+// Strictly PII-safe: omits paths, filenames, workspace roots, environment names, and contents.
+export const DesktopLocalMirrorDiagnosticsEntrySchema = S.Struct({
   id: NonNegativeInt,
-  timestampMs: Schema.Number,
+  timestampMs: S.Number,
   kind: DesktopLocalMirrorDiagnosticsEventKind,
-  durationMs: Schema.optional(Schema.Number),
-  rttMs: Schema.optional(Schema.Number),
-  wave: Schema.optional(Schema.Literals([0, 1, 2, 3])),
-  fileCount: Schema.optional(NonNegativeInt),
-  bytesTransferred: Schema.optional(NonNegativeInt),
-  skippedLargeFiles: Schema.optional(NonNegativeInt),
-  conflictCount: Schema.optional(NonNegativeInt),
-  reason: Schema.optional(DesktopLocalMirrorDiagnosticsReason),
+  durationMs: OptNum,
+  rttMs: OptNum,
+  wave: S.optional(S.Literals([0, 1, 2, 3])),
+  fileCount: OptN,
+  bytesTransferred: OptN,
+  skippedLargeFiles: OptN,
+  conflictCount: OptN,
+  reason: S.optional(DesktopLocalMirrorDiagnosticsReason),
 });
 
 export type DesktopLocalMirrorDiagnosticsEntry =
   typeof DesktopLocalMirrorDiagnosticsEntrySchema.Type;
 
-export const DesktopLocalMirrorDiagnosticsSnapshotSchema = Schema.Struct({
+export const DesktopLocalMirrorDiagnosticsSnapshotSchema = S.Struct({
   capacity: NonNegativeInt,
   recordedCount: NonNegativeInt,
   droppedCount: NonNegativeInt,
@@ -1889,26 +1800,26 @@ export const DesktopLocalMirrorDiagnosticsSnapshotSchema = Schema.Struct({
   totalSkippedLargeFiles: NonNegativeInt,
   echoesAbsorbed: NonNegativeInt,
   watcherOverflows: NonNegativeInt,
-  lastRttMs: Schema.NullOr(Schema.Number),
-  avgRttMs: Schema.NullOr(Schema.Number),
-  lastWaveTimings: Schema.NullOr(DesktopLocalMirrorWaveTimingsSchema),
-  entries: Schema.Array(DesktopLocalMirrorDiagnosticsEntrySchema),
+  lastRttMs: NullNum,
+  avgRttMs: NullNum,
+  lastWaveTimings: S.NullOr(DesktopLocalMirrorWaveTimingsSchema),
+  entries: S.Array(DesktopLocalMirrorDiagnosticsEntrySchema),
 });
 
 export type DesktopLocalMirrorDiagnosticsSnapshot =
   typeof DesktopLocalMirrorDiagnosticsSnapshotSchema.Type;
 
-export const DesktopLocalMirrorNotifyWorktreeDeletedInputSchema = Schema.Struct({
+export const DesktopLocalMirrorNotifyWorktreeDeletedInputSchema = S.Struct({
   environmentId: EnvironmentId,
-  workspaceRoot: Schema.String,
+  workspaceRoot: S.String,
 });
 
 export type DesktopLocalMirrorNotifyWorktreeDeletedInput =
   typeof DesktopLocalMirrorNotifyWorktreeDeletedInputSchema.Type;
 
-export const DesktopLocalMirrorNotifyWorktreeDeletedResultSchema = Schema.Struct({
-  action: Schema.Literals(["recycled", "trashed", "preserved-dirty", "not-found"]),
-  standbyPath: Schema.optional(Schema.String),
+export const DesktopLocalMirrorNotifyWorktreeDeletedResultSchema = S.Struct({
+  action: S.Literals(["recycled", "trashed", "preserved-dirty", "not-found"]),
+  standbyPath: OptStr,
 });
 
 export type DesktopLocalMirrorNotifyWorktreeDeletedResult =
@@ -1916,73 +1827,73 @@ export type DesktopLocalMirrorNotifyWorktreeDeletedResult =
 
 export interface DesktopLocalMirrorBridge {
   materializeFile: (
-    input: DesktopLocalMirrorMaterializeFileInput,
+    i: DesktopLocalMirrorMaterializeFileInput,
   ) => Promise<DesktopLocalMirrorMaterializeFileResult>;
   downloadSkippedFile?: (
-    input: DesktopLocalMirrorDownloadSkippedFileInput,
+    i: DesktopLocalMirrorDownloadSkippedFileInput,
   ) => Promise<DesktopLocalMirrorMaterializeFileResult>;
-  closeFile: (input: DesktopLocalMirrorCloseFileInput) => Promise<void>;
+  closeFile: (i: DesktopLocalMirrorCloseFileInput) => Promise<void>;
   listStatus: () => Promise<readonly DesktopLocalMirrorFileStatus[]>;
   openWorkspace: (
-    input: DesktopLocalMirrorOpenWorkspaceInput,
+    i: DesktopLocalMirrorOpenWorkspaceInput,
   ) => Promise<DesktopLocalMirrorOpenWorkspaceResult>;
-  stopMirror: (input: DesktopLocalMirrorStopMirrorInput) => Promise<void>;
-  pauseMirror?: (input: DesktopLocalMirrorPauseMirrorInput) => Promise<boolean>;
-  resumeMirror?: (input: DesktopLocalMirrorResumeMirrorInput) => Promise<boolean>;
+  stopMirror: (i: DesktopLocalMirrorStopMirrorInput) => Promise<void>;
+  pauseMirror?: (i: DesktopLocalMirrorPauseMirrorInput) => Promise<boolean>;
+  resumeMirror?: (i: DesktopLocalMirrorResumeMirrorInput) => Promise<boolean>;
   getMirrorState: (
-    input: DesktopLocalMirrorGetMirrorStateInput,
+    i: DesktopLocalMirrorGetMirrorStateInput,
   ) => Promise<DesktopLocalMirrorWorkspaceStatus | null>;
   listMirrors: () => Promise<readonly DesktopLocalMirrorWorkspaceStatus[]>;
   listConflicts?: (
-    input: DesktopLocalMirrorListConflictsInput,
+    i: DesktopLocalMirrorListConflictsInput,
   ) => Promise<readonly DesktopLocalMirrorWorkspaceConflict[]>;
   getConflictDiff?: (
-    input: DesktopLocalMirrorConflictDiffInput,
+    i: DesktopLocalMirrorConflictDiffInput,
   ) => Promise<DesktopLocalMirrorConflictDiffResult>;
   resolveConflict?: (
-    input: DesktopLocalMirrorResolveConflictInput,
+    i: DesktopLocalMirrorResolveConflictInput,
   ) => Promise<DesktopLocalMirrorResolveConflictResult>;
   confirmMassDelete?: (
-    input: DesktopLocalMirrorCircuitBreakerActionInput,
+    i: DesktopLocalMirrorCircuitBreakerActionInput,
   ) => Promise<DesktopLocalMirrorCircuitBreakerActionResult>;
   abortMassDelete?: (
-    input: DesktopLocalMirrorCircuitBreakerActionInput,
+    i: DesktopLocalMirrorCircuitBreakerActionInput,
   ) => Promise<DesktopLocalMirrorCircuitBreakerActionResult>;
-  pinMirror?: (input: DesktopLocalMirrorPinMirrorInput) => Promise<boolean>;
+  pinMirror?: (i: DesktopLocalMirrorPinMirrorInput) => Promise<boolean>;
   removeMirror?: (
-    input: DesktopLocalMirrorRemoveMirrorInput,
+    i: DesktopLocalMirrorRemoveMirrorInput,
   ) => Promise<DesktopLocalMirrorRemoveMirrorResult>;
   clearCache?: (
-    input?: DesktopLocalMirrorClearCacheInput,
+    i?: DesktopLocalMirrorClearCacheInput,
   ) => Promise<DesktopLocalMirrorClearCacheResult>;
   getCacheStats?: () => Promise<DesktopLocalMirrorCacheStats>;
   getDiagnostics?: () => Promise<DesktopLocalMirrorDiagnosticsSnapshot>;
   purgeEnvironment?: (
-    input: DesktopLocalMirrorPurgeEnvironmentInput,
+    i: DesktopLocalMirrorPurgeEnvironmentInput,
   ) => Promise<DesktopLocalMirrorPurgeEnvironmentResult>;
   notifyWorktreeDeleted?: (
-    input: DesktopLocalMirrorNotifyWorktreeDeletedInput,
+    i: DesktopLocalMirrorNotifyWorktreeDeletedInput,
   ) => Promise<DesktopLocalMirrorNotifyWorktreeDeletedResult>;
   onAccessRequest: (listener: (request: DesktopLocalMirrorAccessRequest) => void) => () => void;
-  resolveAccess: (input: DesktopLocalMirrorAccessResolutionInput) => Promise<void>;
-  notifyRouteChange?: (input: DesktopLocalMirrorRouteUpdateInput) => Promise<void>;
+  resolveAccess: (i: DesktopLocalMirrorAccessResolutionInput) => Promise<void>;
+  notifyRouteChange?: (i: DesktopLocalMirrorRouteUpdateInput) => Promise<void>;
   onStatusChange: (
     listener: (statuses: readonly DesktopLocalMirrorFileStatus[]) => void,
   ) => () => void;
   onMirrorStateChange: (
     listener: (mirrors: readonly DesktopLocalMirrorWorkspaceStatus[]) => void,
   ) => () => void;
-  cancelOpenWorkspace?: (input: DesktopLocalMirrorOpenControlInput) => Promise<void>;
-  openWorkspaceNow?: (input: DesktopLocalMirrorOpenControlInput) => Promise<void>;
+  cancelOpenWorkspace?: (i: DesktopLocalMirrorOpenControlInput) => Promise<void>;
+  openWorkspaceNow?: (i: DesktopLocalMirrorOpenControlInput) => Promise<void>;
   onOpenProgress?: (listener: (progress: DesktopLocalMirrorOpenProgress) => void) => () => void;
   prewarmProject?: (
-    input: DesktopLocalMirrorPrewarmProjectInput,
+    i: DesktopLocalMirrorPrewarmProjectInput,
   ) => Promise<DesktopLocalMirrorPrewarmResult>;
   prewarmWorktree?: (
-    input: DesktopLocalMirrorPrewarmWorktreeInput,
+    i: DesktopLocalMirrorPrewarmWorktreeInput,
   ) => Promise<DesktopLocalMirrorPrewarmResult>;
-  cancelPrewarm?: (input?: DesktopLocalMirrorCancelPrewarmInput) => Promise<void>;
-  setPrewarmEnabled?: (input: DesktopLocalMirrorSetPrewarmEnabledInput) => Promise<void>;
+  cancelPrewarm?: (i?: DesktopLocalMirrorCancelPrewarmInput) => Promise<void>;
+  setPrewarmEnabled?: (i: DesktopLocalMirrorSetPrewarmEnabledInput) => Promise<void>;
 }
 
 export interface DesktopBridge {

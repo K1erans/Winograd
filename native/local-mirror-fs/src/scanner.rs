@@ -1,7 +1,6 @@
 use crate::filter::{is_ignored_dir, is_ignored_file_name};
 use rayon::prelude::*;
-use serde::Deserialize;
-use serde_json::{Value, json};
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::fs::{self, File, Metadata};
@@ -20,6 +19,41 @@ pub struct StatCacheEntry {
     pub mtime_ms: i64,
     pub ino: u64,
     pub sha256: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScannedEntry {
+    pub relative_path: String,
+    pub kind: &'static str,
+    pub size_bytes: u64,
+    pub mtime_ms: i64,
+    pub ino: u64,
+    pub executable: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sha256: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub symlink_target: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub symlink_target_kind: Option<&'static str>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SkippedLarge {
+    pub relative_path: String,
+    pub size_bytes: u64,
+    pub reason: &'static str,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScanResult {
+    pub entries: Vec<ScannedEntry>,
+    pub skipped_large: Vec<SkippedLarge>,
+    pub cache_hits: usize,
+    pub hashed_files: usize,
+    pub duration_ms: u64,
 }
 
 fn pool() -> &'static rayon::ThreadPool {
@@ -92,13 +126,13 @@ fn sha256_file(path: &Path) -> io::Result<String> {
     }
 }
 
-pub fn scan_tree_json(
+pub fn scan_tree(
     root: &Path,
     cache: &HashMap<String, StatCacheEntry>,
     max_b: u64,
     ignore: &[String],
     hash: bool,
-) -> io::Result<Value> {
+) -> io::Result<ScanResult> {
     let t0 = Instant::now();
     if !fs::metadata(root)?.is_dir() {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "not a dir"));
@@ -116,21 +150,42 @@ pub fn scan_tree_json(
                 let meta = fs::symlink_metadata(&abs).ok()?;
                 let (sz, mt, ino, exec) = meta_stats(&meta);
                 if link {
-                    let tgt = fs::read_link(&abs).ok()?.to_string_lossy().replace('\\', "/");
+                    let tgt = fs::read_link(&abs)
+                        .ok()?
+                        .to_string_lossy()
+                        .replace('\\', "/");
                     let tk = match fs::metadata(&abs) {
                         Ok(m) if m.is_dir() => "dir",
                         Ok(_) => "file",
                         Err(_) => "dangling",
                     };
-                    let v = json!({"relativePath": rel, "kind": "symlink", "sizeBytes": sz, "mtimeMs": mt, "ino": ino, "executable": false, "symlinkTarget": tgt, "symlinkTargetKind": tk});
-                    return Some(Ok((rel, v)));
+                    return Some(Ok(ScannedEntry {
+                        relative_path: rel,
+                        kind: "symlink",
+                        size_bytes: sz,
+                        mtime_ms: mt,
+                        ino,
+                        executable: false,
+                        sha256: None,
+                        symlink_target: Some(tgt),
+                        symlink_target_kind: Some(tk),
+                    }));
                 }
-                if !meta.is_file() { return None; }
-                if max_b > 0 && sz > max_b { return Some(Err((rel, sz))); }
-                let mut v = json!({"relativePath": rel, "kind": "file", "sizeBytes": sz, "mtimeMs": mt, "ino": ino, "executable": exec});
-                if hash {
+                if !meta.is_file() {
+                    return None;
+                }
+                if max_b > 0 && sz > max_b {
+                    return Some(Err(SkippedLarge {
+                        relative_path: rel,
+                        size_bytes: sz,
+                        reason: "exceeds_max_file_bytes",
+                    }));
+                }
+                let sha256 = if hash {
                     let d = if let Some(c) = cache.get(&rel)
-                        && c.size_bytes == sz && c.mtime_ms == mt && (!cfg!(unix) || (c.ino != 0 && c.ino == ino))
+                        && c.size_bytes == sz
+                        && c.mtime_ms == mt
+                        && (!cfg!(unix) || (c.ino != 0 && c.ino == ino))
                     {
                         hits.fetch_add(1, Ordering::Relaxed);
                         c.sha256.clone()
@@ -139,26 +194,40 @@ pub fn scan_tree_json(
                         hashed.fetch_add(1, Ordering::Relaxed);
                         d
                     };
-                    v["sha256"] = json!(d);
-                }
-                Some(Ok((rel, v)))
+                    Some(d)
+                } else {
+                    None
+                };
+                Some(Ok(ScannedEntry {
+                    relative_path: rel,
+                    kind: "file",
+                    size_bytes: sz,
+                    mtime_ms: mt,
+                    ino,
+                    executable: exec,
+                    sha256,
+                    symlink_target: None,
+                    symlink_target_kind: None,
+                }))
             })
             .collect()
     });
-    let (mut es, mut sk) = (Vec::with_capacity(out.len()), Vec::new());
+    let (mut entries, mut skipped_large) = (Vec::with_capacity(out.len()), Vec::new());
     for r in out {
         match r {
-            Ok(e) => es.push(e),
-            Err(s) => sk.push(s),
+            Ok(e) => entries.push(e),
+            Err(s) => skipped_large.push(s),
         }
     }
-    es.sort_by(|a, b| a.0.cmp(&b.0));
-    sk.sort_by(|a, b| a.0.cmp(&b.0));
-    let entries: Vec<_> = es.into_iter().map(|(_, v)| v).collect();
-    let sk_v: Vec<_> = sk.into_iter().map(|(p, sz)| json!({"relativePath": p, "sizeBytes": sz, "reason": "exceeds_max_file_bytes"})).collect();
-    Ok(
-        json!({"entries": entries, "skippedLarge": sk_v, "cacheHits": hits.load(Ordering::Relaxed), "hashedFiles": hashed.load(Ordering::Relaxed), "durationMs": t0.elapsed().as_millis() as u64}),
-    )
+    entries.sort_by(|a, b| a.relative_path.cmp(&b.relative_path));
+    skipped_large.sort_by(|a, b| a.relative_path.cmp(&b.relative_path));
+    Ok(ScanResult {
+        entries,
+        skipped_large,
+        cache_hits: hits.load(Ordering::Relaxed),
+        hashed_files: hashed.load(Ordering::Relaxed),
+        duration_ms: t0.elapsed().as_millis() as u64,
+    })
 }
 
 #[cfg(test)]
@@ -174,31 +243,24 @@ mod tests {
         fs::write(r.join("src/hello.txt"), b"hello world\n").unwrap();
         fs::write(r.join("src/.#hello.txt"), b"lock").unwrap();
         fs::write(r.join("big.bin"), vec![0u8; 256]).unwrap();
-        let cold = scan_tree_json(r, &HashMap::new(), 128, &[], true).unwrap();
-        let e = &cold["entries"][0];
+        let cold = scan_tree(r, &HashMap::new(), 128, &[], true).unwrap();
+        let e = &cold.entries[0];
+        assert_eq!((cold.entries.len(), cold.skipped_large.len()), (1, 1));
         assert_eq!(
-            (
-                cold["entries"].as_array().unwrap().len(),
-                cold["skippedLarge"].as_array().unwrap().len()
-            ),
-            (1, 1)
-        );
-        assert_eq!(
-            e["sha256"],
-            "a948904f2f0f479b8f8197694b30184b0d2ed1c1cd2a1ec0fb85d299a192a447"
+            e.sha256.as_deref(),
+            Some("a948904f2f0f479b8f8197694b30184b0d2ed1c1cd2a1ec0fb85d299a192a447")
         );
         let c = HashMap::from([(
             "src/hello.txt".into(),
-            serde_json::from_value(e.clone()).unwrap(),
+            StatCacheEntry {
+                size_bytes: e.size_bytes,
+                mtime_ms: e.mtime_ms,
+                ino: e.ino,
+                sha256: e.sha256.clone().unwrap(),
+            },
         )]);
-        assert_eq!(
-            scan_tree_json(r, &c, 128, &[], true).unwrap()["cacheHits"],
-            1
-        );
+        assert_eq!(scan_tree(r, &c, 128, &[], true).unwrap().cache_hits, 1);
         fs::write(r.join("src/hello.txt"), b"changed\n").unwrap();
-        assert_eq!(
-            scan_tree_json(r, &c, 128, &[], true).unwrap()["hashedFiles"],
-            1
-        );
+        assert_eq!(scan_tree(r, &c, 128, &[], true).unwrap().hashed_files, 1);
     }
 }

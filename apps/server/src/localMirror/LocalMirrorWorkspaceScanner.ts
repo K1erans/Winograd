@@ -289,7 +289,7 @@ export const scanFencedWorkspace = Effect.fnUntraced(function* (input: {
       const skippedSymlinks: LocalMirrorSkippedSymlink[] = [];
       const seen = new Set<string>();
 
-      if (startDir !== root && ((await isInternal(startDir)) || (await isBareGit(startDir))))
+      if ((await isInternal(startDir)) || (startDir !== root && (await isBareGit(startDir))))
         return { dirs, files, symlinks, skippedLargeFiles, skippedSymlinks };
 
       const stack = [{ absDir: startDir, relDir: startRel }];
@@ -317,16 +317,16 @@ export const scanFencedWorkspace = Effect.fnUntraced(function* (input: {
           abs: path.join(cur.absDir, d.name),
         }));
 
-        const flags = await Promise.all(items.map((x) => isInternal(x.abs)));
+        const pendingFiles: Array<{ readonly rel: string; readonly abs: string }> = [];
 
         for (let i = 0; i < items.length; i++) {
-          if (flags[i]) continue;
           const { d, rel, abs } = items[i]!;
 
           if (seen.has(rel)) continue;
 
           if (d.isSymbolicLink()) {
-            if (!incLinks || isExcludedLocalMirrorPath(rel, filter)) continue;
+            if (!incLinks || isExcludedLocalMirrorPath(rel, filter) || (await isInternal(abs)))
+              continue;
 
             const pair = await Promise.all([NodeFSP.readlink(abs), NodeFSP.lstat(abs)]).catch(
               () => null,
@@ -363,7 +363,7 @@ export const scanFencedWorkspace = Effect.fnUntraced(function* (input: {
                 mtimeMs: pair[1].mtimeMs,
               });
           } else if (d.isDirectory()) {
-            if (isExcludedLocalMirrorDirectory(rel, filter)) continue;
+            if (isExcludedLocalMirrorDirectory(rel, filter) || (await isInternal(abs))) continue;
             const st = await NodeFSP.lstat(abs).catch(() => null);
 
             if (!st?.isDirectory() || st.isSymbolicLink() || (await isBareGit(abs))) continue;
@@ -371,25 +371,39 @@ export const scanFencedWorkspace = Effect.fnUntraced(function* (input: {
             dirs.push({ relativePath: rel, absolutePath: abs, mtimeMs: st.mtimeMs });
             stack.push({ absDir: abs, relDir: rel });
           } else if (incFiles && d.isFile() && !isExcludedLocalMirrorPath(rel, filter)) {
-            const st = await NodeFSP.lstat(abs).catch(() => null);
-
-            if (!st?.isFile() || st.isSymbolicLink()) continue;
+            if (d.name.includes(".sqlite") && (await isInternal(abs))) continue;
             seen.add(rel);
+            pendingFiles.push({ rel, abs });
+          }
+        }
 
-            if (st.size > limit)
-              skippedLargeFiles.push({
-                relativePath: rel,
-                sizeBytes: st.size,
-                mtimeMs: st.mtimeMs,
-              });
-            else
-              files.push({
-                relativePath: rel,
-                absolutePath: abs,
-                sizeBytes: st.size,
-                mtimeMs: st.mtimeMs,
-                executable: hasExecutableBit(st.mode),
-              });
+        if (pendingFiles.length) {
+          for (let i = 0; i < pendingFiles.length; i++) {
+            const { rel, abs } = pendingFiles[i]!;
+            let st: NodeFS.Stats | null = null;
+
+            try {
+              st = NodeFS.lstatSync(abs);
+            } catch {}
+
+            if (st?.isFile() && !st.isSymbolicLink()) {
+              if (st.size > limit)
+                skippedLargeFiles.push({
+                  relativePath: rel,
+                  sizeBytes: st.size,
+                  mtimeMs: st.mtimeMs,
+                });
+              else
+                files.push({
+                  relativePath: rel,
+                  absolutePath: abs,
+                  sizeBytes: st.size,
+                  mtimeMs: st.mtimeMs,
+                  executable: hasExecutableBit(st.mode),
+                });
+            }
+
+            if ((i & 255) === 255) await new Promise<void>((r) => setImmediate(r));
           }
         }
       }

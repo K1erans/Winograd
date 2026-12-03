@@ -11,16 +11,8 @@ import * as NodeReadline from "node:readline";
 import * as NodeURL from "node:url";
 import * as NodeUtil from "node:util";
 
-import {
-  EnvironmentId,
-  LOCAL_MIRROR_ENVIRONMENT_ID_HEADER,
-  LOCAL_MIRROR_FILE_ROUTE,
-  LOCAL_MIRROR_PACK_CACHE_HEADER,
-  LOCAL_MIRROR_PACK_ROUTE,
-  LOCAL_MIRROR_TICKET_HEADER,
-  LOCAL_MIRROR_WORKTREE_DELTA_ROUTE,
-  type DesktopLocalMirrorAccessCredentials,
-} from "@t3tools/contracts";
+import * as Esbuild from "esbuild";
+import * as C from "@t3tools/contracts";
 import { resolveLocalMirrorFsBinary } from "@t3tools/shared/localMirrorNativeHelper";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
@@ -50,9 +42,7 @@ export const LOCAL_MIRROR_BUDGETS = {
   transferBudgetAddedBytes: 0,
 } as const;
 
-const N = Schema.Number;
-const ON = Schema.optional(N);
-const OS = Schema.optional(Schema.String);
+const [N, ON, OS] = [Schema.Number, Schema.optional(Schema.Number), Schema.optional(Schema.String)];
 
 export const LocalMirrorProfileMetrics = Schema.Struct({
   rttMs: N,
@@ -148,13 +138,13 @@ export function workloadMismatch(a: LocalMirrorMetrics, b: LocalMirrorMetrics) {
 export function evaluateBudgets(metrics: LocalMirrorMetrics) {
   const s = seriesOf(metrics);
 
-  const checks: Array<{
+  const checks: {
     metric: string;
     measured: number;
     ceiling: number;
     unit: string;
     passed: boolean;
-  }> = [];
+  }[] = [];
 
   const check = (
     metric: string,
@@ -231,7 +221,9 @@ type OkRes =
   | { ok: true; localPath: string; hydrationSource?: string }
   | { ok: false; message: string };
 
-type AccessFn = (req?: { forceRefresh?: boolean }) => Promise<DesktopLocalMirrorAccessCredentials>;
+type AccessFn = (req?: {
+  forceRefresh?: boolean;
+}) => Promise<C.DesktopLocalMirrorAccessCredentials>;
 
 type BaseOpt = ReturnType<typeof makeTransport> & { cacheRoot: string; requestAccess: AccessFn };
 
@@ -250,7 +242,7 @@ type EngMod = {
   ) => {
     openWorkspace(i: Record<string, string>): Promise<OkRes>;
     stopMirror(i: {
-      environmentId: EnvironmentId;
+      environmentId: C.EnvironmentId;
       workspaceRoot: string;
       removeFiles: boolean;
     }): Promise<boolean>;
@@ -265,28 +257,32 @@ type EngMod = {
   createLocalMirrorDiagnostics: () => object;
 };
 
-const decodeMetrics = Schema.decodeUnknownSync(LocalMirrorMetrics);
-const decodeFloors = Schema.decodeUnknownSync(Floors);
-const decodeTicket = Schema.decodeUnknownSync(Schema.Struct({ ticket: OS, expiresAt: OS }));
-
-const decodeScan = Schema.decodeUnknownOption(
-  Schema.Struct({
-    type: OS,
-    durationMs: ON,
-    entries: Schema.optional(
-      Schema.Array(
-        Schema.Struct({
-          kind: OS,
-          relativePath: OS,
-          sha256: Schema.optional(Schema.NullOr(Schema.String)),
-          sizeBytes: ON,
-          mtimeMs: ON,
-          ino: ON,
-        }),
+const [decodeMetrics, decodeFloors, decodeTicket, decodeHoldRes, decodeScan] = [
+  Schema.decodeUnknownSync(LocalMirrorMetrics),
+  Schema.decodeUnknownSync(Floors),
+  Schema.decodeUnknownSync(Schema.Struct({ ticket: OS, expiresAt: OS })),
+  Schema.decodeUnknownSync(
+    Schema.Struct({ workerRssMB: N, workerIdleCpuPct: N, workerActiveMirrors: N }),
+  ),
+  Schema.decodeUnknownOption(
+    Schema.Struct({
+      type: OS,
+      durationMs: ON,
+      entries: Schema.optional(
+        Schema.Array(
+          Schema.Struct({
+            kind: OS,
+            relativePath: OS,
+            sha256: Schema.optional(Schema.NullOr(Schema.String)),
+            sizeBytes: ON,
+            mtimeMs: ON,
+            ino: ON,
+          }),
+        ),
       ),
-    ),
-  }),
-);
+    }),
+  ),
+];
 
 const j = NodePath.join;
 const delay = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
@@ -300,17 +296,48 @@ const execOut = (cmd: string, args: string[], cwd?: string, env?: NodeJS.Process
     stdio: ["ignore", "pipe", "ignore"],
   }).trim();
 
-const poll = async (ms: number, maxMs: number, check: () => Promise<boolean>, err?: string) => {
+const poll = async (
+  ms: number,
+  maxMs: number,
+  check: () => Promise<boolean>,
+  err?: string | (() => string),
+) => {
   for (const end = nowMs() + maxMs; nowMs() < end;) {
     if (await check()) return;
     await delay(ms);
   }
 
-  if (err) throw new Error(err);
+  if (err) throw new Error(Predicate.isFunction(err) ? err() : err);
 };
 
-async function mintTicket(origin: string, token: string, fetchImpl: FetchFn = globalThis.fetch) {
-  const res = await fetchImpl(`${origin}/api/auth/websocket-ticket/local-mirror`, {
+async function buildEnginesBundle(checkout: string, out: string): Promise<EngMod> {
+  const lmDir = j(checkout, "apps/desktop/src/localMirror");
+  await Esbuild.build({
+    stdin: {
+      contents: ["SingleFileEngine", "WorkspaceEngine", "StandbyPool", "Diagnostics"]
+        .map((n) => `export * from ${JSON.stringify(j(lmDir, `LocalMirror${n}.ts`))};`)
+        .join("\n"),
+      resolveDir: checkout,
+      loader: "ts",
+    },
+    bundle: true,
+    platform: "node",
+    format: "esm",
+    target: "node22",
+    treeShaking: true,
+    external: ["electron"],
+    outfile: out,
+    banner: {
+      js: 'import { createRequire as __r } from "node:module"; const require = __r(import.meta.url);',
+    },
+  });
+
+  // SAFETY: bundled checkout exports the 4 Desktop Local Mirror engine factories.
+  return (await import(NodeURL.pathToFileURL(out).href)) as EngMod;
+}
+
+async function mintTicket(origin: string, token: string) {
+  const res = await globalThis.fetch(`${origin}/api/auth/websocket-ticket/local-mirror`, {
     method: "POST",
     headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
     body: "{}",
@@ -325,18 +352,28 @@ async function mintTicket(origin: string, token: string, fetchImpl: FetchFn = gl
   return { ticket, expiresAtMillis: Number.isFinite(exp) ? exp : Date.now() + 240_000 };
 }
 
+function makeTicketBroker(origin: string, token: string, envId: C.EnvironmentId): AccessFn {
+  let cached: { ticket: string; expiresAtMillis: number } | null = null;
+
+  return async (req) => {
+    if (req?.forceRefresh || !cached || cached.expiresAtMillis - Date.now() < 30_000)
+      cached = await mintTicket(origin, token);
+
+    return { httpBaseUrl: origin, ...cached, environmentId: envId, readOnly: false };
+  };
+}
+
 function makeTransport(
   rttMs: number,
   c: { putCount: number; wave1WireBytes: number; worktreeDeltaWireBytes: number },
   mbps?: number,
 ) {
-  const half = rttMs / 2;
-  const bps = mbps && mbps > 0 ? (mbps * 1e6) / 8_000 : 0;
+  const [half, bps] = [rttMs / 2, mbps && mbps > 0 ? (mbps * 1e6) / 8_000 : 0];
 
   const fetchFn: FetchFn = async (input, init) => {
     const [url, method] = [String(input), (init?.method ?? "GET").toUpperCase()];
 
-    if (method === "PUT" && url.includes(LOCAL_MIRROR_FILE_ROUTE)) c.putCount += 1;
+    if (method === "PUT" && url.includes(C.LOCAL_MIRROR_FILE_ROUTE)) c.putCount += 1;
 
     if (half > 0) await delay(half);
     const res = await globalThis.fetch(input, init);
@@ -344,9 +381,9 @@ function makeTransport(
     if (half > 0) await delay(half);
 
     const key =
-      method === "GET" && url.includes(LOCAL_MIRROR_PACK_ROUTE) && url.includes("wave=1")
+      method === "GET" && url.includes(C.LOCAL_MIRROR_PACK_ROUTE) && url.includes("wave=1")
         ? "wave1WireBytes"
-        : method === "POST" && url.includes(LOCAL_MIRROR_WORKTREE_DELTA_ROUTE)
+        : method === "POST" && url.includes(C.LOCAL_MIRROR_WORKTREE_DELTA_ROUTE)
           ? "worktreeDeltaWireBytes"
           : null;
 
@@ -554,6 +591,42 @@ async function measureRustWarmScan(checkout: string, root: string, iters: number
   }
 }
 
+const HOLD_SCRIPT = `
+import * as NodeFS from "node:fs";
+import * as NodeFSP from "node:fs/promises";
+import * as NodeURL from "node:url";
+const cfg = JSON.parse(process.argv[2]);
+const eng = await import(NodeURL.pathToFileURL(cfg.bundle).href);
+const delay = (ms) => new Promise((r) => setTimeout(r, ms));
+const nowMs = () => Number(process.hrtime.bigint()) / 1e6;
+let cached = null;
+const requestAccess = async (req) => {
+  if (req?.forceRefresh || !cached || cached.expiresAtMillis - Date.now() < 30_000) {
+    const res = await fetch(cfg.origin + "/api/auth/websocket-ticket/local-mirror", {
+      method: "POST", headers: { Authorization: "Bearer " + cfg.token, "Content-Type": "application/json" }, body: "{}",
+    });
+    const b = await res.json();
+    cached = { ticket: b.ticket, expiresAtMillis: Date.parse(b.expiresAt) || Date.now() + 240_000 };
+  }
+  return { httpBaseUrl: cfg.origin, ...cached, environmentId: cfg.envId, readOnly: false };
+};
+NodeFS.mkdirSync(cfg.cacheRoot, { recursive: true, mode: 0o700 });
+const pool = eng.createLocalMirrorStandbyPool({ cacheRoot: cfg.cacheRoot });
+const ws = eng.createLocalMirrorWorkspaceEngine({ cacheRoot: cfg.cacheRoot, fetchFn: fetch, requestAccess, standbyPool: pool, diagnostics: eng.createLocalMirrorDiagnostics() });
+try {
+  for (const [workspaceRoot, workspaceLabel, targetCommitSha] of cfg.roots) {
+    const r = await ws.openWorkspace({ environmentId: cfg.envId, environmentLabel: "bench-env", projectId: "bench-monorepo", baseCommitSha: cfg.baseCommitSha, workspaceRoot, workspaceLabel, ...(targetCommitSha ? { targetCommitSha } : undefined) });
+    if (!r.ok) throw new Error("Hold open failed: " + r.message);
+    await Promise.all([ws.flushPending(), pool.awaitPendingReplenishments()]);
+  }
+  await delay(1_000);
+  const cpu0 = process.cpuUsage(), t0 = nowMs();
+  let peak = process.memoryUsage().rss;
+  for (let s = 0; s < cfg.idleSecs; s++) { await delay(1_000); peak = Math.max(peak, process.memoryUsage().rss); }
+  const cpu = process.cpuUsage(cpu0);
+  console.log(JSON.stringify({ workerRssMB: Math.round((peak / 1048576) * 100) / 100, workerIdleCpuPct: Math.round(((cpu.user + cpu.system) / 1e4 / Math.max(0.1, (nowMs() - t0) / 1_000)) * 100) / 100, workerActiveMirrors: ws.listMirrors().length }));
+} finally { await Promise.all([ws.dispose(), pool.dispose()]); await NodeFSP.rm(cfg.cacheRoot, { recursive: true, force: true }).catch(() => undefined); }`;
+
 async function runOnce(
   checkout: string,
   profile: { files: number; rustIters: number; idleSecs: number },
@@ -576,20 +649,8 @@ async function runOnce(
       NodeFS.mkdirSync(d, { recursive: true });
     const fx = createFixture(fixtureDir, profile.files);
     const rust = await measureRustWarmScan(checkout, fx.primaryRoot, profile.rustIters);
-
-    const mods = await Promise.all(
-      ["SingleFileEngine", "WorkspaceEngine", "StandbyPool", "Diagnostics"].map(
-        (n) =>
-          import(
-            NodeURL.pathToFileURL(j(checkout, `apps/desktop/src/localMirror/LocalMirror${n}.ts`))
-              .href
-          ),
-      ),
-    );
-
-    // SAFETY: dynamic checkout imports export these 4 Desktop Local Mirror engine factories.
-    const eng = Object.assign({}, ...mods) as EngMod;
-
+    const bundlePath = j(tempDir, "engines-bundle.mjs");
+    const eng = await buildEnginesBundle(checkout, bundlePath);
     const serverDir = j(checkout, "apps/server");
 
     const env: NodeJS.ProcessEnv = {
@@ -611,36 +672,40 @@ async function runOnce(
         });
     });
 
-    const serveArgs = [
-      "src/bin.ts",
-      "serve",
-      "--base-dir",
-      serverBase,
-      "--port",
-      `${port}`,
-      "--host",
-      "127.0.0.1",
-      fx.primaryRoot,
-    ];
-
-    serverChild = NodeChildProcess.spawn(process.execPath, serveArgs, {
-      cwd: serverDir,
-      env,
-      stdio: ["ignore", "ignore", "pipe"],
-      windowsHide: true,
-    });
-    let srvErr = "";
-    serverChild.stderr?.on("data", (c: Buffer) => (srvErr = `${srvErr}${c}`.slice(-8_000)));
+    serverChild = NodeChildProcess.spawn(
+      process.execPath,
+      [
+        "src/bin.ts",
+        "serve",
+        "--base-dir",
+        serverBase,
+        "--port",
+        `${port}`,
+        "--host",
+        "127.0.0.1",
+        fx.primaryRoot,
+      ],
+      { cwd: serverDir, env, stdio: ["ignore", "pipe", "pipe"], windowsHide: true },
+    );
+    let srvOut = "";
+    serverChild.stdout?.on("data", (c: Buffer) => (srvOut = `${srvOut}${c}`.slice(-4_000)));
+    serverChild.stderr?.on("data", (c: Buffer) => (srvOut = `${srvOut}${c}`.slice(-8_000)));
     const origin = `http://127.0.0.1:${port}`;
     await poll(
       100,
       60_000,
-      async () =>
-        (await globalThis.fetch(`${origin}/`).then(
-          (r) => r.status < 500,
-          () => false,
-        )) && NodeFS.existsSync(j(serverBase, "userdata/server-runtime.json")),
-      `bench server never ready:\n${srvErr}`,
+      async () => {
+        if (serverChild && serverChild.exitCode !== null)
+          throw new Error(`bench server exited (${serverChild.exitCode}):\n${srvOut}`);
+
+        return (
+          (await globalThis.fetch(`${origin}/`).then(
+            (r) => (void r.body?.cancel(), r.status > 0),
+            () => false,
+          )) && NodeFS.existsSync(j(serverBase, "userdata/server-runtime.json"))
+        );
+      },
+      () => `bench server never ready:\n${srvOut}`,
     );
 
     const cli = (...args: string[]) =>
@@ -652,34 +717,21 @@ async function runOnce(
     const adminTicket = (await mintTicket(origin, token)).ticket;
 
     const probe = await globalThis.fetch(
-      `${origin}${LOCAL_MIRROR_FILE_ROUTE}?${new URLSearchParams({ workspaceRoot: fx.primaryRoot, relativePath: "README.md" })}`,
-      { headers: { [LOCAL_MIRROR_TICKET_HEADER]: adminTicket } },
+      `${origin}${C.LOCAL_MIRROR_FILE_ROUTE}?${new URLSearchParams({ workspaceRoot: fx.primaryRoot, relativePath: "README.md" })}`,
+      { headers: { [C.LOCAL_MIRROR_TICKET_HEADER]: adminTicket } },
     );
 
     await probe.arrayBuffer();
-    const rawEnvId = probe.headers.get(LOCAL_MIRROR_ENVIRONMENT_ID_HEADER);
+    const rawEnvId = probe.headers.get(C.LOCAL_MIRROR_ENVIRONMENT_ID_HEADER);
 
-    if (!rawEnvId) throw new Error(`Missing ${LOCAL_MIRROR_ENVIRONMENT_ID_HEADER}`);
-    const envId = EnvironmentId.make(rawEnvId);
+    if (!rawEnvId) throw new Error(`Missing ${C.LOCAL_MIRROR_ENVIRONMENT_ID_HEADER}`);
+    const envId = C.EnvironmentId.make(rawEnvId);
 
-    const measure = async (
-      kind: "lan" | "relay",
-      rttMs: number,
-      idleSecs?: number,
-      mbps?: number,
-    ) => {
+    const measure = async (kind: "lan" | "relay", rttMs: number, mbps?: number) => {
       const cacheRoot = j(cacheDir, `${kind}-${Date.now()}`);
       const c = { putCount: 0, wave1WireBytes: 0, worktreeDeltaWireBytes: 0 };
       const transport = makeTransport(rttMs, c, mbps);
-      let cached: { ticket: string; expiresAtMillis: number } | null = null;
-
-      const requestAccess: AccessFn = async (req) => {
-        if (req?.forceRefresh || !cached || cached.expiresAtMillis - Date.now() < 30_000)
-          cached = await mintTicket(origin, token, transport.fetchFn);
-
-        return { httpBaseUrl: origin, ...cached, environmentId: envId, readOnly: false };
-      };
-
+      const requestAccess = makeTicketBroker(origin, token, envId);
       NodeFS.mkdirSync(cacheRoot, { recursive: true, mode: 0o700 });
       const pool = eng.createLocalMirrorStandbyPool({ cacheRoot });
 
@@ -711,11 +763,13 @@ async function runOnce(
           ...(targetCommitSha && { targetCommitSha }),
         });
 
+        const ms = nowMs() - t0;
+
         if (!r.ok) throw new Error(`Mirror open (${workspaceLabel}) failed: ${r.message}`);
 
         if (flush) await Promise.all([ws.flushPending(), pool.awaitPendingReplenishments()]);
 
-        return [nowMs() - t0, r] as const;
+        return [ms, r] as const;
       };
 
       try {
@@ -736,16 +790,18 @@ async function runOnce(
           30_000,
           async () => {
             const r = await globalThis.fetch(
-              `${origin}${LOCAL_MIRROR_PACK_ROUTE}?${new URLSearchParams({ workspaceRoot: fx.primaryRoot, encoding: "zstd", wave: "0", shards: "4" })}`,
-              { headers: { [LOCAL_MIRROR_TICKET_HEADER]: adminTicket } },
+              `${origin}${C.LOCAL_MIRROR_PACK_ROUTE}?${new URLSearchParams({ workspaceRoot: fx.primaryRoot, encoding: "zstd", wave: "0", shards: "4" })}`,
+              { headers: { [C.LOCAL_MIRROR_TICKET_HEADER]: adminTicket } },
             );
 
             await r.arrayBuffer();
 
-            return r.headers.get(LOCAL_MIRROR_PACK_CACHE_HEADER) === "warm";
+            return r.headers.get(C.LOCAL_MIRROR_PACK_CACHE_HEADER) === "warm";
           },
           "Server pack cache did not warm",
         );
+
+        await requestAccess();
 
         const sfBase = {
           environmentId: envId,
@@ -754,6 +810,7 @@ async function runOnce(
         };
 
         await sf.materializeFile({ ...sfBase, relativePath: "README.md" });
+        await sf.flushPending();
         const tSf = nowMs();
 
         const singleRes = await sf.materializeFile({
@@ -764,6 +821,7 @@ async function runOnce(
         const onDemandSingleFileMs = round(nowMs() - tSf, 1);
 
         if (!singleRes.ok) throw new Error(`Single-file open failed: ${singleRes.message}`);
+        await sf.closeFile({ ...sfBase, relativePath: "README.md" });
         await sf.closeFile({ ...sfBase, relativePath: fx.sampleSingleFile });
         await sf.flushPending();
 
@@ -818,49 +876,18 @@ async function runOnce(
             0,
           );
 
-          let idle:
-            | { workerRssMB: number; workerIdleCpuPct: number; workerActiveMirrors: number }
-            | undefined;
-
-          if (idleSecs) {
-            await open(fx.tertiaryWorktreeRoot, "monorepo-wt-third", fx.tertiaryCommitSha, true);
-
-            if (Predicate.isFunction(globalThis.gc)) globalThis.gc();
-            await delay(1_000);
-            const [cpu0, t0] = [process.cpuUsage(), nowMs()];
-            let peak = process.memoryUsage().rss;
-
-            for (let s = 0; s < idleSecs; s += 1) {
-              await delay(1_000);
-              peak = Math.max(peak, process.memoryUsage().rss);
-            }
-
-            const cpu = process.cpuUsage(cpu0);
-            idle = {
-              workerRssMB: round(peak / 1048576, 2),
-              workerIdleCpuPct: round(
-                (cpu.user + cpu.system) / 1e4 / Math.max(0.1, (nowMs() - t0) / 1_000),
-                2,
-              ),
-              workerActiveMirrors: ws.listMirrors().length,
-            };
-          }
-
           return {
-            metrics: {
-              rttMs,
-              onDemandSingleFileMs,
-              warmMirrorOpenMs: round(warmMirrorOpenMs, 1),
-              worktreeCowDeltaMs: round(worktreeCowDeltaMs, 1),
-              coldWave01Ms: round(coldWave01Ms, 1),
-              ...(coldUnwarmedWave01Ms !== undefined && { coldUnwarmedWave01Ms }),
-              liveEditLocalToRemoteMs: l2r.ms,
-              liveEditRemoteToLocalMs: r2l.ms,
-              liveEditDuplicateEchoes: l2r.echoes + r2l.echoes,
-              wave1WireBytes: c.wave1WireBytes,
-              worktreeDeltaWireBytes: c.worktreeDeltaWireBytes,
-            },
-            idle,
+            rttMs,
+            onDemandSingleFileMs,
+            warmMirrorOpenMs: round(warmMirrorOpenMs, 1),
+            worktreeCowDeltaMs: round(worktreeCowDeltaMs, 1),
+            coldWave01Ms: round(coldWave01Ms, 1),
+            ...(coldUnwarmedWave01Ms !== undefined && { coldUnwarmedWave01Ms }),
+            liveEditLocalToRemoteMs: l2r.ms,
+            liveEditRemoteToLocalMs: r2l.ms,
+            liveEditDuplicateEchoes: l2r.echoes + r2l.echoes,
+            wave1WireBytes: c.wave1WireBytes,
+            worktreeDeltaWireBytes: c.worktreeDeltaWireBytes,
           };
         } finally {
           await NodeFSP.writeFile(remotePath, original, "utf8").catch(() => undefined);
@@ -872,7 +899,33 @@ async function runOnce(
     };
 
     const lan = await measure("lan", 0);
-    const relay = await measure("relay", 80, profile.idleSecs, opts.relayMbps);
+    const relay = await measure("relay", 80, opts.relayMbps);
+    const holdFile = j(tempDir, "hold-rss.mjs");
+    NodeFS.writeFileSync(holdFile, HOLD_SCRIPT, "utf8");
+
+    const idleOut = execOut(
+      process.execPath,
+      [
+        "--max-old-space-size=128",
+        "--max-semi-space-size=4",
+        holdFile,
+        JSON.stringify({
+          bundle: bundlePath,
+          origin,
+          token,
+          envId,
+          cacheRoot: j(cacheDir, "hold-rss"),
+          idleSecs: profile.idleSecs,
+          baseCommitSha: fx.baseCommitSha,
+          roots: [
+            [fx.primaryRoot, "monorepo", null],
+            [fx.worktreeRoot, "monorepo-wt-delta", fx.worktreeCommitSha],
+            [fx.tertiaryWorktreeRoot, "monorepo-wt-third", fx.tertiaryCommitSha],
+          ],
+        }),
+      ],
+      checkout,
+    );
 
     return {
       machine: {
@@ -880,12 +933,12 @@ async function runOnce(
         otherCpuCores: null,
         minutes: round((nowMs() - startedAt) / 60_000, 1),
       },
-      lan: lan.metrics,
-      relay: relay.metrics,
+      lan,
+      relay,
       rustWarmScanMs: rust.warmScanMs,
       rustRssMB: rust.rssMB,
       rustScannedFiles: rust.scannedFiles,
-      ...relay.idle,
+      ...decodeHoldRes(JSON.parse(idleOut.split("\n").pop() ?? "{}")),
       transferBudgetAddedBytes: 0,
     };
   } finally {

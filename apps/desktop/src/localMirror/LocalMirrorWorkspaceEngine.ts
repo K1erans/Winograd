@@ -53,9 +53,9 @@ export interface LocalMirrorWorkspaceEngineOptions extends S.MirrorEngineBaseOpt
   readonly watcher?: Watch.WorkspaceWatcher | undefined;
   readonly treeScanner?: Watch.TreeScanner | undefined;
   readonly onMirrorStateChange?:
-    | ((mirrors: readonly C.DesktopLocalMirrorWorkspaceStatus[]) => void)
+    | ((m: readonly C.DesktopLocalMirrorWorkspaceStatus[]) => void)
     | undefined;
-  readonly onOpenProgress?: ((progress: C.DesktopLocalMirrorOpenProgress) => void) | undefined;
+  readonly onOpenProgress?: ((p: C.DesktopLocalMirrorOpenProgress) => void) | undefined;
   readonly diagnostics?: LocalMirrorDiagnostics | undefined;
   readonly wsReconnectBaseDelayMs?: number | undefined;
   readonly standbyPool?: ReturnType<typeof createLocalMirrorStandbyPool> | undefined;
@@ -95,6 +95,8 @@ interface ActiveMirror {
   lastError?: string | undefined;
   queue: Promise<void>;
   localSyncQueued: boolean;
+  readonly pendingLocalPaths: Set<string>;
+  needsFullLocalScan: boolean;
   hydratingBackground: boolean;
 }
 
@@ -121,6 +123,9 @@ const toFileSnap = (r: RemoteFileOk): Rec.LocalMirrorFileSnapshot => ({
   sizeBytes: r.bytes.byteLength,
   mtimeMs: r.mtimeMs,
 });
+
+const deferCall = (fn: () => Promise<void>) =>
+  new Promise<void>((r) => setImmediate(r)).then(fn).catch(() => undefined);
 
 export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEngineOptions) {
   const rt = S.createMirrorRuntime(options);
@@ -166,18 +171,15 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
       }
     };
 
+    const scanOpts = {
+      maxFileBytes: Number.MAX_SAFE_INTEGER,
+      computeSha256: true,
+      statCache: m.statCache,
+      ...(m.filterOverrides.includeGlobs.length && { ignoreDirs: [] as const }),
+    };
+
     const scan = await treeScanner
-      .scanTree(
-        m.localPath,
-        m.filterOverrides.includeGlobs.length
-          ? {
-              maxFileBytes: Number.MAX_SAFE_INTEGER,
-              computeSha256: true,
-              statCache: m.statCache,
-              ignoreDirs: [],
-            }
-          : { maxFileBytes: Number.MAX_SAFE_INTEGER, computeSha256: true, statCache: m.statCache },
-      )
+      .scanTree(m.localPath, scanOpts)
       .catch((e) => (markIo("", e instanceof Error ? e : null), null));
 
     if (scan) {
@@ -210,6 +212,7 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
 
         const anc = m.ancestor.get(rel);
         const ancExec = anc?.kind === "file" ? anc.executable : false;
+        const abs = NodePath.join(m.localPath, ...raw.split("/"));
 
         const loaded =
           e.sha256 !== undefined
@@ -219,11 +222,7 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
                 mtimeMs: e.mtimeMs,
                 executable: supportsExec ? e.executable : ancExec,
               }
-            : await S.readLocalFile(
-                NodePath.join(m.localPath, ...raw.split("/")),
-                supportsExec,
-                ancExec,
-              )
+            : await S.readLocalFile(abs, supportsExec, ancExec)
                 .then((r) => r?.snapshot ?? null)
                 .catch((err) => (markIo(rel, err instanceof Error ? err : null), null));
 
@@ -304,12 +303,9 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
   const listMirrors = () => [...mirrors.values()].map(toStatus);
   const emitState = () => options.onMirrorStateChange?.(listMirrors());
 
-  const readFile = async (
-    localPath: string,
-    anc: Rec.LocalMirrorEntrySnapshot | null | undefined,
-  ) =>
+  const readFile = async (p: string, anc: Rec.LocalMirrorEntrySnapshot | null | undefined) =>
     S.readLocalFile(
-      localPath,
+      p,
       (await rt.ensureCaps()).supportsExecBit,
       anc?.kind === "file" ? anc.executable : false,
     ).catch(() => null);
@@ -468,8 +464,16 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
       ? decodeManifest(await res.response.json().catch(() => null))
       : Option.none();
 
+    const warmHdr = res.response.headers.get(C.LOCAL_MIRROR_PACK_CACHE_HEADER);
+    const shardHdr = Number(res.response.headers.get("x-t3-local-mirror-wave1-shards") ?? "");
+
+    const preflightWarmWave1Shards =
+      warmHdr === "warm" && Number.isInteger(shardHdr) && shardHdr >= 1 && shardHdr <= 16
+        ? shardHdr
+        : undefined;
+
     return Option.isSome(dec)
-      ? { ok: true as const, manifest: dec.value, readOnly: res.readOnly }
+      ? { ok: true as const, manifest: dec.value, readOnly: res.readOnly, preflightWarmWave1Shards }
       : {
           ok: false as const,
           disconnected: false,
@@ -864,7 +868,16 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
   const attachWatcher = (m: ActiveMirror, dir: string) => {
     if (m.stopped || m.dirWatchers.has(dir)) return;
 
-    const scheduleLocal = () => {
+    const scheduleLocal = (rel?: string) => {
+      if (
+        rel &&
+        !m.needsFullLocalScan &&
+        m.pendingLocalPaths.size < 32 &&
+        /^[\x00-\x7f]+$/.test(rel)
+      )
+        m.pendingLocalPaths.add(rel);
+      else m.needsFullLocalScan = true;
+
       if (!m.localSyncQueued) {
         m.localSyncQueued = true;
         rt.enqueue(m, () => syncLocalToRemote(m));
@@ -891,7 +904,7 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
           )
             return;
           m.safetyScanScheduler?.markActivity();
-          scheduleLocal();
+          scheduleLocal(rel);
         } else {
           options.diagnostics?.recordWatcherOverflow(ev.reason);
 
@@ -1031,7 +1044,6 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
 
       if (op.kind === "delete-remote-file" && del.status === 409) {
         if (mode === "local-sync") return "needs-reconcile";
-
         // Audit 3 M3: fetch remote bytes + metadata on DELETE 409 so conflict diff has accurate remote state.
         await fetchAndHold(m, op.relativePath, "modify-delete-remote");
       }
@@ -1068,7 +1080,6 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
         expectedFromSha256: op.expectedFromSha256,
       };
     else return "ok";
-
     const res = await postJson(m.environmentId, C.LOCAL_MIRROR_OPS_ROUTE, body);
 
     if (!res) return "disconnected";
@@ -1243,10 +1254,113 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
     return true;
   };
 
+  const pushLocalOps = async (
+    m: ActiveMirror,
+    ops: readonly Rec.WorkspaceReconcileOp[],
+    fast: boolean,
+  ) => {
+    m.pendingLocalChanges = fast ? ops.length : ops.filter((o) => REMOTE_MUT.has(o.kind)).length;
+
+    if (m.readOnly || rt.conn.isReadOnly(m.environmentId))
+      return void ((m.readOnly = true), emitState());
+
+    if (m.state === "disconnected" || rt.conn.isOffline(m.environmentId))
+      return void ((m.state = "disconnected"), emitState());
+    let [needsRec, mutated] = [false, false];
+
+    for (const op of ops) {
+      if (m.stopped) return;
+      const step = await execRemoteOp(m, op, "local-sync");
+
+      if (step === "disconnected" || step === "read-only") {
+        if (step === "disconnected") m.state = "disconnected";
+        else clearSyncedIfClean(m);
+
+        if (!fast) m.pendingLocalChanges = await countPending(m);
+
+        return emitState();
+      }
+
+      if (step === "mutated") mutated = true;
+      else if (step === "needs-reconcile") needsRec = true;
+    }
+
+    if (mutated) {
+      if (fast) {
+        m.pendingLocalChanges = 0;
+        clearSyncedIfClean(m);
+        emitState();
+        void rt.track(persistDb(m).catch(() => undefined));
+      } else {
+        await persistDb(m);
+        m.pendingLocalChanges = await countPending(m);
+        clearSyncedIfClean(m);
+        emitState();
+      }
+    }
+
+    if (needsRec) await reconcileManifest(m);
+  };
+
   const syncLocalToRemote = async (m: ActiveMirror) => {
     m.localSyncQueued = false;
+    const queued = [...m.pendingLocalPaths];
+    const fullScan = m.needsFullLocalScan || !queued.length || queued.length > 32;
+    m.pendingLocalPaths.clear();
+    m.needsFullLocalScan = false;
 
     if (!isLive(m) || m.paused || m.circuitBreaker) return;
+
+    if (!fullScan) {
+      const fastOps: Rec.WorkspaceReconcileOp[] = [];
+      let fallback = false;
+
+      for (const rel of queued) {
+        if (m.conflicts.has(rel)) continue;
+        const c = child(m, rel);
+
+        if (!c.ok) continue;
+        const st = await NodeFSP.lstat(c.localPath).catch(() => null);
+        const anc = m.ancestor.get(c.normalizedRelativePath);
+
+        if (!st) {
+          if (anc) {
+            fallback = true;
+            break;
+          }
+
+          continue;
+        }
+
+        if (!st.isFile() || st.isSymbolicLink() || (anc && anc.kind !== "file")) {
+          fallback = true;
+          break;
+        }
+
+        const loaded = await readFile(c.localPath, anc);
+
+        if (!loaded) continue;
+
+        if (
+          !anc ||
+          anc.sha256 !== loaded.snapshot.sha256 ||
+          anc.executable !== loaded.snapshot.executable
+        )
+          fastOps.push({
+            kind: "push-file",
+            relativePath: c.normalizedRelativePath,
+            expectedSha256: anc ? anc.sha256 : C.LOCAL_MIRROR_IF_MATCH_NONE,
+            local: loaded.snapshot,
+          });
+      }
+
+      if (!fallback) {
+        if (!fastOps.length) return void options.diagnostics?.recordEchoAbsorbed();
+
+        return pushLocalOps(m, fastOps, true);
+      }
+    }
+
     await syncWatchers(m);
     const { ops, trigger } = await scanAndPlan(m, m.ancestor);
 
@@ -1261,42 +1375,15 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
       return;
     }
 
-    m.pendingLocalChanges = ops.filter((o) => REMOTE_MUT.has(o.kind)).length;
-
-    if (m.readOnly || rt.conn.isReadOnly(m.environmentId))
-      return void ((m.readOnly = true), emitState());
-
-    if (m.state === "disconnected" || rt.conn.isOffline(m.environmentId))
-      return void ((m.state = "disconnected"), emitState());
-
-    if (trigger) return haltOnBreaker(m, trigger);
-    let [needsReconcile, mutated] = [false, false];
-
-    for (const op of ops) {
-      if (m.stopped) return;
-      const step = await execRemoteOp(m, op, "local-sync");
-
-      if (step === "disconnected" || step === "read-only") {
-        if (step === "disconnected") m.state = "disconnected";
-        else if (!m.conflicts.size && !m.circuitBreaker)
-          [m.state, m.lastError] = ["synced", undefined];
-        m.pendingLocalChanges = await countPending(m);
-
-        return emitState();
-      }
-
-      if (step === "mutated") mutated = true;
-      else if (step === "needs-reconcile") needsReconcile = true;
-    }
-
-    if (mutated) {
-      await persistDb(m);
-      m.pendingLocalChanges = await countPending(m);
-      clearSyncedIfClean(m);
-      emitState();
-    }
-
-    if (needsReconcile) await reconcileManifest(m);
+    if (
+      trigger &&
+      !m.readOnly &&
+      !rt.conn.isReadOnly(m.environmentId) &&
+      m.state !== "disconnected" &&
+      !rt.conn.isOffline(m.environmentId)
+    )
+      return haltOnBreaker(m, trigger);
+    await pushLocalOps(m, ops, false);
   };
 
   const applyIncomingFile = async (m: ActiveMirror, rel: string, remote: RemoteFileOk) => {
@@ -1556,15 +1643,15 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
       return openOk(existing, 1, false, "warm");
     }
 
-    const [ancRaw, dirExists] = [
-      await NodeFSP.readFile(paths.ancestorDbPath, "utf8").catch((e) =>
+    const [ancRaw, dirExists] = await Promise.all([
+      NodeFSP.readFile(paths.ancestorDbPath, "utf8").catch((e) =>
         e instanceof Error && errnoCode(e) === "ENOENT" ? null : "",
       ),
-      await NodeFSP.stat(paths.localPath).then(
+      NodeFSP.stat(paths.localPath).then(
         (s) => s.isDirectory(),
         () => false,
       ),
-    ];
+    ]);
 
     const ancDec = ancRaw !== null ? S.decodeAncestorEntriesJson(ancRaw) : Option.none();
 
@@ -1604,6 +1691,8 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
       state: "syncing",
       queue: Promise.resolve(),
       localSyncQueued: false,
+      pendingLocalPaths: new Set(),
+      needsFullLocalScan: false,
       hydratingBackground: false,
     };
 
@@ -1688,8 +1777,10 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
         S.setIf(m, "commitSha", sb.targetCommitSha);
         S.setIf(m, "manifestRev", sb.targetManifestRev);
         m.state = "synced";
-        void rt.track(persistDb(m).catch(() => undefined));
+        void rt.track(deferCall(() => persistDb(m)));
       } else {
+        let preflightWarmWave1Shards: number | undefined;
+
         if (!input.proceedDespiteSafetyValve) {
           const pre = await loadManifest(m, true);
 
@@ -1702,6 +1793,8 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
               pre.message,
             );
           }
+
+          preflightWarmWave1Shards = pre.preflightWarmWave1Shards;
 
           if (pre.manifest.appliedFilter && !m.hasExplicitFilterOverrides)
             m.filterOverrides = Filter.normalizeLocalMirrorFilterOverrides(
@@ -1743,6 +1836,7 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
           supportsExecBit: caps.supportsExecBit,
           filterOverrides: m.filterOverrides,
           sendFilterQueryParams: m.hasExplicitFilterOverrides,
+          preflightWarmWave1Shards,
           renameOptions: options.renameOptions,
           preserveExistingDirTo: dirExists
             ? NodePath.join(
@@ -1771,14 +1865,14 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
               [c.collidingPath, c.relativePath].sort(),
             ),
           onBackgroundComplete: async () => {
+            const wasBg = m.hydratingBackground;
             m.hydratingBackground = false;
 
-            if (!isLive(m)) return;
+            if (!wasBg || !isLive(m)) return;
             await rt.enqueue(m, async () => {
               if (!isLive(m)) return;
               await persistDb(m);
               await syncWatchers(m);
-
               // Audit 3 C1: catch up any local edits made during background hydration BEFORE warming standby.
               await syncLocalToRemote(m);
 
@@ -1824,7 +1918,7 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
           hydrated.backgroundSyncing,
         ];
         m.state = m.conflicts.size > 0 ? "conflict" : backgroundSyncing ? "syncing" : "synced";
-        void rt.track(persistDb(m).catch(() => undefined));
+        void rt.track(deferCall(() => persistDb(m)));
 
         if (!backgroundSyncing && !m.conflicts.size) warmStandby();
       }
@@ -2135,20 +2229,6 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
             let expectedSha =
               meta?.remote?.kind === "file" ? meta.remote.sha256 : C.LOCAL_MIRROR_IF_MATCH_NONE;
 
-            const on409 = async () => {
-              await fetchAndHold(
-                m,
-                rel,
-                local === null ? "modify-delete-remote" : "divergent-edit",
-                "modify-delete-local",
-              );
-
-              return S.fail(
-                "conflict-changed" as const,
-                "Remote file changed again while resolving conflict.",
-              );
-            };
-
             let resp: Response | null = null;
 
             if (local)
@@ -2180,7 +2260,19 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
               if (!resp) return S.fail("no-access", NO_ACCESS);
 
               // Audit 3 H4: never blindly overwrite newer remote edits on 409; refresh hold and return conflict-changed.
-              if (resp.status === 409) return on409();
+              if (resp.status === 409) {
+                await fetchAndHold(
+                  m,
+                  rel,
+                  local === null ? "modify-delete-remote" : "divergent-edit",
+                  "modify-delete-local",
+                );
+
+                return S.fail(
+                  "conflict-changed",
+                  "Remote file changed again while resolving conflict.",
+                );
+              }
 
               if (!resp.ok && (local || resp.status !== 404))
                 return S.fail(
@@ -2286,8 +2378,6 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
       disposed = true;
       packHydrator.cancelAll();
 
-      if (ownsStandby) await standbyPool.dispose();
-
       for (const m of mirrors.values()) {
         m.stopped = true;
         m.safetyScanScheduler?.dispose();
@@ -2296,8 +2386,10 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
 
       watchSockets.dispose();
       mirrors.clear();
-      await ownedScanner?.dispose().catch(() => undefined);
       await ownedWatcher?.dispose().catch(() => undefined);
+      await ownedScanner?.dispose().catch(() => undefined);
+
+      if (ownsStandby) await standbyPool.dispose();
     },
   };
 }

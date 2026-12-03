@@ -218,20 +218,31 @@ async function applyDeltaStream(
       if (i > 0) dirs.add(r.relativePath.slice(0, i));
     }
 
-    for (const d of dirs) {
+    const verifiedParents = new Set<string>([workDir]);
+
+    const verifyParent = async (absPath: string) => {
+      const parent = NodePath.dirname(absPath);
+
+      if (verifiedParents.has(parent)) return;
+      await S.assertSafeLocalChildPath(workDir, absPath);
+      verifiedParents.add(parent);
+    };
+
+    await S.runConcurrent([...dirs], CONCURRENCY, async (d) => {
       const c = resolveWorkspaceMirrorChildPath(workDir, d);
 
       if (!c.ok) throw new Error(`Unsafe directory path in worktree delta: ${d}`);
       await S.assertSafeLocalChildPath(workDir, c.localPath);
       await S.mkdirp(c.localPath);
+      verifiedParents.add(c.localPath);
       ancestor.set(c.normalizedRelativePath, { kind: "dir", mtimeMs: Date.now() });
-    }
+    });
 
     await S.runConcurrent(records, CONCURRENCY, async (r) => {
       const c = resolveWorkspaceMirrorChildPath(workDir, r.relativePath);
 
       if (!c.ok) throw new Error(`Unsafe file path in worktree delta: ${r.relativePath}`);
-      await S.assertSafeLocalChildPath(workDir, c.localPath);
+      await verifyParent(c.localPath);
 
       if (r.op === Dict.LOCAL_MIRROR_DELTA_OP.DELETE) {
         await NodeFSP.unlink(c.localPath).catch(() => undefined);
@@ -280,7 +291,7 @@ async function applyDeltaStream(
         sha256: sha,
         executable: r.executable,
         sizeBytes: nextBytes.byteLength,
-        mtimeMs: (await NodeFSP.lstat(c.localPath)).mtimeMs,
+        mtimeMs: Date.now(),
       });
       void onFileBlobPatched?.(sha, nextBytes).catch(() => undefined);
     });
@@ -564,16 +575,24 @@ export function createLocalMirrorStandbyPool(options: {
     readonly workDir: string;
     readonly cloneFrom?: string | undefined;
     readonly ancestor: Map<string, LocalMirrorEntrySnapshot>;
+    readonly onBeforeApply?: (() => void) | undefined;
     readonly cancelled?: () => boolean;
     readonly fetchDelta: (req: C.LocalMirrorWorktreeDeltaRequest) => Promise<Response | null>;
     readonly onFileBlobPatched?: ((sha256: string, bytes: Uint8Array) => Promise<void>) | undefined;
   }) => {
-    // Audit 3 M9: always include baseEntries so uncommitted/gitignored base state never leaks across worktrees.
+    // Audit 3 M9: include baseEntries whenever targetCommitSha is unset (live worktree) so
+    // uncommitted/gitignored base state never leaks; committed targetCommitSha diffs use git diff.
     const req: Types.Mutable<C.LocalMirrorWorktreeDeltaRequest> = {
       workspaceRoot: opts.workspaceRoot,
-      baseEntries: [...opts.ancestor].flatMap(([relativePath, e]) =>
-        e.kind === "file" ? [{ relativePath, sha256: e.sha256, executable: e.executable }] : [],
-      ),
+      ...(opts.base.baseCommitSha === undefined || opts.targetCommitSha === undefined
+        ? {
+            baseEntries: [...opts.ancestor].flatMap(([relativePath, e]) =>
+              e.kind === "file"
+                ? [{ relativePath, sha256: e.sha256, executable: e.executable }]
+                : [],
+            ),
+          }
+        : undefined),
     };
 
     S.setIf(req, "baseWorkspaceRoot", opts.base.workspaceRoot);
@@ -584,6 +603,7 @@ export function createLocalMirrorStandbyPool(options: {
     try {
       let clonedBytes = 0;
       const respPromise = opts.fetchDelta(req);
+      opts.onBeforeApply?.();
 
       const resp = opts.cloneFrom
         ? (
@@ -676,7 +696,22 @@ export function createLocalMirrorStandbyPool(options: {
           reason: "No standby slot or sibling project mirror available.",
         };
       const workDir = claimed ? claimed.workDir : stageDirName("wt");
-      const baseAnc = new Map(claimed ? Object.entries(claimed.meta.entries) : sib!.ancestor);
+      const baseAnc = input.ancestor;
+      baseAnc.clear();
+
+      const populateAnc = () => {
+        if (claimed) {
+          const ents = claimed.meta.entries;
+
+          for (const k in ents) if (Object.hasOwn(ents, k)) baseAnc.set(k, ents[k]!);
+        } else for (const [k, v] of sib!.ancestor) baseAnc.set(k, v);
+      };
+
+      const needBaseEntries =
+        baseFrom(claimed?.meta ?? null, sib).baseCommitSha === undefined ||
+        input.targetCommitSha === undefined;
+
+      if (needBaseEntries) populateAnc();
 
       const res = await runDelta({
         workspaceRoot: input.workspaceRoot,
@@ -685,11 +720,13 @@ export function createLocalMirrorStandbyPool(options: {
         workDir,
         cloneFrom: sib?.localPath,
         ancestor: baseAnc,
+        onBeforeApply: needBaseEntries ? undefined : populateAnc,
         fetchDelta: input.fetchDelta,
         onFileBlobPatched: input.onFileBlobPatched,
       });
 
       if (!res.ok) {
+        baseAnc.clear();
         await S.rmQuiet(workDir);
 
         return { ok: false as const, reason: res.reason };
@@ -699,6 +736,7 @@ export function createLocalMirrorStandbyPool(options: {
         await S.mkdirp(NodePath.dirname(input.targetLocalPath));
         await replaceAtomically(workDir, input.targetLocalPath);
       } catch (e) {
+        baseAnc.clear();
         await S.rmQuiet(workDir);
 
         return {
@@ -707,9 +745,6 @@ export function createLocalMirrorStandbyPool(options: {
         };
       }
 
-      input.ancestor.clear();
-
-      for (const [k, v] of baseAnc) input.ancestor.set(k, v);
       scheduleReplenish({
         projectId: input.projectId,
         environmentId: input.environmentId,
