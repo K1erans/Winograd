@@ -135,6 +135,9 @@ export function createLocalMirrorPackHydrator(
     void (s && !s.cancelled && ((s.cancelled = true), s.abort.abort(), s.onUpdate()));
   };
 
+  const preempt = (e: C.EnvironmentId, r: string, rel: string) =>
+    void byWs.get(wsKeyOf(e, r))?.preempted.add(FsT.canonicalizeLocalMirrorPath(rel));
+
   const hydrateWorkspace = async (
     sid: string,
     envId: C.EnvironmentId,
@@ -800,6 +803,7 @@ export function createLocalMirrorPackHydrator(
 
   return {
     hydrateWorkspace,
+    preempt,
     cancel,
     cancelWorkspace: (e: C.EnvironmentId, r: string) => {
       const s = byWs.get(wsKeyOf(e, r));
@@ -815,7 +819,7 @@ export function createLocalMirrorPackHydrator(
       rel: string,
       fn: () => Promise<T>,
     ) => {
-      byWs.get(wsKeyOf(e, r))?.preempted.add(FsT.canonicalizeLocalMirrorPath(rel));
+      preempt(e, r, rel);
       const release = await acquire(e, true);
 
       try {

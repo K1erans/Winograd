@@ -274,6 +274,44 @@ describe("LocalMirror core engines", () => {
     });
   });
 
+  it("StandbyPool never clones a sibling mirror's unsynced edits", async () => {
+    await F.withTempCacheRoot("wino-sib-", async (cacheRoot) => {
+      const sibDir = join(cacheRoot, "m", "a");
+      const ancestor = await F.writeTree(sibDir, { "src/x.ts": "old\n" });
+      await F.writeTxt(sibDir, "src/x.ts", "unsynced\n");
+
+      const pool = SB.createLocalMirrorStandbyPool({
+        cacheRoot,
+        probeCowSupport: async () => true,
+      });
+
+      const fallbackSibling = { workspaceRoot: "/r/a", localPath: sibDir, ancestor };
+      const target = join(cacheRoot, "m", "b");
+
+      const hyd = await pool.hydrateWorktree(
+        "p",
+        ENV_A,
+        "/r/b",
+        target,
+        new Map(),
+        async () => F.deltaResp([]),
+        { fallbackSibling },
+      );
+
+      const pre = await pool.prewarmWorktreeDelta("p", ENV_A, "/r/b", async () => F.deltaResp([]), {
+        fallbackSibling,
+      });
+
+      expect([hyd.ok, await S.pathExists(target), pre.status, await pool.hasStandby("p")]).toEqual([
+        false,
+        false,
+        "failed",
+        false,
+      ]);
+      await pool.dispose();
+    });
+  });
+
   it("StandbyPool (Audit 3 C1/M9, Audit 4 H6), CacheManager (Audit 4 H5/H6/H7/M3/M4), and SingleFileEngine (Audit 1 H4, Audit 3 M6/L2)", async () => {
     await F.withTempCacheRoot("wino-sb-", async (cacheRoot) => {
       const mainDir = join(cacheRoot, "m", "main");

@@ -1,4 +1,5 @@
 // @effect-diagnostics globalFetch:off nodeBuiltinImport:off -- Tests LocalMirrorWorkspaceEngine CRUD, FS translation, safety valve, conflicts, circuit breakers, recovery, and Audit 1/3 invariants.
+import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import {
@@ -227,6 +228,58 @@ describe("LocalMirrorWorkspaceEngine", () => {
       }
 
       await eC1.dispose();
+    });
+  });
+
+  it("background waves never overwrite a path a WS delta already applied", async () => {
+    await F.withTempCacheRoot("wino-ws-bg-delta-", async (cacheRoot) => {
+      const remote = F.createMockRemote(ENV);
+      remote.setFile("a.ts", "a\n");
+      remote.setFile("y.ts", "stale\n");
+      let releaseW2!: () => void;
+      const w2Gate = new Promise<void>((r) => void (releaseW2 = r));
+      remote.state.onRequest = async (m, url) => {
+        if (m !== "GET" || url.pathname !== LOCAL_MIRROR_PACK_ROUTE) return null;
+        else if ((url.searchParams.get("wave") ?? "0") === "0")
+          return F.packResp([["a.ts", "a\n", 0]], {
+            envId: ENV,
+            wave1Shards: 1,
+            waveCounts: [1, 0, 1, 0],
+          });
+        await w2Gate;
+
+        return F.packResp([["y.ts", "stale\n", 2]], { envId: ENV, includeMeta: false });
+      };
+
+      let [yAbs, deltaApplied] = ["", () => {}];
+      const applied = new Promise<void>((r) => void (deltaApplied = r));
+
+      // Signals once the WS delta has been pulled to disk, without polling.
+      const { engine } = F.makeWsEngine(cacheRoot, remote, {
+        onMirrorStateChange: () =>
+          void (
+            NodeFS.existsSync(yAbs) &&
+            NodeFS.readFileSync(yAbs, "utf8") === "agent\n" &&
+            deltaApplied()
+          ),
+      });
+
+      const o = await engine.openWorkspace(ws("/r/bg"));
+
+      if (!o.ok || !o.backgroundSyncing)
+        return expect(o).toMatchObject({ backgroundSyncing: true });
+      yAbs = join(o.localPath, "y.ts");
+      remote.setFile("y.ts", "agent\n");
+      remote.emitRawDelta("y.ts", "agent\n");
+      await applied;
+      await F.writeTxt(o.localPath, "y.ts", "user\n");
+      releaseW2();
+      await engine.flushPending();
+      expect([await F.readTxt(o.localPath, "y.ts"), remote.text("y.ts")]).toEqual([
+        "user\n",
+        "user\n",
+      ]);
+      await engine.dispose();
     });
   });
 
