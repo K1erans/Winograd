@@ -1,194 +1,72 @@
-// @effect-diagnostics nodeBuiltinImport:off globalTimers:off -- Cross-OS filesystem translation helpers (NFC, case conflicts, two-step case renames, exec bit, portable symlinks, dev-ID capability probing, EBUSY rename retries).
+// @effect-diagnostics nodeBuiltinImport:off globalTimers:off -- Cross-OS filesystem translation helpers (NFC, case conflicts, two-step case renames, exec bit, portable symlinks, capability probing, EBUSY/EACCES/EPERM rename retries).
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as Predicate from "effect/Predicate";
 import * as HostProcess from "./HostProcess.ts";
-import { validateUntrustedRelativePath } from "./localMirrorPath.ts";
+import { errnoCode, validateUntrustedRelativePath } from "./localMirrorPath.ts";
 import { isNetworkPath } from "./path.ts";
 
 const WINDOWS_DRIVE_PREFIX = /^[A-Za-z]:/;
+const SYMLINK_UNSUPPORTED_CODES = new Set(["EPERM", "EACCES", "ENOTSUP", "ENOSYS", "EROFS"]);
+const RETRYABLE_RENAME_ERROR_CODES = new Set(["EACCES", "EBUSY", "EPERM"]);
 
 export interface LocalMirrorNfcCollision {
   readonly canonicalPath: string;
   readonly collidingDiskPaths: readonly string[];
 }
 
-export function canonicalizeLocalMirrorPath(relativePath: string): string {
-  return relativePath.replace(/\\/g, "/").normalize("NFC");
-}
+export const canonicalizeLocalMirrorPath = (p: string): string =>
+  p.replace(/\\/g, "/").normalize("NFC");
 
 export function detectNfcCollisions(
   diskPaths: readonly string[],
 ): readonly LocalMirrorNfcCollision[] {
-  const byCanonical = new Map<string, string[]>();
+  const byKey = new Map<string, string[]>();
 
-  for (const rawPath of diskPaths) {
-    const canonical = canonicalizeLocalMirrorPath(rawPath);
-    const existing = byCanonical.get(canonical);
+  for (const raw of diskPaths) {
+    const key = canonicalizeLocalMirrorPath(raw);
+    const list = byKey.get(key) ?? [];
 
-    if (existing !== undefined) {
-      if (!existing.includes(rawPath)) {
-        existing.push(rawPath);
-      }
-    } else {
-      byCanonical.set(canonical, [rawPath]);
-    }
+    if (!list.includes(raw)) list.push(raw);
+    byKey.set(key, list);
   }
 
-  const collisions: LocalMirrorNfcCollision[] = [];
-
-  for (const [canonicalPath, collidingDiskPaths] of byCanonical.entries()) {
-    if (collidingDiskPaths.length > 1) {
-      collisions.push({ canonicalPath, collidingDiskPaths });
-    }
-  }
-
-  collisions.sort((a, b) => a.canonicalPath.localeCompare(b.canonicalPath));
-
-  return collisions;
-}
-
-export interface CollectedNfcEntries<T> {
-  readonly entries: Map<string, T>;
-  readonly collisions: readonly LocalMirrorNfcCollision[];
-}
-
-export function collectNfcCanonicalEntries<T>(
-  entries: Iterable<readonly [string, T]>,
-): CollectedNfcEntries<T> {
-  const canonicalEntries = new Map<string, T>();
-  const rawPathsByCanonical = new Map<string, string[]>();
-
-  for (const [rawPath, value] of entries) {
-    const canonical = canonicalizeLocalMirrorPath(rawPath);
-    const existingRaw = rawPathsByCanonical.get(canonical);
-
-    if (existingRaw !== undefined) {
-      if (!existingRaw.includes(rawPath)) {
-        existingRaw.push(rawPath);
-      }
-    } else {
-      rawPathsByCanonical.set(canonical, [rawPath]);
-      canonicalEntries.set(canonical, value);
-    }
-  }
-
-  const collisions: LocalMirrorNfcCollision[] = [];
-
-  for (const [canonicalPath, collidingDiskPaths] of rawPathsByCanonical.entries()) {
-    if (collidingDiskPaths.length > 1) {
-      collisions.push({ canonicalPath, collidingDiskPaths });
-    }
-  }
-
-  collisions.sort((a, b) => a.canonicalPath.localeCompare(b.canonicalPath));
-
-  return { entries: canonicalEntries, collisions };
-}
-
-export interface LocalMirrorCaseCollision {
-  readonly foldedPath: string;
-  readonly collidingPaths: readonly string[];
+  return byKey
+    .entries()
+    .filter(([, paths]) => paths.length > 1)
+    .map(([canonicalPath, collidingDiskPaths]) => ({ canonicalPath, collidingDiskPaths }))
+    .toArray()
+    .sort((a, b) => a.canonicalPath.localeCompare(b.canonicalPath));
 }
 
 export function isCaseOnlyRename(fromPath: string, toPath: string): boolean {
-  const fromCanonical = canonicalizeLocalMirrorPath(fromPath);
-  const toCanonical = canonicalizeLocalMirrorPath(toPath);
+  const [a, b] = [canonicalizeLocalMirrorPath(fromPath), canonicalizeLocalMirrorPath(toPath)];
 
-  return fromCanonical !== toCanonical && fromCanonical.toLowerCase() === toCanonical.toLowerCase();
-}
-
-export function detectCaseCollisions(
-  relativePaths: readonly string[],
-): readonly LocalMirrorCaseCollision[] {
-  const canonicalUnique = [...new Set(relativePaths.map(canonicalizeLocalMirrorPath))].sort();
-  const byFoldedFile = new Map<string, string[]>();
-  // Map folded directory prefix -> map of exact directory prefix -> paths using that prefix.
-  const dirPrefixesByFolded = new Map<string, Map<string, string[]>>();
-
-  for (const rel of canonicalUnique) {
-    const folded = rel.toLowerCase();
-    const list = byFoldedFile.get(folded);
-
-    if (list !== undefined) {
-      list.push(rel);
-    } else {
-      byFoldedFile.set(folded, [rel]);
-    }
-
-    const segments = rel.split("/");
-
-    for (let depth = 1; depth < segments.length; depth++) {
-      const exactPrefix = segments.slice(0, depth).join("/");
-      const foldedPrefix = exactPrefix.toLowerCase();
-      let variants = dirPrefixesByFolded.get(foldedPrefix);
-
-      if (variants === undefined) {
-        variants = new Map();
-        dirPrefixesByFolded.set(foldedPrefix, variants);
-      }
-
-      const pathsForVariant = variants.get(exactPrefix);
-
-      if (pathsForVariant !== undefined) {
-        pathsForVariant.push(rel);
-      } else {
-        variants.set(exactPrefix, [rel]);
-      }
-    }
-  }
-
-  const collisionsByFolded = new Map<string, readonly string[]>();
-
-  for (const [foldedPath, collidingPaths] of byFoldedFile.entries()) {
-    if (collidingPaths.length > 1) {
-      collisionsByFolded.set(foldedPath, collidingPaths);
-    }
-  }
-
-  for (const [foldedPrefix, variants] of dirPrefixesByFolded.entries()) {
-    if (variants.size > 1) {
-      const paths = [...new Set([...variants.values()].flat())].sort();
-      collisionsByFolded.set(foldedPrefix, paths);
-    }
-  }
-
-  return [...collisionsByFolded.entries()]
-    .map(([foldedPath, collidingPaths]) => ({ foldedPath, collidingPaths }))
-    .sort((a, b) => a.foldedPath.localeCompare(b.foldedPath));
+  return a !== b && a.toLowerCase() === b.toLowerCase();
 }
 
 export function findCaseCollidingSibling(
   targetPath: string,
   existingPaths: Iterable<string>,
 ): string | null {
-  const targetCanonical = canonicalizeLocalMirrorPath(targetPath);
-  const targetSegments = targetCanonical.split("/");
+  const target = canonicalizeLocalMirrorPath(targetPath);
+  const tSegs = target.split("/");
+  const tLow = target.toLowerCase();
 
-  for (const existing of existingPaths) {
-    const existingCanonical = canonicalizeLocalMirrorPath(existing);
+  for (const raw of existingPaths) {
+    const existing = canonicalizeLocalMirrorPath(raw);
 
-    if (existingCanonical === targetCanonical) continue;
+    if (existing === target) continue;
 
-    if (existingCanonical.toLowerCase() === targetCanonical.toLowerCase()) {
-      return existingCanonical;
-    }
+    if (existing.toLowerCase() === tLow) return existing;
+    const eSegs = existing.split("/");
 
-    const existingSegments = existingCanonical.split("/");
-    const sharedLen = Math.min(targetSegments.length, existingSegments.length);
+    for (let i = 0; i < Math.min(tSegs.length, eSegs.length); i++) {
+      if (tSegs[i] === eSegs[i]) continue;
 
-    for (let i = 0; i < sharedLen; i++) {
-      const targetSeg = targetSegments[i]!;
-      const existingSeg = existingSegments[i]!;
-
-      if (targetSeg === existingSeg) continue;
-
-      if (targetSeg.toLowerCase() === existingSeg.toLowerCase()) {
-        return existingCanonical;
-      }
-
+      if (tSegs[i]!.toLowerCase() === eSegs[i]!.toLowerCase()) return existing;
       break;
     }
   }
@@ -200,206 +78,132 @@ export async function findDiskCaseCollidingSibling(
   rootDir: string,
   relativePath: string,
 ): Promise<string | null> {
-  const canonical = canonicalizeLocalMirrorPath(relativePath);
-  const segments = canonical.split("/").filter((s) => s.length > 0);
-  let currentDir = rootDir;
-  const walkedSegments: string[] = [];
+  let dir = rootDir;
+  const walked: string[] = [];
 
-  for (const segment of segments) {
-    let entries: string[];
+  for (const seg of canonicalizeLocalMirrorPath(relativePath).split("/").filter(Boolean)) {
+    const entries = await NodeFSP.readdir(dir).catch(() => null);
 
-    try {
-      entries = await NodeFSP.readdir(currentDir);
-    } catch {
-      return null;
+    if (!entries) return null;
+    const exact = entries.find((r) => r.normalize("NFC") === seg);
+
+    if (exact === undefined) {
+      const folded = seg.toLowerCase();
+      const mismatch = entries.find((r) => r.normalize("NFC").toLowerCase() === folded);
+
+      return mismatch !== undefined ? [...walked, mismatch.normalize("NFC")].join("/") : null;
     }
 
-    const targetFolded = segment.toLowerCase();
-    let exactMatch: string | null = null;
-    let foldedMatch: string | null = null;
-
-    for (const rawEntry of entries) {
-      const entryCanonical = rawEntry.normalize("NFC");
-
-      if (entryCanonical === segment) {
-        exactMatch = rawEntry;
-        break;
-      }
-
-      if (foldedMatch === null && entryCanonical.toLowerCase() === targetFolded) {
-        foldedMatch = entryCanonical;
-      }
-    }
-
-    if (exactMatch !== null) {
-      walkedSegments.push(segment);
-      currentDir = NodePath.join(currentDir, exactMatch);
-      continue;
-    }
-
-    if (foldedMatch !== null) {
-      return [...walkedSegments, foldedMatch].join("/");
-    }
-
-    return null;
+    walked.push(seg);
+    dir = NodePath.join(dir, exact);
   }
 
   return null;
 }
 
-export interface RenameCaseOnlyOptions extends RenameWithRetryOptions {
-  readonly createTempToken?: () => string;
-}
-
 export async function renameCaseOnlyTwoStep(
   fromPath: string,
   toPath: string,
-  options?: RenameCaseOnlyOptions,
+  options?: RenameWithRetryOptions & { readonly createTempToken?: () => string },
 ): Promise<void> {
-  if (!isCaseOnlyRename(fromPath, toPath)) {
-    await renameWithRetry(fromPath, toPath, options);
-
-    return;
-  }
-
+  if (!isCaseOnlyRename(fromPath, toPath)) return renameWithRetry(fromPath, toPath, options);
   const token = options?.createTempToken?.() ?? NodeCrypto.randomUUID();
   const tempPath = NodePath.join(NodePath.dirname(fromPath), `.wino-case-${token}`);
-
   await renameWithRetry(fromPath, tempPath, options);
 
   try {
     await renameWithRetry(tempPath, toPath, options);
   } catch (error) {
-    await renameWithRetry(tempPath, fromPath, options).catch(() => undefined);
+    try {
+      await renameWithRetry(tempPath, fromPath, options);
+    } catch (rb) {
+      const m = error instanceof Error ? error.message : String(error);
+      const r = rb instanceof Error ? rb.message : String(rb);
+      throw new Error(`${m} (rollback from "${tempPath}" to "${fromPath}" failed: ${r})`, {
+        cause: rb,
+      });
+    }
+
     throw error;
   }
 }
 
-export function hasExecutableBit(mode: number): boolean {
-  return (mode & 0o111) !== 0;
-}
+export const hasExecutableBit = (mode: number): boolean => (mode & 0o111) !== 0;
+export const modeForExecutableBit = (executable: boolean): number => (executable ? 0o755 : 0o644);
 
-export function modeForExecutableBit(executable: boolean): number {
-  return executable ? 0o755 : 0o644;
-}
-
-export function resolveLocalExecutableBit(input: {
+export const resolveLocalExecutableBit = (input: {
   readonly mode: number;
   readonly supportsExecBit: boolean;
   readonly ancestorExecutable: boolean;
-}): boolean {
-  if (!input.supportsExecBit) {
-    return input.ancestorExecutable;
-  }
-
-  return hasExecutableBit(input.mode);
-}
-
-export type PortableSymlinkRejectReason =
-  | "invalid_target"
-  | "absolute_target"
-  | "escapes_root"
-  | "vcs_metadata";
-
-export type PortableSymlinkValidationResult =
-  | {
-      readonly ok: true;
-      readonly portableTarget: string;
-      readonly resolvedRelativePath: string;
-    }
-  | {
-      readonly ok: false;
-      readonly reason: PortableSymlinkRejectReason;
-    };
+}): boolean => (input.supportsExecBit ? hasExecutableBit(input.mode) : input.ancestorExecutable);
 
 export function validatePortableSymlinkTarget(input: {
   readonly linkRelativePath: string;
   readonly rawTarget: string;
-}): PortableSymlinkValidationResult {
+}):
+  | { readonly ok: true; readonly portableTarget: string; readonly resolvedRelativePath: string }
+  | {
+      readonly ok: false;
+      readonly reason: "invalid_target" | "absolute_target" | "escapes_root" | "vcs_metadata";
+    } {
   const { rawTarget } = input;
 
-  if (rawTarget.length === 0 || rawTarget.includes("\0")) {
-    return { ok: false, reason: "invalid_target" };
-  }
+  if (!rawTarget || rawTarget.includes("\0")) return { ok: false, reason: "invalid_target" };
 
-  if (
+  const isAbs =
     rawTarget.startsWith("/") ||
     rawTarget.startsWith("\\") ||
     WINDOWS_DRIVE_PREFIX.test(rawTarget) ||
-    isNetworkPath(rawTarget)
-  ) {
-    return { ok: false, reason: "absolute_target" };
-  }
+    isNetworkPath(rawTarget);
 
-  const normalizedLink = canonicalizeLocalMirrorPath(input.linkRelativePath);
-  const linkValidation = validateUntrustedRelativePath(normalizedLink);
+  if (isAbs) return { ok: false, reason: "absolute_target" };
 
-  if (!linkValidation.ok) {
-    return { ok: false, reason: "invalid_target" };
-  }
+  const linkCheck = validateUntrustedRelativePath(
+    canonicalizeLocalMirrorPath(input.linkRelativePath),
+  );
 
+  if (!linkCheck.ok) return { ok: false, reason: "invalid_target" };
   const portableTarget = canonicalizeLocalMirrorPath(rawTarget);
-  const targetSegments = portableTarget.split("/");
-  const stack = linkValidation.segments.slice(0, -1);
+  const parentDepth = linkCheck.segments.length - 1;
+  const stack = linkCheck.segments.slice(0, parentDepth);
+  let seenNormal = false;
+  let leadingUp = 0;
 
-  for (const segment of targetSegments) {
-    if (segment.length === 0 || segment === ".") continue;
+  for (const seg of portableTarget.split("/")) {
+    if (!seg || seg === ".") continue;
 
-    if (segment === "..") {
-      if (stack.length === 0) {
+    if (seg === "..") {
+      // Reject `..` after any normal segment to prevent two-symlink escapes (`L -> ../../../q`, `X -> L/../../../w`).
+      if (seenNormal || leadingUp >= parentDepth || stack.length === 0)
         return { ok: false, reason: "escapes_root" };
-      }
-
+      leadingUp += 1;
       stack.pop();
       continue;
     }
 
-    stack.push(segment);
+    seenNormal = true;
+    stack.push(seg);
   }
 
-  if (stack.length === 0) {
-    return { ok: false, reason: "escapes_root" };
-  }
+  if (stack.length === 0) return { ok: false, reason: "escapes_root" };
+  const resolved = validateUntrustedRelativePath(stack.join("/"));
 
-  const resolvedRelativePath = stack.join("/");
-  const resolvedValidation = validateUntrustedRelativePath(resolvedRelativePath);
+  if (!resolved.ok) {
+    if (resolved.reason === "vcs_metadata") return { ok: false, reason: "vcs_metadata" };
 
-  if (!resolvedValidation.ok) {
-    if (resolvedValidation.reason === "vcs_metadata") {
-      return { ok: false, reason: "vcs_metadata" };
-    }
-
-    if (resolvedValidation.reason === "path_traversal") {
-      return { ok: false, reason: "escapes_root" };
-    }
+    if (resolved.reason === "path_traversal") return { ok: false, reason: "escapes_root" };
 
     return { ok: false, reason: "invalid_target" };
   }
 
-  return {
-    ok: true,
-    portableTarget,
-    resolvedRelativePath: resolvedValidation.normalized,
-  };
+  return { ok: true, portableTarget, resolvedRelativePath: resolved.normalized };
 }
 
-function readErrnoCode(error: NodeJS.ErrnoException | Error | null): string | undefined {
-  return Predicate.isObject(error) && "code" in error && Predicate.isString(error.code)
-    ? error.code
-    : undefined;
-}
+export const isSymlinkUnsupportedError = (error: NodeJS.ErrnoException | Error | null): boolean => {
+  const code = errnoCode(error);
 
-export function isSymlinkUnsupportedError(error: NodeJS.ErrnoException | Error | null): boolean {
-  const code = readErrnoCode(error);
-
-  return (
-    code === "EPERM" ||
-    code === "EACCES" ||
-    code === "ENOTSUP" ||
-    code === "ENOSYS" ||
-    code === "EROFS"
-  );
-}
+  return code !== undefined && SYMLINK_UNSUPPORTED_CODES.has(code);
+};
 
 export interface LocalMirrorFsCapabilities {
   readonly dev: number;
@@ -409,133 +213,66 @@ export interface LocalMirrorFsCapabilities {
   readonly supportsClone: boolean;
 }
 
-export interface ProbeFsCapabilitiesOps {
-  readonly statDev: (dirPath: string) => Promise<number>;
-  readonly writeFile: (filePath: string, content: string) => Promise<void>;
-  readonly lstatExists: (filePath: string) => Promise<boolean>;
-  readonly chmod: (filePath: string, mode: number) => Promise<void>;
-  readonly statMode: (filePath: string) => Promise<number>;
-  readonly symlink: (target: string, linkPath: string) => Promise<void>;
-  readonly cloneForce: (srcPath: string, dstPath: string) => Promise<void>;
-  readonly unlink: (filePath: string) => Promise<void>;
-}
+const defaultCapsCache = new Map<number, LocalMirrorFsCapabilities>();
 
-export interface ProbeFsCapabilitiesOptions {
-  readonly platform?: NodeJS.Platform;
-  readonly cache?: Map<number, LocalMirrorFsCapabilities>;
-  readonly fsOps?: ProbeFsCapabilitiesOps;
-  readonly onProbe?: (dev: number) => void;
-}
-
-const defaultFsCapabilitiesCache = new Map<number, LocalMirrorFsCapabilities>();
-
-const defaultProbeFsOps: ProbeFsCapabilitiesOps = {
-  statDev: async (dirPath) => (await NodeFSP.stat(dirPath)).dev,
-  writeFile: async (filePath, content) => {
-    await NodeFSP.writeFile(filePath, content, { mode: 0o600 });
-  },
-  lstatExists: async (filePath) => {
-    try {
-      await NodeFSP.lstat(filePath);
-
-      return true;
-    } catch {
-      return false;
-    }
-  },
-  chmod: (filePath, mode) => NodeFSP.chmod(filePath, mode),
-  statMode: async (filePath) => (await NodeFSP.lstat(filePath)).mode,
-  symlink: (target, linkPath) => NodeFSP.symlink(target, linkPath),
-  cloneForce: async (srcPath, dstPath) => {
-    const ficloneForce = NodeFS.constants.COPYFILE_FICLONE_FORCE;
-
-    if (!Predicate.isNumber(ficloneForce) || ficloneForce === 0) {
-      throw Object.assign(new Error("COPYFILE_FICLONE_FORCE unsupported"), { code: "ENOTSUP" });
-    }
-
-    await NodeFSP.copyFile(srcPath, dstPath, ficloneForce);
-  },
-  unlink: async (filePath) => {
-    await NodeFSP.unlink(filePath).catch(() => undefined);
-  },
-};
+const okBool = (p: Promise<unknown>) =>
+  p.then(
+    () => true,
+    () => false,
+  );
 
 export async function probeFsCapabilities(
   rootDir: string,
-  options?: ProbeFsCapabilitiesOptions,
+  options?: {
+    readonly platform?: NodeJS.Platform;
+    readonly cache?: Map<number, LocalMirrorFsCapabilities>;
+    readonly onProbe?: (dev: number) => void;
+  },
 ): Promise<LocalMirrorFsCapabilities> {
   const platform = options?.platform ?? HostProcess.Platform.defaultValue();
-  const cache = options?.cache ?? defaultFsCapabilitiesCache;
-  const ops = options?.fsOps ?? defaultProbeFsOps;
-
-  const dev = await ops.statDev(rootDir);
+  const cache = options?.cache ?? defaultCapsCache;
+  const { dev } = await NodeFSP.stat(rootDir);
   const cached = cache.get(dev);
 
-  if (cached !== undefined) {
-    return cached;
-  }
-
+  if (cached) return cached;
   options?.onProbe?.(dev);
-
-  const token = NodeCrypto.randomUUID();
-  const probeLower = NodePath.join(rootDir, `.wino-probe-${token}-a`);
-  const probeUpper = NodePath.join(rootDir, `.wino-probe-${token}-A`);
-  const probeLink = NodePath.join(rootDir, `.wino-probe-${token}-link`);
-  const probeClone = NodePath.join(rootDir, `.wino-probe-${token}-clone`);
-
-  let caseSensitive = platform === "linux";
-  let supportsExecBit = platform !== "win32";
-  let supportsSymlinks = false;
-  let supportsClone = false;
+  const base = `.wino-probe-${NodeCrypto.randomUUID()}`;
+  const at = (s: string) => NodePath.join(rootDir, `${base}${s}`);
+  const [lower, link, clone] = [at("-a"), at("-link"), at("-clone")];
 
   try {
-    await ops.writeFile(probeLower, "wino-probe");
+    await NodeFSP.writeFile(lower, "wino-probe", { mode: 0o600 });
+    const caseSensitive = !(await okBool(NodeFSP.lstat(NodePath.join(rootDir, `${base}-A`))));
 
-    const upperHitsLower = await ops.lstatExists(probeUpper);
-    caseSensitive = !upperHitsLower;
+    const supportsExecBit =
+      platform !== "win32" &&
+      (await (async () => {
+        await NodeFSP.chmod(lower, 0o644);
+        const m0 = (await NodeFSP.lstat(lower)).mode;
+        await NodeFSP.chmod(lower, 0o755);
 
-    if (platform === "win32") {
-      supportsExecBit = false;
-    } else {
-      try {
-        await ops.chmod(probeLower, 0o644);
-        const modeNonExec = await ops.statMode(probeLower);
-        await ops.chmod(probeLower, 0o755);
-        const modeExec = await ops.statMode(probeLower);
-        supportsExecBit = !hasExecutableBit(modeNonExec) && hasExecutableBit(modeExec);
-      } catch {
-        supportsExecBit = false;
-      }
-    }
+        return !hasExecutableBit(m0) && hasExecutableBit((await NodeFSP.lstat(lower)).mode);
+      })().catch(() => false));
 
-    try {
-      await ops.symlink(`.wino-probe-${token}-a`, probeLink);
-      supportsSymlinks = true;
-    } catch {
-      supportsSymlinks = false;
-    }
+    const ficlone = NodeFS.constants.COPYFILE_FICLONE_FORCE;
 
-    try {
-      await ops.cloneForce(probeLower, probeClone);
-      supportsClone = true;
-    } catch {
-      supportsClone = false;
-    }
+    const caps: LocalMirrorFsCapabilities = {
+      dev,
+      caseSensitive,
+      supportsSymlinks: await okBool(NodeFSP.symlink(`${base}-a`, link)),
+      supportsExecBit,
+      supportsClone:
+        Predicate.isNumber(ficlone) &&
+        ficlone !== 0 &&
+        (await okBool(NodeFSP.copyFile(lower, clone, ficlone))),
+    };
+
+    cache.set(dev, caps);
+
+    return caps;
   } finally {
-    await Promise.all([ops.unlink(probeLink), ops.unlink(probeClone), ops.unlink(probeLower)]);
+    await Promise.all([link, clone, lower].map((p) => NodeFSP.unlink(p).catch(() => undefined)));
   }
-
-  const capabilities: LocalMirrorFsCapabilities = {
-    dev,
-    caseSensitive,
-    supportsSymlinks,
-    supportsExecBit,
-    supportsClone,
-  };
-
-  cache.set(dev, capabilities);
-
-  return capabilities;
 }
 
 export const WINDOWS_RENAME_RETRY_DELAYS_MS = [20, 50, 100, 250] as const;
@@ -547,53 +284,30 @@ export interface RenameWithRetryOptions {
   readonly sleep?: (delayMs: number) => Promise<void>;
 }
 
-function defaultSleep(delayMs: number): Promise<void> {
-  return new Promise<void>((resolve) => {
-    setTimeout(resolve, delayMs);
-  });
-}
-
-function isWindowsLockError(error: NodeJS.ErrnoException | Error | null): boolean {
-  const code = readErrnoCode(error);
-
-  return code === "EACCES" || code === "EBUSY";
-}
-
 export async function renameWithRetry(
   fromPath: string,
   toPath: string,
   options?: RenameWithRetryOptions,
 ): Promise<void> {
   const platform = options?.platform ?? HostProcess.Platform.defaultValue();
-  const renameFn = options?.renameFn ?? ((from, to) => NodeFSP.rename(from, to));
-  const sleep = options?.sleep ?? defaultSleep;
-  const delaysMs = options?.delaysMs ?? WINDOWS_RENAME_RETRY_DELAYS_MS;
+  const renameFn = options?.renameFn ?? NodeFSP.rename;
+  const sleep = options?.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const delays = options?.delaysMs ?? WINDOWS_RENAME_RETRY_DELAYS_MS;
 
-  try {
-    await renameFn(fromPath, toPath);
-
-    return;
-  } catch (error) {
-    const err = error instanceof Error ? error : null;
-
-    if (platform !== "win32" || !isWindowsLockError(err)) {
-      throw error;
-    }
-  }
-
-  for (let i = 0; i < delaysMs.length; i++) {
-    await sleep(delaysMs[i]!);
-
+  for (let i = 0; ; i++) {
     try {
-      await renameFn(fromPath, toPath);
-
-      return;
+      return await renameFn(fromPath, toPath);
     } catch (error) {
-      const err = error instanceof Error ? error : null;
+      const code = errnoCode(error);
 
-      if (!isWindowsLockError(err) || i === delaysMs.length - 1) {
+      if (
+        platform !== "win32" ||
+        !code ||
+        !RETRYABLE_RENAME_ERROR_CODES.has(code) ||
+        i >= delays.length
+      )
         throw error;
-      }
+      await sleep(delays[i]!);
     }
   }
 }

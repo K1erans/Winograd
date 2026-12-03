@@ -1,180 +1,87 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Binary discovery and stdio NDJSON client for native/local-mirror-fs with automatic pure-TS fallback.
+// @effect-diagnostics nodeBuiltinImport:off globalTimers:off -- Binary discovery and stdio NDJSON client for native/local-mirror-fs with automatic pure-TS fallback.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
-import * as Match from "effect/Match";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
-import type * as Types from "effect/Types";
 import * as HostProcess from "./HostProcess.ts";
 import {
   createFsTreeScanner,
   createFsWorkspaceWatcher,
-  type TreeScanEntry,
   type TreeScanOptions,
   type TreeScanResult,
-  type TreeScanSkippedEntry,
-  type TreeScanStatCacheEntry,
   type TreeScanner,
   type WorkspaceWatchEvent,
   type WorkspaceWatchHandle,
-  type WorkspaceWatchOptions,
   type WorkspaceWatcher,
 } from "./localMirrorWatcher.ts";
 
-const PROTOCOL_VERSION = 1;
-const DEFAULT_SETTLE_MS = 10;
+const V = 1;
+const optS = Schema.optionalKey(Schema.String);
+const optN = Schema.optionalKey(Schema.Number);
 
-const NativeScanEntrySchema = Schema.Struct({
-  relativePath: Schema.String,
-  kind: Schema.Literals(["file", "symlink"]),
-  sizeBytes: Schema.Number,
-  mtimeMs: Schema.Number,
-  ino: Schema.Number,
-  executable: Schema.Boolean,
-  sha256: Schema.optionalKey(Schema.String),
-  symlinkTarget: Schema.optionalKey(Schema.String),
-  symlinkTargetKind: Schema.optionalKey(Schema.Literals(["file", "dir", "dangling"])),
-});
-
-const NativeSkippedEntrySchema = Schema.Struct({
-  relativePath: Schema.String,
-  sizeBytes: Schema.Number,
-  reason: Schema.String,
-});
-
-const NativeHelperEventSchema = Schema.Union([
-  Schema.Struct({
-    type: Schema.Literal("hello"),
-    version: Schema.Number,
-  }),
-  Schema.Struct({
-    type: Schema.Literal("watchAck"),
-    version: Schema.Number,
-    requestId: Schema.optionalKey(Schema.String),
-    watchId: Schema.String,
-    mode: Schema.Literals(["native", "polling"]),
-    warning: Schema.optionalKey(Schema.String),
-  }),
-  Schema.Struct({
-    type: Schema.Literal("unwatchAck"),
-    version: Schema.Number,
-    requestId: Schema.optionalKey(Schema.String),
-    watchId: Schema.String,
-  }),
-  Schema.Struct({
-    type: Schema.Literal("changes"),
-    version: Schema.Number,
-    watchId: Schema.String,
-    paths: Schema.Array(Schema.String),
-  }),
-  Schema.Struct({
-    type: Schema.Literal("overflow"),
-    version: Schema.Number,
-    watchId: Schema.String,
-    reason: Schema.String,
-    message: Schema.optionalKey(Schema.String),
-  }),
-  Schema.Struct({
-    type: Schema.Literal("scanResult"),
-    version: Schema.Number,
-    requestId: Schema.String,
-    entries: Schema.Array(NativeScanEntrySchema),
-    skippedLarge: Schema.Array(NativeSkippedEntrySchema),
-    cacheHits: Schema.Number,
-    hashedFiles: Schema.Number,
-    durationMs: Schema.Number,
-  }),
-  Schema.Struct({
-    type: Schema.Literal("opResult"),
-    version: Schema.Number,
-    requestId: Schema.String,
-    ok: Schema.Boolean,
-    cowUsed: Schema.optionalKey(Schema.Boolean),
-    bytesWritten: Schema.optionalKey(Schema.Number),
-    error: Schema.optionalKey(Schema.String),
-  }),
-  Schema.Struct({
-    type: Schema.Literal("error"),
-    version: Schema.Number,
-    requestId: Schema.optionalKey(Schema.String),
-    code: Schema.String,
-    message: Schema.String,
-  }),
+const RUST_TARGETS = new Map([
+  ["darwin-arm64", "aarch64-apple-darwin"],
+  ["darwin-x64", "x86_64-apple-darwin"],
+  ["linux-arm64", "aarch64-unknown-linux-gnu"],
+  ["linux-x64", "x86_64-unknown-linux-gnu"],
+  ["win32-arm64", "aarch64-pc-windows-msvc"],
+  ["win32-x64", "x86_64-pc-windows-msvc"],
 ]);
 
-type NativeHelperEvent = typeof NativeHelperEventSchema.Type;
+const HelperEventSchema = Schema.Struct({
+  type: Schema.String,
+  requestId: optS,
+  watchId: optS,
+  paths: Schema.optionalKey(Schema.Array(Schema.String)),
+  reason: optS,
+  message: optS,
+  entries: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        relativePath: Schema.String,
+        kind: Schema.Literals(["file", "symlink"]),
+        sizeBytes: Schema.Number,
+        mtimeMs: Schema.Number,
+        ino: Schema.Number,
+        executable: Schema.Boolean,
+        sha256: optS,
+        symlinkTarget: optS,
+        symlinkTargetKind: Schema.optionalKey(Schema.Literals(["file", "dir", "dangling"])),
+      }),
+    ),
+  ),
+  skippedLarge: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        relativePath: Schema.String,
+        sizeBytes: Schema.Number,
+        reason: Schema.Literal("exceeds_max_file_bytes"),
+      }),
+    ),
+  ),
+  cacheHits: optN,
+  hashedFiles: optN,
+  durationMs: optN,
+});
 
-type NativeRpcResponseEvent = Extract<
-  NativeHelperEvent,
-  { readonly type: "scanResult" | "opResult" | "watchAck" | "unwatchAck" }
->;
+type HelperEvent = typeof HelperEventSchema.Type;
 
-type NativeHelperCommand =
-  | {
-      readonly version: number;
-      readonly type: "watch";
-      readonly requestId?: string;
-      readonly watchId: string;
-      readonly root: string;
-      readonly recursive: boolean;
-      readonly settleMs: number;
-      readonly ignoreDirs: readonly string[];
-      readonly pollIntervalMs?: number;
-    }
-  | {
-      readonly version: number;
-      readonly type: "unwatch";
-      readonly requestId?: string;
-      readonly watchId: string;
-    }
-  | {
-      readonly version: number;
-      readonly type: "scan";
-      readonly requestId: string;
-      readonly root: string;
-      readonly statCache: Readonly<Record<string, TreeScanStatCacheEntry>>;
-      readonly maxFileBytes?: number;
-      readonly ignoreDirs: readonly string[];
-      readonly computeSha256: boolean;
-    }
-  | {
-      readonly version: number;
-      readonly type: "cloneCow";
-      readonly requestId: string;
-      readonly src: string;
-      readonly dst: string;
-    }
-  | {
-      readonly version: number;
-      readonly type: "writeAtomic";
-      readonly requestId: string;
-      readonly path: string;
-      readonly contentBase64: string;
-      readonly executable?: boolean;
-    }
-  | {
-      readonly version: number;
-      readonly type: "renameCaseSafe";
-      readonly requestId: string;
-      readonly from: string;
-      readonly to: string;
-    }
-  | {
-      readonly version: number;
-      readonly type: "shutdown";
-    };
+const decodeEvent = Schema.decodeUnknownOption(Schema.fromJsonString(HelperEventSchema));
 
-const decodeHelperEvent = Schema.decodeUnknownOption(
-  Schema.fromJsonString(NativeHelperEventSchema),
-);
+type ResolveOpts = {
+  readonly overridePath?: string;
+  readonly env?: Readonly<Record<string, string | undefined>>;
+  readonly platform?: NodeJS.Platform;
+  readonly arch?: NodeJS.Architecture;
+  readonly baseDir?: string;
+  readonly resourcesPath?: string;
+  readonly repoRoot?: string;
+};
 
-export type LocalMirrorFsBinaryResolution =
-  | {
-      readonly ok: true;
-      readonly path: string;
-    }
+type ResolveResult =
+  | { readonly ok: true; readonly path: string }
   | {
       readonly ok: false;
       readonly reason: "unsupported" | "not_found" | "not_executable";
@@ -183,138 +90,57 @@ export type LocalMirrorFsBinaryResolution =
       readonly mode?: number;
     };
 
-export interface ResolveLocalMirrorFsBinaryOptions {
-  readonly overridePath?: string;
-  readonly env?: Readonly<Record<string, string | undefined>>;
-  readonly platform?: NodeJS.Platform;
-  readonly arch?: NodeJS.Architecture;
-  readonly baseDir?: string;
-  readonly resourcesPath?: string;
-  readonly repoRoot?: string;
-}
-
-function binaryFileName(platform: NodeJS.Platform): string {
-  return platform === "win32" ? "local-mirror-fs.exe" : "local-mirror-fs";
-}
-
-function platformKeyFor(platform: NodeJS.Platform, arch: NodeJS.Architecture): string | undefined {
-  if (
-    (platform !== "darwin" && platform !== "linux" && platform !== "win32") ||
-    (arch !== "arm64" && arch !== "x64")
-  ) {
-    return undefined;
-  }
-
-  return `${platform}-${arch}`;
-}
-
-function rustTargetFor(platform: NodeJS.Platform, arch: NodeJS.Architecture): string | undefined {
-  if (platform === "darwin") {
-    return Match.value(arch).pipe(
-      Match.when("arm64", () => "aarch64-apple-darwin"),
-      Match.when("x64", () => "x86_64-apple-darwin"),
-      Match.orElse(() => undefined),
-    );
-  }
-
-  if (platform === "linux") {
-    return Match.value(arch).pipe(
-      Match.when("arm64", () => "aarch64-unknown-linux-gnu"),
-      Match.when("x64", () => "x86_64-unknown-linux-gnu"),
-      Match.orElse(() => undefined),
-    );
-  }
-
-  if (platform === "win32") {
-    return Match.value(arch).pipe(
-      Match.when("arm64", () => "aarch64-pc-windows-msvc"),
-      Match.when("x64", () => "x86_64-pc-windows-msvc"),
-      Match.orElse(() => undefined),
-    );
-  }
-
-  return undefined;
-}
-
-function buildLocalMirrorFsBinaryCandidates(
-  options?: ResolveLocalMirrorFsBinaryOptions,
-): readonly string[] {
+export function resolveLocalMirrorFsBinary(options?: ResolveOpts): ResolveResult {
   const platform = options?.platform ?? HostProcess.Platform.defaultValue();
-  const arch = options?.arch ?? HostProcess.Architecture.defaultValue();
+  const key = `${platform}-${options?.arch ?? HostProcess.Architecture.defaultValue()}`;
   const env = options?.env ?? HostProcess.Environment.defaultValue();
-  const executable = binaryFileName(platform);
-  const platformKey = platformKeyFor(platform, arch);
-  const rustTarget = rustTargetFor(platform, arch);
-
-  const candidates: string[] = [];
-
-  const pushUnique = (candidate: string | undefined) => {
-    if (!candidate || candidate.length === 0) return;
-
-    const resolved = NodePath.resolve(candidate);
-
-    if (!candidates.includes(resolved)) {
-      candidates.push(resolved);
-    }
-  };
-
-  pushUnique(options?.overridePath);
-  pushUnique(env.T3CODE_LOCAL_MIRROR_FS_PATH);
-  pushUnique(env.WINO_LOCAL_MIRROR_FS_PATH);
-
-  if (options?.resourcesPath) {
-    if (platformKey) {
-      pushUnique(NodePath.join(options.resourcesPath, "local-mirror-fs", platformKey, executable));
-    }
-
-    pushUnique(NodePath.join(options.resourcesPath, "local-mirror-fs", executable));
-  }
-
+  const exe = platform === "win32" ? "local-mirror-fs.exe" : "local-mirror-fs";
+  const target = RUST_TARGETS.get(key);
   const baseDir = options?.baseDir ?? import.meta.dirname;
+  const { join, resolve } = NodePath;
 
-  if (platformKey) {
-    pushUnique(NodePath.resolve(baseDir, "local-mirror-fs", platformKey, executable));
-  }
+  const resPath =
+    options?.resourcesPath ??
+    (!options?.overridePath &&
+    !options?.baseDir &&
+    !options?.repoRoot &&
+    "resourcesPath" in process &&
+    Predicate.isString(process.resourcesPath)
+      ? process.resourcesPath
+      : undefined);
 
-  pushUnique(NodePath.resolve(baseDir, "local-mirror-fs", executable));
-  pushUnique(NodePath.resolve(baseDir, "../local-mirror-fs", executable));
+  const roots = options?.repoRoot
+    ? [resolve(options.repoRoot, "native/local-mirror-fs")]
+    : ["../../../native/local-mirror-fs", "../../../../native/local-mirror-fs"].map((r) =>
+        resolve(baseDir, r),
+      );
 
-  const cargoOutputDirs =
-    rustTarget === undefined
-      ? [NodePath.join("target", "release"), NodePath.join("target", "debug")]
-      : [
-          NodePath.join("target", rustTarget, "release"),
-          NodePath.join("target", "release"),
-          NodePath.join("target", "debug"),
-        ];
+  const raw: Array<string | undefined> = [
+    options?.overridePath,
+    env.T3CODE_LOCAL_MIRROR_FS_PATH,
+    env.WINO_LOCAL_MIRROR_FS_PATH,
+    ...[resPath, baseDir]
+      .filter(Predicate.isString)
+      .flatMap((d) => [
+        target ? join(d, "local-mirror-fs", key, exe) : undefined,
+        join(d, "local-mirror-fs", exe),
+      ]),
+    resolve(baseDir, "../local-mirror-fs", exe),
+    ...roots.flatMap((r) => [
+      target ? join(r, "target", target, "release", exe) : undefined,
+      join(r, "target/release", exe),
+      join(r, "target/debug", exe),
+    ]),
+  ];
 
-  const crateRoots =
-    options?.repoRoot !== undefined
-      ? [NodePath.resolve(options.repoRoot, "native", "local-mirror-fs")]
-      : [
-          NodePath.resolve(baseDir, "../../../native/local-mirror-fs"),
-          NodePath.resolve(baseDir, "../../../../native/local-mirror-fs"),
-        ];
-
-  for (const crateRoot of crateRoots) {
-    for (const outDir of cargoOutputDirs) {
-      pushUnique(NodePath.join(crateRoot, outDir, executable));
-    }
-  }
-
-  return candidates;
-}
-
-export function resolveLocalMirrorFsBinary(
-  options?: ResolveLocalMirrorFsBinaryOptions,
-): LocalMirrorFsBinaryResolution {
-  const platform = options?.platform ?? HostProcess.Platform.defaultValue();
-  const arch = options?.arch ?? HostProcess.Architecture.defaultValue();
-  const candidates = buildLocalMirrorFsBinaryCandidates(options);
-
-  if (candidates.length === 0) {
-    return { ok: false, reason: "unsupported", candidates };
-  }
+  const candidates = [
+    ...new Set(
+      raw
+        .values()
+        .filter(Predicate.isString)
+        .map((p) => resolve(p)),
+    ),
+  ];
 
   for (const candidate of candidates) {
     let stat: NodeFS.Stats;
@@ -325,695 +151,408 @@ export function resolveLocalMirrorFsBinary(
       continue;
     }
 
-    // Windows skips POSIX exec-bit checks, so directories would otherwise pass until spawn.
-    const unusable = stat.isDirectory() || (platform !== "win32" && (stat.mode & 0o111) === 0);
-
-    if (unusable) {
-      return {
-        ok: false,
-        reason: "not_executable",
-        path: candidate,
-        mode: stat.mode,
-        candidates,
-      };
+    if (stat.isDirectory() || (platform !== "win32" && (stat.mode & 0o111) === 0)) {
+      return { ok: false, reason: "not_executable", path: candidate, mode: stat.mode, candidates };
     }
 
     return { ok: true, path: candidate };
   }
 
-  const supported = platformKeyFor(platform, arch) !== undefined;
-
-  return {
-    ok: false,
-    reason: supported ? "not_found" : "unsupported",
-    candidates,
-  };
+  return { ok: false, reason: target ? "not_found" : "unsupported", candidates };
 }
 
-export interface NativeCloneCowResult {
-  readonly cowUsed: boolean;
-  readonly bytesWritten: number;
-}
-
-export interface NativeWriteAtomicResult {
-  readonly bytesWritten: number;
-}
-
-export interface LocalMirrorNativeHelperClient extends WorkspaceWatcher, TreeScanner {
-  readonly cloneCow: (srcPath: string, dstPath: string) => Promise<NativeCloneCowResult>;
-  readonly writeAtomic: (
-    filePath: string,
-    content: Uint8Array,
-    executable?: boolean,
-  ) => Promise<NativeWriteAtomicResult>;
-  readonly renameCaseSafe: (fromPath: string, toPath: string) => Promise<void>;
-  readonly isRunning: () => boolean;
-  readonly dispose: () => Promise<void>;
-}
-
-interface ActiveNativeWatch {
-  readonly watchId: string;
-  readonly directoryPath: string;
-  readonly onEvent: (event: WorkspaceWatchEvent) => void;
-  readonly resolveReady: () => void;
-  options?: WorkspaceWatchOptions;
+type WatchRec = {
+  id: string;
+  onEvent: (e: WorkspaceWatchEvent) => void;
+  ready: () => void;
   closed: boolean;
-}
+};
 
-interface PendingRpc {
-  readonly resolve: (payload: NativeRpcResponseEvent) => void;
-  readonly reject: (error: Error) => void;
-}
+type Child = {
+  proc: NodeChildProcess.ChildProcess;
+  stop: boolean;
+  dead: boolean;
+  kill: ReturnType<typeof setTimeout> | null;
+};
 
-export interface CreateLocalMirrorNativeHelperClientOptions {
+type Rpc = {
+  resolve: (v: HelperEvent) => void;
+  reject: (e: Error) => void;
+  timer: ReturnType<typeof setTimeout>;
+};
+
+const isAlive = (c: Child | null): c is Child =>
+  c !== null && c.proc.exitCode === null && !c.proc.killed;
+
+const writeLine = (c: Child | null, line: string): boolean => {
+  const s = c?.proc.stdin;
+
+  if (!isAlive(c) || !s || s.destroyed || !s.writable) return false;
+
+  try {
+    s.write(`${line}\n`);
+
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+export function createLocalMirrorNativeHelperClient({
+  binaryPath,
+  autoShutdownWhenIdle = false,
+  rpcTimeoutMs = 30_000,
+  shutdownGraceMs = 1_500,
+  onUnexpectedExit,
+}: {
   readonly binaryPath: string;
   readonly autoShutdownWhenIdle?: boolean;
-  readonly onUnexpectedExit?: (
-    message: string,
-    activeWatches: readonly {
-      readonly directoryPath: string;
-      readonly onEvent: (event: WorkspaceWatchEvent) => void;
-      readonly options?: WorkspaceWatchOptions;
-    }[],
-  ) => void;
-}
-
-export function createLocalMirrorNativeHelperClient(
-  options: CreateLocalMirrorNativeHelperClientOptions,
-): LocalMirrorNativeHelperClient {
-  const autoShutdownWhenIdle = options.autoShutdownWhenIdle ?? false;
-  let child: NodeChildProcess.ChildProcess | null = null;
-  let stdoutRemainder = "";
-  let shuttingDown = false;
+  readonly rpcTimeoutMs?: number;
+  readonly shutdownGraceMs?: number;
+  readonly onUnexpectedExit?: (message: string) => void;
+}): WorkspaceWatcher &
+  TreeScanner & { readonly isRunning: () => boolean; readonly dispose: () => Promise<void> } {
+  let cur: Child | null = null;
   let disposed = false;
-  let nextWatchSeq = 1;
-  let nextReqSeq = 1;
+  let seq = 1;
+  const watches = new Map<string, WatchRec>();
+  const rpcs = new Map<string, Rpc>();
 
-  const activeWatches = new Map<string, ActiveNativeWatch>();
-  const pendingRpcs = new Map<string, PendingRpc>();
+  const emitErr = (w: WatchRec, message: string) =>
+    !w.closed && w.onEvent({ kind: "overflow", reason: "watcher_error", message });
 
-  const failPendingRpcs = (message: string) => {
-    for (const pending of pendingRpcs.values()) {
-      pending.reject(new Error(message));
+  const stopChild = (t: Child | null = cur) => {
+    if (!t) return;
+    t.stop = true;
+
+    if (cur === t) cur = null;
+
+    if (writeLine(t, `{"version":${V},"type":"shutdown"}`)) {
+      try {
+        t.proc.stdin?.end();
+      } catch {}
     }
 
-    pendingRpcs.clear();
+    if (isAlive(t) && t.kill === null) {
+      t.kill = setTimeout(() => {
+        t.kill = null;
+
+        try {
+          if (isAlive(t)) t.proc.kill("SIGKILL");
+        } catch {}
+      }, shutdownGraceMs);
+      t.kill.unref?.();
+    }
+
+    t.proc.unref?.();
+  };
+
+  const maybeStop = () =>
+    autoShutdownWhenIdle && watches.size === 0 && rpcs.size === 0 && stopChild();
+
+  const settle = (id: string, err: Error | null, val?: HelperEvent) => {
+    const p = rpcs.get(id);
+
+    if (!p) return;
+    clearTimeout(p.timer);
+    rpcs.delete(id);
+
+    if (err) p.reject(err);
+    else if (val) p.resolve(val);
+    maybeStop();
   };
 
   const handleLine = (line: string) => {
-    const trimmed = line.trim();
-
-    if (trimmed.length === 0) return;
-
-    const decoded = decodeHelperEvent(trimmed);
+    const decoded = line.trim() ? decodeEvent(line.trim()) : Option.none();
 
     if (Option.isNone(decoded)) return;
+    const ev = decoded.value;
+    const w = ev.watchId ? watches.get(ev.watchId) : undefined;
 
-    const event = decoded.value;
+    if (ev.type === "changes" && w && !w.closed && ev.paths) {
+      for (const fileName of ev.paths) if (!w.closed) w.onEvent({ kind: "change", fileName });
+    } else if (ev.type === "overflow" && w && !w.closed) {
+      const reason = ev.reason === "watcher_error" ? "watcher_error" : "watcher_overflow";
+      w.onEvent(
+        ev.message !== undefined
+          ? { kind: "overflow", reason, message: ev.message }
+          : { kind: "overflow", reason },
+      );
+    } else if (ev.type === "watchAck" && w) {
+      w.ready();
+    } else if (ev.type === "error") {
+      const ew = w ?? (ev.requestId ? watches.get(ev.requestId) : undefined);
 
-    if (event.type === "changes") {
-      const watch = activeWatches.get(event.watchId);
-
-      if (!watch || watch.closed) return;
-
-      for (const relPath of event.paths) {
-        if (!watch.closed) {
-          watch.onEvent({ kind: "change", fileName: relPath });
-        }
+      if (ew) {
+        watches.delete(ew.id);
+        ew.ready();
+        emitErr(ew, ev.message ?? "watch failed");
+        maybeStop();
       }
 
-      return;
-    }
-
-    if (event.type === "overflow") {
-      const watch = activeWatches.get(event.watchId);
-
-      if (!watch || watch.closed) return;
-
-      const overflowEvent: Types.Mutable<Extract<WorkspaceWatchEvent, { kind: "overflow" }>> = {
-        kind: "overflow",
-        reason: event.reason === "watcher_error" ? "watcher_error" : "watcher_overflow",
-      };
-
-      if (event.message !== undefined) {
-        overflowEvent.message = event.message;
-      }
-
-      watch.onEvent(overflowEvent);
-
-      return;
-    }
-
-    if (event.type === "watchAck") {
-      const watch = activeWatches.get(event.watchId);
-      watch?.resolveReady();
-
-      if (!event.requestId) return;
-    }
-
-    if (event.type === "hello") return;
-
-    const requestId = event.requestId;
-
-    if (!requestId) return;
-
-    const pending = pendingRpcs.get(requestId);
-
-    if (!pending) return;
-
-    pendingRpcs.delete(requestId);
-
-    if (event.type === "error") {
-      pending.reject(new Error(event.message));
-
-      return;
-    }
-
-    pending.resolve(event);
-  };
-
-  const stopChildCleanly = () => {
-    const current = child;
-
-    if (!current) return;
-
-    shuttingDown = true;
-    child = null;
-    stdoutRemainder = "";
-
-    try {
-      const shutdownCmd: NativeHelperCommand = { version: PROTOCOL_VERSION, type: "shutdown" };
-      current.stdin?.write(`${JSON.stringify(shutdownCmd)}\n`);
-      current.stdin?.end();
-    } catch {
-      // Ignore write failures if stdin is already closed.
-    }
-
-    current.unref?.();
-  };
-
-  const maybeAutoShutdown = () => {
-    if (autoShutdownWhenIdle && activeWatches.size === 0 && pendingRpcs.size === 0) {
-      stopChildCleanly();
+      if (ev.requestId) settle(ev.requestId, new Error(ev.message ?? "helper error"));
+    } else if (ev.type === "scanResult" && ev.requestId) {
+      settle(ev.requestId, null, ev);
     }
   };
 
-  const ensureSpawned = (): NodeChildProcess.ChildProcess => {
-    if (disposed) {
-      throw new Error("LocalMirrorNativeHelperClient has been disposed.");
-    }
+  const spawn = (): Child => {
+    if (disposed) throw new Error("LocalMirrorNativeHelperClient has been disposed.");
 
-    if (child && child.exitCode === null && !child.killed) {
-      return child;
-    }
+    if (isAlive(cur)) return cur;
 
-    shuttingDown = false;
-    stdoutRemainder = "";
-
-    const spawned = NodeChildProcess.spawn(options.binaryPath, [], {
+    const proc = NodeChildProcess.spawn(binaryPath, [], {
       stdio: ["pipe", "pipe", "ignore"],
       windowsHide: true,
     });
 
-    child = spawned;
+    const inst: Child = { proc, stop: false, dead: false, kill: null };
+    cur = inst;
+    // Per-child streaming UTF-8 line decoder (H3 restart isolation, H4 UTF-8 safety, L2 O(n) scan).
+    let chunks: string[] = [];
+    proc.stdout?.setEncoding("utf8");
+    proc.stdout?.on("data", (chunk: string) => {
+      if (cur !== inst || inst.stop || disposed) return;
+      let start = 0;
 
-    spawned.stdout?.on("data", (chunk: Buffer | string) => {
-      const text = Predicate.isString(chunk) ? chunk : chunk.toString("utf8");
-      stdoutRemainder += text;
-
-      while (true) {
-        const newlineIndex = stdoutRemainder.indexOf("\n");
-
-        if (newlineIndex < 0) break;
-        const line = stdoutRemainder.slice(0, newlineIndex);
-        stdoutRemainder = stdoutRemainder.slice(newlineIndex + 1);
+      for (let nl = chunk.indexOf("\n", start); nl >= 0; nl = chunk.indexOf("\n", start)) {
+        const piece = chunk.slice(start, nl);
+        const line = chunks.length > 0 ? (chunks.push(piece), chunks.join("")) : piece;
+        chunks = [];
+        start = nl + 1;
         handleLine(line);
       }
+
+      if (start < chunk.length) chunks.push(start === 0 ? chunk : chunk.slice(start));
     });
 
-    const handleCrash = (reason: string) => {
-      if (child === spawned) {
-        child = null;
+    const onCrash = (reason: string) => {
+      if (inst.dead) return;
+      inst.dead = true;
+
+      if (inst.kill !== null) {
+        clearTimeout(inst.kill);
+        inst.kill = null;
       }
 
-      stdoutRemainder = "";
+      if (inst.stop || disposed || cur !== inst) return;
+      cur = null;
 
-      if (shuttingDown || disposed) return;
+      for (const id of rpcs.keys()) settle(id, new Error(reason));
+      const orphaned = [...watches.values()].filter((w) => !w.closed);
+      watches.clear();
 
-      failPendingRpcs(reason);
+      for (const w of orphaned) w.ready();
 
-      const orphaned = Array.from(activeWatches.values()).filter((watch) => !watch.closed);
-      activeWatches.clear();
+      if (orphaned.length === 0) return;
 
-      for (const watch of orphaned) {
-        watch.resolveReady();
-      }
-
-      if (orphaned.length > 0) {
-        if (options.onUnexpectedExit) {
-          options.onUnexpectedExit(reason, orphaned);
-        } else {
-          for (const watch of orphaned) {
-            watch.onEvent({ kind: "overflow", reason: "watcher_error", message: reason });
-          }
-        }
-      }
+      if (onUnexpectedExit) onUnexpectedExit(reason);
+      else for (const w of orphaned) emitErr(w, reason);
     };
 
-    spawned.on("error", (error) => {
-      handleCrash(`Native local-mirror-fs spawn error: ${error.message}`);
-    });
+    // Guard stdin/stdout stream errors so EPIPE never crashes the host process (H2).
+    proc.stdin?.on("error", (e) => onCrash(`stdin error: ${e.message}`));
+    proc.stdout?.on("error", (e) => onCrash(`stdout error: ${e.message}`));
+    proc.on("error", (e) => onCrash(`spawn error: ${e.message}`));
+    proc.on("close", (code, sig) =>
+      onCrash(`exited (code=${String(code)}, signal=${String(sig)})`),
+    );
 
-    spawned.on("close", (code, signal) => {
-      handleCrash(
-        `Native local-mirror-fs exited unexpectedly (code=${String(code)}, signal=${String(signal)})`,
-      );
-    });
-
-    return spawned;
+    return inst;
   };
 
-  const sendCommand = (command: NativeHelperCommand) => {
-    const proc = ensureSpawned();
-
-    if (!proc.stdin || proc.stdin.destroyed) {
-      throw new Error("Native local-mirror-fs stdin is unavailable.");
-    }
-
-    proc.stdin.write(`${JSON.stringify(command)}\n`);
-  };
-
-  const sendRpc = (
-    buildCommand: (requestId: string) => NativeHelperCommand,
-  ): Promise<NativeRpcResponseEvent> => {
-    const requestId = `req-${nextReqSeq++}`;
-
-    return new Promise<NativeRpcResponseEvent>((resolve, reject) => {
-      pendingRpcs.set(requestId, { resolve, reject });
-
-      try {
-        sendCommand(buildCommand(requestId));
-      } catch (error) {
-        pendingRpcs.delete(requestId);
-        reject(error instanceof Error ? error : new Error(String(error)));
-      }
-    });
+  const send = (line: string) => {
+    if (!writeLine(spawn(), line)) throw new Error("Helper stdin unavailable.");
   };
 
   return {
-    watchDirectory(directoryPath, onEvent, watchOptions): WorkspaceWatchHandle {
-      const watchId = `w-${nextWatchSeq++}`;
+    watchDirectory(root, onEvent, opts): WorkspaceWatchHandle {
+      const id = `w-${seq++}`;
       let resolveReady!: () => void;
-
-      const ready = new Promise<void>((resolve) => {
-        resolveReady = resolve;
-      });
-
-      const record: ActiveNativeWatch = {
-        watchId,
-        directoryPath,
-        onEvent,
-        resolveReady,
-        closed: false,
-      };
-
-      if (watchOptions !== undefined) {
-        record.options = watchOptions;
-      }
-
-      activeWatches.set(watchId, record);
+      const ready = new Promise<void>((r) => (resolveReady = r));
+      const rec: WatchRec = { id, onEvent, ready: resolveReady, closed: false };
+      watches.set(id, rec);
 
       try {
-        const command: Types.Mutable<Extract<NativeHelperCommand, { type: "watch" }>> = {
-          version: PROTOCOL_VERSION,
-          type: "watch",
-          watchId,
-          root: directoryPath,
-          recursive: watchOptions?.recursive ?? false,
-          settleMs: watchOptions?.settleMs ?? DEFAULT_SETTLE_MS,
-          ignoreDirs: watchOptions?.ignoreDirs ? [...watchOptions.ignoreDirs] : [],
-        };
-
-        if (watchOptions?.pollIntervalMs !== undefined) {
-          command.pollIntervalMs = watchOptions.pollIntervalMs;
-        }
-
-        sendCommand(command);
-      } catch (error) {
-        activeWatches.delete(watchId);
+        send(
+          JSON.stringify({
+            version: V,
+            type: "watch",
+            requestId: id,
+            watchId: id,
+            root,
+            recursive: opts?.recursive ?? false,
+            settleMs: opts?.settleMs ?? 10,
+            ignoreDirs: opts?.ignoreDirs ? [...opts.ignoreDirs] : [],
+            pollIntervalMs: opts?.pollIntervalMs,
+          }),
+        );
+      } catch (err) {
+        watches.delete(id);
         resolveReady();
-        queueMicrotask(() => {
-          if (record.closed) return;
-
-          onEvent({
-            kind: "overflow",
-            reason: "watcher_error",
-            message: error instanceof Error ? error.message : String(error),
-          });
-        });
+        const m = err instanceof Error ? err.message : String(err);
+        queueMicrotask(() => emitErr(rec, m));
       }
 
       return {
         ready,
         close() {
-          if (record.closed) return;
-          record.closed = true;
+          if (rec.closed) return;
+          rec.closed = true;
           resolveReady();
-          const wasActive = activeWatches.delete(watchId);
 
-          if (wasActive && child && child.exitCode === null && !child.killed) {
-            try {
-              const unwatchCmd: NativeHelperCommand = {
-                version: PROTOCOL_VERSION,
-                type: "unwatch",
-                watchId,
-              };
-
-              child.stdin?.write(`${JSON.stringify(unwatchCmd)}\n`);
-            } catch {
-              // Ignore write error during teardown.
-            }
-          }
-
-          maybeAutoShutdown();
+          if (watches.delete(id))
+            writeLine(cur, `{"version":${V},"type":"unwatch","watchId":${JSON.stringify(id)}}`);
+          maybeStop();
         },
       };
     },
 
-    async scanTree(rootPath: string, scanOptions?: TreeScanOptions): Promise<TreeScanResult> {
-      const statCacheRecord: Record<string, TreeScanStatCacheEntry> = {};
+    async scanTree(root: string, opts?: TreeScanOptions): Promise<TreeScanResult> {
+      const requestId = `req-${seq++}`;
 
-      if (scanOptions?.statCache) {
-        for (const [relPath, entry] of scanOptions.statCache.entries()) {
-          statCacheRecord[relPath] = entry;
+      const res = await new Promise<HelperEvent>((resolve, reject) => {
+        const timer = setTimeout(
+          () => settle(requestId, new Error(`Helper RPC timed out after ${rpcTimeoutMs}ms`)),
+          rpcTimeoutMs,
+        );
+
+        timer.unref?.();
+        rpcs.set(requestId, { resolve, reject, timer });
+
+        try {
+          send(
+            JSON.stringify({
+              version: V,
+              type: "scan",
+              requestId,
+              root,
+              statCache: opts?.statCache ? Object.fromEntries(opts.statCache) : {},
+              ignoreDirs: opts?.ignoreDirs ? [...opts.ignoreDirs] : [],
+              computeSha256: opts?.computeSha256 ?? true,
+              maxFileBytes: opts?.maxFileBytes,
+            }),
+          );
+        } catch (e) {
+          settle(requestId, e instanceof Error ? e : new Error(String(e)));
         }
-      }
-
-      const response = await sendRpc((requestId) => {
-        const command: Types.Mutable<Extract<NativeHelperCommand, { type: "scan" }>> = {
-          version: PROTOCOL_VERSION,
-          type: "scan",
-          requestId,
-          root: rootPath,
-          statCache: statCacheRecord,
-          ignoreDirs: scanOptions?.ignoreDirs ? [...scanOptions.ignoreDirs] : [],
-          computeSha256: scanOptions?.computeSha256 ?? true,
-        };
-
-        if (scanOptions?.maxFileBytes !== undefined) {
-          command.maxFileBytes = scanOptions.maxFileBytes;
-        }
-
-        return command;
       });
-
-      if (response.type !== "scanResult") {
-        throw new Error(`Unexpected response type for scan: ${response.type}`);
-      }
-
-      const entries: TreeScanEntry[] = response.entries.map((entry) => {
-        const mapped: Types.Mutable<TreeScanEntry> = {
-          relativePath: entry.relativePath,
-          kind: entry.kind,
-          sizeBytes: entry.sizeBytes,
-          mtimeMs: entry.mtimeMs,
-          ino: entry.ino,
-          executable: entry.executable,
-        };
-
-        if (entry.sha256 !== undefined) {
-          mapped.sha256 = entry.sha256;
-        }
-
-        if (entry.symlinkTarget !== undefined) {
-          mapped.symlinkTarget = entry.symlinkTarget;
-        }
-
-        if (entry.symlinkTargetKind !== undefined) {
-          mapped.symlinkTargetKind = entry.symlinkTargetKind;
-        }
-
-        return mapped;
-      });
-
-      const skippedLarge: TreeScanSkippedEntry[] = response.skippedLarge.map((entry) => ({
-        relativePath: entry.relativePath,
-        sizeBytes: entry.sizeBytes,
-        reason: "exceeds_max_file_bytes",
-      }));
 
       return {
-        entries,
-        skippedLarge,
-        cacheHits: response.cacheHits,
-        hashedFiles: response.hashedFiles,
-        durationMs: response.durationMs,
+        entries: res.entries ?? [],
+        skippedLarge: res.skippedLarge ?? [],
+        cacheHits: res.cacheHits ?? 0,
+        hashedFiles: res.hashedFiles ?? 0,
+        durationMs: res.durationMs ?? 0,
       };
     },
 
-    async cloneCow(srcPath: string, dstPath: string): Promise<NativeCloneCowResult> {
-      const response = await sendRpc((requestId) => ({
-        version: PROTOCOL_VERSION,
-        type: "cloneCow",
-        requestId,
-        src: srcPath,
-        dst: dstPath,
-      }));
-
-      if (response.type !== "opResult") {
-        throw new Error(`Unexpected response type for cloneCow: ${response.type}`);
-      }
-
-      if (!response.ok) {
-        throw new Error(response.error ?? "cloneCow failed");
-      }
-
-      return {
-        cowUsed: response.cowUsed ?? false,
-        bytesWritten: response.bytesWritten ?? 0,
-      };
-    },
-
-    async writeAtomic(
-      filePath: string,
-      content: Uint8Array,
-      executable?: boolean,
-    ): Promise<NativeWriteAtomicResult> {
-      const response = await sendRpc((requestId) => {
-        const command: Types.Mutable<Extract<NativeHelperCommand, { type: "writeAtomic" }>> = {
-          version: PROTOCOL_VERSION,
-          type: "writeAtomic",
-          requestId,
-          path: filePath,
-          contentBase64: Buffer.from(content).toString("base64"),
-        };
-
-        if (executable !== undefined) {
-          command.executable = executable;
-        }
-
-        return command;
-      });
-
-      if (response.type !== "opResult") {
-        throw new Error(`Unexpected response type for writeAtomic: ${response.type}`);
-      }
-
-      if (!response.ok) {
-        throw new Error(response.error ?? "writeAtomic failed");
-      }
-
-      return {
-        bytesWritten: response.bytesWritten ?? content.byteLength,
-      };
-    },
-
-    async renameCaseSafe(fromPath: string, toPath: string): Promise<void> {
-      const response = await sendRpc((requestId) => ({
-        version: PROTOCOL_VERSION,
-        type: "renameCaseSafe",
-        requestId,
-        from: fromPath,
-        to: toPath,
-      }));
-
-      if (response.type !== "opResult") {
-        throw new Error(`Unexpected response type for renameCaseSafe: ${response.type}`);
-      }
-
-      if (!response.ok) {
-        throw new Error(response.error ?? "renameCaseSafe failed");
-      }
-    },
-
-    isRunning() {
-      return child !== null && child.exitCode === null && !child.killed;
-    },
+    isRunning: () => isAlive(cur),
 
     async dispose() {
       if (disposed) return;
       disposed = true;
-      activeWatches.clear();
-      failPendingRpcs("LocalMirrorNativeHelperClient disposed.");
 
-      const current = child;
+      for (const w of watches.values()) w.ready();
+      watches.clear();
 
-      if (!current) return;
+      for (const id of rpcs.keys()) settle(id, new Error("Client disposed."));
+      const t = cur;
 
-      const exited = new Promise<void>((resolve) => {
-        if (current.exitCode !== null) {
-          resolve();
+      if (!t) return;
 
-          return;
+      const exited = new Promise<void>((r) => {
+        if (t.proc.exitCode !== null) r();
+        else {
+          t.proc.once("exit", () => r());
+          t.proc.once("close", () => r());
         }
-
-        current.once("close", () => resolve());
       });
 
-      stopChildCleanly();
+      stopChild(t);
       await exited;
     },
   };
 }
 
-export interface DisposableWorkspaceWatcher extends WorkspaceWatcher {
-  readonly dispose: () => Promise<void>;
-}
-
-export interface DisposableTreeScanner extends TreeScanner {
-  readonly dispose: () => Promise<void>;
-}
-
-interface ManagedWatchEntry {
-  readonly directoryPath: string;
-  readonly onEvent: (event: WorkspaceWatchEvent) => void;
-  options?: WorkspaceWatchOptions;
-  handle: WorkspaceWatchHandle;
-  closed: boolean;
-}
-
 export function createNativeOrFallbackWorkspaceWatcher(
-  options?: ResolveLocalMirrorFsBinaryOptions,
-): DisposableWorkspaceWatcher {
+  options?: ResolveOpts,
+): WorkspaceWatcher & { readonly dispose: () => Promise<void> } {
   const fallback = createFsWorkspaceWatcher();
-  const resolution = resolveLocalMirrorFsBinary(options);
+  const res = resolveLocalMirrorFsBinary(options);
 
-  if (!resolution.ok) {
-    return {
-      watchDirectory: (directoryPath, onEvent, watchOptions) =>
-        fallback.watchDirectory(directoryPath, onEvent, watchOptions),
-      dispose: async () => undefined,
-    };
-  }
-
-  let useFallbackOnly = false;
-  const managedWatches = new Set<ManagedWatchEntry>();
+  if (!res.ok) return { watchDirectory: fallback.watchDirectory, dispose: async () => undefined };
+  let fallbackOnly = false;
+  const managed = new Set<{ failover: (msg: string) => void; close: () => Promise<void> }>();
 
   const nativeClient = createLocalMirrorNativeHelperClient({
-    binaryPath: resolution.path,
+    binaryPath: res.path,
     autoShutdownWhenIdle: true,
-    onUnexpectedExit: (reason) => {
-      useFallbackOnly = true;
+    onUnexpectedExit: (message) => {
+      fallbackOnly = true;
 
-      for (const entry of managedWatches) {
-        if (entry.closed) continue;
-
-        entry.onEvent({
-          kind: "overflow",
-          reason: "watcher_error",
-          message: reason,
-        });
-
-        // Re-attach seamlessly onto the pure-TS fallback so subsequent edits are never dropped.
-        entry.handle = fallback.watchDirectory(entry.directoryPath, entry.onEvent, entry.options);
-      }
+      for (const item of managed) item.failover(message);
     },
   });
 
   return {
-    watchDirectory(directoryPath, onEvent, watchOptions): WorkspaceWatchHandle {
-      if (useFallbackOnly) {
-        return fallback.watchDirectory(directoryPath, onEvent, watchOptions);
-      }
+    watchDirectory(directoryPath, onEvent, watchOptions) {
+      if (fallbackOnly) return fallback.watchDirectory(directoryPath, onEvent, watchOptions);
+      let handle = nativeClient.watchDirectory(directoryPath, onEvent, watchOptions);
+      let closed = false;
 
-      const handle = nativeClient.watchDirectory(directoryPath, onEvent, watchOptions);
-
-      const entry: ManagedWatchEntry = {
-        directoryPath,
-        onEvent,
-        handle,
-        closed: false,
-      };
-
-      if (watchOptions !== undefined) {
-        entry.options = watchOptions;
-      }
-
-      managedWatches.add(entry);
-
-      return {
-        ready: entry.handle.ready ?? Promise.resolve(),
-        async close() {
-          if (entry.closed) return;
-          entry.closed = true;
-          managedWatches.delete(entry);
-          await entry.handle.close();
+      const item = {
+        failover: (message: string) => {
+          if (closed) return;
+          onEvent({ kind: "overflow", reason: "watcher_error", message });
+          handle = fallback.watchDirectory(directoryPath, onEvent, watchOptions);
+        },
+        close: async () => {
+          if (closed) return;
+          closed = true;
+          managed.delete(item);
+          await handle.close();
         },
       };
+
+      managed.add(item);
+
+      return { ready: handle.ready ?? Promise.resolve(), close: item.close };
     },
-
     async dispose() {
-      for (const entry of managedWatches) {
-        entry.closed = true;
-        await entry.handle.close();
-      }
-
-      managedWatches.clear();
+      for (const item of managed) await item.close();
       await nativeClient.dispose();
     },
   };
 }
 
 export function createNativeOrFallbackTreeScanner(
-  options?: ResolveLocalMirrorFsBinaryOptions,
-): DisposableTreeScanner {
+  options?: ResolveOpts,
+): TreeScanner & { readonly dispose: () => Promise<void> } {
   const fallback = createFsTreeScanner();
-  const resolution = resolveLocalMirrorFsBinary(options);
+  const res = resolveLocalMirrorFsBinary(options);
 
-  if (!resolution.ok) {
-    return {
-      scanTree: (rootPath, scanOptions) => fallback.scanTree(rootPath, scanOptions),
-      dispose: async () => undefined,
-    };
-  }
-
-  let nativeClient: LocalMirrorNativeHelperClient | null = createLocalMirrorNativeHelperClient({
-    binaryPath: resolution.path,
-    autoShutdownWhenIdle: true,
-  });
+  let client = res.ok
+    ? createLocalMirrorNativeHelperClient({ binaryPath: res.path, autoShutdownWhenIdle: true })
+    : null;
 
   return {
     async scanTree(rootPath, scanOptions) {
-      if (nativeClient) {
-        try {
-          return await nativeClient.scanTree(rootPath, scanOptions);
-        } catch {
-          const failed = nativeClient;
-          nativeClient = null;
-          void failed.dispose();
-        }
-      }
+      if (!client) return fallback.scanTree(rootPath, scanOptions);
 
-      return fallback.scanTree(rootPath, scanOptions);
+      try {
+        return await client.scanTree(rootPath, scanOptions);
+      } catch {
+        void client.dispose();
+        client = null;
+
+        return fallback.scanTree(rootPath, scanOptions);
+      }
     },
-
     async dispose() {
-      const current = nativeClient;
-      nativeClient = null;
-
-      if (current) {
-        await current.dispose();
-      }
+      const c = client;
+      client = null;
+      await c?.dispose();
     },
   };
 }

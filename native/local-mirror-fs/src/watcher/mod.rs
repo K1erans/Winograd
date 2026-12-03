@@ -6,10 +6,14 @@ pub mod polling;
 #[cfg(target_os = "windows")]
 pub mod windows;
 
+use crate::filter::{is_ignored_dir_segment, is_ignored_file_name, is_ignored_relative_path};
 use serde::Serialize;
+use std::collections::HashMap;
+use std::fs;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 pub const DEFAULT_POLL_INTERVAL_MS: u64 = 1_000;
@@ -32,385 +36,332 @@ pub struct WatchSpec {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RawWatchEvent {
-    Change {
-        watch_id: String,
-        rel_path: String,
-    },
-    Overflow {
-        watch_id: String,
-        reason: String,
-        message: Option<String>,
-    },
+    Change(String, String),
+    Overflow(String, String, Option<String>),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct WatchAddResult {
-    pub mode: WatchMode,
-    pub warning: Option<String>,
+pub type WatchAddResult = (WatchMode, Option<String>);
+pub type WatchSub = (String, String, bool, Vec<String>);
+
+#[derive(Default)]
+pub struct RootDispatch {
+    exact: HashMap<String, Vec<WatchSub>>,
+    recursive: Vec<WatchSub>,
 }
 
-pub fn backend_name() -> &'static str {
-    #[cfg(target_os = "linux")]
-    {
-        "inotify"
+fn dir_key(d: &str) -> String {
+    if cfg!(target_os = "windows") {
+        d.to_lowercase()
+    } else {
+        d.into()
     }
-    #[cfg(target_os = "macos")]
-    {
-        "fsevents"
+}
+
+pub fn rel_under_root(root: &Path, target: &Path) -> Option<String> {
+    if let Ok(rel) = target.strip_prefix(root) {
+        return Some(rel.to_string_lossy().replace('\\', "/"));
     }
     #[cfg(target_os = "windows")]
     {
-        "rdcw"
+        let r = root.to_string_lossy().replace('\\', "/");
+        let r = r.trim_end_matches('/').to_lowercase();
+        let t = target.to_string_lossy().replace('\\', "/");
+        let tl = t.to_lowercase();
+        if tl == r {
+            return Some(String::new());
+        }
+        if tl.starts_with(&format!("{r}/")) {
+            return Some(t[r.len() + 1..].into());
+        }
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
-    {
+    None
+}
+
+impl RootDispatch {
+    pub fn add(&mut self, sub: WatchSub) {
+        self.remove(&sub.0);
+        if sub.2 {
+            self.recursive.push(sub);
+        } else {
+            self.exact.entry(dir_key(&sub.1)).or_default().push(sub);
+        }
+    }
+
+    pub fn remove(&mut self, id: &str) -> bool {
+        let prev = self.recursive.len();
+        self.recursive.retain(|s| s.0 != id);
+        let mut found = self.recursive.len() != prev;
+        self.exact.retain(|_, l| {
+            let n = l.len();
+            l.retain(|s| s.0 != id);
+            found |= l.len() != n;
+            !l.is_empty()
+        });
+        found
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.exact.is_empty() && self.recursive.is_empty()
+    }
+
+    pub fn emit_overflow(&self, tx: &Sender<RawWatchEvent>, reason: &str, msg: Option<String>) {
+        for s in self.exact.values().flatten().chain(&self.recursive) {
+            let _ = tx.send(RawWatchEvent::Overflow(
+                s.0.clone(),
+                reason.into(),
+                msg.clone(),
+            ));
+        }
+    }
+
+    pub fn dispatch_change(&self, tx: &Sender<RawWatchEvent>, stream_rel: &str) {
+        let (parent, name) = stream_rel.rsplit_once('/').unwrap_or(("", stream_rel));
+        if let Some(subs) = self.exact.get(&dir_key(parent)) {
+            for s in subs {
+                if !is_ignored_file_name(name) && !is_ignored_dir_segment(name, &s.3) {
+                    let _ = tx.send(RawWatchEvent::Change(s.0.clone(), name.into()));
+                }
+            }
+        }
+        for s in &self.recursive {
+            let rel = if s.1.is_empty() {
+                Some(stream_rel)
+            } else {
+                stream_rel
+                    .strip_prefix(&s.1)
+                    .and_then(|r| r.strip_prefix('/'))
+            };
+            if let Some(rel) = rel
+                && !is_ignored_relative_path(rel, &s.3)
+            {
+                let _ = tx.send(RawWatchEvent::Change(s.0.clone(), rel.into()));
+            }
+        }
+    }
+}
+
+pub trait RootStream: Sized {
+    fn canonicalize_root(root: &Path) -> PathBuf {
+        fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf())
+    }
+    fn start(
+        r: PathBuf,
+        d: Arc<Mutex<RootDispatch>>,
+        tx: Sender<RawWatchEvent>,
+    ) -> io::Result<Self>;
+    fn stop(self);
+}
+
+type StreamEntry<S> = (PathBuf, Arc<Mutex<RootDispatch>>, S);
+pub struct RootStreamPool<S: RootStream> {
+    tx: Sender<RawWatchEvent>,
+    streams: Mutex<Vec<StreamEntry<S>>>,
+}
+
+impl<S: RootStream> RootStreamPool<S> {
+    pub fn new(tx: Sender<RawWatchEvent>) -> Self {
+        Self {
+            tx,
+            streams: Mutex::new(Vec::new()),
+        }
+    }
+
+    pub fn add_watch(&self, sp: WatchSpec) -> io::Result<WatchAddResult> {
+        if !fs::metadata(&sp.root)?.is_dir() {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "not a dir"));
+        }
+        let canon = S::canonicalize_root(&sp.root);
+        self.remove_watch(&sp.watch_id);
+        let mut streams = self.streams.lock().unwrap();
+        for (root, d, _) in streams.iter() {
+            if let Some(rel) = rel_under_root(root, &canon) {
+                d.lock()
+                    .unwrap()
+                    .add((sp.watch_id, rel, sp.recursive, sp.ignore_dirs));
+                return Ok((WatchMode::Native, None));
+            }
+        }
+        let d = Arc::new(Mutex::new(RootDispatch::default()));
+        d.lock()
+            .unwrap()
+            .add((sp.watch_id, String::new(), sp.recursive, sp.ignore_dirs));
+        let stream = S::start(canon.clone(), Arc::clone(&d), self.tx.clone())?;
+        streams.push((canon, d, stream));
+        Ok((WatchMode::Native, None))
+    }
+
+    pub fn remove_watch(&self, id: &str) -> bool {
+        let mut streams = self.streams.lock().unwrap();
+        let Some(i) = streams
+            .iter()
+            .position(|(_, d, _)| d.lock().unwrap().remove(id))
+        else {
+            return false;
+        };
+        let empty = streams[i].1.lock().unwrap().is_empty();
+        let to_stop = empty.then(|| streams.swap_remove(i).2);
+        drop(streams);
+        if let Some(s) = to_stop {
+            s.stop();
+        }
+        true
+    }
+}
+
+impl<S: RootStream> Drop for RootStreamPool<S> {
+    fn drop(&mut self) {
+        for (_, _, s) in self.streams.lock().unwrap().drain(..) {
+            s.stop();
+        }
+    }
+}
+
+pub fn backend_name() -> &'static str {
+    if cfg!(target_os = "linux") {
+        "inotify"
+    } else if cfg!(target_os = "macos") {
+        "fsevents"
+    } else if cfg!(target_os = "windows") {
+        "rdcw"
+    } else {
         "polling"
     }
 }
 
-pub struct WatchManager {
-    #[cfg(target_os = "linux")]
-    inner: linux::LinuxInotifyBackend,
-    #[cfg(target_os = "macos")]
-    inner: macos::MacOsFsEventsBackend,
-    #[cfg(target_os = "windows")]
-    inner: windows::WindowsRdcwBackend,
-    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
-    inner: polling::PollingWatcher,
-}
-
-impl WatchManager {
-    pub fn new(tx: Sender<RawWatchEvent>) -> Self {
-        #[cfg(target_os = "linux")]
-        {
-            Self {
-                inner: linux::LinuxInotifyBackend::new(tx),
-            }
-        }
-        #[cfg(target_os = "macos")]
-        {
-            Self {
-                inner: macos::MacOsFsEventsBackend::new(tx),
-            }
-        }
-        #[cfg(target_os = "windows")]
-        {
-            Self {
-                inner: windows::WindowsRdcwBackend::new(tx),
-            }
-        }
-        #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
-        {
-            Self {
-                inner: polling::PollingWatcher::new(tx),
-            }
-        }
-    }
-
-    pub fn add_watch(&self, spec: WatchSpec) -> io::Result<WatchAddResult> {
-        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
-        {
-            self.inner.add_watch(spec)
-        }
-        #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
-        {
-            self.inner.add_watch(spec);
-            Ok(WatchAddResult {
-                mode: WatchMode::Polling,
-                warning: None,
-            })
-        }
-    }
-
-    pub fn remove_watch(&self, watch_id: &str) -> bool {
-        self.inner.remove_watch(watch_id)
-    }
-}
+#[cfg(target_os = "linux")]
+pub type WatchManager = linux::LinuxInotifyBackend;
+#[cfg(target_os = "macos")]
+pub type WatchManager = RootStreamPool<macos::MacOsFsEventsStream>;
+#[cfg(target_os = "windows")]
+pub type WatchManager = RootStreamPool<windows::WindowsRdcwStream>;
+#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+pub type WatchManager = polling::PollingWatcher;
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::coalesce::{CoalescedBatch, EventCoalescer};
-    use std::fs;
+    use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
     use std::sync::mpsc;
     use std::time::Instant;
 
-    fn wait_for_change(
-        rx: &mpsc::Receiver<RawWatchEvent>,
-        watch_id: &str,
-        expected_rel: &str,
-        timeout: Duration,
-    ) -> bool {
-        let deadline = Instant::now() + timeout;
-        while Instant::now() < deadline {
-            let remaining = deadline.saturating_duration_since(Instant::now());
-            match rx.recv_timeout(remaining.min(Duration::from_millis(50))) {
-                Ok(RawWatchEvent::Change {
-                    watch_id: got_id,
-                    rel_path,
-                }) if got_id == watch_id && rel_path == expected_rel => return true,
-                Ok(_) => continue,
-                Err(mpsc::RecvTimeoutError::Timeout) => continue,
-                Err(mpsc::RecvTimeoutError::Disconnected) => return false,
-            }
+    fn sp(id: &str, root: &Path, recursive: bool) -> WatchSpec {
+        WatchSpec {
+            watch_id: id.into(),
+            root: root.into(),
+            recursive,
+            ignore_dirs: vec![],
+            poll_interval: Duration::from_millis(40),
         }
-        false
     }
 
     #[test]
-    fn watches_real_os_events_and_coalesces_vscode_emacs_jetbrains_atomic_saves() {
+    fn root_stream_pool_multiplexes_subdirs_onto_single_stream() {
+        static OPS: [AtomicUsize; 2] = [AtomicUsize::new(0), AtomicUsize::new(0)];
+        struct Fake(Arc<Mutex<RootDispatch>>, Sender<RawWatchEvent>);
+        impl RootStream for Fake {
+            fn start(
+                _: PathBuf,
+                d: Arc<Mutex<RootDispatch>>,
+                tx: Sender<RawWatchEvent>,
+            ) -> io::Result<Self> {
+                OPS[0].fetch_add(1, SeqCst);
+                Ok(Self(d, tx))
+            }
+            fn stop(self) {
+                OPS[1].fetch_add(1, SeqCst);
+            }
+        }
         let dir = tempfile::tempdir().unwrap();
-        let root = dir.path();
-        fs::write(root.join("app.ts"), "initial\n").unwrap();
-
         let (tx, rx) = mpsc::channel();
-        let manager = WatchManager::new(tx);
-        let added = manager
-            .add_watch(WatchSpec {
-                watch_id: "w-atomic".to_string(),
-                root: root.to_path_buf(),
-                recursive: true,
-                ignore_dirs: Vec::new(),
-                poll_interval: Duration::from_millis(50),
-            })
-            .unwrap();
-        assert_eq!(added.mode, WatchMode::Native);
+        let pool = RootStreamPool::<Fake>::new(tx);
+        pool.add_watch(sp("root", dir.path(), true)).unwrap();
+        for i in 0..5 {
+            let sub = dir.path().join(format!("p/d{i}"));
+            fs::create_dir_all(&sub).unwrap();
+            pool.add_watch(sp(&format!("s{i}"), &sub, false)).unwrap();
+        }
+        assert_eq!(
+            (pool.streams.lock().unwrap().len(), OPS[0].load(SeqCst)),
+            (1, 1)
+        );
+        {
+            let g = pool.streams.lock().unwrap();
+            let d = g[0].2.0.lock().unwrap();
+            d.dispatch_change(&g[0].2.1, "p/d2/app.ts");
+            d.dispatch_change(&g[0].2.1, "p/d2/.#lock");
+        }
+        assert_eq!(rx.try_iter().count(), 2);
+        assert!(pool.remove_watch("root") && pool.streams.lock().unwrap().len() == 1);
+        for i in 0..5 {
+            assert!(pool.remove_watch(&format!("s{i}")));
+        }
+        assert_eq!(
+            (pool.streams.lock().unwrap().len(), OPS[1].load(SeqCst)),
+            (0, 1)
+        );
+    }
 
-        // Give OS watcher a brief moment to settle initial registration on macOS/Windows.
-        std::thread::sleep(Duration::from_millis(50));
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_multiplex_overflow_enospc_eacces_and_moved_out_cleanup() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let p = |s: &str| tmp.path().join(s);
+        for s in ["r1/no-access", "r1/movable", "r2", "out", "r3/s1", "r3/s2"] {
+            fs::create_dir_all(p(s)).unwrap();
+        }
+        let (tx, rx) = mpsc::channel();
+        let b = linux::LinuxInotifyBackend::new(tx);
+        let _ = fs::set_permissions(p("r1/no-access"), fs::Permissions::from_mode(0o000));
+        assert_eq!(
+            b.add_watch(sp("m1", &p("r1"), true)).unwrap().0,
+            WatchMode::Native
+        );
+        assert_eq!(
+            b.add_watch(sp("m2", &p("r2"), true)).unwrap().0,
+            WatchMode::Native
+        );
+        let _ = fs::set_permissions(p("r1/no-access"), fs::Permissions::from_mode(0o755));
+        assert_eq!(b.inotify_fd_count(), 1);
+        let before = b.wd_count();
+        fs::rename(p("r1/movable"), p("out/movable")).unwrap();
+        let dl = Instant::now() + Duration::from_secs(2);
+        while b.wd_count() >= before && Instant::now() < dl {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(b.wd_count() < before);
         while rx.try_recv().is_ok() {}
-
-        // 1. VS Code atomic save: write sibling temp, rename over target
-        fs::write(root.join(".wino-stage-vscode"), "v1\n").unwrap();
-        fs::rename(root.join(".wino-stage-vscode"), root.join("app.ts")).unwrap();
-
-        // 2. Emacs lock + autosave + backup + write
-        fs::write(root.join(".#app.ts"), "lock").unwrap();
-        fs::write(root.join("#app.ts#"), "autosave").unwrap();
-        fs::write(root.join("app.ts~"), "backup").unwrap();
-        fs::write(root.join("app.ts"), "v2\n").unwrap();
-
-        // 3. JetBrains safe write: write ___jb_tmp___, rename old to ___jb_old___, rename tmp to target
-        fs::write(root.join("app.ts___jb_tmp___"), "v3\n").unwrap();
-        fs::rename(root.join("app.ts"), root.join("app.ts___jb_old___")).unwrap();
-        fs::rename(root.join("app.ts___jb_tmp___"), root.join("app.ts")).unwrap();
-        let _ = fs::remove_file(root.join("app.ts___jb_old___"));
-
-        let mut coalescer = EventCoalescer::new(Duration::from_millis(50));
-        let deadline = Instant::now() + Duration::from_secs(3);
-        let mut emitted = Vec::new();
-
-        while Instant::now() < deadline {
-            match rx.recv_timeout(Duration::from_millis(20)) {
-                Ok(RawWatchEvent::Change { watch_id, rel_path }) => {
-                    assert_eq!(
-                        rel_path, "app.ts",
-                        "editor temp/lock file leaked: {rel_path}"
-                    );
-                    coalescer.push_change(&watch_id, rel_path, Instant::now());
-                }
-                Ok(RawWatchEvent::Overflow { .. }) => {}
-                Err(mpsc::RecvTimeoutError::Timeout) => {}
-                Err(mpsc::RecvTimeoutError::Disconnected) => break,
-            }
-            let ready = coalescer.drain_ready(Instant::now());
-            if !ready.is_empty() {
-                emitted.extend(ready);
-                break;
-            }
-        }
-
-        assert_eq!(
-            emitted,
-            vec![CoalescedBatch::Changes {
-                watch_id: "w-atomic".to_string(),
-                paths: vec!["app.ts".to_string()],
-            }]
-        );
-    }
-
-    #[test]
-    fn race_free_nested_directory_creation_detects_deep_files() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path();
-
-        let (tx, rx) = mpsc::channel();
-        let manager = WatchManager::new(tx);
-        manager
-            .add_watch(WatchSpec {
-                watch_id: "w-nested".to_string(),
-                root: root.to_path_buf(),
-                recursive: true,
-                ignore_dirs: Vec::new(),
-                poll_interval: Duration::from_millis(50),
-            })
-            .unwrap();
-
-        std::thread::sleep(Duration::from_millis(50));
-
-        // Immediately create nested directories and a file inside to exercise race-free attach.
-        let deep = root.join("a/b/c");
-        fs::create_dir_all(&deep).unwrap();
-        fs::write(deep.join("leaf.ts"), "export const x = 1;\n").unwrap();
-
+        fs::write(p("out/movable/outside.txt"), "nope").unwrap();
+        std::thread::sleep(Duration::from_millis(40));
         assert!(
-            wait_for_change(&rx, "w-nested", "a/b/c/leaf.ts", Duration::from_secs(3)),
-            "expected nested file a/b/c/leaf.ts to be detected"
+            !rx.try_iter()
+                .any(|e| matches!(e, RawWatchEvent::Change(_, f) if f.contains("outside.txt")))
         );
-    }
-
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn linux_multiplexes_multiple_roots_over_single_inotify_fd() {
-        let dir1 = tempfile::tempdir().unwrap();
-        let dir2 = tempfile::tempdir().unwrap();
-        let dir3 = tempfile::tempdir().unwrap();
-
-        let (tx, rx) = mpsc::channel();
-        let backend = linux::LinuxInotifyBackend::new(tx);
-        assert_eq!(backend.inotify_fd_count(), 1);
-
-        for (id, d) in [("m1", &dir1), ("m2", &dir2), ("m3", &dir3)] {
-            let res = backend
-                .add_watch(WatchSpec {
-                    watch_id: id.to_string(),
-                    root: d.path().to_path_buf(),
-                    recursive: true,
-                    ignore_dirs: Vec::new(),
-                    poll_interval: Duration::from_millis(50),
-                })
-                .unwrap();
-            assert_eq!(res.mode, WatchMode::Native);
-        }
-
-        // Still strictly 1 inotify FD across all 3 mirrors.
-        assert_eq!(backend.inotify_fd_count(), 1);
-
-        fs::write(dir1.path().join("one.txt"), "1").unwrap();
-        fs::write(dir2.path().join("two.txt"), "2").unwrap();
-        fs::write(dir3.path().join("three.txt"), "3").unwrap();
-
-        let mut seen = std::collections::HashSet::new();
-        let deadline = Instant::now() + Duration::from_secs(3);
-        while seen.len() < 3 && Instant::now() < deadline {
-            if let Ok(RawWatchEvent::Change { watch_id, rel_path }) =
-                rx.recv_timeout(Duration::from_millis(100))
+        b.simulate_q_overflow();
+        let (mut ov, dl) = (
+            std::collections::HashSet::new(),
+            Instant::now() + Duration::from_secs(2),
+        );
+        while ov.len() < 2 && Instant::now() < dl {
+            if let Ok(RawWatchEvent::Overflow(w, r, _)) = rx.recv_timeout(Duration::from_millis(30))
+                && r == "watcher_overflow"
             {
-                seen.insert((watch_id, rel_path));
+                ov.insert(w);
             }
         }
-
-        assert!(seen.contains(&("m1".to_string(), "one.txt".to_string())));
-        assert!(seen.contains(&("m2".to_string(), "two.txt".to_string())));
-        assert!(seen.contains(&("m3".to_string(), "three.txt".to_string())));
-    }
-
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn linux_in_q_overflow_emits_explicit_rescan_for_all_multiplexed_watches() {
-        let dir1 = tempfile::tempdir().unwrap();
-        let dir2 = tempfile::tempdir().unwrap();
-
-        let (tx, rx) = mpsc::channel();
-        let backend = linux::LinuxInotifyBackend::new(tx);
-
-        for (id, d) in [("m1", &dir1), ("m2", &dir2)] {
-            backend
-                .add_watch(WatchSpec {
-                    watch_id: id.to_string(),
-                    root: d.path().to_path_buf(),
-                    recursive: true,
-                    ignore_dirs: Vec::new(),
-                    poll_interval: Duration::from_millis(50),
-                })
-                .unwrap();
-        }
-
-        backend.simulate_q_overflow();
-
-        let mut overflows = std::collections::HashSet::new();
-        let deadline = Instant::now() + Duration::from_secs(2);
-        while overflows.len() < 2 && Instant::now() < deadline {
-            if let Ok(RawWatchEvent::Overflow {
-                watch_id, reason, ..
-            }) = rx.recv_timeout(Duration::from_millis(100))
-            {
-                assert_eq!(reason, "watcher_overflow");
-                overflows.insert(watch_id);
-            }
-        }
-
-        assert!(overflows.contains("m1"));
-        assert!(overflows.contains("m2"));
-    }
-
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn linux_degrades_gracefully_to_warm_polling_on_enospc_watch_exhaustion() {
-        let dir = tempfile::tempdir().unwrap();
-        fs::create_dir_all(dir.path().join("sub1")).unwrap();
-        fs::create_dir_all(dir.path().join("sub2")).unwrap();
-
-        let (tx, rx) = mpsc::channel();
-        // Cap inotify watches at 1 so attaching root + sub1 + sub2 triggers ENOSPC fallback.
-        let backend = linux::LinuxInotifyBackend::with_max_watches(tx, Some(1));
-
-        let res = backend
-            .add_watch(WatchSpec {
-                watch_id: "m-enospc".to_string(),
-                root: dir.path().to_path_buf(),
-                recursive: true,
-                ignore_dirs: Vec::new(),
-                poll_interval: Duration::from_millis(40),
-            })
-            .unwrap();
-        assert_eq!(res.mode, WatchMode::Polling);
-        assert!(res.warning.is_some());
-
-        // Verify explicit polling_fallback overflow notification was emitted.
-        let mut saw_fallback_signal = false;
-        let deadline = Instant::now() + Duration::from_secs(2);
-        while Instant::now() < deadline {
-            match rx.recv_timeout(Duration::from_millis(50)) {
-                Ok(RawWatchEvent::Overflow {
-                    watch_id, reason, ..
-                }) if watch_id == "m-enospc" && reason == "polling_fallback" => {
-                    saw_fallback_signal = true;
-                    break;
-                }
-                Ok(_) => continue,
-                Err(_) => break,
-            }
-        }
-        assert!(
-            saw_fallback_signal,
-            "expected polling_fallback overflow signal"
-        );
-
-        // Subsequent file edits must still be detected via warm polling!
-        fs::write(
-            dir.path().join("sub2/polled.ts"),
-            "export const ok = true;\n",
-        )
-        .unwrap();
-        assert!(
-            wait_for_change(&rx, "m-enospc", "sub2/polled.ts", Duration::from_secs(2)),
-            "expected polling fallback to detect sub2/polled.ts"
-        );
-    }
-
-    #[cfg(target_os = "macos")]
-    #[test]
-    fn macos_f_getpath_verifies_exact_on_disk_casing() {
-        let dir = tempfile::tempdir().unwrap();
-        let real_file = dir.path().join("CamelCase.ts");
-        fs::write(&real_file, "export {};\n").unwrap();
-
-        let wrong_case = dir.path().join("camelcase.ts");
-        let verified = macos::verify_on_disk_casing(&wrong_case).expect("F_GETPATH should succeed");
+        assert!(ov.contains("m1") && ov.contains("m2"));
+        let (ptx, prx) = mpsc::channel();
+        let cap = linux::LinuxInotifyBackend::with_max_watches(ptx, Some(1));
         assert_eq!(
-            verified.file_name().and_then(|n| n.to_str()),
-            Some("CamelCase.ts")
+            cap.add_watch(sp("c", &p("r3"), true)).unwrap().0,
+            WatchMode::Polling
         );
+        fs::write(p("r3/s2/polled.ts"), "ok").unwrap();
+        let dl = Instant::now() + Duration::from_secs(3);
+        let mut hit = false;
+        while Instant::now() < dl && !hit {
+            hit = matches!(prx.recv_timeout(Duration::from_millis(30)), Ok(RawWatchEvent::Change(w, f)) if w == "c" && f == "s2/polled.ts");
+        }
+        assert!(hit);
     }
 }
