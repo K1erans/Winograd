@@ -409,9 +409,10 @@ function ExpandedWorkGroupEntries({
 const workEntryKey = (entry: TimelineWorkEntry) => entry.id;
 
 export function WorkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "working" }> }) {
-  const { isCompacting, isPreparingWorktree, backgroundWorktreeSetup } =
+  const { isCompacting, isPreparingWorktree, backgroundWorktreeSetup, providerStartingLabel } =
     use(TimelineRowActivityCtx);
 
+  const m = useMessages();
   const compacting = row.compacting === true || isCompacting;
   const shimmer = isPreparingWorktree || compacting;
 
@@ -421,7 +422,7 @@ export function WorkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
     <CompactingLabel createdAt={row.createdAt} />
   ) : (
     <>
-      <WorkingVerb />
+      {providerStartingLabel === null ? <WorkingVerb /> : m(providerStartingLabel)}
       {row.createdAt ? (
         <span className="ms-1.5 text-muted-foreground/70">
           <WorkingTimer createdAt={row.createdAt} />

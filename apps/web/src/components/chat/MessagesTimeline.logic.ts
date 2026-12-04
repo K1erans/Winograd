@@ -2857,20 +2857,20 @@ export function deriveMessagesTimelineRows(
           ? 0
           : runningSubagentsAtRunTail(input.timelineEntries, unsettledRunId);
 
-      nextRows.push(
-        waitingOn > 0
-          ? {
-              kind: "thinking",
-              id: LIVE_ACTIVITY_ROW_ID,
-              createdAt: input.activeTurnStartedAt ?? null,
-              label: waitingOnSubagentsLabel(waitingOn, resolve),
-            }
-          : {
-              kind: "thinking",
-              id: LIVE_ACTIVITY_ROW_ID,
-              createdAt: input.activeTurnStartedAt ?? null,
-            },
-      );
+      if (waitingOn > 0) {
+        nextRows.push({
+          kind: "thinking",
+          id: LIVE_ACTIVITY_ROW_ID,
+          createdAt: input.activeTurnStartedAt ?? null,
+          label: waitingOnSubagentsLabel(waitingOn, resolve),
+        });
+      } else if (!nextRows.some((row) => row.kind === "working")) {
+        nextRows.push({
+          kind: "thinking",
+          id: LIVE_ACTIVITY_ROW_ID,
+          createdAt: input.activeTurnStartedAt ?? null,
+        });
+      }
     }
   }
 

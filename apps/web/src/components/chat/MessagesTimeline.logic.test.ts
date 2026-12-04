@@ -3032,12 +3032,12 @@ describe("deriveMessagesTimelineRows", () => {
       },
     ]);
     expect(declinedRows.find((row) => row.kind === "work-live")).toMatchObject({ active: false });
-    expect(declinedRows.at(-1)).toMatchObject({ kind: "thinking", id: "live-activity-row" });
-    expect(initialRows.filter((row) => row.id === "live-activity-row")).toHaveLength(1);
+    expect(declinedRows.some((row) => row.kind === "thinking")).toBe(false);
+    expect(initialRows.filter((row) => row.id === "live-activity-row")).toHaveLength(0);
     expect(runningRows.filter((row) => row.id === "live-activity-row")).toHaveLength(1);
     expect(completedRows.filter((row) => row.id === "live-activity-row")).toHaveLength(1);
     expect(failedRows.filter((row) => row.id === "live-activity-row")).toHaveLength(1);
-    expect(declinedRows.filter((row) => row.id === "live-activity-row")).toHaveLength(1);
+    expect(declinedRows.filter((row) => row.id === "live-activity-row")).toHaveLength(0);
   });
 
   it("does not fold the session's running turn when latestRun regresses", () => {
@@ -3428,7 +3428,6 @@ describe("v2 run and attempt history", () => {
       "working-indicator-row",
       "steer",
       "answer",
-      "live-activity-row",
     ]);
     expect(rows([user, step, passed], "zen", running)).toEqual(["user", "working-indicator-row"]);
     expect(rows(turn, "zen", ended)).toEqual(["user", "final"]);
@@ -3459,7 +3458,6 @@ describe("v2 run and attempt history", () => {
       "final",
       "wake",
       "working-indicator-row",
-      "live-activity-row",
     ]);
   });
   it("collapses only output from a superseded V2 attempt within the active logical run", () => {
@@ -5044,7 +5042,7 @@ it("keeps the working header in place across worktree setup handoff", () => {
     },
   });
 
-  expect(finishedRows.map((row) => row.kind)).toEqual(["message", "working", "thinking"]);
+  expect(finishedRows.map((row) => row.kind)).toEqual(["message", "working"]);
 });
 
 describe("failed turn transcript", () => {
