@@ -54,8 +54,9 @@ Configure `t3` on npm with GitHub Actions Trusted Publishing for `.github/workfl
 
 ### Apple signing and notarization (macOS)
 
-- **Secrets:** `CSC_LINK` (base64 `.p12`), `CSC_KEY_PASSWORD`, `APPLE_API_KEY` (raw `.p8`), `APPLE_API_KEY_ID`, `APPLE_API_ISSUER`, `MACOS_PROVISIONING_PROFILE` (base64 profile for `computer.winograd` with Associated Domains).
-- **Variables:** `APPLE_TEAM_ID`, optional `CLERK_PASSKEY_RP_DOMAINS`.
+- **Secrets:** `CSC_LINK` (base64 `.p12` holding a Developer ID Application identity), `CSC_KEY_PASSWORD`, `APPLE_API_KEY` (raw `.p8`), `APPLE_API_KEY_ID`, `APPLE_API_ISSUER`.
+- **Passkeys only (when Clerk is configured):** secret `MACOS_PROVISIONING_PROFILE` (base64 profile for `computer.winograd` with Associated Domains), variable `APPLE_TEAM_ID`, optional variable `CLERK_PASSKEY_RP_DOMAINS`.
+- macOS installs the updater's download only when it carries the same signing identity as the running app, so an ad hoc build never updates itself; the first signed build must be installed by hand.
 - The packager only enables passkey entitlements (`keychain-access-groups`, `com.apple.developer.web-browser.public-key-credential`) present in the provisioning profile; regenerate and re-upload `MACOS_PROVISIONING_PROFILE` after Apple approves managed capabilities. Complete Clerk AASA setup per [Connect setup](./02_connect-setup.md#desktop-passkeys).
 
 ### Azure Trusted Signing (Windows)
