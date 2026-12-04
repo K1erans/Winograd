@@ -24,6 +24,11 @@ on:
         description: "Stable version override (for example 1.2.3). Defaults to the version the latest nightly previewed."
         required: false
         type: string
+      skip_tests:
+        description: "Skip the release test and quality jobs (non-stable channels only)"
+        required: false
+        default: false
+        type: boolean
 
 # Serialize nightlies (scheduled and manual) so overlapping runs cannot build
 # the same commit twice or publish out of order. Stable tag releases get their
@@ -234,7 +239,7 @@ jobs:
   quality:
     name: Release quality checks
     needs: [preflight]
-    if: ${{ !failure() && !cancelled() && needs.preflight.result == 'success' }}
+    if: ${{ !failure() && !cancelled() && needs.preflight.result == 'success' && !(inputs.skip_tests && inputs.channel != 'stable') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -266,7 +271,7 @@ jobs:
   test:
     name: Release tests
     needs: [preflight]
-    if: ${{ !failure() && !cancelled() && needs.preflight.result == 'success' }}
+    if: ${{ !failure() && !cancelled() && needs.preflight.result == 'success' && !(inputs.skip_tests && inputs.channel != 'stable') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -302,7 +307,7 @@ jobs:
   test_web:
     name: Release web tests ${{ matrix.shard }}
     needs: [preflight]
-    if: ${{ !failure() && !cancelled() && needs.preflight.result == 'success' }}
+    if: ${{ !failure() && !cancelled() && needs.preflight.result == 'success' && !(inputs.skip_tests && inputs.channel != 'stable') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     strategy:
@@ -361,7 +366,7 @@ jobs:
   test_server:
     name: Release server tests ${{ matrix.shard }}
     needs: [preflight]
-    if: ${{ !failure() && !cancelled() && needs.preflight.result == 'success' }}
+    if: ${{ !failure() && !cancelled() && needs.preflight.result == 'success' && !(inputs.skip_tests && inputs.channel != 'stable') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     strategy:
@@ -817,7 +822,7 @@ jobs:
         desktop_win_x64,
         desktop_win_arm64,
       ]
-    if: ${{ !failure() && !cancelled() && needs.preflight.result == 'success' && needs.relay_public_config.result == 'success' && needs.quality.result == 'success' && needs.test.result == 'success' && needs.test_web.result == 'success' && needs.test_server.result == 'success' && needs.desktop_mac_arm64.result == 'success' && needs.desktop_mac_x64.result == 'success' && needs.desktop_linux_x64.result == 'success' && needs.desktop_linux_arm64.result == 'success' && needs.desktop_win_x64.result == 'success' && needs.desktop_win_arm64.result == 'success' }}
+    if: ${{ !failure() && !cancelled() && needs.preflight.result == 'success' && needs.relay_public_config.result == 'success' && (needs.quality.result == 'success' || (needs.quality.result == 'skipped' && inputs.skip_tests && inputs.channel != 'stable')) && (needs.test.result == 'success' || (needs.test.result == 'skipped' && inputs.skip_tests && inputs.channel != 'stable')) && (needs.test_web.result == 'success' || (needs.test_web.result == 'skipped' && inputs.skip_tests && inputs.channel != 'stable')) && (needs.test_server.result == 'success' || (needs.test_server.result == 'skipped' && inputs.skip_tests && inputs.channel != 'stable')) && needs.desktop_mac_arm64.result == 'success' && needs.desktop_mac_x64.result == 'success' && needs.desktop_linux_x64.result == 'success' && needs.desktop_linux_arm64.result == 'success' && needs.desktop_win_x64.result == 'success' && needs.desktop_win_arm64.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
