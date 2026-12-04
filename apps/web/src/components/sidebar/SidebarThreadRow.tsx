@@ -239,6 +239,7 @@ function terminalProcessLabel(count: number, resolve: MessageResolver): string {
 function SidebarProviderStack(props: {
   thread: SidebarThreadSummary;
   providerEntryByInstanceId: ReadonlyMap<string, SidebarProviderEntry>;
+  working: boolean;
 }) {
   const stack = resolveThreadProviderStack(props.thread);
   const currentInstanceId = stack[stack.length - 1]!;
@@ -260,12 +261,19 @@ function SidebarProviderStack(props: {
       acpRegistryIconUrl={currentEntry.acpRegistryIconUrl}
       showBadge={showInstanceBadge}
       size="compact"
-      iconClassName="opacity-60"
+      iconClassName={props.working ? "motion-safe:visible-animate-spin-slow" : "opacity-60"}
     />
   );
 
   if (stack.length === 1) {
-    return <span className="inline-flex shrink-0 items-center">{current}</span>;
+    return (
+      <span
+        ref={props.working ? observeVisibleAnimation : undefined}
+        className="inline-flex shrink-0 items-center"
+      >
+        {current}
+      </span>
+    );
   }
 
   return (
@@ -286,7 +294,12 @@ function SidebarProviderStack(props: {
           />
         );
       })}
-      <span className="relative z-10 inline-flex items-center">{current}</span>
+      <span
+        ref={props.working ? observeVisibleAnimation : undefined}
+        className="relative z-10 inline-flex items-center"
+      >
+        {current}
+      </span>
     </span>
   );
 }
@@ -859,6 +872,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
 
   const isUnread = hasUnseenCompletion({ ...thread, lastVisitedAt });
   const status = resolveSidebarRowStatus({ ...thread, lastVisitedAt });
+  const isWorking = status === "preparing" || status === "working";
   const lastVisitedDate = lastVisitedAt === undefined ? null : parseTimestampDate(lastVisitedAt);
   const wokeAtDate = props.wokeAt === null ? null : parseTimestampDate(props.wokeAt);
 
@@ -1432,6 +1446,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
         <SidebarProviderStack
           thread={thread}
           providerEntryByInstanceId={props.providerEntryByInstanceId}
+          working={isWorking}
         />
       </span>
     </div>
@@ -1442,6 +1457,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
       <SidebarProviderStack
         thread={thread}
         providerEntryByInstanceId={props.providerEntryByInstanceId}
+        working={isWorking}
       />
     </span>
   ) : null;
@@ -1755,6 +1771,12 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                             <T>Dismiss Woke notification</T>
                           </>
                         }
+                      />
+                    ) : status === "working" && thread.goal?.status !== "active" ? (
+                      // The spinning provider icon says "working"; the slot keeps only the time.
+                      <WorkingDuration
+                        environmentId={thread.environmentId}
+                        startedAt={resolveWorkingStartedAt(thread)}
                       />
                     ) : (
                       <span
