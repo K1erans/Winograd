@@ -91,7 +91,10 @@ const testState = vi.hoisted(() => {
     setPrompt: vi.fn(),
   };
 
+  const projectChoices = new Map<string, { readonly kind: string }>();
+
   return {
+    projectChoices,
     completeProjectFileRead: (value: ProjectFile) => completeProjectFileRead(value),
     discoverBranch(branch: string) {
       draftSession = { ...draftSession, branch };
@@ -133,6 +136,7 @@ const testState = vi.hoisted(() => {
     ) {
       storedDraft = nextStoredDraft;
       openDraftRoute = null;
+      projectChoices.clear();
       draftSession = {
         environmentId: "environment-ssh",
         projectId: "project-remote",
@@ -181,7 +185,13 @@ vi.mock("../rpc/atomRegistry", () => ({
       atom === "connected-environment-ids"
         ? testState.connectedEnvironmentIds
         : testServerConfigs(),
+    set: (atom: string, value: { readonly kind: string }) =>
+      testState.projectChoices.set(atom, value),
   },
+}));
+
+vi.mock("../components/chat/chatViewSend", () => ({
+  draftProjectChoiceAtom: (routeKey: string) => `choice:${routeKey}`,
 }));
 
 vi.mock("@effect/atom-react", () => ({
@@ -192,6 +202,8 @@ vi.mock("@effect/atom-react", () => ({
 }));
 
 vi.mock("@t3tools/client-runtime/environment", () => ({
+  scopedThreadKey: (ref: { environmentId: string; threadId: string }) =>
+    `${ref.environmentId}:${ref.threadId}`,
   scopedProjectKey: (ref: { environmentId: string; projectId: string }) =>
     `${ref.environmentId}:${ref.projectId}`,
   scopeProjectRef: (environmentId: string, projectId: string) => ({ environmentId, projectId }),
@@ -450,6 +462,35 @@ describe.each([
 });
 
 describe("useNewThreadHandler", () => {
+  it.each([
+    ["a new draft", null, false, "thread-delayed"],
+    [
+      "a reusable draft",
+      {
+        draftId: "draft-existing",
+        environmentId: "environment-ssh",
+        promotedTo: null,
+        threadId: "thread-existing",
+      },
+      false,
+      "thread-existing",
+    ],
+    ["the empty draft that is already open", null, true, "thread-open"],
+  ] as const)("starts %s as a chat, not an earlier New's Auto", async (_, stored, open, id) => {
+    testState.reset(stored);
+
+    if (open) testState.openEmptyDraft("draft-open");
+    testState.projectChoices.set(`choice:environment-ssh:${id}`, { kind: "auto" });
+
+    // SAFETY: contracts is mocked here, so refs keep plain string ids; the handler only reads them.
+    await useNewThreadHandler()({
+      environmentId: "environment-ssh",
+      projectId: "project-remote",
+    } as never);
+
+    expect(testState.projectChoices.get(`choice:environment-ssh:${id}`)).toEqual({ kind: "chat" });
+  });
+
   it("seeds the prompt into the empty draft that is already open", async () => {
     testState.reset(null);
     testState.openEmptyDraft("draft-open");

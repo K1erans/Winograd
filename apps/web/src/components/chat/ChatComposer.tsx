@@ -232,7 +232,8 @@ import {
 } from "./ComposerAttachmentStrip";
 import { CollapsedComposerStopAction, ComposerPrimaryActions } from "./ComposerPrimaryActions";
 import { ComposerFooterPrimaryActions } from "./ComposerFooterControls";
-import { ComposerProjectRouteToggle } from "./ComposerProjectRouteToggle";
+import { CodingConfirmationCard } from "./CodingConfirmationCard";
+import { ComposerProjectChip } from "./ComposerProjectChip";
 import { ComposerPendingUserInputPanel } from "./ComposerPendingUserInputPanel";
 import { resolveComposerMenuActiveItemId } from "./composerMenuHighlight";
 import { buildPullRequestReferenceContext } from "../pullRequest/pullRequestDetail.logic";
@@ -4482,6 +4483,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
 
               {composerAttachmentFileList}
 
+              {props.projectRouteKey !== null ? (
+                <CodingConfirmationCard routeKey={props.projectRouteKey} />
+              ) : null}
+
               <div
                 className={cn(
                   "relative transition-opacity duration-150",
@@ -4704,7 +4709,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     onToggleKeepFullHistory={props.onToggleKeepFullHistory}
                   >
                     {props.projectRouteKey !== null && multipleModelSelections === null ? (
-                      <ComposerProjectRouteToggle
+                      <ComposerProjectChip
                         environmentId={environmentId}
                         routeKey={props.projectRouteKey}
                       />

@@ -26,7 +26,7 @@ import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
 import { useDraftEnvironmentRouting } from "./useDraftEnvironmentRouting";
 import { appAtomRegistry, AppAtomRegistryProvider } from "../../rpc/atomRegistry";
 import { readPendingWorkspaceDefault } from "../../lib/draftWorkspaceDefaults";
-import { draftFanoutSelectionsAtom } from "./chatViewSend";
+import { draftFanoutSelectionsAtom, draftProjectChoiceAtom } from "./chatViewSend";
 import { readProjects } from "../../state/entities";
 
 // SAFETY: tests fill these with fixtures before the hook reads them.
@@ -621,6 +621,27 @@ it("keeps the selected models when automatic routing picks another machine", asy
 
   await expect.element(screen.getByText(b)).toBeInTheDocument();
   await expect.element(screen.getByText("gpt-6.1-sol, gpt-6.1-luna")).toBeInTheDocument();
+});
+
+it("keeps the New project choice when the draft switches machine", async () => {
+  const { a, b, draftId, input, store } = fanoutSetup();
+
+  const threadId = input.draftThread!.threadId;
+
+  const choiceOn = (id: EnvironmentId) =>
+    draftProjectChoiceAtom(scopedThreadKey(scopeThreadRef(id, threadId)));
+
+  appAtomRegistry.set(choiceOn(a), { kind: "auto" });
+
+  await using screen = await render(
+    <Harness
+      input={{ ...input, automaticEnvironment: false, draftThread: store.getDraftSession(draftId) }}
+    />,
+  );
+
+  await screen.getByRole("button", { name: `Switch to ${b}` }).click();
+  await expect.element(screen.getByText(b)).toBeInTheDocument();
+  expect(appAtomRegistry.get(choiceOn(b))).toEqual({ kind: "auto" });
 });
 
 it.each([

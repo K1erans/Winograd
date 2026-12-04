@@ -1,5 +1,6 @@
 import {
   scopedProjectKey,
+  scopedThreadKey,
   scopeProjectRef,
   scopeThreadRef,
 } from "@t3tools/client-runtime/environment";
@@ -45,6 +46,7 @@ import {
   threadHasStarted,
 } from "../lib/chatThreadActions";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
+import { draftProjectChoiceAtom } from "../components/chat/chatViewSend";
 import { trackPendingWorkspaceDefault } from "../lib/draftWorkspaceDefaults";
 import { peekT3ProjectFile, readT3ProjectFile } from "../lib/t3ProjectFileDefaults";
 import { appAtomRegistry } from "../rpc/atomRegistry";
@@ -171,6 +173,13 @@ export function createNewThreadHandler(router: AnyRouter) {
       if (composerDraftHasUserContent(getComposerDraft(draftId))) return;
       setPrompt(draftId, options.prompt);
     };
+
+    // An opened or reused draft never keeps an earlier New's Auto; New writes its choice afterwards.
+    const resetProjectChoice = (threadId: ThreadId) =>
+      appAtomRegistry.set(
+        draftProjectChoiceAtom(scopedThreadKey(scopeThreadRef(projectRef.environmentId, threadId))),
+        { kind: "chat" },
+      );
 
     const currentRouteTarget = getCurrentRouteTarget();
 
@@ -429,6 +438,7 @@ export function createNewThreadHandler(router: AnyRouter) {
           threadId: emptyStoredDraftThread.threadId,
         };
 
+        resetProjectChoice(opened.threadId);
         seedPrompt(emptyStoredDraftThread.draftId);
         applyProjectFile?.(emptyStoredDraftThread.draftId);
         const routeTargetAfterWrites = getCurrentRouteTarget();
@@ -473,6 +483,7 @@ export function createNewThreadHandler(router: AnyRouter) {
         interactionMode: latestActiveDraftThread.interactionMode,
         ...pickExplicitWorkspaceOptions(options),
       });
+      resetProjectChoice(latestActiveDraftThread.threadId);
       seedPrompt(currentRouteTarget.draftId);
 
       return Promise.resolve({
@@ -515,6 +526,7 @@ export function createNewThreadHandler(router: AnyRouter) {
         setModelSelection(draftId, modelSelectionOverride, { replaceOptions: true });
       }
 
+      resetProjectChoice(threadId);
       seedPrompt(draftId);
       defaultEnvMode?.applyProjectFile(draftId);
       await router.navigate({

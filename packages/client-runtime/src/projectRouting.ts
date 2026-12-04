@@ -2,7 +2,6 @@ import {
   type OrchestrationMessageContext,
   PROJECT_ROUTE_MESSAGE_MAX_LENGTH,
   type ProjectId,
-  type ProjectRouteMatch,
   type ProjectRouteResult,
 } from "@t3tools/contracts";
 
@@ -11,12 +10,26 @@ export type ProjectRouteNotice = "missingKey" | "keyRejected" | "unavailable";
 /** A routed New chat starts at most this many threads, one per project. */
 const MAX_ROUTED_PROJECTS = 3;
 
+/** What a New draft's first send starts: Jev or the last-used project decides, a chat, or one project. */
+export type DraftProjectChoice =
+  | { readonly kind: "auto" }
+  | { readonly kind: "chat" }
+  | { readonly kind: "project"; readonly projectId: ProjectId };
+
+export interface ProjectRouteTarget {
+  readonly projectId: ProjectId;
+  /** Jev's score when Jev picked it; null for the fallback or a chosen project. */
+  readonly score: number | null;
+}
+
 export type ProjectRoutePlan =
   | { readonly kind: "chat"; readonly notice: ProjectRouteNotice | null }
   | {
       readonly kind: "projects";
-      readonly primary: ProjectRouteMatch;
-      readonly others: ReadonlyArray<ProjectRouteMatch>;
+      /** Best first. One target unless Jev matched several (at most MAX_ROUTED_PROJECTS). */
+      readonly targets: readonly [ProjectRouteTarget, ...ProjectRouteTarget[]];
+      /** Why Jev did not decide, when the send fell back to the last-used project. */
+      readonly notice: ProjectRouteNotice | null;
     };
 
 /** The text Jev reads: the message trimmed and cut to the limit, or null when there is none to read. */
@@ -35,36 +48,70 @@ export function projectRouteMessage(text: string): string | null {
   return message === "" ? null : message;
 }
 
-export function shouldRouteFirstSend(input: {
+/** The send the app may start in a project: a New draft's first, plain, single-model send. */
+export function isRoutableFirstSend(input: {
   readonly isFirstSendFromDraft: boolean;
   readonly isScratchProject: boolean;
-  readonly serverRoutingEnabled: boolean;
-  readonly toggledOn: boolean;
-  readonly permitted: boolean;
   readonly isMultiModelSend: boolean;
   readonly isPlainAutoSend: boolean;
-  readonly message: string | null;
 }): boolean {
   return (
     input.isFirstSendFromDraft &&
     input.isScratchProject &&
-    input.serverRoutingEnabled &&
-    input.toggledOn &&
-    input.permitted &&
     !input.isMultiModelSend &&
-    input.isPlainAutoSend &&
+    input.isPlainAutoSend
+  );
+}
+
+/** A chosen project this machine does not know is treated as Auto. */
+export function effectiveDraftProjectChoice(
+  choice: DraftProjectChoice,
+  knownProjectIds: ReadonlySet<ProjectId>,
+): DraftProjectChoice {
+  return choice.kind === "project" && !knownProjectIds.has(choice.projectId)
+    ? { kind: "auto" }
+    : choice;
+}
+
+export function shouldAskJev(input: {
+  readonly choice: DraftProjectChoice;
+  readonly serverRoutingEnabled: boolean;
+  readonly permitted: boolean;
+  readonly message: string | null;
+}): boolean {
+  return (
+    input.choice.kind === "auto" &&
+    input.serverRoutingEnabled &&
+    input.permitted &&
     input.message !== null
   );
 }
 
-/** Where the message goes: up to three matched projects the client knows, best first, or the chat it already is. */
-export function planProjectRoute(
-  result: ProjectRouteResult,
-  knownProjectIds: ReadonlySet<ProjectId>,
-): ProjectRoutePlan {
+/** Where a New draft's first message goes: a chat, one chosen project, Jev's matches, or the last-used project. */
+export function planFirstSend(input: {
+  readonly choice: DraftProjectChoice;
+  /** Jev's answer, or null when Jev was not asked. */
+  readonly routeResult: ProjectRouteResult | null;
+  readonly knownProjectIds: ReadonlySet<ProjectId>;
+  /** The last-used project in this environment, or null when there is none. */
+  readonly fallbackProjectId: ProjectId | null;
+}): ProjectRoutePlan {
+  const { routeResult, knownProjectIds } = input;
+  const choice = effectiveDraftProjectChoice(input.choice, knownProjectIds);
+
+  if (choice.kind === "chat") return { kind: "chat", notice: null };
+
+  if (choice.kind === "project") {
+    return {
+      kind: "projects",
+      targets: [{ projectId: choice.projectId, score: null }],
+      notice: null,
+    };
+  }
+
   const seen = new Set<ProjectId>();
 
-  const matches = result.matches.filter((match) => {
+  const matches = (routeResult?.matches ?? []).filter((match) => {
     if (!knownProjectIds.has(match.projectId) || seen.has(match.projectId)) return false;
     seen.add(match.projectId);
 
@@ -73,12 +120,28 @@ export function planProjectRoute(
 
   const [primary, ...others] = matches.slice(0, MAX_ROUTED_PROJECTS);
 
-  if (primary) return { kind: "projects", primary, others };
+  if (primary) {
+    return {
+      kind: "projects",
+      targets: [primary, ...others],
+      notice: null,
+    };
+  }
 
-  return {
-    kind: "chat",
-    notice: result.skipped === undefined || result.skipped === "disabled" ? null : result.skipped,
-  };
+  const skipped = routeResult?.skipped;
+
+  if (routeResult !== null && skipped === undefined) return { kind: "chat", notice: null };
+
+  const notice = skipped === undefined || skipped === "disabled" ? null : skipped;
+
+  const fallback =
+    input.fallbackProjectId !== null && knownProjectIds.has(input.fallbackProjectId)
+      ? input.fallbackProjectId
+      : null;
+
+  return fallback === null
+    ? { kind: "chat", notice }
+    : { kind: "projects", targets: [{ projectId: fallback, score: null }], notice };
 }
 
 /** The first message of a routed thread carries Jev's score, whether or not it had other context. */

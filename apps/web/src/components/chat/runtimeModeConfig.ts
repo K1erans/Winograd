@@ -2,11 +2,15 @@ import {
   managedRuntimeModeDenial,
   providerRuntimeModeLimitMessage,
 } from "@t3tools/client-runtime/contract-labels";
-import type {
-  ManagedPolicySummary,
-  ProviderRuntimeModeLimit,
-  RuntimeMode,
+import {
+  clampManagedRuntimeMode,
+  type ManagedPolicySummary,
+  type ProjectId,
+  type ProviderRuntimeModeLimit,
+  type RuntimeMode,
+  type ServerSettings,
 } from "@t3tools/contracts";
+import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { msg } from "gt-react";
 import { m, type MessageResolver } from "~/i18n/messages";
 import {
@@ -58,6 +62,21 @@ export function resolveCompatibleRuntimeMode(
       : runtimeModeOptions;
 
   return { modes, mode: modes.includes(runtimeMode) ? runtimeMode : (modes[0] ?? runtimeMode) };
+}
+
+/** The level a thread started in `projectId` runs at: project default -> global default, narrowed to what the provider supports, then clamped to the managed ceiling. */
+export function projectThreadRuntimeMode(input: {
+  readonly settings: ServerSettings;
+  readonly projectId: ProjectId;
+  readonly supportedRuntimeModes: ReadonlyArray<RuntimeMode> | undefined;
+  readonly managedPolicy: ManagedPolicySummary | undefined;
+}): RuntimeMode {
+  const { modes, mode } = resolveCompatibleRuntimeMode(
+    resolveProjectSettings(input.settings, input.projectId).settings.defaultRuntimeMode,
+    input.supportedRuntimeModes,
+  );
+
+  return clampManagedRuntimeMode(input.managedPolicy, mode, modes) ?? mode;
 }
 
 /**

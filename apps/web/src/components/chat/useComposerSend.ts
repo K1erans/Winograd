@@ -24,6 +24,7 @@ import { isSkillReloadCommand } from "@t3tools/client-runtime/providerSkills";
 import {
   AuthOrchestrationOperateScope,
   DEFAULT_MODEL,
+  DEFAULT_SERVER_SETTINGS,
   type EnvironmentId,
   type ModelSelection,
   type PreviewAnnotationPayload,
@@ -114,15 +115,21 @@ import { useMultipleModelSend } from "./useMultipleModelSend";
 import {
   knownRoutableProjectIds,
   notifyProjectRouteNotice,
-  type ProjectsRoutePlan,
+  type ProjectSendTarget,
+  readFallbackProjectId,
   useProjectRouteSend,
 } from "./useProjectRouteSend";
 import {
-  planProjectRoute,
+  effectiveDraftProjectChoice,
+  isRoutableFirstSend,
+  planFirstSend,
   type ProjectRouteNotice,
   projectRouteMessage,
-  shouldRouteFirstSend,
+  shouldAskJev,
 } from "@t3tools/client-runtime/project-routing";
+import { ensureCodingConfirmed } from "./codingConfirmation";
+import { projectThreadRuntimeMode } from "./runtimeModeConfig";
+import { readProject } from "../../state/entities";
 import { projectEnvironment } from "../../state/projects";
 import type { SideChatMessage } from "./useSideChat";
 import { type ComposerDispatchMode } from "@t3tools/client-runtime/state/composer-dispatch";
@@ -151,7 +158,7 @@ import {
 } from "@t3tools/shared/composerContextReferences";
 import {
   draftFanoutSelectionsAtom,
-  draftProjectRoutingAtom,
+  draftProjectChoiceAtom,
   draftSendState,
   type MultipleModelTarget,
   resolveMultipleModelTargets,
@@ -449,7 +456,6 @@ export function useComposerSend(input: ComposerSendInput) {
     composerDraftTarget,
     composerRef,
     promptRef,
-    runtimeMode,
     resetLocalDispatch,
     setThreadError,
   });
@@ -1342,19 +1348,15 @@ export function useComposerSend(input: ComposerSendInput) {
       // Uploads finish after the message shows as sending; the turn starts once they land.
       if (turnUsesAttachmentUploads) startDraftAttachmentUploads(composerAttachmentsSnapshot);
 
-      // Only a New chat's first plain send asks Jev; the environment is the one this send goes to.
-      let projectRoutePlan: ProjectsRoutePlan | null = null;
+      // Only a New chat's first plain send may start in projects; the environment is the one this send goes to.
+      let projectSendTargets: readonly [ProjectSendTarget, ...ProjectSendTarget[]] | null = null;
       let projectRouteNotice: ProjectRouteNotice | null = null;
+      let projectSendNotice: ProjectRouteNotice | null = null;
 
       if (
-        shouldRouteFirstSend({
+        isRoutableFirstSend({
           isFirstSendFromDraft: isLocalDraftThread && draftId !== null,
           isScratchProject: activeProjectIsScratch,
-          serverRoutingEnabled:
-            appAtomRegistry.get(serverEnvironment.settingsValueAtom(environmentId))?.projectRouting
-              .enabled === true,
-          toggledOn: appAtomRegistry.get(draftProjectRoutingAtom(routeThreadKey)),
-          permitted: appAtomRegistry.get(projectEnvironment.route.permissionAtom(environmentId)),
           isMultiModelSend: multipleModelSelections !== null,
           isPlainAutoSend:
             !directAnnotation &&
@@ -1362,28 +1364,104 @@ export function useComposerSend(input: ComposerSendInput) {
             dispatchMode === "auto" &&
             submissionIntent === "foreground" &&
             composerPreviewAnnotations.length === 0,
-          message: projectRouteMessage(messageTextForSend),
         })
       ) {
-        const showsRouteWait = isCurrentRouteThread();
+        const knownProjectIds = knownRoutableProjectIds(environmentId);
 
-        if (showsRouteWait) beginLocalDispatch({ submissionIntent });
-
-        const routePlan = planProjectRoute(
-          await requestRoute(messageTextForSend),
-          knownRoutableProjectIds(environmentId),
+        const choice = effectiveDraftProjectChoice(
+          appAtomRegistry.get(draftProjectChoiceAtom(routeThreadKey)),
+          knownProjectIds,
         );
 
-        if (showsRouteWait && isCurrentRouteThread()) resetLocalDispatch();
+        const jevMessage = projectRouteMessage(messageTextForSend);
 
-        if (routePlan.kind === "projects") projectRoutePlan = routePlan;
-        else projectRouteNotice = routePlan.notice;
+        let routeResult: Awaited<ReturnType<typeof requestRoute>> | null = null;
+
+        if (
+          jevMessage !== null &&
+          shouldAskJev({
+            choice,
+            serverRoutingEnabled:
+              appAtomRegistry.get(serverEnvironment.settingsValueAtom(environmentId))
+                ?.projectRouting.enabled === true,
+            permitted: appAtomRegistry.get(projectEnvironment.route.permissionAtom(environmentId)),
+            message: jevMessage,
+          })
+        ) {
+          const showsRouteWait = isCurrentRouteThread();
+
+          if (showsRouteWait) beginLocalDispatch({ submissionIntent });
+          routeResult = await requestRoute(jevMessage);
+
+          if (showsRouteWait && isCurrentRouteThread()) resetLocalDispatch();
+        }
+
+        const routePlan = planFirstSend({
+          choice,
+          routeResult,
+          knownProjectIds,
+          fallbackProjectId: readFallbackProjectId(environmentId),
+        });
+
+        if (routePlan.kind === "projects") {
+          const settings =
+            appAtomRegistry.get(serverEnvironment.settingsValueAtom(environmentId)) ??
+            DEFAULT_SERVER_SETTINGS;
+
+          const managedPolicy =
+            readEnvironmentPresentation(environmentId)?.serverConfig?.managedPolicy;
+
+          const supportedRuntimeModes = providerInstanceEntries.find(
+            (entry) => entry.instanceId === ctxSelectedModelSelection.instanceId,
+          )?.snapshot.supportedRuntimeModes;
+
+          const [firstTarget, ...otherTargets] = routePlan.targets.map((target) => ({
+            ...target,
+            runtimeMode: projectThreadRuntimeMode({
+              settings,
+              projectId: target.projectId,
+              supportedRuntimeModes,
+              managedPolicy,
+            }),
+          }));
+
+          const targets: readonly [ProjectSendTarget, ...ProjectSendTarget[]] = [
+            firstTarget!,
+            ...otherTargets,
+          ];
+
+          // The send stays in flight while the card waits, so a second send cannot start.
+          const answer = await ensureCodingConfirmed({
+            environmentId,
+            routeKey: routeThreadKey,
+            projects: targets.map((target) => ({
+              projectId: target.projectId,
+              title:
+                readProject(scopeProjectRef(environmentId, target.projectId))?.title ??
+                m(msg("this project")),
+              runtimeMode: target.runtimeMode,
+            })),
+          });
+
+          if (answer === "cancel") {
+            sendInFlightRef.current = false;
+
+            return;
+          }
+
+          if (answer === "start") {
+            projectSendTargets = targets;
+            projectSendNotice = routePlan.notice;
+          }
+        } else {
+          projectRouteNotice = routePlan.notice;
+        }
       }
 
       if (
         isCurrentRouteThread() &&
         multipleModelSelections === null &&
-        projectRoutePlan === null &&
+        projectSendTargets === null &&
         shouldDockDraftHeroForSubmission({ isDraftHeroState, activeThreadKey, submissionIntent }) &&
         activeThreadKey
       ) {
@@ -1417,7 +1495,7 @@ export function useComposerSend(input: ComposerSendInput) {
         return;
       }
 
-      if (projectRouteNotice !== null) notifyProjectRouteNotice(projectRouteNotice);
+      if (projectRouteNotice !== null) notifyProjectRouteNotice(projectRouteNotice, null);
 
       if (
         !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope) ||
@@ -1675,10 +1753,11 @@ export function useComposerSend(input: ComposerSendInput) {
         ctxSelectedModelSelection.options,
       );
 
-      if (projectRoutePlan !== null) {
+      if (projectSendTargets !== null) {
         await sendToProjects({
           threadId: threadIdForSend,
-          plan: projectRoutePlan,
+          targets: projectSendTargets,
+          notice: projectSendNotice,
           modelSelection: threadCreateModelSelection,
           messageText: outgoingMessageText,
           sendSnapshot,

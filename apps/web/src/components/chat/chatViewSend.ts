@@ -10,6 +10,7 @@ import {
   wasBootstrapThreadDeleted,
   wasBootstrapThreadNotCreated,
 } from "@t3tools/client-runtime/errors";
+import type { DraftProjectChoice } from "@t3tools/client-runtime/project-routing";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-react";
 import {
@@ -58,9 +59,10 @@ export const draftFanoutSelectionsAtom = Atom.family((_routeKey: string) =>
   Atom.make<ReadonlyArray<ModelSelection> | null>(null).pipe(Atom.keepAlive),
 );
 
-// Whether this New chat's first message is routed to projects by Jev; kept per route like the above.
-export const draftProjectRoutingAtom = Atom.family((_routeKey: string) =>
-  Atom.make(true).pipe(Atom.keepAlive),
+// Default chat: only New and chat.new opt a draft into Auto, so triage, prompt links and
+// "start without a project" drafts never start in a project. Kept per route like the above.
+export const draftProjectChoiceAtom = Atom.family((_routeKey: string) =>
+  Atom.make<DraftProjectChoice>({ kind: "chat" }).pipe(Atom.keepAlive),
 );
 
 // True while Jev is being asked, so the toggle can say so.

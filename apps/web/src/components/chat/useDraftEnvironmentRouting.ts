@@ -45,7 +45,7 @@ import { trackPendingWorkspaceDefault } from "../../lib/draftWorkspaceDefaults";
 import { vcsEnvironment } from "../../state/vcs";
 import { resolveDefaultWorktreeBaseBranch } from "../BranchToolbar.logic";
 import { seedDraftModelSelection } from "../../lib/seedDraftModelSelection";
-import { draftFanoutSelectionsAtom } from "./chatViewSend";
+import { draftFanoutSelectionsAtom, draftProjectChoiceAtom } from "./chatViewSend";
 import { Predicate } from "effect";
 
 interface DraftEnvironmentRoutingInput {
@@ -69,19 +69,24 @@ interface DraftEnvironmentRoutingInput {
   readonly sendInFlightRef: { readonly current: boolean };
 }
 
-// Multiple-model selections are kept per route, so a draft moving machine takes them along.
-function carryFanoutSelections(
+// Multiple-model selections and the New project choice are kept per route, so a draft moving
+// machine takes them along.
+function carryRouteState(
   draft: Pick<DraftSessionState, "environmentId" | "threadId">,
   environmentId: EnvironmentId,
 ) {
   if (draft.environmentId === environmentId) return;
 
-  const selectionsOn = (id: EnvironmentId) =>
-    draftFanoutSelectionsAtom(scopedThreadKey(scopeThreadRef(id, draft.threadId)));
+  const routeKeyOn = (id: EnvironmentId) => scopedThreadKey(scopeThreadRef(id, draft.threadId));
 
   appAtomRegistry.set(
-    selectionsOn(environmentId),
-    appAtomRegistry.get(selectionsOn(draft.environmentId)),
+    draftFanoutSelectionsAtom(routeKeyOn(environmentId)),
+    appAtomRegistry.get(draftFanoutSelectionsAtom(routeKeyOn(draft.environmentId))),
+  );
+
+  appAtomRegistry.set(
+    draftProjectChoiceAtom(routeKeyOn(environmentId)),
+    appAtomRegistry.get(draftProjectChoiceAtom(routeKeyOn(draft.environmentId))),
   );
 }
 
@@ -313,7 +318,7 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
       )
         return false;
 
-      carryFanoutSelections(originalDraft, target.environmentId);
+      carryRouteState(originalDraft, target.environmentId);
       // The send must read the target project's composer and provider context after retargeting.
       flushSync(() =>
         setDraftThreadContext(draftId, {
@@ -360,7 +365,7 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
 
     if (!draft) return;
     const projectRef = scopeProjectRef(target.environmentId, target.projectId);
-    carryFanoutSelections(draft, target.environmentId);
+    carryRouteState(draft, target.environmentId);
     setDraftThreadContext(draftId, {
       projectRef,
       environmentSelection: "auto",
@@ -573,7 +578,7 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
         if (nextPrompt !== prompt) setPrompt(draftId, nextPrompt);
       }
 
-      carryFanoutSelections(currentDraft, target.environmentId);
+      carryRouteState(currentDraft, target.environmentId);
 
       if (activeProjectIsScratch) {
         setLogicalProjectDraftThreadId(
