@@ -2,7 +2,6 @@
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
-import { Predicate } from "effect";
 
 export function remoteCacheUrl(root: string, env = process.env, home = NodeOS.homedir()) {
   if (env.VP_REMOTE_CACHE_URL) return env.VP_REMOTE_CACHE_URL;
@@ -19,9 +18,9 @@ export function remoteCacheUrl(root: string, env = process.env, home = NodeOS.ho
     const credential = credentials[endpoint];
 
     if (
-      !Predicate.isString(endpoint) ||
-      !Predicate.isString(credential?.name) ||
-      !Predicate.isString(credential.token)
+      typeof endpoint !== "string" ||
+      typeof credential?.name !== "string" ||
+      typeof credential.token !== "string"
     )
       return;
     const url = new URL(endpoint);

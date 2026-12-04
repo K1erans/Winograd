@@ -399,7 +399,8 @@ export default defineConfig({
       {
         // Sandboxed preloads cannot load node_modules, the web boot path runs before the app bundle,
         // WebView-injected scripts stay small, e2e scenarios pass callbacks into the page, and the
-        // startup profiler must not load what it measures, so these stay free of Effect.
+        // startup profiler must not load what it measures, and the task-cache lookup loads with this
+        // config before filtered CI installs provide Effect, so these stay free of Effect.
         files: [
           "apps/desktop/src/preload.ts",
           "apps/desktop/src/legacyLocalStorageMerge.ts",
@@ -408,6 +409,7 @@ export default defineConfig({
           "apps/desktop/src/preview/PickPreload.ts",
           "apps/desktop/src/preview/RecordingCursor.ts",
           "apps/web/src/bootstrap.ts",
+          "infra/task-cache/src/remoteCache.ts",
           "apps/web/src/lib/bootError.ts",
           "apps/web/src/lib/chunkReloadGuard.ts",
           "apps/mobile/src/features/browser/preview-stream.browser.ts",
