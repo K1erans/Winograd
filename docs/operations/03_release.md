@@ -2,12 +2,13 @@
 
 Unified release workflow: `.github/workflows/release.yml`. Beta is a product label, not a release channel—channels remain `stable` and `nightly` (plus `preview` for maintainer test builds).
 
-Releases run only in `K1erans/Winograd`, on GitHub-hosted runners. Without the Apple or Azure signing secrets, desktop builds ship unsigned; without relay and Clerk variables, T3 Connect is off. The npm `t3` launcher, hosted web, and marketing jobs belong to upstream and are skipped here. The repository is private, so macOS minutes bill at 10x: keep `PAUSE_NIGHTLY` set and dispatch nightlies by hand.
+Releases run only in `K1erans/Winograd`, on GitHub-hosted runners. Without the Apple or Azure signing secrets, desktop builds ship unsigned; without relay and Clerk variables, T3 Connect is off. The npm `t3` launcher, hosted web, and marketing jobs belong to upstream and are skipped here. The repository must stay public: installed apps read releases and the update feed without credentials, so a private repository fails every update check with a 404.
 
 ## Channels and triggers
 
 - **Stable (`channel=stable` on `main`, or pushing a `vX.Y.Z` tag):** Manual dispatch promotes the **latest published nightly commit** (not `main` HEAD) using its base version unless overridden. Pushing a `vX.Y.Z` tag ships that exact commit. Finalization commits version bumps to `main` using `RELEASE_APP_ID` / `RELEASE_APP_PRIVATE_KEY`.
 - **Nightly (scheduled every 30 min when new commits exist and >=6 h elapsed, or manual `channel=nightly` on `main`):** Publishes a GitHub prerelease, `nightly` desktop updater channel, `nightly` npm dist-tag, hosted `nightly` web alias, and marketing site. Does not bump versions on `main`.
+  - Scheduled nightlies always run the release tests and publish nothing if they fail; only a manual non-stable dispatch can pass `skip_tests`.
   - Pause/resume automatic nightlies: `gh variable set PAUSE_NIGHTLY -b true -R K1erans/Winograd` / `gh variable delete PAUSE_NIGHTLY -R K1erans/Winograd`.
 - **Preview (`channel=preview`, any branch—default dispatch channel):** Exercises build, signing, notarization, and smoke tests into a **draft** GitHub release and skips npm, web, AUR, and announcements. **Never publish a preview draft or push a test tag**—there is no dry-run tag path (any non-nightly `v*` tag publishes stable), and published preview tags hide nightlies from the update feed. Rebase onto `main` before dispatching `preview`.
 - **PR macOS previews:** Applying the `preview:mac` label triggers a two-workflow split (`desktop-macos-preview.yml` builds the untrusted JS bundle; `desktop-macos-preview-publish.yml` checks author trust against `main`'s `.github/VOUCHED.td`, packages/signs using `main`, and publishes to rolling `desktop-preview`). One-shot per commit; label is removed automatically.
