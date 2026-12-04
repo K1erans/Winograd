@@ -16,6 +16,7 @@ import {
   EnvironmentId,
   ForwardCompatibleNullable,
   ForwardCompatibleOptional,
+  NonNegativeInt,
   OmittedWhenNull,
   ProjectId,
   ThreadId,
@@ -29,6 +30,10 @@ import { containsSecretReference, SettingsSecretValue } from "./settingsSecretVa
 import { EnvironmentMachineKind, ThreadEnvMode, WorktreeSubmodules } from "./environment.ts";
 import { KeybindingShortcut } from "./keybindings.ts";
 import {
+  DEFAULT_LOCAL_MIRROR_FILTER_OVERRIDES,
+  LocalMirrorFilterOverridesSchema,
+} from "./localMirror.ts";
+import {
   CustomModelSetting,
   DEFAULT_TEXT_GENERATION_MODEL,
   DEFAULT_TEXT_GENERATION_REASONING_EFFORT,
@@ -38,6 +43,7 @@ import { ModelSelection } from "./modelSelection.ts";
 import { ProjectScript, type ProjectMutation } from "./project.ts";
 import { DEFAULT_RUNTIME_MODE, RuntimeMode } from "./providerPolicy.ts";
 import { BrowserProfile, BrowserProfileId, DEFAULT_BROWSER_PROFILE_ID } from "./browserProfile.ts";
+import { CustomOpenProfiles } from "./customOpenProfile.ts";
 import {
   BrowserRecordingFrameRate,
   DEFAULT_BROWSER_RECORDING_FRAME_RATE,
@@ -495,6 +501,8 @@ export const VoiceTranscriptionDestination = Schema.Union([
 
 export type VoiceTranscriptionDestination = typeof VoiceTranscriptionDestination.Type;
 
+export const DEFAULT_LOCAL_MIRROR_MAX_CACHE_BYTES = 5 * 1024 * 1024 * 1024;
+
 export const ClientSettingsSchema = Schema.Struct({
   notificationMode: NotificationMode.pipe(
     Schema.withDecodingDefault(Effect.succeed("off" as const)),
@@ -560,6 +568,18 @@ export const ClientSettingsSchema = Schema.Struct({
   browserDefaultProfileId: BrowserProfileId.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_BROWSER_PROFILE_ID)),
   ),
+
+  // Stored strictly in local client settings so remote repos/servers cannot inject launcher commands.
+  customOpenProfiles: CustomOpenProfiles.pipe(Schema.withDecodingDefault(Effect.succeed([]))),
+  preferSshOpen: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  localMirrorMaxCacheBytes: NonNegativeInt.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_LOCAL_MIRROR_MAX_CACHE_BYTES)),
+  ),
+  localMirrorAutoEvict: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  localMirrorSweepSingleFilesOnQuit: Schema.Boolean.pipe(
+    Schema.withDecodingDefault(Effect.succeed(true)),
+  ),
+  localMirrorPrewarmEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
 
   confirmQuit: QuitConfirmationModeSetting.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_QUIT_CONFIRMATION_MODE)),
@@ -1358,6 +1378,7 @@ export const PROJECT_SCOPED_SERVER_SETTING_KEYS = [
   "continueThreadsAfterServerUpdate",
   "responseStreamingMode",
   "speechProjectCustomWords",
+  "localMirrorFilter",
 ] as const;
 
 export type ProjectScopedServerSettingKey = (typeof PROJECT_SCOPED_SERVER_SETTING_KEYS)[number];
@@ -1408,6 +1429,7 @@ export const ProjectSettingsOverrides = Schema.Struct({
   continueThreadsAfterServerUpdate: Schema.optionalKey(Schema.Boolean),
   responseStreamingMode: Schema.optionalKey(ResponseStreamingMode),
   speechProjectCustomWords: Schema.optionalKey(SpeechCustomWords),
+  localMirrorFilter: Schema.optionalKey(LocalMirrorFilterOverridesSchema),
   providerInstances: Schema.optionalKey(
     Schema.Record(ProviderInstanceId, ProjectProviderInstanceOverride),
   ),
@@ -1617,6 +1639,9 @@ export const ServerSettings = Schema.Struct({
   ),
   // Vocabulary shared by everyone who dictates in a project; it lives with the project's environment.
   speechProjectCustomWords: SpeechCustomWords.pipe(Schema.withDecodingDefault(Effect.succeed([]))),
+  localMirrorFilter: LocalMirrorFilterOverridesSchema.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_LOCAL_MIRROR_FILTER_OVERRIDES)),
+  ),
   // Null follows textGenerationModelSelection; a selection pins transcript cleanup to its own model.
   speechPostProcessingModelSelection: Schema.NullOr(ModelSelection).pipe(
     Schema.withDecodingDefault(Effect.succeed(null)),
@@ -2156,6 +2181,7 @@ export const ServerSettingsPatch = Schema.Struct({
   speechAcceleration: Schema.optionalKey(SpeechAcceleration),
   speechModelUnloadTimeout: Schema.optionalKey(SpeechModelUnloadTimeout),
   speechProjectCustomWords: Schema.optionalKey(SpeechCustomWords),
+  localMirrorFilter: Schema.optionalKey(LocalMirrorFilterOverridesSchema),
   speechPostProcessingModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
   projectAgentBrowserAccessOverrides: Schema.optionalKey(
     Schema.Record(ProjectId, Schema.NullOr(Schema.Boolean)),
@@ -2392,6 +2418,12 @@ export const ClientSettingsPatch = Schema.Struct({
   browserAutoShowFloatingPreview: Schema.optionalKey(Schema.Boolean),
   browserProfiles: Schema.optionalKey(Schema.Array(BrowserProfile)),
   browserDefaultProfileId: Schema.optionalKey(BrowserProfileId),
+  customOpenProfiles: Schema.optionalKey(CustomOpenProfiles),
+  preferSshOpen: Schema.optionalKey(Schema.Boolean),
+  localMirrorMaxCacheBytes: Schema.optionalKey(NonNegativeInt),
+  localMirrorAutoEvict: Schema.optionalKey(Schema.Boolean),
+  localMirrorSweepSingleFilesOnQuit: Schema.optionalKey(Schema.Boolean),
+  localMirrorPrewarmEnabled: Schema.optionalKey(Schema.Boolean),
   confirmQuit: Schema.optionalKey(QuitConfirmationMode),
   confirmThreadArchive: Schema.optionalKey(Schema.Boolean),
   confirmTerminalClose: Schema.optionalKey(Schema.Boolean),

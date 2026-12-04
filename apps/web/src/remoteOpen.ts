@@ -11,6 +11,7 @@ import {
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import type * as Types from "effect/Types";
 import { Atom } from "effect/reactivity";
 import { useAtomValue } from "@effect/atom-react";
 
@@ -18,6 +19,7 @@ import { browserClientOs, type BrowserIdentity } from "~/connection/clientMetada
 import { isDesktopLocalConnectionTarget } from "~/connection/desktopLocal";
 import { isLoopbackHostname } from "~/environments/primary/target";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { environmentPresentations } from "~/state/presentation";
 import { hostEnvironmentIdAtom } from "~/state/primaryEnvironment";
 import { Predicate } from "effect";
@@ -38,6 +40,8 @@ export type RemoteOpenMode = RemoteOpenState["mode"];
 export interface RemoteOpenResolution {
   readonly state: RemoteOpenState;
   readonly isResolved: boolean;
+  readonly serverSupportsLocalMirror?: boolean;
+  readonly environmentLabel?: string;
 }
 
 const LOCAL_EXEC: RemoteOpenState = { mode: "local-exec" };
@@ -144,7 +148,7 @@ const remoteOpenResolutionAtom = Atom.family((environmentId: EnvironmentId) =>
       return UNRESOLVED_REMOTE_OPEN;
     }
 
-    const next: RemoteOpenResolution = {
+    const next: Types.Mutable<RemoteOpenResolution> = {
       state: resolveRemoteOpenState({
         target: entry.target,
         routes: connectionRoutes(entry),
@@ -155,10 +159,20 @@ const remoteOpenResolutionAtom = Atom.family((environmentId: EnvironmentId) =>
       isResolved: true,
     };
 
+    if (presentation?.serverConfig != null) {
+      next.serverSupportsLocalMirror = presentation.serverConfig.localMirror !== undefined;
+    }
+
+    if (entry.target.label) {
+      next.environmentLabel = entry.target.label;
+    }
+
     const previous = Option.getOrNull(get.self<RemoteOpenResolution>());
 
     return previous !== null &&
       previous.isResolved &&
+      previous.serverSupportsLocalMirror === next.serverSupportsLocalMirror &&
+      previous.environmentLabel === next.environmentLabel &&
       remoteOpenStatesEqual(previous.state, next.state)
       ? previous
       : next;
@@ -171,6 +185,14 @@ export function useRemoteOpenResolution(environmentId: EnvironmentId | null): Re
   return useAtomValue(
     environmentId === null ? UNRESOLVED_REMOTE_OPEN_ATOM : remoteOpenResolutionAtom(environmentId),
   );
+}
+
+export function readRemoteOpenResolution(
+  environmentId: EnvironmentId | null,
+): RemoteOpenResolution {
+  return environmentId === null
+    ? UNRESOLVED_REMOTE_OPEN
+    : appAtomRegistry.get(remoteOpenResolutionAtom(environmentId));
 }
 
 export function useRemoteOpenState(environmentId: EnvironmentId | null): RemoteOpenState {
@@ -203,6 +225,33 @@ const remoteCapableEditorsAtom = Atom.make((get): ReadonlyArray<EditorId> => {
 
 export function useRemoteCapableEditors(): ReadonlyArray<EditorId> {
   return useAtomValue(remoteCapableEditorsAtom);
+}
+
+export function readRemoteCapableEditors(): ReadonlyArray<EditorId> {
+  return appAtomRegistry.get(remoteCapableEditorsAtom);
+}
+
+// Probed once per page: installed local editors rarely change, and the probe inspects PATH.
+const desktopLocalEditorsAtom = Atom.make((get): ReadonlyArray<EditorId> => {
+  const probe =
+    typeof window !== "undefined" ? window.desktopBridge?.localLauncher?.probeEditors : undefined;
+
+  probe?.().then(
+    (ids) => {
+      if (ids.length > 0) get.setSelf(ids);
+    },
+    () => undefined,
+  );
+
+  return [];
+}).pipe(Atom.keepAlive, Atom.withLabel("desktop-local-editors"));
+
+export function useDesktopLocalEditors(): ReadonlyArray<EditorId> {
+  return useAtomValue(desktopLocalEditorsAtom);
+}
+
+export function readDesktopLocalEditors(): ReadonlyArray<EditorId> {
+  return appAtomRegistry.get(desktopLocalEditorsAtom);
 }
 
 /** Resolves false when the desktop refuses the URL, including unsupported editor schemes. */

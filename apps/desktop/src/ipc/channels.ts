@@ -163,3 +163,53 @@ export const COMPLETE_LEGACY_LOCAL_STORAGE_CHANNEL = "desktop:complete-legacy-lo
 export const RESTART_AUDIO_SERVICE_CHANNEL = "desktop:restart-audio-service";
 
 export const START_FILE_DRAG_CHANNEL = "desktop:start-file-drag";
+
+export const LOCAL_LAUNCHER_PROBE_EDITORS_CHANNEL = "desktop:local-launcher-probe-editors";
+export const LOCAL_LAUNCHER_OPEN_PATH_CHANNEL = "desktop:local-launcher-open-path";
+export const LOCAL_LAUNCHER_OPEN_PROFILE_CHANNEL = "desktop:local-launcher-open-profile";
+export const LOCAL_LAUNCHER_COPY_PATH_CHANNEL = "desktop:local-launcher-copy-path";
+export const LOCAL_LAUNCHER_OPEN_TERMINAL_CHANNEL = "desktop:local-launcher-open-terminal";
+
+export const LOCAL_MIRROR_MATERIALIZE_FILE_CHANNEL = "desktop:local-mirror-materialize-file";
+
+export const LOCAL_MIRROR_DOWNLOAD_SKIPPED_FILE_CHANNEL =
+  "desktop:local-mirror-download-skipped-file";
+
+export const LOCAL_MIRROR_CLOSE_FILE_CHANNEL = "desktop:local-mirror-close-file";
+export const LOCAL_MIRROR_LIST_STATUS_CHANNEL = "desktop:local-mirror-list-status";
+export const LOCAL_MIRROR_OPEN_WORKSPACE_CHANNEL = "desktop:local-mirror-open-workspace";
+export const LOCAL_MIRROR_STOP_MIRROR_CHANNEL = "desktop:local-mirror-stop-mirror";
+export const LOCAL_MIRROR_PAUSE_MIRROR_CHANNEL = "desktop:local-mirror-pause-mirror";
+export const LOCAL_MIRROR_RESUME_MIRROR_CHANNEL = "desktop:local-mirror-resume-mirror";
+export const LOCAL_MIRROR_GET_DIAGNOSTICS_CHANNEL = "desktop:local-mirror-get-diagnostics";
+export const LOCAL_MIRROR_GET_MIRROR_STATE_CHANNEL = "desktop:local-mirror-get-mirror-state";
+export const LOCAL_MIRROR_LIST_MIRRORS_CHANNEL = "desktop:local-mirror-list-mirrors";
+export const LOCAL_MIRROR_LIST_CONFLICTS_CHANNEL = "desktop:local-mirror-list-conflicts";
+export const LOCAL_MIRROR_GET_CONFLICT_DIFF_CHANNEL = "desktop:local-mirror-get-conflict-diff";
+export const LOCAL_MIRROR_RESOLVE_CONFLICT_CHANNEL = "desktop:local-mirror-resolve-conflict";
+export const LOCAL_MIRROR_CONFIRM_MASS_DELETE_CHANNEL = "desktop:local-mirror-confirm-mass-delete";
+export const LOCAL_MIRROR_ABORT_MASS_DELETE_CHANNEL = "desktop:local-mirror-abort-mass-delete";
+export const LOCAL_MIRROR_PIN_MIRROR_CHANNEL = "desktop:local-mirror-pin-mirror";
+export const LOCAL_MIRROR_REMOVE_MIRROR_CHANNEL = "desktop:local-mirror-remove-mirror";
+export const LOCAL_MIRROR_CLEAR_CACHE_CHANNEL = "desktop:local-mirror-clear-cache";
+export const LOCAL_MIRROR_GET_CACHE_STATS_CHANNEL = "desktop:local-mirror-get-cache-stats";
+export const LOCAL_MIRROR_PURGE_ENVIRONMENT_CHANNEL = "desktop:local-mirror-purge-environment";
+
+export const LOCAL_MIRROR_NOTIFY_WORKTREE_DELETED_CHANNEL =
+  "desktop:local-mirror-notify-worktree-deleted";
+
+export const LOCAL_MIRROR_ACCESS_REQUEST_CHANNEL = "desktop:local-mirror-access-request";
+export const LOCAL_MIRROR_ACCESS_RESOLVE_CHANNEL = "desktop:local-mirror-access-resolve";
+export const LOCAL_MIRROR_NOTIFY_ROUTE_CHANGE_CHANNEL = "desktop:local-mirror-notify-route-change";
+export const LOCAL_MIRROR_STATUS_CHANGE_CHANNEL = "desktop:local-mirror-status-change";
+export const LOCAL_MIRROR_MIRROR_STATE_CHANGE_CHANNEL = "desktop:local-mirror-mirror-state-change";
+
+export const LOCAL_MIRROR_CANCEL_OPEN_WORKSPACE_CHANNEL =
+  "desktop:local-mirror-cancel-open-workspace";
+
+export const LOCAL_MIRROR_OPEN_WORKSPACE_NOW_CHANNEL = "desktop:local-mirror-open-workspace-now";
+export const LOCAL_MIRROR_OPEN_PROGRESS_CHANNEL = "desktop:local-mirror-open-progress";
+export const LOCAL_MIRROR_PREWARM_PROJECT_CHANNEL = "desktop:local-mirror-prewarm-project";
+export const LOCAL_MIRROR_PREWARM_WORKTREE_CHANNEL = "desktop:local-mirror-prewarm-worktree";
+export const LOCAL_MIRROR_CANCEL_PREWARM_CHANNEL = "desktop:local-mirror-cancel-prewarm";
+export const LOCAL_MIRROR_SET_PREWARM_ENABLED_CHANNEL = "desktop:local-mirror-set-prewarm-enabled";

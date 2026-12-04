@@ -29,6 +29,15 @@ model.
   over authenticated HTTP so long-lived tokens never appear in socket URLs. DPoP RPC tickets stay
   proof-key bound at upgrade. A successful handshake grants no extra authority: every RPC declares
   and checks its required scope in [`RpcAuthorization.ts`](../../apps/server/src/auth/RpcAuthorization.ts).
+- **Local Mirror tickets and endpoints.** `/api/local-mirror/*` and `/ws/local-mirror` require
+  short-lived tickets issued for the `local-mirror` audience (`x-t3-local-mirror-ticket` or
+  `wsTicket`); legacy unbound tickets, `rpc`/`media` tickets, `mcp-client` sessions, and guest
+  tokens are rejected. Reads and watch subscriptions require `filesystem:read`; mutations
+  (`PUT`/`DELETE /api/local-mirror/file`, `POST /api/local-mirror/ops`) require `filesystem:write`.
+  Tickets minted from DPoP sessions stay proof-key bound with single-use `jti` replay checking per
+  request/upgrade, and tickets minted over HTTPS carry `requireTls` to prevent HTTPS-to-HTTP
+  downgrade. Long-lived `/ws/local-mirror` streams bind to `SessionStore.awaitInvalidation` so
+  revocation or expiry closes the socket (`4401`) immediately.
 - **Secret references need `providers:manage`.** A request that names a secret for the server to
   read needs `providers:manage` on top of its method's scope, whether the reference is saved in
   settings or used once, as in a secret request answered with a reference. Typed values need only
@@ -148,6 +157,10 @@ Projects are organizational boundaries, not filesystem sandboxes. `filesystem:re
 any file the server's OS user can read (for example, artifacts an agent writes in a temp directory,
 or a folder a worktree links in from outside it). Writes stay inside the workspace root, symlinks
 included; see [`WorkspaceFileSystem.ts`](../../apps/server/src/workspace/WorkspaceFileSystem.ts).
+Local Mirror routes (`/api/local-mirror/*` and `/ws/local-mirror`) tighten both reads and writes
+further via [`LocalMirrorWorkspaceFence.ts`](../../apps/server/src/localMirror/LocalMirrorWorkspaceFence.ts),
+fencing every operation to registered workspaces (`KnownWorkspaces`), enforcing `O_NOFOLLOW`/realpath
+checks, and hard-blocking VCS metadata (`.git`/`.hg`/`.svn`) and `ServerInternalPaths`.
 
 Signed asset URLs are bearer credentials for a single canonical file, rechecked by device/inode
 identity on serve ([`AssetAccess.ts`](../../apps/server/src/assets/AssetAccess.ts)). They never

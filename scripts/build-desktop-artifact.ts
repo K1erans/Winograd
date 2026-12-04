@@ -1171,6 +1171,10 @@ export const DESKTOP_EXTRA_RESOURCES = [
     from: "apps/desktop/prod-resources/resource-monitor",
     to: "resource-monitor",
   },
+  {
+    from: "apps/desktop/prod-resources/local-mirror-fs",
+    to: "local-mirror-fs",
+  },
 ] as const;
 
 export const LINUX_CAPTURE_EXTRA_RESOURCES = [
@@ -2552,27 +2556,28 @@ export const stageLinuxCaptureHelper = Effect.fn("stageLinuxCaptureHelper")(func
   }
 });
 
-export const stageResourceMonitor = Effect.fn("stageResourceMonitor")(function* (input: {
+const stageNativeRustHelper = Effect.fn("stageNativeRustHelper")(function* (input: {
   readonly repoRoot: string;
   readonly stageResourcesDir: string;
   readonly platform: typeof BuildPlatform.Type;
   readonly arch: typeof BuildArch.Type;
   readonly verbose: boolean;
+  readonly crateDir: string;
+  readonly resourceDirName: string;
+  readonly executableName: string;
+  readonly displayName: string;
+  readonly reuseEnvVar: string;
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const manifestPath = path.join(input.repoRoot, "native/resource-monitor/Cargo.toml");
-  const executableName = resourceMonitorExecutableName(input.platform);
+  const manifestPath = path.join(input.repoRoot, input.crateDir, "Cargo.toml");
   const rustTargets = resolveResourceMonitorRustTargets(input.platform, input.arch);
 
-  const reuseResourceMonitor = yield* Config.Boolean("T3CODE_DESKTOP_REUSE_RESOURCE_MONITOR").pipe(
-    Config.withDefault(false),
-  );
-
+  const reuseBinary = yield* Config.Boolean(input.reuseEnvVar).pipe(Config.withDefault(false));
   const builtBinaries: string[] = [];
 
   for (const rustTarget of rustTargets) {
-    if (!reuseResourceMonitor) {
+    if (!reuseBinary) {
       const spawnCommand = yield* resolveSpawnCommand("cargo", [
         "build",
         "--locked",
@@ -2589,7 +2594,7 @@ export const stageResourceMonitor = Effect.fn("stageResourceMonitor")(function* 
           shell: spawnCommand.shell,
         }),
         {
-          label: `cargo build resource monitor (${rustTarget})`,
+          label: `cargo build ${input.displayName} (${rustTarget})`,
           verbose: input.verbose,
         },
       );
@@ -2597,10 +2602,11 @@ export const stageResourceMonitor = Effect.fn("stageResourceMonitor")(function* 
 
     const binaryPath = path.join(
       input.repoRoot,
-      "native/resource-monitor/target",
+      input.crateDir,
+      "target",
       rustTarget,
       "release",
-      executableName,
+      input.executableName,
     );
 
     if (!(yield* fs.exists(binaryPath))) {
@@ -2612,15 +2618,15 @@ export const stageResourceMonitor = Effect.fn("stageResourceMonitor")(function* 
       });
     }
 
-    if (reuseResourceMonitor) {
-      yield* Effect.log(`[desktop-artifact] Reusing cached resource monitor (${rustTarget}).`);
+    if (reuseBinary) {
+      yield* Effect.log(`[desktop-artifact] Reusing cached ${input.displayName} (${rustTarget}).`);
     }
 
     builtBinaries.push(binaryPath);
   }
 
-  const destinationDirectory = path.join(input.stageResourcesDir, "resource-monitor");
-  const destinationPath = path.join(destinationDirectory, executableName);
+  const destinationDirectory = path.join(input.stageResourcesDir, input.resourceDirName);
+  const destinationPath = path.join(destinationDirectory, input.executableName);
   yield* fs.remove(destinationDirectory, { recursive: true, force: true }).pipe(Effect.ignore);
   yield* fs.makeDirectory(destinationDirectory, { recursive: true });
 
@@ -2630,7 +2636,7 @@ export const stageResourceMonitor = Effect.fn("stageResourceMonitor")(function* 
     yield* runCommand(
       ChildProcess.make("lipo", ["-create", ...builtBinaries, "-output", destinationPath]),
       {
-        label: "lipo resource monitor universal binary",
+        label: `lipo ${input.displayName} universal binary`,
         verbose: input.verbose,
       },
     );
@@ -2639,6 +2645,40 @@ export const stageResourceMonitor = Effect.fn("stageResourceMonitor")(function* 
   if (input.platform !== "win") {
     yield* fs.chmod(destinationPath, 0o755);
   }
+});
+
+export const stageResourceMonitor = Effect.fn("stageResourceMonitor")(function* (input: {
+  readonly repoRoot: string;
+  readonly stageResourcesDir: string;
+  readonly platform: typeof BuildPlatform.Type;
+  readonly arch: typeof BuildArch.Type;
+  readonly verbose: boolean;
+}) {
+  yield* stageNativeRustHelper({
+    ...input,
+    crateDir: "native/resource-monitor",
+    resourceDirName: "resource-monitor",
+    executableName: resourceMonitorExecutableName(input.platform),
+    displayName: "resource monitor",
+    reuseEnvVar: "T3CODE_DESKTOP_REUSE_RESOURCE_MONITOR",
+  });
+});
+
+const stageLocalMirrorFs = Effect.fn("stageLocalMirrorFs")(function* (input: {
+  readonly repoRoot: string;
+  readonly stageResourcesDir: string;
+  readonly platform: typeof BuildPlatform.Type;
+  readonly arch: typeof BuildArch.Type;
+  readonly verbose: boolean;
+}) {
+  yield* stageNativeRustHelper({
+    ...input,
+    crateDir: "native/local-mirror-fs",
+    resourceDirName: "local-mirror-fs",
+    executableName: input.platform === "win" ? "local-mirror-fs.exe" : "local-mirror-fs",
+    displayName: "local-mirror-fs",
+    reuseEnvVar: "T3CODE_DESKTOP_REUSE_LOCAL_MIRROR_FS",
+  });
 });
 
 export const stageBrowserSecret = Effect.fn("stageBrowserSecret")(function* (input: {
@@ -4184,6 +4224,14 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
   }
 
   yield* stageResourceMonitor({
+    repoRoot,
+    stageResourcesDir,
+    platform: options.platform,
+    arch: options.arch,
+    verbose: options.verbose,
+  });
+
+  yield* stageLocalMirrorFs({
     repoRoot,
     stageResourcesDir,
     platform: options.platform,

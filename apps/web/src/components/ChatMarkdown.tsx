@@ -114,6 +114,7 @@ import { type MediaActionSource } from "./media/MediaActions";
 import { useFileDownload } from "./files/useFileDownload";
 import { resolveProtocolRelativeMediaUrl } from "./media/mediaContent";
 import {
+  revealInFileExplorerLabel,
   revealInFileExplorerLabelForKind,
   revealInFileExplorerLabelForOs,
 } from "./preview/fileExplorerLabel";
@@ -127,9 +128,9 @@ import { stackedThreadToast, toastManager } from "./ui/toast";
 import { recordVisitForThread } from "../browserHistoryStore";
 import { contextMenuSourceOf, openContextMenuFromKeyboard } from "../contextMenuSource";
 import {
-  PreferredEditorEnvironmentRequiredError,
+  parseCustomOpenProfileTargetId,
   useOpenInPreferredEditor,
-  usePreferredEditor,
+  usePreferredOpenTarget,
 } from "../editorPreferences";
 import { openInEditorMenuLabel } from "../editorLabels";
 import { resolveDiffThemeName } from "../lib/diffRendering";
@@ -154,14 +155,14 @@ import { readLocalApi } from "../localApi";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { hostEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { cn } from "../lib/utils";
-import { resolveRemoteOpenState, useRemoteOpenResolution } from "../remoteOpen";
+import { resolveOpenInAvailableEditors, useOpenInDispatch } from "../openInDispatch";
+import { resolveRemoteOpenState } from "../remoteOpen";
 import { rightPanelHostRef, useRightPanelStore } from "../rightPanelStore";
 import { useOpenIssueLink } from "../lib/openIssueLink";
 import { issueTrackerEnvironment } from "../state/issueTrackers";
 import { useEnvironmentQuery } from "../state/query";
 import { readThreadShell, useProjects } from "../state/entities";
 import { serverEnvironment } from "../state/server";
-import { shellEnvironment } from "../state/shell";
 import { assetEnvironment } from "../state/assets";
 import {
   readEnvironmentScope,
@@ -229,7 +230,6 @@ import {
 } from "./chat/ChatMarkdownMedia";
 import { MarkdownExternalLinkContent } from "./chat/MarkdownExternalLink";
 import { MarkdownFileLink } from "./chat/MarkdownFileLink";
-import { canUseMarkdownFileShellActions } from "./chat/MarkdownFileLink.logic";
 import { handleMarkdownFragmentClick } from "./chat/markdownFragments";
 import { hastHasText, hastPlainTextDeep, plainHastText } from "./chat/markdownHast.logic";
 import {
@@ -720,12 +720,10 @@ function useChatMarkdownState(
   const canOperateHost = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const canOperatePreview = useEnvironmentScope(environmentId, AuthPreviewOperateScope);
   const isClientHost = useAtomValue(clientHostEnvironmentAtom(environmentId));
-  const remoteOpen = useRemoteOpenResolution(environmentId);
-  const downloadFile = useFileDownload(environmentId);
 
-  const canUseShellActions =
-    canOperateHost &&
-    canUseMarkdownFileShellActions(environmentId, remoteOpen.state.mode, remoteOpen.isResolved);
+  const openIn = useOpenInDispatch(environmentId, { reportFailure: false });
+
+  const downloadFile = useFileDownload(environmentId);
 
   const openMarkdownMedia = (
     source: string,
@@ -823,36 +821,65 @@ function useChatMarkdownState(
         : null,
     ).data ?? undefined;
 
-  const [preferredEditor] = usePreferredEditor(availableEditors);
-  const preferredEditorMenuLabel = openInEditorMenuLabel(preferredEditor, messages);
-  const openInPreferredEditor = useOpenInPreferredEditor(environmentId, availableEditors, cwd);
+  const isLocalMirror = openIn.mode.kind === "local-mirror";
 
-  const openInEditor = useAtomCommand(shellEnvironment.openInEditor, {
-    reportFailure: false,
+  const effectiveEditors = resolveOpenInAvailableEditors({
+    mode: openIn.mode,
+    serverAvailableEditors: availableEditors,
+    remoteCapableEditors: openIn.remoteCapableEditors,
+    desktopLocalEditors: openIn.desktopLocalEditors,
   });
 
-  const revealFileInFileManager = (filePath: string) => {
-    if (environmentId === null) {
-      return Promise.resolve(
-        AsyncResult.failure<void, PreferredEditorEnvironmentRequiredError>(
-          Cause.fail(new PreferredEditorEnvironmentRequiredError({ targetPath: filePath })),
-        ),
-      );
-    }
+  const { customProfiles } = openIn;
 
-    if (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) {
-      return Promise.resolve(
-        AsyncResult.failure<void, Error>(
-          Cause.fail(new Error(gt("This connection cannot reveal files on this environment."))),
-        ),
-      );
-    }
+  const canOpenFileInEditor =
+    openIn.mode.kind === "local-exec" ||
+    (isLocalMirror && (effectiveEditors.length > 0 || customProfiles.length > 0)) ||
+    (openIn.mode.kind === "remote-ssh" && effectiveEditors.length > 0);
 
-    return openInEditor({
-      environmentId,
-      input: { cwd: filePath, editor: "file-manager", reveal: true },
+  const effectiveRevealLabel = isLocalMirror
+    ? revealInFileExplorerLabel(navigator.platform, messages)
+    : revealInFileManagerLabel;
+
+  const canRevealFile =
+    (openIn.mode.kind === "local-exec" && revealInFileManagerLabel !== undefined) || isLocalMirror;
+
+  const [preferredTarget] = usePreferredOpenTarget(effectiveEditors, customProfiles);
+  const preferredProfileId = parseCustomOpenProfileTargetId(preferredTarget);
+
+  const preferredProfile =
+    preferredProfileId !== null
+      ? customProfiles.find((profile) => profile.id === preferredProfileId)
+      : undefined;
+
+  const preferredEditorMenuLabel =
+    preferredProfile !== undefined
+      ? gt("Open in {editor}", { editor: preferredProfile.name })
+      : openInEditorMenuLabel(
+          // SAFETY: when preferredProfile is undefined, preferredTarget is null or a built-in EditorId.
+          preferredProfileId === null ? (preferredTarget as EditorId | null) : null,
+          messages,
+        );
+
+  const openInPreferredEditor = useOpenInPreferredEditor(environmentId, availableEditors, cwd);
+
+  const revealFileInFileManager = (filePath: string) =>
+    openIn.dispatch({
+      action: "open-editor",
+      targetPath: filePath,
+      editor: "file-manager",
+      isFile: true,
+      reveal: true,
+      ...(cwd && { workspaceRoot: cwd }),
     });
-  };
+
+  const copyLocalFilePath = (filePath: string) =>
+    openIn.dispatch({
+      action: "copy-local-path",
+      targetPath: filePath,
+      isFile: true,
+      ...(cwd && { workspaceRoot: cwd }),
+    });
 
   const diffThemeName = resolveDiffThemeName(resolvedTheme);
 
@@ -1151,10 +1178,9 @@ function useChatMarkdownState(
     const isAppBundle = isMacOS && fileLinkMeta.filePath.endsWith(".app");
 
     const canOpenApp =
-      environmentId !== null &&
       isAppBundle &&
       isClientHost &&
-      canOperateHost &&
+      openIn.mode.kind === "local-exec" &&
       availableEditors.includes("file-manager");
 
     const mediaPath = mediaSource ?? fileLinkMeta.filePath;
@@ -1197,14 +1223,16 @@ function useChatMarkdownState(
         onOpen={
           canOpenApp
             ? async () =>
-                openInEditor({
-                  environmentId,
-                  input: { cwd: (await resolveHostPath()).absolutePath, editor: "file-manager" },
+                openIn.dispatch({
+                  action: "open-editor",
+                  targetPath: (await resolveHostPath()).absolutePath,
+                  editor: "file-manager",
                 })
-            : canUseShellActions
+            : canOpenFileInEditor
               ? async () =>
                   openInPreferredEditor(
                     markdownFileEditorTarget(fileLinkMeta, await resolveHostPath()),
+                    { isFile: true },
                   )
               : undefined
         }
@@ -1222,11 +1250,16 @@ function useChatMarkdownState(
         }
         openInEditorMenuLabel={canOpenApp ? gt("Open app") : preferredEditorMenuLabel}
         onReveal={
-          canUseShellActions && revealInFileManagerLabel !== undefined
+          canRevealFile
             ? async () => revealFileInFileManager((await resolveHostPath()).absolutePath)
             : undefined
         }
-        revealLabel={revealInFileManagerLabel}
+        revealLabel={effectiveRevealLabel}
+        onCopyLocalPath={
+          isLocalMirror && cwd && !isAppBundle
+            ? async () => copyLocalFilePath((await resolveHostPath()).absolutePath)
+            : undefined
+        }
         onDownload={
           downloadFile && cwd && !isAppBundle
             ? () =>

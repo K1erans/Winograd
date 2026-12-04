@@ -1537,11 +1537,17 @@ function FilePreviewPanelContent({
 
   const hostFolderPath = isFolder && isHostFile ? relativePath : null;
 
+  const canRevealLocallyViaMirror =
+    remoteOpenState.mode !== "local-exec" &&
+    typeof window !== "undefined" &&
+    window.desktopBridge?.localMirror !== undefined &&
+    serverConfig?.localMirror !== undefined;
+
   // A chat-linked folder reads as a file until its read settles, and a trail only implies a folder.
   const fileManagerAction = fileManagerActionForPath({
     isFolder: relativePath === null || file.isNotFile,
     isSettled: file.data !== null || file.error !== null,
-    canReveal: serverConfig?.shellRevealInFileManager === true,
+    canReveal: serverConfig?.shellRevealInFileManager === true || canRevealLocallyViaMirror,
   });
 
   // Everything preview-related keys off previewPath; a folder has no preview.
@@ -1879,6 +1885,7 @@ function FilePreviewPanelContent({
               enableShortcut={openInShortcutEnabled}
               openInCwd={absolutePath}
               openInCwdIsFile={file.isFile}
+              openInWorkspaceRoot={cwd}
               compact
               fileManagerAction={fileManagerAction}
             />

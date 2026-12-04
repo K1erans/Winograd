@@ -57,7 +57,7 @@ import {
   MCP_APPROVAL_SUBJECT_PREFIX,
   PEER_LINK_PAIRING_SUBJECT_PREFIX,
 } from "../persistence/AuthPairingLinks.ts";
-import { requestUrl } from "../requestUrl.ts";
+import { isRequestOverTls, requestUrl } from "../requestUrl.ts";
 import { Predicate, Match } from "effect";
 
 const DEFAULT_SESSION_SUBJECT = "cli-issued-session";
@@ -654,7 +654,7 @@ export class EnvironmentAuth extends Context.Service<
     ) => Effect.Effect<AuthenticatedSession, ServerAuthCredentialError | ServerAuthInternalError>;
     readonly issueWebSocketTicket: (
       session: Pick<AuthenticatedSession, "sessionId" | "proofKeyThumbprint">,
-      input?: { readonly use?: AuthWebSocketTicketUse },
+      input?: { readonly use?: AuthWebSocketTicketUse; readonly requireTls?: boolean },
     ) => Effect.Effect<AuthWebSocketTicketResult, ServerAuthInternalError>;
     readonly issueStartupPairingUrl: (
       baseUrl: string,
@@ -1715,9 +1715,8 @@ export const make = Effect.gen(function* () {
       Effect.withSpan("EnvironmentAuth.issueStartupPairingUrl"),
     );
 
-  // Only the RPC socket's ticket is bound to the client's proof key. The media
-  // routes reuse one ticket across <img>, EventSource and several sockets, and
-  // each of those would need its own single-use proof.
+  // RPC and local-mirror tickets stay bound to the session's proof key. Media routes reuse
+  // one ticket across <img>, EventSource and several sockets without per-request proofs.
   const issueWebSocketTicket: EnvironmentAuth["Service"]["issueWebSocketTicket"] = (
     session,
     input,
@@ -1728,8 +1727,12 @@ export const make = Effect.gen(function* () {
 
     if (input?.use) tokenInput.audience = input.use;
 
-    if (input?.use === "rpc" && session.proofKeyThumbprint) {
+    if ((input?.use === "rpc" || input?.use === "local-mirror") && session.proofKeyThumbprint) {
       tokenInput.proofKeyThumbprint = session.proofKeyThumbprint;
+    }
+
+    if (input?.requireTls) {
+      tokenInput.requireTls = true;
     }
 
     return sessions.issueWebSocketToken(session.sessionId, tokenInput).pipe(
@@ -1754,63 +1757,83 @@ export const make = Effect.gen(function* () {
     Effect.fn("EnvironmentAuth.authenticateWebSocketUpgrade")(function* (request, use) {
       const url = requestUrl(request);
 
-      if (Option.isSome(url)) {
-        const query = yield* decodeWebSocketUpgradeQuery(
-          Object.fromEntries(url.value.searchParams),
-        ).pipe(Effect.orDie);
+      const headerTicket =
+        use === "local-mirror" ? request.headers["x-t3-local-mirror-ticket"] : undefined;
 
-        const websocketTicket = query.wsTicket && Redacted.value(query.wsTicket);
+      const query = Option.isSome(url)
+        ? yield* decodeWebSocketUpgradeQuery(Object.fromEntries(url.value.searchParams)).pipe(
+            Effect.orDie,
+          )
+        : undefined;
 
-        if (websocketTicket && websocketTicket.trim().length > 0) {
-          const session = yield* sessions
-            .verifyWebSocketToken(websocketTicket)
-            .pipe(mapSessionVerificationErrors, Effect.flatMap(rejectMcpClientAudience));
+      const websocketTicket =
+        (Predicate.isString(headerTicket) && headerTicket.trim().length > 0
+          ? headerTicket.trim()
+          : undefined) ??
+        (query?.wsTicket && Redacted.value(query.wsTicket));
 
-          if (session.audience !== undefined && session.audience !== use) {
+      if (websocketTicket && websocketTicket.trim().length > 0) {
+        const session = yield* sessions
+          .verifyWebSocketToken(websocketTicket)
+          .pipe(mapSessionVerificationErrors, Effect.flatMap(rejectMcpClientAudience));
+
+        // Legacy unbound tickets (no audience) predate local-mirror and are only accepted on rpc/media.
+        if (
+          (use === "local-mirror" && session.audience !== use) ||
+          (session.audience !== undefined && session.audience !== use)
+        ) {
+          return yield* new ServerAuthInvalidCredentialError({
+            diagnostic:
+              session.audience === undefined
+                ? "This route requires a scoped ticket issued for local-mirror."
+                : `WebSocket ticket was issued for the ${session.audience} route.`,
+          });
+        }
+
+        if (session.requireTls && !isRequestOverTls(request)) {
+          return yield* new ServerAuthInvalidCredentialError({
+            diagnostic: "Ticket issued over HTTPS cannot be used over plaintext HTTP.",
+          });
+        }
+
+        if (session.proofKeyThumbprint) {
+          // WebSocket clients cannot set headers, so the proof travels in the query.
+          // The proof hashes the ticket; consuming its jti prevents replay after first use.
+          // Only encrypted transport prevents an active interceptor from racing that use.
+          const proof = request.headers.dpop ?? (query?.dpop && Redacted.value(query.dpop));
+
+          if (!proof) {
             return yield* new ServerAuthInvalidCredentialError({
-              diagnostic: `WebSocket ticket was issued for the ${session.audience} route.`,
+              diagnostic: "DPoP-bound WebSocket ticket requires a DPoP proof.",
+              dpopFailureReason: "invalid_proof",
             });
           }
 
-          if (session.proofKeyThumbprint) {
-            // WebSocket clients cannot set headers, so the proof travels in the query.
-            // The proof hashes the ticket; consuming its jti prevents replay after first use.
-            // Only encrypted transport prevents an active interceptor from racing that use.
-            const proof = request.headers.dpop ?? (query.dpop && Redacted.value(query.dpop));
-
-            if (!proof) {
-              return yield* new ServerAuthInvalidCredentialError({
-                diagnostic: "DPoP-bound WebSocket ticket requires a DPoP proof.",
-                dpopFailureReason: "invalid_proof",
-              });
-            }
-
-            yield* verifyRequestDpopProof({
-              request,
-              proof,
-              expectedThumbprint: session.proofKeyThumbprint,
-              expectedAccessToken: websocketTicket,
-            }).pipe(
-              Effect.provideService(ServerSecretStore.ServerSecretStore, secretStore),
-              Effect.provideService(Digest.Digest, digest),
-            );
-          }
-
-          const authenticated: Types.Mutable<AuthenticatedSession> = {
-            sessionId: session.sessionId,
-            subject: session.subject,
-            method: session.method,
-            scopes: session.scopes,
-          };
-
-          if (session.proofKeyThumbprint) {
-            authenticated.proofKeyThumbprint = session.proofKeyThumbprint;
-          }
-
-          if (session.expiresAt) authenticated.expiresAt = session.expiresAt;
-
-          return authenticated;
+          yield* verifyRequestDpopProof({
+            request,
+            proof,
+            expectedThumbprint: session.proofKeyThumbprint,
+            expectedAccessToken: websocketTicket,
+          }).pipe(
+            Effect.provideService(ServerSecretStore.ServerSecretStore, secretStore),
+            Effect.provideService(Digest.Digest, digest),
+          );
         }
+
+        const authenticated: Types.Mutable<AuthenticatedSession> = {
+          sessionId: session.sessionId,
+          subject: session.subject,
+          method: session.method,
+          scopes: session.scopes,
+        };
+
+        if (session.proofKeyThumbprint) {
+          authenticated.proofKeyThumbprint = session.proofKeyThumbprint;
+        }
+
+        if (session.expiresAt) authenticated.expiresAt = session.expiresAt;
+
+        return authenticated;
       }
 
       return yield* authenticateRequest(request);

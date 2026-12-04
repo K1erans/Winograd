@@ -106,6 +106,8 @@ export * from "./t3ProjectFile.ts";
 
 export * from "./editor.ts";
 
+export * from "./customOpenProfile.ts";
+
 export * from "./project.ts";
 
 export * from "./projectContext.ts";
@@ -159,3 +161,5 @@ export * from "./secretReference.ts";
 export * from "./settingsSecretValue.ts";
 
 export * from "./clientRpcPermissions.ts";
+
+export * from "./localMirror.ts";

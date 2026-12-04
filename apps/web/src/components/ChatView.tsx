@@ -72,6 +72,7 @@ import { useChatShortcuts } from "./chat/useChatShortcuts";
 import { ChatBannerLane } from "./chat/ChatBannerLane";
 import * as Schema from "effect/Schema";
 import {
+  AuthFilesystemReadScope,
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
   AuthPreviewOperateScope,
@@ -331,9 +332,11 @@ import { WorkspaceFrame } from "./WorkspaceFrame";
 import { useSideChat } from "./chat/useSideChat";
 import { sideThreadComposer, sideThreadKindOf } from "@t3tools/client-runtime/side-thread";
 import { useOpenSurfaceInMainView } from "../hooks/useOpenSurfaceInMainView";
-import { useRemoteOpenState } from "~/remoteOpen";
+import { useRemoteOpenResolution } from "~/remoteOpen";
+import { useLocalMirrorPrewarm } from "~/state/localMirrorStatus";
 import { shouldShowOpenInPicker } from "./chat/OpenInPicker.logic";
 import { useOpenFavoriteEditorShortcut } from "./chat/OpenInPickerShortcut";
+import { LocalMirrorConflictPanel } from "./localMirror/LocalMirrorConflictPanel";
 import {
   PanelLayoutControls,
   type PanelLayoutControlsProps,
@@ -2132,7 +2135,30 @@ export default function ChatView(props: ChatViewProps) {
     useAtomValue(serverEnvironment.configValueAtom(openInEnvironmentId))?.availableEditors ?? [];
 
   const hostEnvironmentId = useAtomValue(hostEnvironmentIdAtom);
-  const remoteOpenState = useRemoteOpenState(openInEnvironmentId);
+  const remoteOpenResolution = useRemoteOpenResolution(openInEnvironmentId);
+  const remoteOpenState = remoteOpenResolution.state;
+
+  const canReadRemoteFilesForPrewarm = useEnvironmentScope(
+    openInEnvironmentId,
+    AuthFilesystemReadScope,
+  );
+
+  const preferSshOpen = useClientSettings((settings) => settings.preferSshOpen) === true;
+
+  useLocalMirrorPrewarm({
+    enabled:
+      !backgroundThread &&
+      !preferSshOpen &&
+      remoteOpenResolution.isResolved &&
+      remoteOpenState.mode !== "local-exec" &&
+      remoteOpenResolution.serverSupportsLocalMirror === true &&
+      canReadRemoteFilesForPrewarm,
+    environmentId: openInEnvironmentId,
+    environmentLabel: remoteOpenResolution.environmentLabel ?? null,
+    projectId: activeProject?.id ?? null,
+    projectWorkspaceRoot: activeProject?.workspaceRoot ?? null,
+    worktreePath: activeThread?.worktreePath ?? null,
+  });
 
   const showOpenInPicker = shouldShowOpenInPicker({
     activeProjectName: activeProject?.title,
@@ -4406,6 +4432,10 @@ export default function ChatView(props: ChatViewProps) {
                     }
                   >
                     <ChildThreadApprovals threadRef={activeThreadRef} />
+                    <LocalMirrorConflictPanel
+                      environmentId={openInEnvironmentId}
+                      workspaceRoot={gitCwd}
+                    />
                     <div className="relative">
                       <ComposerSurface.Shell contextRow={showComposerContextStrip}>
                         <div className="min-h-0">
@@ -4733,6 +4763,7 @@ export default function ChatView(props: ChatViewProps) {
                   {...(draftId ? { draftId } : {})}
                   composerDraftTarget={composerDraftTarget}
                   activeProjectName={activeProject?.title}
+                  activeProjectWorkspaceRoot={activeProject?.workspaceRoot ?? null}
                   activeProjectScripts={terminalAvailable ? activeProjectScripts : undefined}
                   preferredScriptId={
                     activeProject ? (lastInvokedScriptByProjectId[activeProject.id] ?? null) : null

@@ -810,6 +810,32 @@ export const ServerFeatureFlags = Schema.Struct({
 
 export type ServerFeatureFlags = typeof ServerFeatureFlags.Type;
 
+export const LocalMirrorEncoding = Schema.Literals(["zstd", "gzip"]);
+
+export type LocalMirrorEncoding = typeof LocalMirrorEncoding.Type;
+
+export const ServerLocalMirrorCapability = Schema.Struct({
+  protocolVersion: PositiveInt,
+  encodings: ForwardCompatibleArray(LocalMirrorEncoding),
+  supportsWarmPacks: Schema.Boolean,
+  supportsWorktreeDictDelta: Schema.Boolean,
+  defaultBulkFileBytes: PositiveInt,
+  maxSingleFileBytes: PositiveInt,
+  inlineDeltaMaxBytes: PositiveInt,
+});
+
+export type ServerLocalMirrorCapability = typeof ServerLocalMirrorCapability.Type;
+
+export const SERVER_LOCAL_MIRROR_CAPABILITY: ServerLocalMirrorCapability = {
+  protocolVersion: 1,
+  encodings: ["zstd", "gzip"],
+  supportsWarmPacks: true,
+  supportsWorktreeDictDelta: true,
+  defaultBulkFileBytes: 10 * 1024 * 1024,
+  maxSingleFileBytes: 100 * 1024 * 1024,
+  inlineDeltaMaxBytes: 64 * 1024,
+};
+
 export const ServerConfig = Schema.Struct({
   environment: ExecutionEnvironmentDescriptor,
   auth: ServerAuthDescriptor,
@@ -854,6 +880,7 @@ export const ServerConfig = Schema.Struct({
   secretReferences: Schema.optionalKey(Schema.Boolean),
   /** A secret request card may be answered with a secret provider reference. */
   secretRequestReferences: Schema.optionalKey(Schema.Boolean),
+  localMirror: Schema.optionalKey(ServerLocalMirrorCapability),
   scratchWorkspaceRoot: Schema.optionalKey(TrimmedNonEmptyString),
   newProjectsRoot: Schema.optionalKey(TrimmedNonEmptyString),
   /**

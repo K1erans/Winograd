@@ -33,6 +33,7 @@ import {
   ProviderInstanceId,
   ProviderThreadId,
   RunId,
+  SERVER_LOCAL_MIRROR_CAPABILITY,
   SourceControlRepositoryError,
   WS_METHODS,
   WsRpcGroup,
@@ -1294,6 +1295,7 @@ it.effect.each([
       );
       assert.isFalse(snapshot.config.settings.defaultAutoPull);
       assert.deepEqual(snapshot.config.keybindings, initialKeybindings);
+      assert.deepEqual(snapshot.config.localMirror, SERVER_LOCAL_MIRROR_CAPABILITY);
 
       const duringAck = yield* keybindings.upsertKeybindingRule({
         key: "mod+alt+y",

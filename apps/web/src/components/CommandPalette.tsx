@@ -272,6 +272,10 @@ import {
   useCommandPalettePortForwardItem,
 } from "./CommandPalettePortForwardItems";
 import {
+  LOCAL_MIRROR_GROUP_PREFIX,
+  useCommandPaletteLocalMirrorItems,
+} from "./localMirror/LocalMirrorConflictPanel";
+import {
   CommandPaletteVirtualizedResults,
   scrollCommandPaletteRowIntoView,
 } from "./CommandPaletteResults";
@@ -892,6 +896,18 @@ function OpenCommandPaletteDialog(props: {
   );
 
   const currentProjectCwd = currentProject?.workspaceRoot ?? null;
+  const activeWorkspaceRoot = activeThread?.worktreePath ?? currentProjectCwd;
+  const activeWorkspaceEnvironmentId = activeThread?.environmentId ?? currentProjectEnvironmentId;
+
+  const { localMirrorItem, localMirrorActions } = useCommandPaletteLocalMirrorItems({
+    activeWorkspace:
+      activeWorkspaceEnvironmentId !== null && activeWorkspaceRoot !== null
+        ? {
+            environmentId: activeWorkspaceEnvironmentId,
+            workspaceRoot: activeWorkspaceRoot,
+          }
+        : null,
+  });
 
   const currentThreadActionItems = useCommandPaletteThreadActions({
     threadRef: activeThread ? scopeThreadRef(activeThread.environmentId, activeThread.id) : null,
@@ -1667,6 +1683,10 @@ function OpenCommandPaletteDialog(props: {
 
   if (portForwardItem) actionItems.push(portForwardItem);
 
+  if (localMirrorItem) actionItems.push(localMirrorItem);
+
+  for (const item of localMirrorActions) actionItems.push(item);
+
   const promptLinkTarget = paletteRouteTarget
     ? paletteRouteTarget.kind === "server"
       ? paletteRouteTarget.threadRef
@@ -2136,11 +2156,13 @@ function OpenCommandPaletteDialog(props: {
             ]
           : currentView?.groups[0]?.value.startsWith(PORT_FORWARD_GROUP_PREFIX) && portForwardItem
             ? portForwardItem.groups
-            : currentView?.groups[0]?.value === "themes"
-              ? changeThemeItem.groups
-              : currentView?.groups[0]?.value === "appearance"
-                ? changeAppearanceItem.groups
-                : (currentView?.groups ?? rootGroups);
+            : currentView?.groups[0]?.value.startsWith(LOCAL_MIRROR_GROUP_PREFIX) && localMirrorItem
+              ? localMirrorItem.groups
+              : currentView?.groups[0]?.value === "themes"
+                ? changeThemeItem.groups
+                : currentView?.groups[0]?.value === "appearance"
+                  ? changeAppearanceItem.groups
+                  : (currentView?.groups ?? rootGroups);
 
   const isLinkedThreadSearch =
     linkedThreadSearch?.linkedThreads !== undefined && deferredQuery === linkedThreadSearch.query;

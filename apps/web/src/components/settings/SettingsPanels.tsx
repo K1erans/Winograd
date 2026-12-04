@@ -39,6 +39,7 @@ import * as Schema from "effect/Schema";
 import { APP_VERSION, HOSTED_APP_CHANNEL, HOSTED_APP_CHANNEL_LABEL } from "../../branding";
 import { AboutVersionTitle } from "./AboutVersionTitle";
 import { CliCommandSettingsRow } from "./CliCommandSettingsRow";
+import { CustomOpenProfilesSettings } from "./LocalMirrorsSettings";
 import { MobileAppSettingsRow } from "./MobileAppSettingsRow";
 import { ProjectRoutingSettings } from "./ProjectRoutingSettings";
 import {
@@ -1249,6 +1250,8 @@ export function GeneralSettingsPanel() {
           }
         />
       </SettingsSection>
+
+      {isElectron ? <CustomOpenProfilesSettings /> : null}
     </SettingsPageContainer>
   );
 }

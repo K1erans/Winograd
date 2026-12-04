@@ -1,5 +1,5 @@
 import {
-  buildRemoteOpenUrl,
+  findCustomOpenProfile,
   type EditorId,
   type EnvironmentId,
   type ResolvedKeybindingsConfig,
@@ -7,15 +7,13 @@ import {
 import { msg } from "gt-react";
 import { useEffect } from "react";
 
-import { usePreferredEditor } from "../../editorPreferences";
+import { parseCustomOpenProfileTargetId, usePreferredOpenTarget } from "../../editorPreferences";
 import { editorLabelForPlatform } from "../../editorLabels";
 import { isOpenFavoriteEditorShortcut } from "../../keybindings";
 import { m } from "../../i18n/messages";
 import { announce } from "../../lib/announce";
-import { openRemoteEditorUrl, useRemoteCapableEditors, useRemoteOpenState } from "../../remoteOpen";
+import { resolveOpenInAvailableEditors, useOpenInDispatch } from "../../openInDispatch";
 import { registerCommands } from "../../shortcuts/dispatcher";
-import { shellEnvironment } from "../../state/shell";
-import { useAtomCommand } from "../../state/use-atom-command";
 import { Predicate } from "effect";
 
 /** Marks an OpenInPicker's primary button as the target of `editor.openFavorite`. */
@@ -58,18 +56,23 @@ export function useOpenFavoriteEditorShortcut({
   availableEditors: ReadonlyArray<EditorId>;
   openInCwd: string | null;
 }) {
-  const openInEditorMutation = useAtomCommand(shellEnvironment.openInEditor, "open in editor");
-  const remote = useRemoteOpenState(environmentId);
-  const remoteCapableEditors = useRemoteCapableEditors();
+  const openIn = useOpenInDispatch(environmentId, "open in editor");
+  const { customProfiles } = openIn;
 
   // Matches the picker: remote editors run on the viewing machine.
-  const [preferredEditor] = usePreferredEditor(
-    remote.mode === "local-exec" ? availableEditors : remoteCapableEditors,
+  const [preferredTarget] = usePreferredOpenTarget(
+    resolveOpenInAvailableEditors({
+      mode: openIn.mode,
+      serverAvailableEditors: availableEditors,
+      remoteCapableEditors: openIn.remoteCapableEditors,
+      desktopLocalEditors: openIn.desktopLocalEditors,
+    }),
+    customProfiles,
   );
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes a window keydown listener for the open-in-editor shortcut while enabled
   useEffect(() => {
-    if (!enabled || remote.mode === "remote-unavailable") return;
+    if (!enabled || openIn.mode.kind === "unavailable") return;
 
     const handler = (event: globalThis.KeyboardEvent) => {
       if (
@@ -79,48 +82,48 @@ export function useOpenFavoriteEditorShortcut({
       )
         return;
 
-      if (!openInCwd || !preferredEditor) return;
+      if (!openInCwd || !preferredTarget) return;
 
       event.preventDefault();
-      const label = editorLabelForPlatform(preferredEditor, navigator.platform);
+      const profileId = parseCustomOpenProfileTargetId(preferredTarget);
 
-      if (remote.mode === "remote-links") {
-        const url = buildRemoteOpenUrl({
-          editor: preferredEditor,
-          ...remote.host,
-          absolutePath: openInCwd,
-        });
+      if (profileId !== null) {
+        const profile = findCustomOpenProfile(customProfiles, profileId);
 
-        if (url === undefined) return;
-        void openRemoteEditorUrl(url).then((opened) => {
-          if (opened) announce(m(msg("Opened in {editor}", { editor: label })));
-        });
+        if (profile === undefined) return;
+
+        void openIn
+          .dispatch({
+            action: "open-profile",
+            targetPath: openInCwd,
+            profileId: profile.id,
+          })
+          .then((result) => {
+            if (Predicate.isTagged(result, "Success"))
+              announce(m(msg("Opened in {editor}", { editor: profile.name })));
+          });
 
         return;
       }
 
-      void openInEditorMutation({
-        environmentId,
-        input: {
-          cwd: openInCwd,
-          editor: preferredEditor,
-        },
-      }).then((result) => {
-        if (Predicate.isTagged(result, "Success"))
-          announce(m(msg("Opened in {editor}", { editor: label })));
-      });
+      // SAFETY: preferredTarget is not a custom profile id, so it is a built-in EditorId.
+      const editor = preferredTarget as EditorId;
+      const label = editorLabelForPlatform(editor, navigator.platform);
+
+      void openIn
+        .dispatch({
+          action: "open-editor",
+          targetPath: openInCwd,
+          editor,
+        })
+        .then((result) => {
+          if (Predicate.isTagged(result, "Success"))
+            announce(m(msg("Opened in {editor}", { editor: label })));
+        });
     };
 
     window.addEventListener("keydown", handler);
 
     return () => window.removeEventListener("keydown", handler);
-  }, [
-    enabled,
-    environmentId,
-    keybindings,
-    openInCwd,
-    openInEditorMutation,
-    preferredEditor,
-    remote,
-  ]);
+  }, [customProfiles, enabled, keybindings, openIn, openInCwd, preferredTarget]);
 }

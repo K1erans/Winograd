@@ -1,45 +1,54 @@
 import {
-  AuthOrchestrationOperateScope,
+  CustomOpenProfileId,
   EDITORS,
   EditorId,
-  EnvironmentAuthorizationError,
   EnvironmentId,
+  findCustomOpenProfile,
+  type CustomOpenProfile,
 } from "@t3tools/contracts";
 import {
   mapAtomCommandResult,
   type AtomCommandFailure,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
-import { parseFileUrlHref, splitFilePathPosition } from "@t3tools/shared/fileLinks";
-import { safeDecodeURIComponent } from "@t3tools/shared/markdownLinks";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-react";
 import { getLocalStorageItem, setLocalStorageItem, useLocalStorage } from "./hooks/useLocalStorage";
+import { getClientSettings } from "./hooks/useSettings";
 import { m } from "./i18n/messages";
+import {
+  createOpenInDispatchExecutor,
+  executeOpenInDispatch,
+  OpenInEnvironmentRequiredError,
+  readOpenInDispatchTargets,
+  type OpenInDispatchError,
+  type OpenInDispatchRequest,
+} from "./openInDispatch";
 import { shellEnvironment } from "./state/shell";
 import { useAtomCommand } from "./state/use-atom-command";
-import { readEnvironmentScope } from "./state/session";
 
 const LAST_EDITOR_KEY = "t3code:last-editor";
 
-export class PreferredEditorEnvironmentRequiredError extends Schema.TaggedError<PreferredEditorEnvironmentRequiredError>()(
-  "PreferredEditorEnvironmentRequiredError",
-  {
-    targetPath: Schema.String,
-  },
-) {
-  override get message(): string {
-    return m(
-      msg("Cannot open {targetPath} because no environment is selected.", {
-        targetPath: this.targetPath,
-      }),
-    );
-  }
-}
+export type OpenInTargetId = EditorId | `profile:${CustomOpenProfileId}`;
 
-export class PreferredEditorUnavailableError extends Schema.TaggedError<PreferredEditorUnavailableError>()(
+const TargetSchema = Schema.Union([
+  EditorId,
+  Schema.String.check(Schema.isPattern(/^profile:[^\p{Cc}]+$/u)),
+]);
+
+const [isProfileId, isEditorId] = [Schema.is(CustomOpenProfileId), Schema.is(EditorId)];
+
+export const toCustomOpenProfileTargetId = (id: CustomOpenProfileId) => `profile:${id}` as const;
+
+export const parseCustomOpenProfileTargetId = (t: string | null | undefined) => {
+  const id = t?.startsWith("profile:") ? t.slice(8) : null;
+
+  return id !== null && isProfileId(id) ? id : null;
+};
+
+class PreferredEditorUnavailableError extends Schema.TaggedError<PreferredEditorUnavailableError>()(
   "PreferredEditorUnavailableError",
   {
     environmentId: EnvironmentId,
@@ -57,6 +66,21 @@ export class PreferredEditorUnavailableError extends Schema.TaggedError<Preferre
   }
 }
 
+const resolvePreferredTarget = (
+  stored: string | null,
+  editors: readonly EditorId[],
+  profiles: readonly CustomOpenProfile[],
+): OpenInTargetId | null => {
+  const pid = parseCustomOpenProfileTargetId(stored);
+
+  return pid && findCustomOpenProfile(profiles, pid)
+    ? toCustomOpenProfileTargetId(pid)
+    : stored && isEditorId(stored) && editors.includes(stored)
+      ? stored
+      : (EDITORS.find((e) => editors.includes(e.id))?.id ??
+        (profiles[0] ? toCustomOpenProfileTargetId(profiles[0].id) : null));
+};
+
 export function usePreferredEditor(availableEditors: ReadonlyArray<EditorId>) {
   const [lastEditor, setLastEditor] = useLocalStorage(LAST_EDITOR_KEY, null, EditorId);
 
@@ -68,28 +92,13 @@ export function usePreferredEditor(availableEditors: ReadonlyArray<EditorId>) {
   return [effectiveEditor, setLastEditor] as const;
 }
 
-function resolveAndPersistPreferredEditor(availableEditors: readonly EditorId[]): EditorId | null {
-  const availableEditorIds = new Set(availableEditors);
-  let stored: EditorId | null = null;
+export function usePreferredOpenTarget(
+  availableEditors: ReadonlyArray<EditorId>,
+  customProfiles: ReadonlyArray<CustomOpenProfile>,
+) {
+  const [last, setLast] = useLocalStorage(LAST_EDITOR_KEY, null, TargetSchema);
 
-  try {
-    stored = getLocalStorageItem(LAST_EDITOR_KEY, EditorId);
-  } catch (error) {
-    console.warn("Could not read the preferred editor.", error);
-  }
-
-  if (stored && availableEditorIds.has(stored)) return stored;
-  const editor = EDITORS.find((editor) => availableEditorIds.has(editor.id))?.id ?? null;
-
-  if (editor) {
-    try {
-      setLocalStorageItem(LAST_EDITOR_KEY, editor, EditorId);
-    } catch (error) {
-      console.warn("Could not save the preferred editor.", error);
-    }
-  }
-
-  return editor ?? null;
+  return [resolvePreferredTarget(last, availableEditors, customProfiles), setLast] as const;
 }
 
 export function useOpenInPreferredEditor(
@@ -105,37 +114,40 @@ export function useOpenInPreferredEditor(
 
   return async (
     targetPath: string,
+    options?: {
+      readonly isFile?: boolean | undefined;
+      readonly workspaceRoot?: string | undefined;
+    },
   ): Promise<
     AtomCommandResult<
-      EditorId,
-      | OpenInEditorError
-      | PreferredEditorEnvironmentRequiredError
-      | PreferredEditorUnavailableError
-      | EnvironmentAuthorizationError
+      OpenInTargetId,
+      OpenInEditorError | OpenInDispatchError | PreferredEditorUnavailableError
     >
   > => {
     if (environmentId === null) {
-      return AsyncResult.failure(
-        Cause.fail(
-          new PreferredEditorEnvironmentRequiredError({
-            targetPath,
-          }),
-        ),
-      );
+      return AsyncResult.failure(Cause.fail(new OpenInEnvironmentRequiredError({ targetPath })));
     }
 
-    if (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) {
-      return AsyncResult.failure(
-        Cause.fail(
-          new EnvironmentAuthorizationError({
-            requiredScope: AuthOrchestrationOperateScope,
-            message: m(msg("This connection cannot open an editor on this environment.")),
-          }),
-        ),
-      );
+    const { mode, remoteOpen, preferSshOpen, effectiveEditors, availableProfiles } =
+      readOpenInDispatchTargets(environmentId, availableEditors, getClientSettings());
+
+    let stored: string | null = null;
+
+    try {
+      stored = getLocalStorageItem(LAST_EDITOR_KEY, TargetSchema);
+    } catch (error) {
+      console.warn("Could not read the preferred editor.", error);
     }
 
-    const editor = resolveAndPersistPreferredEditor(availableEditors);
+    const editor = resolvePreferredTarget(stored, effectiveEditors, availableProfiles);
+
+    if (editor && editor !== stored && mode.kind !== "unavailable") {
+      try {
+        setLocalStorageItem(LAST_EDITOR_KEY, editor, TargetSchema);
+      } catch (error) {
+        console.warn("Could not save the preferred editor.", error);
+      }
+    }
 
     if (!editor) {
       return AsyncResult.failure(
@@ -143,19 +155,34 @@ export function useOpenInPreferredEditor(
           new PreferredEditorUnavailableError({
             environmentId,
             targetPath,
-            availableEditorIds: availableEditors,
+            availableEditorIds: effectiveEditors,
           }),
         ),
       );
     }
 
-    const uri = /^file:\/\//iu.test(targetPath) ? parseFileUrlHref(targetPath) : null;
-    const { line, column } = uri ? splitFilePathPosition("", uri.hash) : {};
+    const base = {
+      targetPath,
+      projectRoot: (options?.workspaceRoot ?? projectRoot) || undefined,
+      isFile: options?.isFile,
+    };
 
-    const target = { cwd: uri ? safeDecodeURIComponent(uri.path) : targetPath, editor };
-    const positioned = uri ? { ...target, position: { line, column } } : target;
-    const input = projectRoot ? { ...positioned, projectRoot } : positioned;
-    const result = await openInEditor({ environmentId, input });
+    const pid = parseCustomOpenProfileTargetId(editor);
+
+    const req: OpenInDispatchRequest = pid
+      ? { action: "open-profile", profileId: pid, ...base }
+      : // SAFETY: editor is not a custom profile id, so it is a built-in EditorId.
+        { action: "open-editor", editor: editor as EditorId, ...base };
+
+    const result = await executeOpenInDispatch(
+      req,
+      createOpenInDispatchExecutor({
+        environmentId,
+        remoteOpen,
+        preferSshOpen,
+        openInServerEditor: openInEditor,
+      }),
+    );
 
     return mapAtomCommandResult(result, () => editor);
   };
