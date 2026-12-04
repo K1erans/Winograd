@@ -115,6 +115,45 @@ export function SidebarDragBoundary(props: {
   );
 }
 
+/** The visible Pinned section header; pinned threads and project folders follow it. */
+export function SidebarPinnedHeader(props: {
+  label: string;
+  dragging: boolean;
+  isDropTarget: boolean;
+  toggle: { expanded: boolean; onToggle: () => void };
+}) {
+  return (
+    <SortableSidebarMarker
+      marker="pinned-header"
+      data-testid="sidebar-pinned-header"
+      className="relative mx-0.5"
+    >
+      <CollapsibleSectionHeader
+        data-sidebar-row="shelf:pinned"
+        data-testid="sidebar-pinned-section-toggle"
+        onClick={props.toggle.onToggle}
+        expanded={props.toggle.expanded}
+        tone={props.isDropTarget ? "accent" : props.dragging ? "emphasized" : "muted"}
+      >
+        {props.label}
+      </CollapsibleSectionHeader>
+    </SortableSidebarMarker>
+  );
+}
+
+/** A static section title, such as Recents below the Pinned section. */
+export function SidebarSectionLabel(props: { label: string }) {
+  return (
+    <li
+      data-testid="sidebar-section-label"
+      className="mx-0.5 mt-2 flex h-8 list-none items-center gap-2 px-2 text-xs font-medium text-sidebar-muted-foreground"
+    >
+      <span className="min-w-0 truncate">{props.label}</span>
+      <span aria-hidden className="h-px min-w-2 flex-1 bg-sidebar-border/50" />
+    </li>
+  );
+}
+
 export function SidebarSectionHeader(props: {
   marker: "working-header" | "snoozed-header" | "settled-header";
   label: string;

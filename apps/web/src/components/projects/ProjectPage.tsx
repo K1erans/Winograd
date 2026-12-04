@@ -9,6 +9,8 @@ import {
   MessageSquareIcon,
   NotebookPenIcon,
   PencilIcon,
+  PinIcon,
+  PinOffIcon,
   PlusIcon,
 } from "lucide-react";
 import { useState } from "react";
@@ -16,6 +18,8 @@ import { useState } from "react";
 import { isElectron } from "../../env";
 import { useNewThreadHandler } from "../../hooks/useHandleNewThread";
 import { useNowMinute } from "../../hooks/useNowMinute";
+import { useProjectPin } from "../../hooks/useProjectGroupUpdate";
+import { useSidebarProjectGroups } from "../../hooks/useSidebarProjectGroups";
 import { useProject, useThreadShells } from "../../state/entities";
 import { serverEnvironment } from "../../state/server";
 import { buildThreadRouteParams } from "../../threadRoutes";
@@ -91,6 +95,13 @@ function ProjectPageContent(props: {
   const [prompt, setPrompt] = useState("");
   const [editingInstructions, setEditingInstructions] = useState(false);
   const instructions = projectInstructionsOf(settings, props.projectId);
+  const { canPinProjectGroup, toggleProjectGroupPin } = useProjectPin();
+
+  const group = useSidebarProjectGroups().find((candidate) =>
+    candidate.memberProjects.some(
+      (member) => member.environmentId === props.environmentId && member.id === props.projectId,
+    ),
+  );
 
   const threads = useThreadShells()
     .filter(
@@ -109,7 +120,21 @@ function ProjectPageContent(props: {
 
   return (
     <>
-      <h1 className="text-3xl font-semibold tracking-tight">{props.title}</h1>
+      <div className="flex min-w-0 items-center gap-2">
+        <h1 className="min-w-0 truncate text-3xl font-semibold tracking-tight">{props.title}</h1>
+        {group && canPinProjectGroup(group) ? (
+          <Button
+            size="sm"
+            variant="ghost-muted"
+            className="ms-auto shrink-0"
+            data-testid="project-page-pin"
+            onClick={() => toggleProjectGroupPin(group)}
+          >
+            {group.pinned ? <PinOffIcon /> : <PinIcon />}
+            {group.pinned ? <T>Unpin</T> : <T>Pin</T>}
+          </Button>
+        ) : null}
+      </div>
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
         <div className="flex min-w-0 flex-col gap-6">
           <form

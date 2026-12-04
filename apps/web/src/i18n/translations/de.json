@@ -2616,6 +2616,7 @@
   "0b58e43fd858408a": "Keine aktiven Threads in {project}",
   "e3ed00af71363d39": "Noch keine Threads in diesen Projekten",
   "981053bcf95b3d3f": "Noch keine Threads in {project}",
+  "61f78ce4c677067f": "Zuletzt",
   "43acfc82011a8fc2": "{count, plural, one {{count} weiteren anzeigen} other {{count} weitere anzeigen}}",
   "da7d2d5def438189": "Weniger anzeigen",
   "151767f20fa67c48": "Angeheftet",

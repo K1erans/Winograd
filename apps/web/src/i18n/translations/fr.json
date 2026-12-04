@@ -2616,6 +2616,7 @@
   "0b58e43fd858408a": "Aucun fil actif dans {project}",
   "e3ed00af71363d39": "Pas encore de fil dans ces projets",
   "981053bcf95b3d3f": "Pas encore de fil dans {project}",
+  "61f78ce4c677067f": "Récents",
   "43acfc82011a8fc2": "{count, plural, one {Afficher {count} de plus} other {Afficher {count} de plus}}",
   "da7d2d5def438189": "Afficher moins",
   "151767f20fa67c48": "Épinglés",

@@ -2616,6 +2616,7 @@
   "0b58e43fd858408a": "No active threads in {project}",
   "e3ed00af71363d39": "No threads in these projects yet",
   "981053bcf95b3d3f": "No threads in {project} yet",
+  "61f78ce4c677067f": "Recents",
   "43acfc82011a8fc2": "{count, plural, one {Show {count} more} other {Show {count} more}}",
   "da7d2d5def438189": "Show less",
   "151767f20fa67c48": "Pinned",

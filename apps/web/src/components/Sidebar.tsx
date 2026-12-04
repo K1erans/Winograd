@@ -295,6 +295,8 @@ import {
 } from "./sidebar/sidebarView.logic";
 import {
   SidebarDragBoundary,
+  SidebarPinnedHeader,
+  SidebarSectionLabel,
   SidebarSectionHeader,
   SidebarSectionPlaceholder,
 } from "./sidebar/SidebarListMarkers";
@@ -376,6 +378,7 @@ const REVEAL_ROW_CLASS_NAME =
 const SETTLED_SHELF_EXPANDED_KEY = "t3code:sidebar:settled-expanded";
 const SNOOZED_SHELF_EXPANDED_KEY = "t3code:sidebar:snoozed-expanded";
 const WORKING_SHELF_EXPANDED_KEY = "t3code:sidebar:working-expanded";
+const PINNED_SECTION_EXPANDED_KEY = "t3code:sidebar:pinned-expanded";
 
 const inboxReturns = createInboxReturnTracker();
 
@@ -525,6 +528,12 @@ function useSidebarThreads(input: {
     Schema.Boolean,
   );
 
+  const [pinnedSectionExpanded, setPinnedSectionExpanded] = useLocalStorage(
+    PINNED_SECTION_EXPANDED_KEY,
+    true,
+    Schema.Boolean,
+  );
+
   // Branch lines keep their open state where the old per-project sidebar kept its folders'.
   const projectExpandedById = useUiStateStore((store) => store.projectExpandedById);
   const setProjectExpanded = useUiStateStore((store) => store.setProjectExpanded);
@@ -599,8 +608,31 @@ function useSidebarThreads(input: {
     ? workingThreads
     : routeThreadOnly(workingThreads, routeRowThreadKey);
 
-  const folders = groupSidebarThreadsByProject(folderGroups, activeThreads, keepEmpty).map(
-    (folder) => {
+  const visiblePinnedThreads = pinnedSectionExpanded
+    ? pinnedThreads
+    : routeThreadOnly(pinnedThreads, routeRowThreadKey);
+
+  const isPinnedFolder = (group: SidebarProjectSnapshot) => group.pinned && !group.archived;
+  const grouped = groupSidebarThreadsByProject(folderGroups, activeThreads, keepEmpty);
+
+  // Pinned folders lead and sit under the Pinned header, which hides them when collapsed.
+  const collapsedPinnedThreadKeys = new Set<string>();
+
+  const folders = [
+    ...grouped.filter((folder) => isPinnedFolder(folder.group)),
+    ...grouped.filter((folder) => !isPinnedFolder(folder.group)),
+  ]
+    .flatMap((folder) => {
+      if (pinnedSectionExpanded || !isPinnedFolder(folder.group)) return [folder];
+      const shown = routeThreadOnly(folder.threads, routeRowThreadKey);
+
+      for (const thread of folder.threads) {
+        if (!shown.includes(thread)) collapsedPinnedThreadKeys.add(threadShellKey(thread));
+      }
+
+      return shown.length === 0 ? [] : [{ ...folder, threads: [...shown] }];
+    })
+    .map((folder) => {
       const key = folder.group.projectKey;
       const showAll = showAllFolderKeys.has(key);
       const tail = folder.threads.slice(FOLDER_PREVIEW_COUNT);
@@ -620,11 +652,10 @@ function useSidebarThreads(input: {
         hiddenCount: listsAll ? 0 : hidden.length,
         canShowLess: showAll && hidden.length > 0,
       };
-    },
-  );
+    });
 
   const orderedThreads = [
-    ...pinnedThreads,
+    ...visiblePinnedThreads,
     ...folders.flatMap((folder) => folder.threads),
     ...visibleWorkingThreads,
     ...visibleSnoozedThreads,
@@ -670,6 +701,13 @@ function useSidebarThreads(input: {
     toggleSnoozedShelf: () => setSnoozedShelfExpanded((value) => !value),
     workingShelfExpanded,
     toggleWorkingShelf: () => setWorkingShelfExpanded((value) => !value),
+    pinnedSectionExpanded,
+    togglePinnedSection: () => setPinnedSectionExpanded((value) => !value),
+    visiblePinnedThreads,
+    listedActiveThreads:
+      collapsedPinnedThreadKeys.size === 0
+        ? activeThreads
+        : activeThreads.filter((thread) => !collapsedPinnedThreadKeys.has(threadShellKey(thread))),
     folders,
     isBranchExpanded: (key: string) => resolveProjectExpanded(projectExpandedById, [key]),
     toggleBranch: (key: string) =>
@@ -1144,6 +1182,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       location.pathname === "/projects" || location.pathname.startsWith("/projects/"),
   });
 
+  const openProjectPath = useLocation({
+    select: (location) => (location.pathname.startsWith("/projects/") ? location.pathname : null),
+  });
+
   const [automationsQuery, setAutomationsQuery] = useState("");
 
   // The same state the folder and shelf dots read, so filters and roll-ups agree.
@@ -1472,6 +1514,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     },
   );
 
+  const openProjectPage = useStableCallback((group: SidebarProjectSnapshot) => {
+    if (isMobile) setOpenMobile(false);
+    void router.navigate({
+      to: "/projects/$environmentId/$projectId",
+      params: { environmentId: group.environmentId, projectId: group.id },
+    });
+  });
+
   const startThreadInProjectFolder = useStableCallback((group: SidebarProjectSnapshot) => {
     if (isMobile) setOpenMobile(false);
 
@@ -1563,6 +1613,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     toggleSnoozedShelf,
     workingShelfExpanded,
     toggleWorkingShelf,
+    pinnedSectionExpanded,
+    togglePinnedSection,
+    visiblePinnedThreads,
+    listedActiveThreads,
     folders,
     isBranchExpanded,
     toggleBranch,
@@ -1598,6 +1652,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     keepEmptyFolders: (group) =>
       scopedProjectGroups.length > 0 || (group.pinned && !group.archived),
   });
+
+  const hasPinnedSection =
+    pinnedThreads.length > 0 ||
+    (scopedProjectGroups.length === 0 ? scopeGroups : scopedProjectGroups).some(
+      (group) => group.pinned && !group.archived,
+    );
 
   // Ranked across environments as the palette ranks them, so one
   // environment's list does not sit above another's better matches; rows
@@ -2348,10 +2408,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     }
 
     const items: SidebarListItem[] = [{ kind: "marker", marker: "pinned-header" }];
-    const pinnedRows = rowsOf(pinnedThreads, "pinned");
+    const pinnedRows = rowsOf(visiblePinnedThreads, "pinned");
     items.push(...pinnedRows);
     items.push({ kind: "marker", marker: "pinned-divider" });
-    const activeRows = rowsOf(activeThreads, "active");
+    const activeRows = rowsOf(listedActiveThreads, "active");
     items.push({ kind: "marker", marker: "active-placeholder" });
     items.push(...activeRows);
 
@@ -2487,6 +2547,22 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const draggedFromSection = dragState?.activeSection;
   const dragActivationY = dragState?.activationY;
 
+  // A collapsed Pinned section shows none of its order, so a drop there appends to the end.
+  const withCollapsedPinnedOrder = (
+    target: NonNullable<ReturnType<typeof resolveSidebarDropTarget>>,
+    activeKey: string,
+    activeSection: SidebarSection,
+  ) =>
+    pinnedSectionExpanded || target.section !== "pinned"
+      ? target
+      : {
+          ...target,
+          pinnedOrder:
+            activeSection === "pinned"
+              ? pinnedKeys
+              : [...pinnedKeys.filter((key) => key !== activeKey), activeKey],
+        };
+
   const dndCollisionDetection = (() => {
     if (draggedThreadKey === undefined || draggedFromSection === undefined)
       return createSidebarCollisionDetection(() => true);
@@ -2507,7 +2583,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             activePinned: source.pinnedAt != null,
             activeSettled: source.settledOverride === "settled",
             supportsSettlement: serverConfigs.has(source.environmentId),
-            target,
+            target: withCollapsedPinnedOrder(target, draggedThreadKey, draggedFromSection),
             pinnedOrder: pinnedKeys,
             pinnedKeysById,
             reorderableKeys: draggableThreadKeys,
@@ -2546,7 +2622,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       activePinned: activeThread.pinnedAt != null,
       activeSettled: activeThread.settledOverride === "settled",
       supportsSettlement: serverConfigs.has(activeThread.environmentId),
-      target,
+      target: withCollapsedPinnedOrder(target, activeKey, activeSection),
       pinnedOrder: pinnedKeys,
       pinnedKeysById,
       reorderableKeys: draggableThreadKeys,
@@ -3740,15 +3816,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       openAddProjectCommandPalette();
                     } else if (item.value === "all") {
                       setProjectScopeKeys([]);
-                    } else if (
-                      eventDetails.event instanceof MouseEvent &&
-                      eventDetails.event.shiftKey
-                    ) {
-                      // Canceling skips Base UI's commit, which would freeze the search query, and its close.
+                    } else {
+                      // Projects toggle so several can be picked; canceling skips Base UI's commit,
+                      // which would freeze the search query, and its close.
                       eventDetails.cancel();
                       toggleProjectScopeKey(item.value);
-                    } else {
-                      setProjectScopeKeys([item.value]);
                     }
                   }}
                 >
@@ -3828,14 +3900,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         }
 
                         if (event.ctrlKey || event.altKey || event.metaKey) return;
-
-                        if (event.shiftKey && event.key === "Enter") {
-                          if (!project) return;
-                          event.preventDefault();
-                          toggleProjectScopeKey(project.projectKey);
-
-                          return;
-                        }
 
                         if (
                           event.key !== "ContextMenu" &&
@@ -4158,7 +4222,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       section: SidebarSection,
                       // The tree row of the folder or branch line this row sits in.
                       folderRow?: string,
-                      // Rows under a branch line indent beneath it.
+                      // Rows in a project folder indent beneath it.
                       nested = false,
                     ) => {
                       const threadKey = scopedThreadKey(
@@ -4286,10 +4350,23 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       }
 
                       if (item.marker === "active-placeholder") {
+                        let recentsLabelled = !hasPinnedSection;
+
                         for (const folder of folders) {
                           const folderRow = sidebarFolderRowId(folder.key);
                           const { group } = folder;
                           const showMore = folder.hiddenCount > 0;
+
+                          if (!recentsLabelled && !(group.pinned && !group.archived)) {
+                            recentsLabelled = true;
+                            items.push(
+                              <SidebarSectionLabel
+                                key="recents-label"
+                                label={gt("Recents", { $context: "sidebar section" })}
+                              />,
+                            );
+                          }
+
                           items.push(
                             <SidebarFolderHeader
                               key={`folder:${folder.key}`}
@@ -4305,12 +4382,22 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               onContextMenu={(position, source) =>
                                 handleProjectFolderContextMenu(group, position, source)
                               }
+                              {...(group.pinned && !group.archived
+                                ? {
+                                    isActive: group.memberProjects.some(
+                                      (member) =>
+                                        openProjectPath ===
+                                        `/projects/${member.environmentId}/${member.id}`,
+                                    ),
+                                    onOpen: () => openProjectPage(group),
+                                  }
+                                : {})}
                             />,
                           );
 
                           for (const entry of nestSidebarThreadsByBranch(folder.threads)) {
                             if (entry.kind === "thread") {
-                              items.push(renderThreadRow(entry.thread, "active", folderRow));
+                              items.push(renderThreadRow(entry.thread, "active", folderRow, true));
                               continue;
                             }
 
@@ -4376,13 +4463,26 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       switch (item.marker) {
                         case "pinned-header":
                           items.push(
-                            <SidebarDragBoundary
-                              key="pinned-header"
-                              marker="pinned-header"
-                              label={gt("Pinned", { $context: "sidebar section" })}
-                              visible={from !== null}
-                              isDropTarget={dragTargetSection === "pinned"}
-                            />,
+                            !hasPinnedSection ? (
+                              <SidebarDragBoundary
+                                key="pinned-header"
+                                marker="pinned-header"
+                                label={gt("Pinned", { $context: "sidebar section" })}
+                                visible={from !== null}
+                                isDropTarget={dragTargetSection === "pinned"}
+                              />
+                            ) : (
+                              <SidebarPinnedHeader
+                                key="pinned-header"
+                                label={gt("Pinned", { $context: "sidebar section" })}
+                                dragging={from !== null}
+                                isDropTarget={dragTargetSection === "pinned"}
+                                toggle={{
+                                  expanded: pinnedSectionExpanded,
+                                  onToggle: togglePinnedSection,
+                                }}
+                              />
+                            ),
                           );
                           break;
                         case "pinned-divider":

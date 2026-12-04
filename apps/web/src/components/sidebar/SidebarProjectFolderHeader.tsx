@@ -3,7 +3,7 @@ import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environ
 import type { ContextMenuSource } from "@t3tools/contracts";
 import { SquarePenIcon } from "lucide-react";
 import { msg, useMessages } from "gt-react";
-import { memo, type ReactNode } from "react";
+import { memo, type KeyboardEvent, type ReactNode } from "react";
 
 import { cn } from "~/lib/utils";
 import { contextMenuSourceOf } from "../../contextMenuSource";
@@ -83,8 +83,11 @@ export const SidebarFolderHeader = memo(function SidebarFolderHeader(props: {
   label: string;
   newThread: { label: string; onClick: () => void };
   onContextMenu: (position: { x: number; y: number }, source: ContextMenuSource) => void;
+  /** Pinned folders open their project page. */
+  onOpen?: () => void;
+  isActive?: boolean;
 }) {
-  const { rowId, newThread } = props;
+  const { rowId, newThread, onOpen } = props;
 
   return (
     <li
@@ -94,11 +97,27 @@ export const SidebarFolderHeader = memo(function SidebarFolderHeader(props: {
       <div
         tabIndex={0}
         data-sidebar-row={rowId}
+        aria-current={props.isActive ? "page" : undefined}
+        {...(onOpen
+          ? {
+              role: "button",
+              onClick: onOpen,
+              onKeyDown: (event: KeyboardEvent<HTMLDivElement>) => {
+                if (event.key !== "Enter" && event.key !== " ") return;
+                event.preventDefault();
+                onOpen();
+              },
+            }
+          : {})}
         onContextMenu={(event) => {
           event.preventDefault();
           props.onContextMenu({ x: event.clientX, y: event.clientY }, contextMenuSourceOf(event));
         }}
-        className="flex h-8 w-full items-center gap-2.5 rounded-(--control-radius) px-(--sidebar-row-content-inset) outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+        className={cn(
+          "flex h-8 w-full items-center gap-2.5 rounded-(--control-radius) px-(--sidebar-row-content-inset) outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+          onOpen && "cursor-pointer hover:bg-sidebar-row-hover",
+          props.isActive && "bg-sidebar-row-selected",
+        )}
       >
         {props.icon}
         <span className="min-w-0 flex-1 truncate text-sm font-medium text-sidebar-foreground/90">

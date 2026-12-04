@@ -2616,6 +2616,7 @@
   "0b58e43fd858408a": "No hay hilos activos en {project}",
   "e3ed00af71363d39": "Aún no hay hilos en estos proyectos",
   "981053bcf95b3d3f": "Aún no hay hilos en {project}",
+  "61f78ce4c677067f": "Recientes",
   "43acfc82011a8fc2": "{count, plural, one {Mostrar {count} más} other {Mostrar {count} más}}",
   "da7d2d5def438189": "Mostrar menos",
   "151767f20fa67c48": "Fijados",

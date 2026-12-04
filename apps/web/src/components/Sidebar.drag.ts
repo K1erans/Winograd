@@ -246,8 +246,12 @@ export function createSidebarSortingStrategy(input: {
 
       const moved = item.kind === "thread" && item.key === active.key;
 
-      return item.kind === "marker" &&
-        (item.marker === "pinned-header" || item.marker === "pinned-divider")
+      // A visible Pinned header (with its pinned projects) is taller than the drag label.
+      if (item.kind === "marker" && item.marker === "pinned-header") {
+        return Math.max(labelHeight, rect?.height ?? 0);
+      }
+
+      return item.kind === "marker" && item.marker === "pinned-divider"
         ? labelHeight
         : item.kind === "marker" && item.marker.endsWith("placeholder")
           ? slimHeight
