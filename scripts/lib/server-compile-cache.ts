@@ -6,7 +6,6 @@ import * as NodeModule from "node:module";
 import * as NodeV8 from "node:v8";
 import * as NodeZlib from "node:zlib";
 import * as NodeURL from "node:url";
-import { Predicate } from "effect";
 
 export const runtimeIdentity = () =>
   [
@@ -31,7 +30,8 @@ export function seedPreparedCache(prepared: string, active: string, runtime: str
     );
 
     if (
-      !Predicate.isObjectOrArray(manifest) ||
+      typeof manifest !== "object" ||
+      manifest === null ||
       !("format" in manifest) ||
       manifest.format !== 1 ||
       !("runtime" in manifest) ||
@@ -44,8 +44,8 @@ export function seedPreparedCache(prepared: string, active: string, runtime: str
 
     for (const entry of manifest.entries) {
       if (
-        !Predicate.isString(entry?.module) ||
-        !Predicate.isString(entry?.file) ||
+        typeof entry?.module !== "string" ||
+        typeof entry?.file !== "string" ||
         !/^[a-f0-9]{8}$/.test(entry.file) ||
         !/^(app|server)\.asar\/apps\/server\/dist\/[^/\\]+\.mjs$/.test(entry.module)
       )
