@@ -108,3 +108,25 @@ it("acts at an administrator's ceiling for a client approved above it", () => {
     ).runtimeModeCeiling,
   ).toBe("auto");
 });
+
+it("links threads as t3-thread links unless the client carries a hosted app", () => {
+  const environmentId = EnvironmentId.make("environment-1");
+  const threadId = ThreadId.make("thread-1");
+
+  const client = {
+    sessionId: "session-1",
+    label: "Agent",
+    access: "full-access",
+    linked: false,
+  } as const;
+
+  expect(McpInvocationContext.threadLinkFor({ environmentId, client }, threadId, "Fix ci")).toBe(
+    "[Fix ci](t3-thread://v2/environment-1/thread-1)",
+  );
+  expect(
+    McpInvocationContext.threadLinkFor(
+      { environmentId, client: { ...client, hostedAppUrl: "https://hosted.example.test" } },
+      threadId,
+    ),
+  ).toBe("https://hosted.example.test/threads/environment-1/thread-1");
+});

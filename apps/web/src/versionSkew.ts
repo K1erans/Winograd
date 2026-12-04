@@ -12,7 +12,6 @@ import { msg } from "gt-react";
 import { APP_VERSION } from "./branding";
 import { getLocalStorageItem, setLocalStorageItem } from "./hooks/useLocalStorage";
 import { m, type MessageResolver } from "./i18n/messages";
-import { Match } from "effect";
 
 export interface VersionMismatch {
   readonly clientVersion: string;
@@ -113,22 +112,13 @@ export function manualServerUpdateCommand(
 ): string {
   const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
 
-  if (installation?.kind === "npm-global") {
-    return `npm install --global --prefix ${quote(installation.prefix)} t3@${targetVersion}`;
-  }
-
   if (installation?.kind === "t3-launcher") {
     // An inherited T3CODE_HOME would otherwise send the update to a home the launcher is not in.
     return `${quote(installation.launcher)} update --base-dir ${quote(installation.baseDir)} ${targetVersion}`;
   }
 
-  const runner = Match.value(installation?.kind).pipe(
-    Match.when("pnpm-dlx", () => "pnpm dlx"),
-    Match.when("bunx", () => "bunx"),
-    Match.orElse(() => "npx"),
-  );
-
-  return `${runner} t3@${targetVersion}`;
+  // Winograd has no npm package, so any other install gets the pinned release from the install script.
+  return `curl -fsSL https://winograd.computer/install.sh | T3CODE_VERSION=${targetVersion} sh`;
 }
 
 export function buildVersionMismatchDismissalKey(

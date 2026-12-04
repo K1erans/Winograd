@@ -58,8 +58,8 @@ export const installCli = Effect.fn("cli.install.install")(function* () {
 
   if (Option.isNone(runtime)) {
     const script = windows
-      ? "irm https://t3.codes/install.ps1 | iex"
-      : "curl -fsSL https://t3.codes/install.sh | sh";
+      ? "irm https://winograd.computer/install.ps1 | iex"
+      : "curl -fsSL https://winograd.computer/install.sh | sh";
 
     return yield* new CliInstallError({
       reason: `Only the standalone wino can install itself. Use \`${script}\`, or Settings in the desktop app.`,

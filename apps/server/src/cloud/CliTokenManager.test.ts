@@ -129,6 +129,7 @@ const provideRefreshManager = (
   secrets = Layer.mock(ServerSecretStore.ServerSecretStore)({
     get: () => Effect.succeedSome(expiredStoredToken),
   }),
+  env: Readonly<Record<string, string>> = TEST_ENV,
 ) =>
   Effect.provide(
     CliTokenManager.layer.pipe(
@@ -141,7 +142,7 @@ const provideRefreshManager = (
           NodeCrypto.layer,
         ),
       ),
-      Layer.provideMerge(ConfigProvider.layer(ConfigProvider.fromEnv({ env: TEST_ENV }))),
+      Layer.provideMerge(ConfigProvider.layer(ConfigProvider.fromEnv({ env }))),
     ),
   );
 
@@ -235,6 +236,22 @@ it.effect(
         provideRefreshManager(httpClient, secrets),
       );
     }),
+);
+
+it.effect("login fails clearly when no hosted web app is configured", () =>
+  Effect.gen(function* () {
+    const manager = yield* CliTokenManager.CloudCliTokenManager;
+    const error = yield* manager.get.pipe(Effect.flip);
+
+    assert.instanceOf(error, CliTokenManager.CloudCliHostedAppNotConfiguredError);
+    assert.include(error.message, "T3CODE_HOSTED_APP_URL");
+  }).pipe(
+    provideRefreshManager(
+      HttpClient.make(() => Effect.die("no request expected")),
+      Layer.mock(ServerSecretStore.ServerSecretStore)({ get: () => Effect.succeedNone }),
+      { ...TEST_ENV, T3CODE_HOSTED_APP_URL: "" },
+    ),
+  ),
 );
 
 it.effect.each([

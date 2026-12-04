@@ -404,8 +404,8 @@ jobs:
     timeout-minutes: 5
     # Previews build any branch, but production admits only main and v* tags.
     # The empty name runs previews with no environment, so their Clerk and relay
-    # ids come from .env.example. Everything else matches nightly: the tracing
-    # read below needs only repository-level Cloudflare credentials.
+    # ids come from repository variables. Everything else matches nightly: the
+    # tracing read below needs only repository-level Cloudflare credentials.
     environment:
       name: ${{ inputs.channel != 'preview' && 'production' || '' }}
     outputs:
@@ -473,18 +473,8 @@ jobs:
       - id: public_config
         name: Resolve production relay public config
         shell: bash
-        env:
-          PREVIEW: ${{ inputs.channel == 'preview' }}
         run: |
           set -euo pipefail
-
-          if [[ "$PREVIEW" == "true" ]]; then
-            env_example() { sed -n "s|^T3CODE_$1=||p" .env.example; }
-            CLERK_PUBLISHABLE_KEY="$(env_example CLERK_PUBLISHABLE_KEY)"
-            CLERK_JWT_TEMPLATE="$(env_example CLERK_JWT_TEMPLATE)"
-            CLERK_CLI_OAUTH_CLIENT_ID="$(env_example CLERK_CLI_OAUTH_CLIENT_ID)"
-            RELAY_DOMAIN="$(sed -n 's|^T3CODE_RELAY_URL=https://||p' .env.example)"
-          fi
 
           relay_domain="${RELAY_DOMAIN:-}"
           if [[ -z "$relay_domain" && -n "${RELAY_API_ZONE_NAME:-}" ]]; then
@@ -594,11 +584,10 @@ jobs:
       # and apps/desktop/dist-electron the Electron main. build:desktop:bundle
       # skips the Linux browser secret helper, which this artifact does not
       # carry; each Linux package job compiles its own per arch.
-      # The release channel is already stable, nightly, or preview. Builds in
-      # other repositories report "dev" telemetry.
+      # The release channel is already stable, nightly, or preview.
       - name: Build JS bundle
         env:
-          T3CODE_TELEMETRY_CHANNEL: ${{ github.repository == 'pingdotgg/t3code' && needs.preflight.outputs.release_channel || 'dev' }}
+          T3CODE_RELEASE_CHANNEL: ${{ needs.preflight.outputs.release_channel }}
         run: vp run ${{ steps.bundle_build.outputs.script }}
 
       # Upload only the expected hidden file, without opting all build outputs into hidden uploads.
@@ -853,7 +842,7 @@ jobs:
         timeout-minutes: 5
         env:
           GOOGLE_PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON }}
-          PACKAGE_NAME: com.t3tools.t3code
+          PACKAGE_NAME: computer.winograd
           APK_OUTPUT_DIR: ${{ runner.temp }}/android-apk
         run: |
           if [ -n "$GOOGLE_PLAY_SERVICE_ACCOUNT_JSON" ]; then
@@ -982,7 +971,7 @@ jobs:
           > [!WARNING]
           > **This is a preview build. Do not install it unless you know exactly why you are here.**
           >
-          > Preview builds are cut by maintainers from unreleased branches to exercise the release pipeline. They can be broken, receive no fixes, are never offered as updates, and are not supported. If you want T3 Code, install the [latest release](https://github.com/pingdotgg/t3code/releases/latest) or a nightly instead.
+          > Preview builds are cut by maintainers from unreleased branches to exercise the release pipeline. They can be broken, receive no fixes, are never offered as updates, and are not supported. If you want Winograd, install the [latest release](https://github.com/K1erans/Winograd/releases/latest) or a nightly instead.
 
           Built from `${{ needs.preflight.outputs.ref }}`.
           EOF
@@ -1256,7 +1245,7 @@ jobs:
             exit 1
           fi
 
-          router_url="${T3CODE_WEB_ROUTER_URL:-https://app.t3.codes}"
+          router_url="${T3CODE_WEB_ROUTER_URL:?Set the T3CODE_WEB_ROUTER_URL repository variable to the hosted web app origin.}"
           if [[ "${{ needs.preflight.outputs.release_channel }}" == "stable" ]]; then
             channel_name="latest"
           else
@@ -1336,9 +1325,9 @@ jobs:
             exit 1
           fi
 
-          router_url="${T3CODE_WEB_ROUTER_URL:-https://app.t3.codes}"
-          latest_domain="${T3CODE_WEB_LATEST_DOMAIN:-latest.app.t3.codes}"
-          nightly_domain="${T3CODE_WEB_NIGHTLY_DOMAIN:-nightly.app.t3.codes}"
+          router_url="${T3CODE_WEB_ROUTER_URL:?Set the T3CODE_WEB_ROUTER_URL repository variable to the hosted web app origin.}"
+          latest_domain="${T3CODE_WEB_LATEST_DOMAIN:?Set the T3CODE_WEB_LATEST_DOMAIN repository variable to the hosted web app domain.}"
+          nightly_domain="${T3CODE_WEB_NIGHTLY_DOMAIN:-}"
           router_domain="${router_url#http://}"
           router_domain="${router_domain#https://}"
           router_domain="${router_domain%%/*}"
@@ -1349,6 +1338,12 @@ jobs:
           else
             channel_domain="$nightly_domain"
             channel_name="nightly"
+          fi
+
+          # Winograd has one site origin; nightlies never take it over.
+          if [[ -z "$channel_domain" ]]; then
+            echo "No domain configured for the $channel_name channel; skipping alias."
+            exit 0
           fi
 
           vercel_scope_args=(--scope "${VERCEL_TEAM_SLUG:-$VERCEL_ORG_ID}")
@@ -1366,7 +1361,7 @@ jobs:
           fi
 
   # Same split as the web app: build a production deployment early, then
-  # promote it to t3.codes once the release it links to exists. As above, the
+  # promote it to the site domain once the release it links to exists. As above, the
   # project's own *.vercel.app hostname moves at build time.
   build_marketing:
     name: Build marketing site

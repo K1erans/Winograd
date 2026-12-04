@@ -3200,7 +3200,6 @@
   "c646366e142ba05f": "Desktop WSL state is unavailable.",
   "228dcd284ea651b3": "Failed to load WSL state.",
   "b08d105dd2553f8d": "The project did not appear in the desktop app.",
-  "bf45d68027d21097": "{organization} turned off product usage data.",
   "d85822b18e9475df": "Managed by {organization}.",
   "a6dd531d58080010": "Connect to this server to check releases.",
   "314cdccee9c14774": "This server does not support registry lookups. Update it before switching tracks.",
@@ -6367,18 +6366,8 @@
   ],
   "216ab7514aea1d61": "Start without an agent",
   "501ce2d99da8bfd1": "Set up one agent to start.",
-  "bdb24b4f3e0e8a9b": [
-    "Winograd collects pseudonymous product usage data to improve the app. To opt out, see the",
-    " ",
-    {
-      "t": "a",
-      "i": 1,
-      "c": "privacy policy"
-    },
-    "."
-  ],
-  "b33f35083757b42c": [
-    "See the",
+  "41c6250b2dcd5a71": [
+    "Winograd collects no product analytics. See the",
     " ",
     {
       "t": "a",
@@ -9329,10 +9318,8 @@
   "0be6b2546df12f66": "Stop",
   "7dbd7e8943e8931f": "Opening microphone…",
   "efa31f38b611e912": "Could not play this recording. Try recording again.",
-  "0cebac0a2a6bdc99": "iPhone and iPad",
   "d797c9687a256a50": "Connect to your server from your phone or tablet.",
-  "c21858dee1b62639": "{store} link",
-  "cdcdc54a444a3636": "Scan with your phone camera.",
+  "78bad7a7fdcb1449": "Get the app",
   "7ceff7ce96585e5a": [
     "We do not recommend managing multiple ",
     {
@@ -10559,8 +10546,7 @@
   "c424bee294b9f778": "This environment is managed by {organization}. Some settings and features follow its policy.",
   "82d9538af590f58c": "See your agents, import projects, and set up your phone.",
   "6a48fd0a37e725a1": "Legal",
-  "34b33f1226859ee4": "How we handle your data, including the pseudonymous product usage data Winograd collects.",
-  "e741b1ab9396053a": "How we handle your data. {telemetryOff}",
+  "f35e46b7c0278431": "How Winograd handles your data. It collects no product analytics.",
   "d0112b2ee97d1a24": "Notices for dependencies, assets, and optional tools used by Winograd.",
   "e39a57514be028e9": "Review",
   "7c0512387c3a42ea": "Stable",
@@ -12244,11 +12230,11 @@
   "0767c794edea8f03": "t3 command",
   "46dd4dc08c1e552f": "cli terminal shell path install command line",
   "86479042bae0e2db": "Mobile app",
-  "dc2a999ca67ccf31": "phone tablet iPhone iPad iOS Android App Store Google Play QR",
+  "cd723c3ad25e5271": "phone tablet iPhone iPad iOS Android",
   "6310b97b04ef239f": "Welcome page",
   "df9fa3a9cb004b9b": "onboarding setup first run getting started agents import projects",
   "3188bc3b3c4508bc": "Privacy policy",
-  "901a823214edc8c4": "telemetry analytics usage data tracking legal opt out",
+  "fccde938b48fb469": "privacy data handling legal",
   "82136480255a5106": "OTel OTLP telemetry export endpoints logs traces metrics Grafana",
   "659d081051faf7ff": "logs traces processes resource history failures spans cpu memory",
   "5eaeacfa9f82051a": "report bug problem t3 team send feedback agents tools automatic when i ask",

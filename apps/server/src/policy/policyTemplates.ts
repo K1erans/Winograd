@@ -99,7 +99,7 @@ const policies = (): ReadonlyArray<Policy> => [
         kind: "checkbox",
         list: "Clients",
         name: "remote",
-        label: "Remote: phones, other computers, app.t3.codes",
+        label: "Remote: phones and other computers",
         defaultChecked: false,
       },
     ],
@@ -137,7 +137,7 @@ const policies = (): ReadonlyArray<Policy> => [
   {
     id: "Telemetry",
     title: "Allow usage data",
-    help: "Disabled stops Winograd from sending product usage data and relay connection traces. Enabled cannot turn them on for a user who turned them off.",
+    help: "Disabled stops Winograd from sending relay connection traces and crash reports. Enabled cannot turn them on for a user who turned them off.",
     toggle: "Telemetry",
   },
   {
@@ -383,7 +383,7 @@ export type PolicyProfileResult = Data.TaggedEnum<{
 
 export const PolicyProfileResult = Data.taggedEnum<PolicyProfileResult>();
 
-/** A device configuration profile that installs `document` for `com.t3tools.t3code`. */
+/** A device configuration profile that installs `document` for `computer.winograd`. */
 export function macosProfile(
   document: ManagedPolicyDocument,
   uuids: { readonly profile: string; readonly payload: string },
@@ -404,8 +404,8 @@ export function macosProfile(
     PayloadContent: [
       {
         PayloadDisplayName: "Winograd policy",
-        PayloadIdentifier: `com.t3tools.t3code.policy.${uuids.payload}`,
-        PayloadType: "com.t3tools.t3code",
+        PayloadIdentifier: `computer.winograd.policy.${uuids.payload}`,
+        PayloadType: "computer.winograd",
         PayloadUUID: uuids.payload,
         PayloadVersion: 1,
         ...document,
@@ -413,7 +413,7 @@ export function macosProfile(
     ],
     PayloadDescription: "Configures Winograd for every user on this Mac.",
     PayloadDisplayName: `Winograd policy for ${document.organization}`,
-    PayloadIdentifier: `com.t3tools.t3code.policy`,
+    PayloadIdentifier: `computer.winograd.policy`,
     PayloadOrganization: document.organization,
     PayloadScope: "System",
     PayloadType: "Configuration",

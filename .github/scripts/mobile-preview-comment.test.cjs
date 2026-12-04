@@ -4,7 +4,8 @@ const test = require("node:test");
 const { main, mergeState, readState, render } = require("./mobile-preview-comment.cjs");
 
 const fingerprint = "c31608b37a8a2dca35ccee39cfd2ec7305042629";
-const run = "https://github.com/pingdotgg/t3code/actions/runs/1";
+const projectId = "00000000-0000-4000-8000-000000000000";
+const run = "https://github.com/K1erans/Winograd/actions/runs/1";
 
 test("the comment round-trips its state", () => {
   const state = {
@@ -12,13 +13,21 @@ test("the comment round-trips its state", () => {
     ios: { fingerprint: "ios-fingerprint", client: "https://expo.dev/ios", group: "ios-group" },
   };
 
-  const body = render(state, run);
+  const body = render(state, run, projectId);
   assert.deepEqual(readState(body), state);
   assert.match(body, /Client unavailable/);
+  assert.match(body, new RegExp(`projectId=${projectId}&groupId=8e413a0a`));
   assert.match(body, /groupId=8e413a0a/);
   assert.match(body, /groupId=ios-group/);
   assert.match(body, /\[Install\]\(https:\/\/expo.dev\/ios\)/);
   assert.equal(readState("🚀 Expo continuous deployment is ready!"), null);
+});
+
+test("without an EAS project id the comment has no update links", () => {
+  const body = render({ android: { fingerprint, client: "", group: "8e413a0a" } }, run);
+  assert.match(body, /Update Details \| n\/a \| n\/a/);
+  assert.match(body, /Update QR \| n\/a \| n\/a/);
+  assert.doesNotMatch(body, /expo\.dev\/projects|qr\.expo\.dev/);
 });
 
 test("the build job adds the install link without losing the update", () => {
@@ -26,7 +35,7 @@ test("the build job adds the install link without losing the update", () => {
   const built = mergeState(first, { fingerprint, client: "https://expo.dev/a/b", group: "" });
   assert.deepEqual(built, { fingerprint, client: "https://expo.dev/a/b", group: "8e413a0a" });
   assert.match(
-    render({ android: built }, run),
+    render({ android: built }, run, projectId),
     /Dev client \| \[Install\]\(https:\/\/expo\.dev\/a\/b\)/,
   );
 });
@@ -96,7 +105,7 @@ test("publishing consolidates platform comments and preserves unrelated comments
       {
         id: 4,
         user: { login: "github-actions[bot]" },
-        body: "<!-- continuous-deploy-fingerprint-projectId:d763fcb8-d37c-41ea-a773-b54a0ab4a454 -->\nOld Expo preview",
+        body: `<!-- continuous-deploy-fingerprint-projectId:${projectId} -->\nOld Expo preview`,
       },
     ],
     [
@@ -111,9 +120,10 @@ test("publishing consolidates platform comments and preserves unrelated comments
 
   await main({
     env: {
-      GITHUB_REPOSITORY: "pingdotgg/t3code",
+      GITHUB_REPOSITORY: "K1erans/Winograd",
       PR: "1",
       GH_TOKEN: "test",
+      EAS_PROJECT_ID: projectId,
       ANDROID_FINGERPRINT: fingerprint,
       ANDROID_GROUP: "new-group",
     },
@@ -136,14 +146,14 @@ test("publishing consolidates platform comments and preserves unrelated comments
   assert.equal(comments.get(3).user.login, "contributor");
   await main({
     env: {
-      GITHUB_REPOSITORY: "pingdotgg/t3code",
+      GITHUB_REPOSITORY: "K1erans/Winograd",
       PR: "1",
       GH_TOKEN: "test",
       ANDROID_FINGERPRINT: fingerprint,
       PR_HEAD_SHA: "old-head",
     },
     request: async (path) => {
-      assert.equal(path, "/repos/pingdotgg/t3code/pulls/1");
+      assert.equal(path, "/repos/K1erans/Winograd/pulls/1");
 
       return { head: { sha: "new-head" } };
     },

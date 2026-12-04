@@ -1,4 +1,3 @@
-import { DEFAULT_HOSTED_APP_URL } from "./connectAuth.ts";
 import { parseUrl } from "./url.ts";
 
 export const PROMPT_LINK_MAX_PROMPT_LENGTH = 8_000;
@@ -222,9 +221,9 @@ export function buildNewThreadLink(input: {
   readonly repository?: PromptLinkRepository | null;
   readonly provider?: string | null;
   readonly model?: string | null;
-  readonly origin?: string;
+  readonly origin: string;
 }): string {
-  const url = new URL("/new", input.origin ?? DEFAULT_HOSTED_APP_URL);
+  const url = new URL("/new", input.origin);
   url.searchParams.set("prompt", input.prompt);
 
   if (input.repository) {
@@ -241,10 +240,7 @@ export function buildNewThreadLink(input: {
 const APP_SCHEME = /^t3code(?:-[a-z]+)?:$/;
 const THREAD_PATH = /^\/([^/]+)\/([^/]+)\/?$/;
 
-export function promptLinkAppPath(
-  value: string,
-  hostedAppUrl: string = DEFAULT_HOSTED_APP_URL,
-): string | null {
+export function promptLinkAppPath(value: string, hostedAppUrl?: string): string | null {
   const url = parseUrl(value);
 
   if (!url) return null;
@@ -259,7 +255,7 @@ export function promptLinkAppPath(
     return thread ? `/${thread[1]}/${thread[2]}${url.search}` : null;
   }
 
-  if (url.origin !== parseUrl(hostedAppUrl)?.origin) return null;
+  if (hostedAppUrl === undefined || url.origin !== parseUrl(hostedAppUrl)?.origin) return null;
 
   if (url.pathname === "/new") return `/new${url.search}`;
 

@@ -1,9 +1,10 @@
-import { type DesktopWslState, EnvironmentId } from "@t3tools/contracts";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { type AdvertisedEndpoint, type DesktopWslState, EnvironmentId } from "@t3tools/contracts";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import {
   applyWslEnableSelection,
   isServerNetworkAccessible,
   parseManualDesktopSshTarget,
+  resolveAdvertisedEndpointPairingUrl,
   resolveAccessEnvironmentId,
   resolveCurrentOriginPairingUrl,
   resolveTailscaleServeBaseUrl,
@@ -241,5 +242,39 @@ describe("isServerNetworkAccessible", () => {
     { authPolicy: null, directEndpoints: served, expected: false },
   ] as const)("$authPolicy with $directEndpoints.length endpoints", (row) => {
     expect(isServerNetworkAccessible(row)).toBe(row.expected);
+  });
+});
+
+describe("resolveAdvertisedEndpointPairingUrl", () => {
+  const endpoint = {
+    id: "tailscale-https",
+    label: "Tailscale HTTPS",
+    provider: { id: "tailscale", label: "Tailscale", kind: "private-network", isAddon: true },
+    httpBaseUrl: "https://host.tailnet.example.ts.net:3773",
+    wsBaseUrl: "wss://host.tailnet.example.ts.net:3773",
+    reachability: "private-network",
+    compatibility: { hostedHttpsApp: "compatible", desktopApp: "compatible" },
+    source: "desktop-addon",
+    status: "available",
+  } satisfies AdvertisedEndpoint;
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it("shares the endpoint's own pairing page when no hosted app is configured", () => {
+    vi.stubEnv("VITE_HOSTED_APP_URL", "");
+
+    expect(resolveAdvertisedEndpointPairingUrl(endpoint, "PAIRCODE")).toBe(
+      "https://host.tailnet.example.ts.net:3773/pair#token=PAIRCODE",
+    );
+  });
+
+  it("shares a hosted pairing link only when a hosted app is configured", () => {
+    vi.stubEnv("VITE_HOSTED_APP_URL", "https://hosted.example.test");
+
+    expect(resolveAdvertisedEndpointPairingUrl(endpoint, "PAIRCODE")).toBe(
+      "https://hosted.example.test/pair?host=https%3A%2F%2Fhost.tailnet.example.ts.net%3A3773#token=PAIRCODE",
+    );
   });
 });

@@ -13,6 +13,17 @@ describe("provider auth return destinations", () => {
       ).toBe(`${scheme}://app/settings/providers?instanceId=work`);
     },
   );
+  it("returns to a loopback web app", () => {
+    expect(providerAuthReturnUrl("http://localhost:5733/welcome#agents:machine-id")).toBe(
+      "http://localhost:5733/welcome#agents:machine-id",
+    );
+  });
+  it("returns to a hosted web app only when a builder configured its origin", () => {
+    const url = "https://hosted.example.test/welcome#agents:machine-id";
+    expect(providerAuthReturnUrl(url)).toBeUndefined();
+    expect(providerAuthReturnUrl(url, "https://other.example.test")).toBeUndefined();
+    expect(providerAuthReturnUrl(url, "https://hosted.example.test")).toBe(url);
+  });
   it.each([
     "t3code://attacker/welcome",
     "t3code://app/welcome/../evil",

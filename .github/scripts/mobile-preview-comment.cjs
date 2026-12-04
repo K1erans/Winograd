@@ -1,4 +1,3 @@
-const PROJECT_ID = "d763fcb8-d37c-41ea-a773-b54a0ab4a454";
 const APP_SCHEME = "t3-code";
 
 function readState(body) {
@@ -62,7 +61,8 @@ function mergeState(previous, next) {
   };
 }
 
-function render(state, runUrl) {
+// Without an EAS project id (bring-your-own Expo account) there is no update page or QR to link.
+function render(state, runUrl, projectId = "") {
   const platforms = ["android", "ios"];
   const cells = (value) => platforms.map((platform) => value(state[platform]));
 
@@ -74,10 +74,10 @@ function render(state, runUrl) {
     "--- | --- | ---",
     `Fingerprint | ${cells((entry) => entry?.fingerprint || "n/a").join(" | ")}`,
     `Dev client | ${cells((entry) => (entry?.client ? `[Install](${entry.client})` : entry?.fingerprint ? `Client unavailable ([build run](${runUrl}))` : "n/a")).join(" | ")}`,
-    `Update Details | ${cells((entry) => (entry?.group ? `[Update Permalink](https://expo.dev/projects/${PROJECT_ID}/updates/${entry.group})` : "n/a")).join(" | ")}`,
+    `Update Details | ${cells((entry) => (projectId && entry?.group ? `[Update Permalink](https://expo.dev/projects/${projectId}/updates/${entry.group})` : "n/a")).join(" | ")}`,
     `Update QR | ${cells((entry) => {
-      if (!entry?.group) return "n/a";
-      const qr = `https://qr.expo.dev/eas-update?appScheme=${APP_SCHEME}&projectId=${PROJECT_ID}&groupId=${entry.group}`;
+      if (!projectId || !entry?.group) return "n/a";
+      const qr = `https://qr.expo.dev/eas-update?appScheme=${APP_SCHEME}&projectId=${projectId}&groupId=${entry.group}`;
 
       return `<a href="${qr}"><img src="${qr}" width="250px" height="250px" /></a>`;
     }).join(" | ")}`,
@@ -122,6 +122,7 @@ async function main({ env = process.env, request = github } = {}) {
     if (pull.head.sha !== env.PR_HEAD_SHA) return;
   }
 
+  const projectId = env.EAS_PROJECT_ID?.trim() ?? "";
   const runUrl = `${env.GITHUB_SERVER_URL}/${repository}/actions/runs/${env.GITHUB_RUN_ID}`;
   const previews = [];
 
@@ -135,9 +136,10 @@ async function main({ env = process.env, request = github } = {}) {
         (comment) =>
           comment.user?.login === "github-actions[bot]" &&
           (readState(comment.body) !== null ||
-            comment.body?.startsWith(
-              `<!-- continuous-deploy-fingerprint-projectId:${PROJECT_ID} -->`,
-            )),
+            (projectId &&
+              comment.body?.startsWith(
+                `<!-- continuous-deploy-fingerprint-projectId:${projectId} -->`,
+              ))),
       ),
     );
 
@@ -165,7 +167,7 @@ async function main({ env = process.env, request = github } = {}) {
     if (next.fingerprint) state[platform] = mergeState(state[platform], next);
   }
 
-  const body = JSON.stringify({ body: render(state, runUrl) });
+  const body = JSON.stringify({ body: render(state, runUrl, projectId) });
 
   if (existing) {
     await request(`/repos/${repository}/issues/comments/${existing.id}`, { method: "PATCH", body });

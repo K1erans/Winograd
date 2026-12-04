@@ -23,11 +23,15 @@ const MISMATCH_HINT =
 describe("versionSkew", () => {
   it("updates only the proven install and safely quotes its paths", () => {
     expect(manualServerUpdateCommand("0.0.45", { kind: "npm-global", prefix: "/opt/node" })).toBe(
-      "npm install --global --prefix '/opt/node' t3@0.0.45",
+      "curl -fsSL https://winograd.computer/install.sh | T3CODE_VERSION=0.0.45 sh",
     );
     expect(
       manualServerUpdateCommand("0.0.45", { kind: "npm-global", prefix: "/opt/maria's node" }),
-    ).toBe("npm install --global --prefix '/opt/maria'\\''s node' t3@0.0.45");
+    ).toBe("curl -fsSL https://winograd.computer/install.sh | T3CODE_VERSION=0.0.45 sh");
+    expect(manualServerUpdateCommand("0.0.45", { kind: "npx" })).toBe(
+      "curl -fsSL https://winograd.computer/install.sh | T3CODE_VERSION=0.0.45 sh",
+    );
+    expect(manualServerUpdateCommand("0.0.45")).not.toContain("npx");
     expect(
       manualServerUpdateCommand("0.0.45", {
         kind: "t3-launcher",

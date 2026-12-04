@@ -128,6 +128,42 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
     }),
   );
   it.effect.each([
+    { hostedAppUrl: undefined, advertised: undefined },
+    { hostedAppUrl: "https://hosted.example.test", advertised: true },
+  ])(
+    "advertises hosted MCP approval only when a hosted web app is configured ($hostedAppUrl)",
+    ({ hostedAppUrl, advertised }) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const baseDir = yield* fs.makeTempDirectoryScoped();
+        const config = yield* makeServerConfig(baseDir);
+        yield* fs.makeDirectory(config.stateDir, { recursive: true });
+
+        const descriptor = yield* Effect.gen(function* () {
+          const environment = yield* ServerEnvironment.ServerEnvironment;
+
+          return yield* environment.getDescriptor;
+        }).pipe(
+          Effect.provide(
+            ServerEnvironment.layer.pipe(
+              Layer.provide(layerEmptySecretStore),
+              Layer.provide(ServerConfig.layer(config)),
+            ),
+          ),
+          Effect.provideService(HostProcess.Environment, {}),
+          Effect.provide(
+            ConfigProvider.layer(
+              ConfigProvider.fromEnv({
+                env: hostedAppUrl === undefined ? {} : { T3CODE_HOSTED_APP_URL: hostedAppUrl },
+              }),
+            ),
+          ),
+        );
+
+        expect(descriptor.capabilities.mcpHostedApproval).toBe(advertised);
+      }),
+  );
+  it.effect.each([
     { desktopAppUpdate: false, advertised: undefined },
     { desktopAppUpdate: true, advertised: true },
   ])(

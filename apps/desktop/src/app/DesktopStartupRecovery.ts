@@ -21,7 +21,7 @@ import * as DesktopEnvironment from "./DesktopEnvironment.ts";
 import * as DesktopObservability from "./DesktopObservability.ts";
 import * as DesktopState from "./DesktopState.ts";
 
-const RELEASES_URL = "https://github.com/pingdotgg/t3code/releases";
+const RELEASES_URL = "https://github.com/K1erans/Winograd/releases";
 const LAST_STARTED_VERSION_FILE = "desktop-last-started-version";
 
 // Buttons are plain links to this host; will-navigate cancels them and runs the action.

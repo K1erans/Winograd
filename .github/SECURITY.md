@@ -1,8 +1,8 @@
 # Security policy
 
-Report security vulnerabilities affecting T3 Code or T3 Tools-operated infrastructure to
-[security@t3.codes](mailto:security@t3.codes). Please do not disclose them publicly until we have had
-a reasonable opportunity to investigate and remediate them.
+Report security vulnerabilities affecting Winograd through a
+[private security advisory](https://github.com/K1erans/Winograd/security/advisories/new). Please do not
+disclose them publicly until we have had a reasonable opportunity to investigate and remediate them.
 
-See the [full security policy](https://t3.codes/security-policy) for reporting details, scope,
-and safe harbor terms for good-faith research.
+See the [full security policy](https://github.com/K1erans/Winograd/blob/main/SECURITY.md) for reporting
+details and scope.

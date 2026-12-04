@@ -18,7 +18,7 @@ test(
     );
 
     await device.openLink(`t3code-dev://threads/${environment}/${threadId}/terminal`, {
-      app: "com.t3tools.t3code.dev",
+      app: "computer.winograd.dev",
     });
     await device.alert("accept").catch(() => {});
 
