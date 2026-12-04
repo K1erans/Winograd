@@ -30,7 +30,7 @@ import {
 import * as DateTime from "effect/DateTime";
 import { Match, Predicate } from "effect";
 import { Atom, AsyncResult } from "effect/reactivity";
-import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 
 import "~/index.css";
@@ -276,6 +276,11 @@ function setup({
   environmentQuery.error = "Pull request not found";
   environmentQuery.data = { tasks: scheduledTasks };
 }
+
+// These tests exercise tool rows, which the shipped default (Hide all) folds away.
+const TEST_CLIENT_SETTINGS = { ...DEFAULT_CLIENT_SETTINGS, toolCallVisibility: "showAll" as const };
+
+beforeEach(() => __setClientSettingsForTests(TEST_CLIENT_SETTINGS));
 
 const TASK_ID = ScheduledTaskId.make("task-1");
 const AUTOMATION_PROMPT = "Triage the inbox\n\nLabel every new issue and close duplicates.";
@@ -560,10 +565,10 @@ describe("MessagesTimeline work rows", () => {
   it("opens a web search result in the thread's Browser when links open in Winograd", async () => {
     setup();
     previewAccess.granted = true;
-    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, browserLinkTarget: "app" });
+    __setClientSettingsForTests({ ...TEST_CLIENT_SETTINGS, browserLinkTarget: "app" });
     onTestFinished(() => {
       previewAccess.granted = false;
-      __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
+      __setClientSettingsForTests(TEST_CLIENT_SETTINGS);
     });
 
     await using screen = await renderTimeline([

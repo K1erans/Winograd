@@ -7,6 +7,9 @@ import type { SidebarSection } from "../Sidebar.logic";
 
 export type SidebarFolderDot = "attention" | "failed" | "unread" | "working";
 
+/** A dot that calls for the user; a working thread asks for nothing until it finishes. */
+export type SidebarAttentionDot = Exclude<SidebarFolderDot, "working">;
+
 const DOT_WEIGHT: Record<SidebarFolderDot, number> = {
   attention: 4,
   failed: 3,
@@ -105,8 +108,7 @@ export function sidebarBranchRowId(projectKey: string, branch: string): string {
 
 /**
  * Projects whose live threads call for something, the most urgent first, each with the thread a
- * click should open: its most urgent, then most recently active. A working thread asks for
- * nothing until it finishes, so it never lands a project here.
+ * click should open: its most urgent, then most recently active.
  */
 export function sidebarAttentionProjects<T extends ThreadActivityInput>(
   entries: ReadonlyArray<{
@@ -115,8 +117,8 @@ export function sidebarAttentionProjects<T extends ThreadActivityInput>(
     readonly dot: SidebarFolderDot | null;
     readonly thread: T;
   }>,
-): Array<{ projectKey: string; dot: SidebarFolderDot; thread: T }> {
-  const best = new Map<string, { projectKey: string; dot: SidebarFolderDot; thread: T }>();
+): Array<{ projectKey: string; dot: SidebarAttentionDot; thread: T }> {
+  const best = new Map<string, { projectKey: string; dot: SidebarAttentionDot; thread: T }>();
 
   for (const entry of entries) {
     if (

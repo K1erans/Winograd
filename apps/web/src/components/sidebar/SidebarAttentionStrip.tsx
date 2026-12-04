@@ -3,27 +3,25 @@ import { msg, useGT, useMessages } from "gt-react";
 import { cn } from "~/lib/utils";
 import { ProjectFavicon, type ProjectFaviconProject } from "../ProjectFavicon";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import type { SidebarFolderDot } from "./sidebarView.logic";
+import type { SidebarAttentionDot } from "./sidebarView.logic";
 
 const BADGE_CLASS_NAME = {
   attention: "bg-warning",
   failed: "bg-error",
   unread: "bg-success",
-  working: "bg-info",
 } as const;
 
 const DOT_WORD = {
   attention: msg("needs you", { $context: "project status in the sidebar attention strip" }),
   failed: msg("failed", { $context: "project status in the sidebar attention strip" }),
   unread: msg("done", { $context: "project status in the sidebar attention strip" }),
-  working: msg("working", { $context: "project status in the sidebar attention strip" }),
 } as const;
 
 export interface SidebarAttentionProject {
   readonly key: string;
   readonly project: ProjectFaviconProject;
   readonly projectName: string;
-  readonly dot: SidebarFolderDot;
+  readonly dot: SidebarAttentionDot;
   readonly threadTitle: string;
 }
 
