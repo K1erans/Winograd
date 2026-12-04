@@ -6,8 +6,13 @@ import {
 import { useNavigate } from "@tanstack/react-router";
 import { useGT } from "gt-react";
 import { PlusIcon, XIcon } from "lucide-react";
-import type { MouseEvent as ReactMouseEvent, ReactNode } from "react";
+import type {
+  MouseEvent as ReactMouseEvent,
+  ReactNode,
+  WheelEvent as ReactWheelEvent,
+} from "react";
 
+import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
 import { useProjects, useVisibleThreadShells } from "../../state/entities";
 import { buildThreadRouteParams } from "../../threadRoutes";
@@ -28,9 +33,31 @@ const TAB_CLASS_NAME =
 
 // The shown tab runs down over the frame's top border so the two read as one surface.
 const ACTIVE_TAB_CLASS_NAME =
-  "z-10 mt-1.5 -mb-px self-stretch rounded-b-none rounded-t-xl border border-b-0 border-foreground/25 bg-background pb-1.5 text-foreground";
+  "z-10 mt-1.5 -mb-px min-w-40 self-stretch rounded-b-none rounded-t-xl border border-b-0 border-foreground/25 bg-background pb-1.5 text-foreground";
 
 export const THREAD_TAB_TITLE_CLASS_NAME = "min-w-0 flex-1 truncate text-left text-sm";
+
+// Keeps the shown tab in view as tabs open and the header resizes. Scrolls only the tab list;
+// scrollIntoView would also scroll the clipped chat column.
+function keepTabInView(tab: HTMLElement | null) {
+  const list = tab?.parentElement;
+
+  if (!tab || !list) return;
+
+  return observeResize(list, () => {
+    const tabBox = tab.getBoundingClientRect();
+    const listBox = list.getBoundingClientRect();
+
+    if (tabBox.left < listBox.left) list.scrollLeft -= listBox.left - tabBox.left;
+    else if (tabBox.right > listBox.right) list.scrollLeft += tabBox.right - listBox.right;
+  });
+}
+
+// Mouse wheels only scroll vertically, which this list cannot.
+function scrollTabsWithWheel(event: ReactWheelEvent<HTMLElement>) {
+  if (event.deltaX !== 0 || event.deltaY === 0) return;
+  event.currentTarget.scrollLeft += event.deltaY;
+}
 
 /**
  * Tabs for the threads opened on this device, as pills in the thread header. The shown thread
@@ -124,7 +151,9 @@ export function ThreadTabStrip(props: {
       <div
         role="tablist"
         aria-label={gt("Open threads")}
-        className="flex min-w-0 flex-1 items-end gap-1 self-stretch"
+        onWheel={scrollTabsWithWheel}
+        // The padding keeps the shown tab's overlap onto the frame border inside the scroll clip.
+        className="-mb-px flex min-w-0 flex-1 items-end gap-1 self-stretch overflow-x-auto pb-px [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
       >
         {tabs.map((tab, index) => {
           const selected = tab.key === active.key;
@@ -136,6 +165,7 @@ export function ThreadTabStrip(props: {
           return (
             <div
               key={tab.key}
+              ref={selected ? keepTabInView : undefined}
               data-thread-tab={tab.key}
               role={selected ? "tab" : undefined}
               aria-selected={selected ? true : undefined}
