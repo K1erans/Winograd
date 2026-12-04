@@ -26,6 +26,7 @@ type SecretUseSettings = Pick<
   | "easDeviceHosts"
   | "simlockDeviceHosts"
   | "cloudSpeechCredentials"
+  | "projectRouting"
 >;
 
 interface SecretProviderUse {
@@ -129,5 +130,9 @@ export function secretProviderUses(
           ]
         : [];
     }),
+    ...(isSecretReference(settings.projectRouting.apiKey) &&
+    settings.projectRouting.apiKey.provider === providerId
+      ? [{ id: "project-routing", label: resolve(msg("Chat routing · TypeSafe")) }]
+      : []),
   ];
 }

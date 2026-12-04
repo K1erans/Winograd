@@ -4630,6 +4630,11 @@ export default function ChatView(props: ChatViewProps) {
                                 permissionsShownInStrip={
                                   showComposerContextStrip && !isServerThread
                                 }
+                                projectRouteKey={
+                                  isLocalDraftThread && activeProjectIsScratch
+                                    ? routeThreadKey
+                                    : null
+                                }
                                 promptRef={promptRef}
                                 composerImagesRef={composerImagesRef}
                                 composerFilesRef={composerFilesRef}

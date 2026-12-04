@@ -40,6 +40,7 @@ import { APP_VERSION, HOSTED_APP_CHANNEL, HOSTED_APP_CHANNEL_LABEL } from "../..
 import { AboutVersionTitle } from "./AboutVersionTitle";
 import { CliCommandSettingsRow } from "./CliCommandSettingsRow";
 import { MobileAppSettingsRow } from "./MobileAppSettingsRow";
+import { ProjectRoutingSettings } from "./ProjectRoutingSettings";
 import {
   canCheckForUpdate,
   getDesktopUpdateActionError,
@@ -1375,6 +1376,8 @@ export function ChatSettingsPanel() {
           />
         </AdvancedSettings>
       </SettingsSection>
+
+      <ProjectRoutingSettings />
 
       <SettingsSection id="follow-ups" title={gt("Follow-ups")}>
         <SettingsRow

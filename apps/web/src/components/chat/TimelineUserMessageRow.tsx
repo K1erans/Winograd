@@ -42,6 +42,7 @@ import {
   Redo2Icon,
   PencilIcon,
   LinkIcon,
+  RouteIcon,
 } from "lucide-react";
 import { Button, InlineButton } from "../ui/button";
 import { FreshSessionRow, ModelSwitchRow } from "./V2LifecycleRow";
@@ -1004,6 +1005,9 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
           <T>Sent by Winograd</T>
         </p>
       ) : null}
+      {row.message.context?.projectRoute !== undefined ? (
+        <ProjectRouteMarker score={row.message.context.projectRoute.score} />
+      ) : null}
       {/* The row's heading already names the guest for screen readers. */}
       {userMessage.guestName !== undefined ? (
         <div aria-hidden>
@@ -1229,6 +1233,27 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
 
 const ACTIONS_REVEAL_CLASS_NAME =
   "items-center text-xs tabular-nums opacity-0 transition-opacity duration-200 pointer-coarse:opacity-100 focus-within:opacity-100 group-hover:opacity-100";
+
+function ProjectRouteMarker({ score }: { readonly score: number }) {
+  const gt = useGT();
+
+  return (
+    <SharedTooltipTrigger
+      render={
+        <p
+          className="me-1 flex items-center justify-end gap-1 text-2xs leading-none text-muted-foreground/70"
+          data-user-message-attribution="project-route"
+        />
+      }
+      label={gt("Jev was {score}% sure this message is about this project.", {
+        score: Math.round(score * 100),
+      })}
+    >
+      <RouteIcon aria-hidden="true" className="size-3" />
+      <T>Routed by Jev</T>
+    </SharedTooltipTrigger>
+  );
+}
 
 function UserMessageIntentMarker({
   intent,

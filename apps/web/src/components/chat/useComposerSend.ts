@@ -111,6 +111,19 @@ import {
   referencedThreadContexts,
 } from "./composerSend.logic";
 import { useMultipleModelSend } from "./useMultipleModelSend";
+import {
+  knownRoutableProjectIds,
+  notifyProjectRouteNotice,
+  type ProjectsRoutePlan,
+  useProjectRouteSend,
+} from "./useProjectRouteSend";
+import {
+  planProjectRoute,
+  type ProjectRouteNotice,
+  projectRouteMessage,
+  shouldRouteFirstSend,
+} from "@t3tools/client-runtime/project-routing";
+import { projectEnvironment } from "../../state/projects";
 import type { SideChatMessage } from "./useSideChat";
 import { type ComposerDispatchMode } from "@t3tools/client-runtime/state/composer-dispatch";
 import {
@@ -138,6 +151,7 @@ import {
 } from "@t3tools/shared/composerContextReferences";
 import {
   draftFanoutSelectionsAtom,
+  draftProjectRoutingAtom,
   draftSendState,
   type MultipleModelTarget,
   resolveMultipleModelTargets,
@@ -423,6 +437,19 @@ export function useComposerSend(input: ComposerSendInput) {
     runtimeMode,
     startFromOrigin,
     worktreeRepositories,
+    resetLocalDispatch,
+    setThreadError,
+  });
+
+  const { requestRoute, sendToProjects } = useProjectRouteSend({
+    environmentId,
+    routeThreadKey,
+    currentRouteThreadKeyRef,
+    draftId,
+    composerDraftTarget,
+    composerRef,
+    promptRef,
+    runtimeMode,
     resetLocalDispatch,
     setThreadError,
   });
@@ -1315,9 +1342,48 @@ export function useComposerSend(input: ComposerSendInput) {
       // Uploads finish after the message shows as sending; the turn starts once they land.
       if (turnUsesAttachmentUploads) startDraftAttachmentUploads(composerAttachmentsSnapshot);
 
+      // Only a New chat's first plain send asks Jev; the environment is the one this send goes to.
+      let projectRoutePlan: ProjectsRoutePlan | null = null;
+      let projectRouteNotice: ProjectRouteNotice | null = null;
+
+      if (
+        shouldRouteFirstSend({
+          isFirstSendFromDraft: isLocalDraftThread && draftId !== null,
+          isScratchProject: activeProjectIsScratch,
+          serverRoutingEnabled:
+            appAtomRegistry.get(serverEnvironment.settingsValueAtom(environmentId))?.projectRouting
+              .enabled === true,
+          toggledOn: appAtomRegistry.get(draftProjectRoutingAtom(routeThreadKey)),
+          permitted: appAtomRegistry.get(projectEnvironment.route.permissionAtom(environmentId)),
+          isMultiModelSend: multipleModelSelections !== null,
+          isPlainAutoSend:
+            !directAnnotation &&
+            !detachedOverride &&
+            dispatchMode === "auto" &&
+            submissionIntent === "foreground" &&
+            composerPreviewAnnotations.length === 0,
+          message: projectRouteMessage(messageTextForSend),
+        })
+      ) {
+        const showsRouteWait = isCurrentRouteThread();
+
+        if (showsRouteWait) beginLocalDispatch({ submissionIntent });
+
+        const routePlan = planProjectRoute(
+          await requestRoute(messageTextForSend),
+          knownRoutableProjectIds(environmentId),
+        );
+
+        if (showsRouteWait && isCurrentRouteThread()) resetLocalDispatch();
+
+        if (routePlan.kind === "projects") projectRoutePlan = routePlan;
+        else projectRouteNotice = routePlan.notice;
+      }
+
       if (
         isCurrentRouteThread() &&
         multipleModelSelections === null &&
+        projectRoutePlan === null &&
         shouldDockDraftHeroForSubmission({ isDraftHeroState, activeThreadKey, submissionIntent }) &&
         activeThreadKey
       ) {
@@ -1350,6 +1416,8 @@ export function useComposerSend(input: ComposerSendInput) {
 
         return;
       }
+
+      if (projectRouteNotice !== null) notifyProjectRouteNotice(projectRouteNotice);
 
       if (
         !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope) ||
@@ -1601,6 +1669,31 @@ export function useComposerSend(input: ComposerSendInput) {
         draftTarget: composerDraftTarget,
       });
 
+      const threadCreateModelSelection = createModelSelection(
+        ctxSelectedModelSelection.instanceId,
+        ctxSelectedModel || activeProjectDefaultModelSelection?.model || DEFAULT_MODEL,
+        ctxSelectedModelSelection.options,
+      );
+
+      if (projectRoutePlan !== null) {
+        await sendToProjects({
+          threadId: threadIdForSend,
+          plan: projectRoutePlan,
+          modelSelection: threadCreateModelSelection,
+          messageText: outgoingMessageText,
+          sendSnapshot,
+          createdAt: messageCreatedAt,
+          attachmentsPromise: turnAttachmentsPromise,
+          usesAttachmentUploads: turnUsesAttachmentUploads,
+          readFileBlockReason: () => readLiveAttachmentCapabilities().fileBlockReason,
+          buildOutgoingMessageContext,
+          isCurrentSend: () => composerSendGenerationRef.current === sendGeneration,
+          draftChangedDuringPreparation,
+        });
+
+        return;
+      }
+
       if (multipleModelSelections !== null) {
         await sendToMultipleModels({
           threadId: threadIdForSend,
@@ -1688,12 +1781,6 @@ export function useComposerSend(input: ComposerSendInput) {
       }
 
       const title = deriveComposerSendTitle(sendSnapshot);
-
-      const threadCreateModelSelection = createModelSelection(
-        ctxSelectedModelSelection.instanceId,
-        ctxSelectedModel || activeProjectDefaultModelSelection?.model || DEFAULT_MODEL,
-        ctxSelectedModelSelection.options,
-      );
 
       let failure: AtomCommandResult<unknown, unknown> | null = null;
 

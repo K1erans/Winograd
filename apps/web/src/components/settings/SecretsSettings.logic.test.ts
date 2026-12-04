@@ -41,6 +41,7 @@ const settings = Schema.decodeSync(ServerSettings)({
     },
   ],
   cloudSpeechCredentials: { openai: personal("op://voice"), xai: "" },
+  projectRouting: { enabled: true, apiKey: personal("op://typesafe") },
 });
 
 it.each([
@@ -54,6 +55,7 @@ it.each([
       "Expo Simulators · Access Token",
       "Simlock Pool · Agent Token",
       "Voice · OpenAI",
+      "Chat routing · TypeSafe",
     ],
   ],
   ["work", ["Antigravity Work · OTHER_TOKEN", "GitHub · ghe.acme.test"]],

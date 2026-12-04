@@ -58,6 +58,16 @@ export const draftFanoutSelectionsAtom = Atom.family((_routeKey: string) =>
   Atom.make<ReadonlyArray<ModelSelection> | null>(null).pipe(Atom.keepAlive),
 );
 
+// Whether this New chat's first message is routed to projects by Jev; kept per route like the above.
+export const draftProjectRoutingAtom = Atom.family((_routeKey: string) =>
+  Atom.make(true).pipe(Atom.keepAlive),
+);
+
+// True while Jev is being asked, so the toggle can say so.
+export const draftProjectRoutePendingAtom = Atom.family((_routeKey: string) =>
+  Atom.make(false).pipe(Atom.keepAlive),
+);
+
 // The atom is the flag itself, so every write through `sendInFlight.current` re-renders its
 // readers; an effect gated on a plain ref would miss the release.
 export const draftSendInFlightAtom = Atom.family((_routeKey: string) =>
@@ -103,6 +113,8 @@ export function draftSendState(routeKey: string) {
 export async function startFanoutThread(input: {
   readonly retryKey: string;
   readonly model: string;
+  /** Replaces "Could not start {model}" where the thread is not about a model. */
+  readonly failureTitle?: string;
   readonly uncertainSubmissions: Map<string, ThreadId>;
   readonly start: (threadId: ThreadId) => Promise<AtomCommandResult<unknown, unknown>>;
   readonly openThread: (threadId: ThreadId) => void;
@@ -144,12 +156,15 @@ export async function startFanoutThread(input: {
 
     const retainedThreadId = uncertainSubmissions.get(retryKey);
 
+    const failureTitle =
+      input.failureTitle ?? m(msg("Could not start {model}", { model: input.model }));
+
     const failureToastId = toastManager.add(
       stackedThreadToast(
         retainedThreadId
           ? {
               type: "error",
-              title: m(msg("Could not start {model}", { model: input.model })),
+              title: failureTitle,
               description:
                 error instanceof Error ? error.message : m(msg("Failed to send message.")),
               timeout: 0,
@@ -187,7 +202,7 @@ export async function startFanoutThread(input: {
             }
           : {
               type: "error",
-              title: m(msg("Could not start {model}", { model: input.model })),
+              title: failureTitle,
               description:
                 error instanceof Error ? error.message : m(msg("Failed to send message.")),
             },

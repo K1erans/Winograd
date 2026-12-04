@@ -336,10 +336,18 @@ export const GuestMessageAttribution = Schema.Struct({
 
 export type GuestMessageAttribution = typeof GuestMessageAttribution.Type;
 
+/** Marks the first message of a thread Jev routed from a New chat. Clients show it; agents never read it. */
+export const ProjectRouteAttribution = Schema.Struct({
+  score: Schema.Number.check(Schema.isBetween({ minimum: 0, maximum: 1 })),
+});
+
+export type ProjectRouteAttribution = typeof ProjectRouteAttribution.Type;
+
 /** Structured context riding on a user message. Undecodable records are dropped, not fatal. */
 export const OrchestrationMessageContext = Schema.Struct({
   version: Schema.Literal(1),
   guest: Schema.optional(GuestMessageAttribution),
+  projectRoute: Schema.optional(ProjectRouteAttribution),
   records: Schema.Array(Schema.Unknown)
     .check(
       Schema.isMaxLength(COMPOSER_CONTEXT_MAX_RECORDS),

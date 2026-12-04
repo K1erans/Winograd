@@ -231,6 +231,10 @@ export function createProjectEnvironmentAtoms<R, E>(
       scheduler: projectScheduler,
       concurrency: { mode: "serial", key: ({ environmentId }) => environmentId },
     }),
+    route: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:projects:route",
+      tag: WS_METHODS.projectsRoute,
+    }),
     createFromThread: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:projects:create-from-thread",
       tag: WS_METHODS.projectsCreateFromThread,
