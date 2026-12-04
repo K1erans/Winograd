@@ -17,12 +17,15 @@ import {
 import { providerInstanceEntriesFor } from "../../providerInstances";
 import { useEnvironmentProviders, useEnvironments } from "../../state/environments";
 import { firstManagedDenial } from "../../state/managedPolicy";
-import { EMPTY_SERVER_PROVIDERS } from "../../state/server";
+import { EMPTY_SERVER_PROVIDERS, serverEnvironment } from "../../state/server";
+import { useAtomCommand } from "../../state/use-atom-command";
 import { resolveEnvModeLabel, WORKTREE_SUBMODULES_LABELS } from "../BranchToolbar.logic";
+import { buildCodingConfirmationResetPatch } from "../chat/codingConfirmation";
 import { ProviderModelPicker } from "../chat/ProviderModelPicker";
 import { runtimeModeConfig, runtimeModeOptions } from "../chat/runtimeModeConfig";
 import { PULL_REQUEST_MERGE_METHOD_LABELS } from "../pullRequest/pullRequestDetail.logic";
 import { TraitsPicker } from "../chat/TraitsPicker";
+import { Button } from "../ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { toastManager } from "../ui/toast";
 import { Switch } from "../ui/switch";
@@ -41,15 +44,100 @@ import {
   useScopedSettings,
   useScopedSettingsMixed,
   useScopedSettingSource,
+  useScopedSettingsWriteAllowed,
   useUpdateScopedSettings,
 } from "./useScopedSettings";
 import { Match } from "effect";
+import { useState } from "react";
 
 const WORKTREE_SUBMODULES_OPTIONS = ["recursive", "top-level", "none"] as const;
 
 function isWorktreeSubmodules(value: string | null): value is WorktreeSubmodules {
   // SAFETY: widening the tuple to readonly string[] only lets `includes` accept any string.
   return value !== null && (WORKTREE_SUBMODULES_OPTIONS as readonly string[]).includes(value);
+}
+
+function CodingConfirmationRow() {
+  const searchableSetting = useSearchableSetting();
+  const gt = useGT();
+  const { scope, connectedEnvironments } = useSettingsScope();
+  const writeAllowed = useScopedSettingsWriteAllowed();
+  const [resetting, setResetting] = useState(false);
+
+  const updateSettings = useAtomCommand(
+    serverEnvironment.updateSettings,
+    "coding confirmation reset",
+  );
+
+  const members =
+    scope.kind === "project" || scope.kind === "checkout"
+      ? scope.members.flatMap((member) => {
+          const settings = connectedEnvironments.find(
+            (environment) => environment.environmentId === member.environmentId,
+          )?.serverConfig?.settings;
+
+          return settings === undefined
+            ? []
+            : [{ environmentId: member.environmentId, id: member.id, settings }];
+        })
+      : [];
+
+  const confirmed = members.filter(
+    (member) => member.settings.projectSettingsOverrides[member.id]?.codingConfirmed === true,
+  );
+
+  const reset = async () => {
+    setResetting(true);
+
+    for (const environmentId of new Set(confirmed.map((member) => member.environmentId))) {
+      const inEnvironment = members.filter((member) => member.environmentId === environmentId);
+      const [first] = inEnvironment;
+
+      if (first === undefined) continue;
+
+      await updateSettings({
+        environmentId,
+        input: {
+          patch: {
+            projectSettingsOverrides: buildCodingConfirmationResetPatch(
+              first.settings,
+              inEnvironment.map((member) => member.id),
+            ),
+          },
+        },
+      });
+    }
+
+    setResetting(false);
+  };
+
+  return (
+    <SettingsRow
+      {...searchableSetting("coding-confirmation")}
+      description={gt("Asks before a message from New starts a coding task here.")}
+      control={
+        <div className="flex items-center gap-2">
+          <span className="text-sm text-muted-foreground">
+            {confirmed.length === 0
+              ? gt("Not confirmed")
+              : confirmed.length === members.length
+                ? gt("Confirmed")
+                : gt("Confirmed for some checkouts")}
+          </span>
+          {confirmed.length > 0 ? (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={!writeAllowed || resetting}
+              onClick={() => void reset()}
+            >
+              {gt("Reset")}
+            </Button>
+          ) : null}
+        </div>
+      }
+    />
+  );
 }
 
 export function ProjectDefaultsSettings({ category }: { category: ProjectSettingsCategory }) {
@@ -465,6 +553,7 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
                 </Select>
               }
             />
+            {isProjectScope ? <CodingConfirmationRow /> : null}
             {workspaceRow}
           </>
         )),

@@ -378,6 +378,13 @@ export const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
+    id: "coding-confirmation",
+    title: msg("Coding confirmation"),
+    to: "/settings/threads",
+    scope: "project",
+    searchTerms: [msg("ask before coding task new chat start project confirm reset")],
+  },
+  {
     id: "color-scheme",
     title: msg("Color scheme"),
     to: "/settings/appearance",
