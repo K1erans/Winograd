@@ -116,7 +116,13 @@ import {
   threadMatchesListFilter,
   type ThreadListFilter,
 } from "@t3tools/client-runtime/state/thread-list-filter";
-import { resetSidebarFilters, useSidebarViewFilter } from "./sidebar/sidebarViewFilter";
+import {
+  resetSidebarFilters,
+  setSidebarMode,
+  useSidebarMode,
+  useSidebarViewFilter,
+  type SidebarMode,
+} from "./sidebar/sidebarViewFilter";
 import { SidebarHiddenByFiltersRow, SidebarViewFilterMenu } from "./sidebar/SidebarViewFilterMenu";
 import {
   pickableProjectGroups,
@@ -490,6 +496,8 @@ function useSidebarThreads(input: {
   readonly keepEmptyFolders: (group: SidebarProjectSnapshot) => boolean;
   readonly viewFilter: ThreadListFilter;
   readonly viewFilterActive: boolean;
+  // Chat lists threads in the scratch projects, Work lists the rest; it is not a filter.
+  readonly mode: SidebarMode;
   // `${environmentId}:${projectId}` of the scratch (No project) projects, whose threads are chats.
   readonly scratchProjectKeys: ReadonlySet<string>;
 }) {
@@ -507,6 +515,7 @@ function useSidebarThreads(input: {
     keepEmptyFolders: keepEmpty,
     viewFilter,
     viewFilterActive,
+    mode,
     scratchProjectKeys,
   } = input;
 
@@ -615,7 +624,6 @@ function useSidebarThreads(input: {
       thread,
       viewFilter,
       {
-        isChat: scratchProjectKeys.has(`${thread.environmentId}:${thread.projectId}`),
         settled: section === "settled",
         needsYou: resolveSidebarFolderDot([thread]) === "attention",
         working: isThreadWorking(thread),
@@ -623,18 +631,32 @@ function useSidebarThreads(input: {
       nowMs,
     );
 
+  // The mode picks which kind of thread the lists show; the open thread stays either way.
+  const inMode = (thread: EnvironmentThreadShell) =>
+    threadShellKey(thread) === routeRowThreadKey ||
+    scratchProjectKeys.has(`${thread.environmentId}:${thread.projectId}`) === (mode === "chat");
+
   const narrowThreads = (list: readonly EnvironmentThreadShell[], section: SidebarSection) =>
     viewFilterActive ? list.filter((thread) => keepThread(thread, section)) : list;
 
-  const pinnedThreads = narrowThreads(allPinnedThreads, "pinned");
-  const activeThreads = narrowThreads(allActiveThreads, "active");
-  const workingThreads = narrowThreads(allWorkingThreads, "working");
-  const snoozedThreads = narrowThreads(allSnoozedThreads, "snoozed");
-  const settledThreads = narrowThreads(allSettledThreads, "settled");
+  const modePinnedThreads = allPinnedThreads.filter(inMode);
+  const modeActiveThreads = allActiveThreads.filter(inMode);
+  const modeWorkingThreads = allWorkingThreads.filter(inMode);
+  const modeSnoozedThreads = allSnoozedThreads.filter(inMode);
+  const modeSettledThreads = allSettledThreads.filter(inMode);
+
+  const pinnedThreads = narrowThreads(modePinnedThreads, "pinned");
+  const activeThreads = narrowThreads(modeActiveThreads, "active");
+  const workingThreads = narrowThreads(modeWorkingThreads, "working");
+  const snoozedThreads = narrowThreads(modeSnoozedThreads, "snoozed");
+  const settledThreads = narrowThreads(modeSettledThreads, "settled");
 
   // Older settled threads load in pages; the shelf lists them only as far as they are loaded.
   const olderSettledShelf = useOlderSettledShelf({
-    scopes: olderSettledScopes([...serverConfigs.keys()], scopedProjectKeys),
+    scopes: olderSettledScopes(
+      [...serverConfigs.keys()],
+      mode === "chat" ? scratchProjectKeys : scopedProjectKeys,
+    ),
     expanded: shelvesForced
       ? settledShelfShown && (viewFilter.status === "settled" || viewFilter.status === "all")
       : settledShelfExpanded,
@@ -643,10 +665,10 @@ function useSidebarThreads(input: {
 
   const listedSettledThreads = settledThreads.filter(olderSettledShelf.isListed);
 
-  // Growth reads pages for the unfiltered shelf, so a narrow filter never pulls the whole history.
+  // Growth reads pages for the mode's unfiltered shelf, so a narrow filter never pulls the whole history.
   useOlderSettledShelfGrowth(
     olderSettledShelf,
-    viewFilterActive ? allSettledThreads.filter(olderSettledShelf.isListed) : listedSettledThreads,
+    modeSettledThreads.filter(olderSettledShelf.isListed),
   );
 
   // Unloaded older threads cannot be matched against a filter, so they count only when
@@ -656,12 +678,12 @@ function useSidebarThreads(input: {
     : settledThreads.length + olderSettledShelf.unloadedCount(partition.visibleThreads);
 
   const hiddenByFiltersCount =
-    allPinnedThreads.length -
+    modePinnedThreads.length -
     pinnedThreads.length +
-    (allActiveThreads.length - activeThreads.length) +
-    (allWorkingThreads.length - workingThreads.length) +
-    (allSnoozedThreads.length - snoozedThreads.length) +
-    (allSettledThreads.length - settledThreads.length);
+    (modeActiveThreads.length - activeThreads.length) +
+    (modeWorkingThreads.length - workingThreads.length) +
+    (modeSnoozedThreads.length - snoozedThreads.length) +
+    (modeSettledThreads.length - settledThreads.length);
 
   const visibleSettledThreads = (() => {
     const visible = listedSettledThreads.slice(0, settledVisibleCount);
@@ -1262,8 +1284,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     environments.map((environment) => environment.environmentId),
   );
 
+  const [sidebarMode] = useSidebarMode();
   // Chats are not in a project, so the project scope has nothing to say; it stays stored for later.
-  const chatsOnly = viewFilter.show === "chats";
+  const chatsOnly = sidebarMode === "chat";
   const viewFilterActive = !isDefaultThreadListFilter(viewFilter);
 
   const scheduledPageOpen = useLocation({
@@ -1396,6 +1419,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     scrollSidebarToTop(sidebarContentRef.current);
   };
 
+  const changeSidebarMode = (mode: SidebarMode) => {
+    clearSelection();
+    setSidebarMode(mode);
+    scrollSidebarToTop(sidebarContentRef.current);
+  };
+
   // The menu edits the filter as it applies, so a machine that is offline for now keeps its choice.
   const changeViewFilter = (next: ThreadListFilter) => {
     clearSelection();
@@ -1460,6 +1489,41 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     routeThreadRef === null
       ? null
       : scopedThreadKey(resolveListedAncestorThreadRef(routeThreadRef, threads));
+
+  const routeShell =
+    threads.find((candidate) => threadShellKey(candidate) === routeThreadKey) ??
+    threads.find((candidate) => threadShellKey(candidate) === routeRowThreadKey);
+
+  const routeThreadProjectKey =
+    routeDraftThread !== null && routeDraftThread.promotedTo == null
+      ? `${routeDraftThread.environmentId}:${routeDraftThread.projectId}`
+      : routeShell === undefined
+        ? null
+        : `${routeShell.environmentId}:${routeShell.projectId}`;
+
+  const routeThreadMode: SidebarMode | null =
+    routeThreadProjectKey === null
+      ? null
+      : scratchProjectKeys.has(routeThreadProjectKey)
+        ? "chat"
+        : "work";
+
+  // The kind and the open thread in one key, so the effect below runs when either changes. A draft
+  // not sent yet has no thread key, so its draft id stands in.
+  const routeThreadFollowKey =
+    routeThreadMode === null
+      ? null
+      : `${routeThreadMode}:${routeThreadKey ?? (routeTarget?.kind === "draft" ? routeTarget.draftId : "")}`;
+
+  // History, links, the palette, Needs a look, search and Jev routing all open threads, and only the
+  // sidebar knows which are chats, so the mode follows the open thread here. It never reads the
+  // current mode, so a manual toggle on the open thread stays.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the open thread changes from history, links, the palette, Needs a look, search and Jev routing; only the sidebar knows which threads are chats, so the mode follows here
+  useEffect(() => {
+    if (routeThreadFollowKey === null) return;
+
+    setSidebarMode(routeThreadFollowKey.startsWith("chat:") ? "chat" : "work");
+  }, [routeThreadFollowKey]);
 
   const isSearchingThreads = threadSearchQuery.trim().length > 0;
   // The open draft's first send names its thread in place; a finalized draft reached by
@@ -1538,22 +1602,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const scopedProjectRefs = scopedProjectGroups.flatMap((project) => project.memberProjectRefs);
   const scopedProjectKeys = revealWidensScope || chatsOnly ? null : chosenScopeProjectKeys;
 
-  // A draft has no status or activity yet, so of the view filter only Show narrows drafts.
-  const draftProjectKeys = Match.value(viewFilter.show).pipe(
-    Match.when("chats", (): ReadonlySet<string> | null => scratchProjectKeys),
-    Match.when(
-      "projects",
-      () =>
-        new Set(
-          (scopedProjectKeys === null
-            ? projects.map((project) => `${project.environmentId}:${project.id}`)
-            : [...scopedProjectKeys]
-          ).filter((key) => !scratchProjectKeys.has(key)),
-        ),
-    ),
-    Match.when("everything", () => scopedProjectKeys),
-    Match.exhaustive,
-  );
+  // A draft has no status or activity yet, so only the mode narrows drafts.
+  const draftProjectKeys: ReadonlySet<string> = chatsOnly
+    ? scratchProjectKeys
+    : new Set(
+        (scopedProjectKeys === null
+          ? projects.map((project) => `${project.environmentId}:${project.id}`)
+          : [...scopedProjectKeys]
+        ).filter((key) => !scratchProjectKeys.has(key)),
+      );
 
   const threadSearch = useThreadSearch(
     connectedEnvironmentIds,
@@ -1758,9 +1815,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           [...scopeGroups, ...projectGroups.filter((project) => project.archived)]
         : scopedProjectGroups,
     keepEmptyFolders: (group) =>
-      scopedProjectGroups.length > 0 || (!viewFilterActive && group.pinned && !group.archived),
+      scopedProjectGroups.length > 0 ||
+      (!chatsOnly && !viewFilterActive && group.pinned && !group.archived),
     viewFilter,
     viewFilterActive,
+    mode: sidebarMode,
     scratchProjectKeys,
   });
 
@@ -3847,7 +3906,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
 
   return (
     <SidebarFolderDrop>
-      <SidebarChromeHeader isElectron={isElectron} />
+      <SidebarChromeHeader
+        isElectron={isElectron}
+        mode={sidebarMode}
+        onModeChange={changeSidebarMode}
+      />
       <SidebarContent
         ref={sidebarContentRef}
         className="min-h-full"
@@ -3855,34 +3918,43 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           <SidebarGroup className="z-[1]">
             <div className="mb-2">
               <SidebarNavMenu
-                newThread={{
-                  onClick: handleNewThreadClick,
-                  disabled: projects.length === 0,
-                  shortcutLabel: newThreadShortcutLabel,
-                  tooltip: shouldCreateNewThreadInCurrentProject(
-                    false,
-                    scopeGroups.length,
-                    projectGroups.length,
-                  ) ? (
-                    gt("New thread")
-                  ) : (
-                    <span className="flex flex-col gap-0.5">
-                      <span>{gt("New thread")}</span>
-                      <span className="text-muted-foreground">
-                        {newThreadInProjectShortcutLabel
-                          ? gt("New thread in current project: Shift+click ({shortcut})", {
-                              shortcut: newThreadInProjectShortcutLabel,
-                            })
-                          : gt("New thread in current project: Shift+click")}
-                      </span>
-                    </span>
-                  ),
-                }}
-                newChat={{
-                  onClick: handleNewChatClick,
-                  disabled: scratchTargetEnvironmentId === null,
-                  shortcutLabel: shortcutLabelForCommand(keybindings, "chat.newWithoutProject"),
-                }}
+                newThread={
+                  chatsOnly
+                    ? {
+                        onClick: handleNewChatClick,
+                        disabled: scratchTargetEnvironmentId === null,
+                        shortcutLabel: shortcutLabelForCommand(
+                          keybindings,
+                          "chat.newWithoutProject",
+                        ),
+                        tooltip: gt("New chat", {
+                          $context: "new thread without a project, sidebar menu",
+                        }),
+                      }
+                    : {
+                        onClick: handleNewThreadClick,
+                        disabled: projects.length === 0,
+                        shortcutLabel: newThreadShortcutLabel,
+                        tooltip: shouldCreateNewThreadInCurrentProject(
+                          false,
+                          scopeGroups.length,
+                          projectGroups.length,
+                        ) ? (
+                          gt("New thread")
+                        ) : (
+                          <span className="flex flex-col gap-0.5">
+                            <span>{gt("New thread")}</span>
+                            <span className="text-muted-foreground">
+                              {newThreadInProjectShortcutLabel
+                                ? gt("New thread in current project: Shift+click ({shortcut})", {
+                                    shortcut: newThreadInProjectShortcutLabel,
+                                  })
+                                : gt("New thread in current project: Shift+click")}
+                            </span>
+                          </span>
+                        ),
+                      }
+                }
                 onOpenProjects={() => void router.navigate({ to: "/settings/projects" })}
                 scheduledActive={scheduledPageOpen}
                 onOpenScheduled={() => {
@@ -4281,7 +4353,23 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           hiddenByFiltersCount === 0 &&
           (settledCount === 0 || scopedProjectGroups.length > 0) ? (
             <div className="flex flex-col items-center gap-2 px-2 py-6 text-center text-xs text-muted-foreground/60">
-              {projects.length === 0 ? (
+              {chatsOnly ? (
+                <>
+                  <span>
+                    <T>No chats yet</T>
+                  </span>
+                  {scratchTargetEnvironmentId === null ? null : (
+                    <button
+                      type="button"
+                      onClick={handleNewChatClick}
+                      className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-sidebar-border px-2.5 py-1 text-2xs font-medium text-sidebar-muted-foreground transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
+                    >
+                      <PlusIcon className="-mx-0.5 size-3" />
+                      {gt("New chat", { $context: "new thread without a project, sidebar menu" })}
+                    </button>
+                  )}
+                </>
+              ) : projects.length === 0 ? (
                 <>
                   <span>
                     <T>No projects yet</T>

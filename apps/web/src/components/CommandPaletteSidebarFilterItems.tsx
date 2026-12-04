@@ -1,20 +1,23 @@
 import { isDefaultThreadListFilter } from "@t3tools/client-runtime/state/thread-list-filter";
 import { T, useGT } from "gt-react";
-import { FolderIcon, LayersIcon, MessageSquareIcon, RotateCcwIcon } from "lucide-react";
+import { CodeXmlIcon, MessagesSquareIcon, RotateCcwIcon } from "lucide-react";
 
 import { ITEM_ICON_CLASS, type CommandPaletteActionItem } from "./CommandPalette.logic";
 import {
   resetSidebarFilters,
-  setSidebarShow,
+  setSidebarMode,
+  useSidebarMode,
   useSidebarViewFilter,
+  type SidebarMode,
 } from "./sidebar/sidebarViewFilter";
 
 export function useCommandPaletteSidebarFilterItems(): ReadonlyArray<CommandPaletteActionItem> {
   const gt = useGT();
   const [filter] = useSidebarViewFilter();
+  const [mode] = useSidebarMode();
 
-  const current = (show: typeof filter.show) =>
-    filter.show === show ? (
+  const current = (item: SidebarMode) =>
+    mode === item ? (
       <span className="text-xs text-muted-foreground/70">
         <T context="the theme or mode in use now">Current</T>
       </span>
@@ -23,30 +26,25 @@ export function useCommandPaletteSidebarFilterItems(): ReadonlyArray<CommandPale
   return [
     {
       kind: "action",
-      value: "action:sidebar-show-chats",
-      searchTerms: ["sidebar", "filter", "chats", "show", "no project"],
-      title: gt("Show chats in sidebar"),
-      icon: <MessageSquareIcon className={ITEM_ICON_CLASS} />,
-      titleTrailingContent: current("chats"),
-      run: async () => setSidebarShow("chats"),
+      value: "action:sidebar-mode-chat",
+      searchTerms: ["sidebar", "mode", "chat", "chats", "no project", "switch"],
+      title: gt("Switch to Chat", {
+        $context: "command, sidebar mode for threads without a project",
+      }),
+      icon: <MessagesSquareIcon className={ITEM_ICON_CLASS} />,
+      titleTrailingContent: current("chat"),
+      shortcutCommand: "sidebar.chatMode",
+      run: async () => setSidebarMode("chat"),
     },
     {
       kind: "action",
-      value: "action:sidebar-show-projects",
-      searchTerms: ["sidebar", "filter", "projects", "show", "work"],
-      title: gt("Show projects in sidebar"),
-      icon: <FolderIcon className={ITEM_ICON_CLASS} />,
-      titleTrailingContent: current("projects"),
-      run: async () => setSidebarShow("projects"),
-    },
-    {
-      kind: "action",
-      value: "action:sidebar-show-everything",
-      searchTerms: ["sidebar", "filter", "everything", "all", "show", "chats", "projects"],
-      title: gt("Show everything in sidebar"),
-      icon: <LayersIcon className={ITEM_ICON_CLASS} />,
-      titleTrailingContent: current("everything"),
-      run: async () => setSidebarShow("everything"),
+      value: "action:sidebar-mode-work",
+      searchTerms: ["sidebar", "mode", "work", "projects", "code", "switch"],
+      title: gt("Switch to Work", { $context: "command, sidebar mode for threads in a project" }),
+      icon: <CodeXmlIcon className={ITEM_ICON_CLASS} />,
+      titleTrailingContent: current("work"),
+      shortcutCommand: "sidebar.workMode",
+      run: async () => setSidebarMode("work"),
     },
     {
       kind: "action",
