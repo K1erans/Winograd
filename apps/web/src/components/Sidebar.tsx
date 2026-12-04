@@ -140,6 +140,7 @@ import {
   useThreadActions,
 } from "../hooks/useThreadActions";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
+import { useScratchProject } from "../hooks/useScratchProject";
 import { useOrderWhileOpen } from "../hooks/useOrderWhileOpen";
 import { useProjectPin } from "../hooks/useProjectGroupUpdate";
 import { useSidebarProjectGroups } from "../hooks/useSidebarProjectGroups";
@@ -1286,6 +1287,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const newThreadContext = useHandleNewThread();
   // Row callbacks capture only the handler; the rest of the context changes with the route.
   const { handleNewThread } = newThreadContext;
+  const { scratchEnvironmentId, startScratchThread } = useScratchProject();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const clearSelection = useThreadSelectionStore((s) => s.clearSelection);
   const toggleThreadSelection = useThreadSelectionStore((s) => s.toggleThread);
@@ -3830,6 +3832,19 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
 
   const newThreadInProjectShortcutLabel = shortcutLabelForCommand(keybindings, "chat.newLocal");
 
+  const scratchTargetEnvironmentId = scratchEnvironmentId(
+    newThreadContext.activeThread?.environmentId ??
+      newThreadContext.activeDraftThread?.environmentId ??
+      null,
+  );
+
+  const handleNewChatClick = () => {
+    if (scratchTargetEnvironmentId === null) return;
+
+    if (isMobile) setOpenMobile(false);
+    void startScratchThread(scratchTargetEnvironmentId);
+  };
+
   return (
     <SidebarFolderDrop>
       <SidebarChromeHeader isElectron={isElectron} />
@@ -3862,6 +3877,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       </span>
                     </span>
                   ),
+                }}
+                newChat={{
+                  onClick: handleNewChatClick,
+                  disabled: scratchTargetEnvironmentId === null,
+                  shortcutLabel: shortcutLabelForCommand(keybindings, "chat.newWithoutProject"),
                 }}
                 onOpenProjects={() => void router.navigate({ to: "/settings/projects" })}
                 scheduledActive={scheduledPageOpen}

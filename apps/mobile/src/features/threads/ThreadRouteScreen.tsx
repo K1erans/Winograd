@@ -123,6 +123,7 @@ import {
   threadRouteOpensDraft,
 } from "./thread-route-hydration";
 import { ThreadHeader } from "./ThreadHeader";
+import { threadHasCodingTools } from "./ThreadGitControls.logic";
 import { resumeThread } from "./resume-thread";
 import {
   useAndroidWorkspaceBack,
@@ -397,6 +398,7 @@ function ThreadRouteContent(
   } = useThreadSelection();
 
   useRememberThreadProject(selectedThreadProject);
+  const codingTools = threadHasCodingTools(selectedThreadProject);
 
   const canOperateThread = useEnvironmentScope(
     selectedThread?.environmentId ?? null,
@@ -563,6 +565,8 @@ function ThreadRouteContent(
           ? "route"
           : chosenInspectorMode;
 
+    if (mode === "git" && !codingTools) return null;
+
     return mode === "files" && selectedThreadCwd === null ? null : mode;
   })();
 
@@ -614,7 +618,7 @@ function ThreadRouteContent(
     .join(" · ");
 
   const gitStatus = useEnvironmentQuery(
-    selectedThread !== null && selectedThreadCwd !== null
+    selectedThread !== null && selectedThreadCwd !== null && codingTools
       ? vcsEnvironment.status({
           environmentId: selectedThread.environmentId,
           input: { cwd: selectedThreadCwd },
@@ -1210,6 +1214,7 @@ function ThreadRouteContent(
               title={selectedThread.title}
               subtitle={threadStatusLabel ?? headerSubtitle}
               gitControls={threadGitControlProps}
+              codingTools={codingTools}
               hasThreadCwd={selectedThreadCwd !== null}
               inspectorMode={inspectorMode}
               onOpenFilesInspector={handleOpenFilesInspector}

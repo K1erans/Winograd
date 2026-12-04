@@ -4,12 +4,14 @@ import type { RemoteOpenMode } from "../../remoteOpen";
 
 export function shouldShowOpenInPicker(input: {
   readonly activeProjectName: string | undefined;
+  /** No project is a chat, not code to open in an editor. */
+  readonly isScratchProject: boolean;
   readonly activeThreadEnvironmentId: EnvironmentId;
   readonly primaryEnvironmentId: EnvironmentId | null;
   readonly hostEnvironmentId: string | null;
   readonly remoteOpenMode: RemoteOpenMode;
 }): boolean {
-  if (!input.activeProjectName) return false;
+  if (!input.activeProjectName || input.isScratchProject) return false;
 
   if (
     input.activeThreadEnvironmentId === input.primaryEnvironmentId ||

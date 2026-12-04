@@ -851,6 +851,22 @@ export const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
+    id: "project-routing",
+    title: msg("Route chats to projects"),
+    to: "/settings/chat",
+    scope: "environment",
+    searchTerms: [
+      msg("jev typesafe route chat project new chat scratch decision model send message"),
+    ],
+  },
+  {
+    id: "project-routing-api-key",
+    title: msg("TypeSafe API key"),
+    to: "/settings/chat",
+    scope: "environment",
+    searchTerms: [msg("jev typesafe route chat project api key secret token")],
+  },
+  {
     id: "provider-update-checks",
     title: msg("Provider update checks"),
     to: "/settings/maintenance",

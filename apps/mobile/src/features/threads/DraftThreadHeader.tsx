@@ -16,6 +16,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { vcsActionManager, vcsEnvironment } from "../../state/vcs";
 import { useVcsActionState } from "../../state/use-vcs-action-state";
 import { ThreadHeader } from "./ThreadHeader";
+import { threadHasCodingTools } from "./ThreadGitControls.logic";
 
 export function DraftThreadHeader(props: {
   readonly thread: EnvironmentThreadShell;
@@ -28,9 +29,12 @@ export function DraftThreadHeader(props: {
   const environmentId = props.thread.environmentId;
   const canReadFiles = useEnvironmentScope(environmentId, AuthFilesystemReadScope);
   const canWriteGit = useEnvironmentScope(environmentId, AuthSourceControlWriteScope);
+  const codingTools = threadHasCodingTools(props.project);
 
   const status = useEnvironmentQuery(
-    props.cwd ? vcsEnvironment.status({ environmentId, input: { cwd: props.cwd } }) : null,
+    props.cwd && codingTools
+      ? vcsEnvironment.status({ environmentId, input: { cwd: props.cwd } })
+      : null,
   );
 
   const target = { environmentId, cwd: props.cwd };
@@ -60,6 +64,7 @@ export function DraftThreadHeader(props: {
       title={gt("New thread")}
       subtitle=""
       hasThreadCwd={props.cwd !== null}
+      codingTools={codingTools}
       inspectorMode={null}
       onOpenFilesInspector={openFiles}
       gitControls={{

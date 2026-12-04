@@ -8,6 +8,7 @@ import {
   type ProviderInstanceId,
   type ServerSettings,
   type SettingsSecretValue,
+  ProjectRoutingSettings,
   SimlockDeviceHostConfig,
   TextGeneratorConfig,
   UsageLimitSourceConfig,
@@ -54,6 +55,7 @@ const providerSecretFields = new Map([
 const usageLimitSecretFields = secretSettingsFields(UsageLimitSourceConfig);
 const textGeneratorSecretFields = secretSettingsFields(TextGeneratorConfig);
 const voiceSecretFields = secretSettingsFields(CloudSpeechCredentials);
+const projectRoutingSecretFields = secretSettingsFields(ProjectRoutingSettings);
 const easDeviceHostSecretFields = secretSettingsFields(EasDeviceHostConfig);
 const simlockDeviceHostSecretFields = secretSettingsFields(SimlockDeviceHostConfig);
 const encode = (value: string) => Buffer.from(value, "utf8").toString("base64url");
@@ -269,6 +271,12 @@ function mapSecretFieldGroups(
       voiceSecretFields,
       (provider) => `voice-cloud-${provider}`,
     ) as ServerSettings["cloudSpeechCredentials"],
+    // SAFETY: mapFields keeps every field and only rewrites the values of known secret fields.
+    projectRouting: mapFields(
+      settings.projectRouting,
+      projectRoutingSecretFields,
+      () => "project-routing-api-key",
+    ) as ServerSettings["projectRouting"],
     providerInstances,
     sourceControlHosts,
     usageLimitSources,

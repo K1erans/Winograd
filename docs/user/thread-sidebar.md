@@ -10,10 +10,11 @@ Use a separate thread for each task. Choose **New worktree** when a task needs i
 
 ### Start without a project
 
-Threads don't require a project. Pick **No project** (or press `mod+alt+n` on web/desktop) to start a scratch thread in `~/.t3/scratch/<date>-<slug>-<id>`.
+Threads don't require a project. Click **New chat** in the sidebar, pick **No project**, or press `mod+alt+n` on web/desktop to start a scratch thread in `~/.t3/scratch/<date>-<slug>-<id>`.
 
+- [Chat routing](./chat-routing.md) can pick the project for a New chat for you, if you turn it on.
 - Deleting a scratch thread leaves its folder on disk.
-- Git branch, worktree, and diff controls are hidden (and scratch threads are unavailable if your T3 data directory itself is inside a Git repo).
+- Coding controls are hidden: Git branch, worktree, diff, terminal, open-in-editor, and project scripts. **Files** stays available. Scratch threads are unavailable if your T3 data directory itself is inside a Git repo.
 - Choose **Turn into project** from the thread menu to promote the folder into a real project in place, then **Initialize Git** if needed.
 
 ### Start in the background and multi-model runs

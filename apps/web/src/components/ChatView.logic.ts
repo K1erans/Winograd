@@ -961,13 +961,16 @@ export function rememberCheckoutIsRepo(
   sessionCheckoutIsRepo.set(checkoutIsRepoKey(environmentId, cwd), isRepo);
 }
 
+/** Until a checkout's status is known, every project but No project is assumed a repository. */
 export function recallCheckoutIsRepo(
   environmentId: EnvironmentId,
   cwd: string | null,
-): boolean | undefined {
-  return cwd === null
-    ? undefined
-    : sessionCheckoutIsRepo.get(checkoutIsRepoKey(environmentId, cwd));
+  isScratchProject: boolean,
+): boolean {
+  const remembered =
+    cwd === null ? undefined : sessionCheckoutIsRepo.get(checkoutIsRepoKey(environmentId, cwd));
+
+  return remembered ?? !isScratchProject;
 }
 
 // Imported history lacks a session until its first prompt; resolve its instance before locking the driver.

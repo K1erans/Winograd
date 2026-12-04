@@ -628,6 +628,43 @@ export const ProjectCreateNewResult = Schema.Struct({
 
 export type ProjectCreateNewResult = typeof ProjectCreateNewResult.Type;
 
+/** Clients send at most this much of a message to be routed; the start says what it is about. */
+export const PROJECT_ROUTE_MESSAGE_MAX_LENGTH = 4_000;
+
+export const ProjectRouteInput = Schema.Struct({
+  message: TrimmedNonEmptyString.check(Schema.isMaxLength(PROJECT_ROUTE_MESSAGE_MAX_LENGTH)),
+});
+
+export type ProjectRouteInput = typeof ProjectRouteInput.Type;
+
+export const ProjectRouteScore = Schema.Number.check(Schema.isBetween({ minimum: 0, maximum: 1 }));
+
+export const ProjectRouteMatch = Schema.Struct({
+  projectId: ProjectId,
+  /** Jev's probability that the message is about this project. */
+  score: ProjectRouteScore,
+});
+
+export type ProjectRouteMatch = typeof ProjectRouteMatch.Type;
+
+/** Why the environment did not ask Jev, or got no usable answer. The message still sends as a chat. */
+export const ProjectRouteSkipReason = Schema.Literals([
+  "disabled",
+  "missingKey",
+  "keyRejected",
+  "unavailable",
+]);
+
+export type ProjectRouteSkipReason = typeof ProjectRouteSkipReason.Type;
+
+export const ProjectRouteResult = Schema.Struct({
+  /** Best match first. Empty means the message is a chat. */
+  matches: Schema.Array(ProjectRouteMatch),
+  skipped: Schema.optionalKey(ProjectRouteSkipReason),
+});
+
+export type ProjectRouteResult = typeof ProjectRouteResult.Type;
+
 export const ProjectCreateFromThreadInput = Schema.Struct({
   threadId: ThreadId,
 });
