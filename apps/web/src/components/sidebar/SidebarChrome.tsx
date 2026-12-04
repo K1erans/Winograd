@@ -37,8 +37,6 @@ import { readIssueListPreferences } from "../issue/issueListPreferences";
 import { IssueGlyph } from "../issue/issuePresentation";
 import { isSidebarUtilityPage, useNavigateToMainApp } from "./mainAppLocation";
 import { SidebarThreadUndoNotice } from "./SidebarThreadUndoNotice";
-import { SidebarModeToggle } from "./SidebarModeToggle";
-import type { SidebarMode } from "./sidebarViewFilter";
 import { SidebarProviderUpdatePill } from "./SidebarProviderUpdatePill";
 import { SidebarUpdateArchitectureWarning, SidebarUpdatePill } from "./SidebarUpdatePill";
 import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
@@ -47,12 +45,8 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 export const SidebarChromeHeader = memo(function SidebarChromeHeader({
   isElectron,
-  mode,
-  onModeChange,
 }: {
   isElectron: boolean;
-  mode: SidebarMode;
-  onModeChange: (mode: SidebarMode) => void;
 }) {
   const stageLabel = useEnvironmentStageLabel();
   const environmentIdentificationMode = useEnvironmentIdentificationMode();
@@ -86,11 +80,6 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
       <div className="relative z-10 flex h-8 min-w-0 flex-1 flex-wrap content-start items-center gap-x-2 overflow-hidden py-0.5">
         <div className="flex shrink-0 items-center gap-1">
           <SidebarBrand onBackdrop={backdropVariant !== null} />
-          <SidebarModeToggle
-            mode={mode}
-            onModeChange={onModeChange}
-            onBackdrop={backdropVariant !== null}
-          />
           {isElectron ? (
             <div className="hidden items-center md:flex">
               <HistoryNavigationButton direction="back" onBackdrop={backdropVariant !== null} />
@@ -109,8 +98,6 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
     </div>
   );
 });
-
-const noopModeChange = () => {};
 
 export function SidebarBrandWidthProbe({
   isElectron,
@@ -133,7 +120,6 @@ export function SidebarBrandWidthProbe({
     >
       <div className="ml-[var(--workspace-titlebar-content-left)] flex gap-1">
         <SidebarBrandMark onBackdrop={false} />
-        <SidebarModeToggle mode="work" onModeChange={noopModeChange} onBackdrop={false} />
         {isElectron ? <div className="w-[calc(2*var(--workspace-titlebar-control-size))]" /> : null}
       </div>
     </div>

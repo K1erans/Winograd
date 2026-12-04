@@ -11,7 +11,7 @@ const ROW_CLASS_NAME =
 
 const ICON_CLASS_NAME = "size-4 shrink-0 text-(--sidebar-icon-color)";
 
-/** The sidebar's top menu: start a thread (a chat in Chat mode), open projects, and open scheduled tasks. */
+/** The sidebar's top menu: start a thread, open projects, and open scheduled tasks. */
 export function SidebarNavMenu(props: {
   newThread: {
     onClick: (event: ReactMouseEvent) => void;

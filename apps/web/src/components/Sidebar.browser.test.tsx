@@ -34,13 +34,14 @@ import { useConnectedEnvironmentIds, usePrimaryEnvironmentId } from "../state/en
 import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
+import { useUiStateStore } from "../uiStateStore";
 import { useThreadSelectionStore } from "../threadSelectionStore";
 import { readLocalApi } from "../localApi";
 import type { Project } from "../types";
 import Sidebar from "./Sidebar";
 import { THREAD_JUMP_HINT_SHOW_DELAY_MS } from "./Sidebar.logic";
 import { SortableThreadRow } from "./sidebar/SidebarThreadRow";
-import { setSidebarMode } from "./sidebar/sidebarViewFilter";
+import { resetSidebarFilters, setSidebarShow } from "./sidebar/sidebarViewFilter";
 import { SidebarProvider, useSidebar } from "./ui/sidebar";
 import { AsyncResult } from "effect/reactivity";
 
@@ -55,7 +56,11 @@ function contextMenuApi(show: LocalApi["contextMenu"]["show"]): LocalApi {
 vi.mock(import("../state/olderSettledShelf"), async (original) => {
   const actual = await original();
 
-  return { ...actual, useOlderSettledShelf: vi.fn(actual.useOlderSettledShelf) };
+  return {
+    ...actual,
+    useOlderSettledShelf: vi.fn(actual.useOlderSettledShelf),
+    useOlderSettledShelfGrowth: vi.fn(actual.useOlderSettledShelfGrowth),
+  };
 });
 
 vi.mock("../state/entities", { spy: true });
@@ -170,32 +175,29 @@ describe("sidebar header new thread", () => {
   });
 });
 
-describe("sidebar mode", () => {
+describe("sidebar new and show", () => {
   const scratch = { ...project("scratch"), isScratch: true as const };
   const work = project("work");
 
   const chat = { ...threadShell(scratch.id, 1), title: "A chat" };
   const task = { ...threadShell(work.id, 2), title: "A task" };
+  const otherTask = { ...threadShell(work.id, 3), title: "Another task" };
 
-  function openThread(thread: EnvironmentThreadShell) {
-    const threadRef = scopeThreadRef(thread.environmentId, thread.id);
-    vi.mocked(useThreadRouteTarget).mockReturnValue({ kind: "server", threadRef });
+  function setUp(startScratchThread = vi.fn(), handleNewThread = vi.fn().mockResolvedValue(null)) {
+    onTestFinished(resetSidebarFilters);
+    vi.mocked(useProjects).mockReturnValue([scratch, work]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([chat, task, otherTask]);
+    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+
     vi.mocked(useHandleNewThread).mockReturnValue({
       activeDraftThread: null,
       activeThread: null,
-      defaultProjectRef: null,
+      defaultProjectRef: scopeProjectRef(work.environmentId, work.id),
       defaultProjectFallbackReady: true,
-      handleNewThread: vi.fn(),
+      handleNewThread,
       routeDraftId: null,
-      routeThreadRef: threadRef,
+      routeThreadRef: null,
     });
-  }
-
-  function setUp(route: "chat" | "work", startScratchThread = vi.fn()) {
-    onTestFinished(() => window.localStorage.removeItem("t3code:sidebar:mode"));
-    const hidden = { ...threadShell(work.id, 3), title: "Old task" };
-    vi.mocked(useProjects).mockReturnValue([scratch, work]);
-    vi.mocked(useQuietThreadShells).mockReturnValue([chat, task, hidden]);
 
     vi.mocked(useScratchProject).mockReturnValue({
       scratchWorkspaceRootFor: () => "/scratch",
@@ -203,7 +205,6 @@ describe("sidebar mode", () => {
       openScratchProject: vi.fn().mockResolvedValue(null),
       startScratchThread,
     });
-    openThread(route === "chat" ? chat : task);
   }
 
   const renderSidebar = () =>
@@ -213,47 +214,102 @@ describe("sidebar mode", () => {
       </SidebarProvider>,
     );
 
-  it("lists one kind per mode without counting the other as filtered out", async () => {
-    setUp("work");
+  it("has one New, and it starts an Auto thread", async () => {
+    const startScratchThread = vi.fn();
+    setUp(startScratchThread);
     await using screen = await renderSidebar();
-    await expect.element(screen.getByText("Old task")).toBeInTheDocument();
-    await expect.element(screen.getByText("A chat")).not.toBeInTheDocument();
+    const nav = screen.getByRole("navigation", { name: "Sidebar menu" });
+    expect(nav.getByRole("button", { name: /^New\b/ }).elements()).toHaveLength(1);
+    await userEvent.click(screen.getByTestId("sidebar-nav-new"));
+    expect(startScratchThread).toHaveBeenCalledExactlyOnceWith(EnvironmentId.make("local"), {
+      kind: "auto",
+    });
+  });
 
-    // The open thread stays listed in the other mode.
-    await act(async () => setSidebarMode("chat"));
+  it("starts a thread in the current project from Shift+click", async () => {
+    const startScratchThread = vi.fn();
+    const handleNewThread = vi.fn().mockResolvedValue(null);
+    setUp(startScratchThread, handleNewThread);
+    await using screen = await renderSidebar();
+    await userEvent.click(screen.getByTestId("sidebar-nav-new"), { modifiers: ["Shift"] });
+    expect(startScratchThread).not.toHaveBeenCalled();
+    expect(handleNewThread).toHaveBeenCalledExactlyOnceWith(
+      scopeProjectRef(work.environmentId, work.id),
+    );
+  });
+
+  it("lists a chat and project threads together", async () => {
+    setUp();
+    await using screen = await renderSidebar();
     await expect.element(screen.getByText("A chat")).toBeInTheDocument();
     await expect.element(screen.getByText("A task")).toBeInTheDocument();
-    await expect.element(screen.getByText("Old task")).not.toBeInTheDocument();
+    await expect.element(screen.getByText("Another task")).toBeInTheDocument();
     expect(screen.getByText(/hidden by filters/).elements()).toHaveLength(0);
   });
 
-  it("starts a chat from New in Chat mode", async () => {
-    const startScratchThread = vi.fn();
-    setUp("chat", startScratchThread);
+  it("hides project threads and counts them when Show is Chats", async () => {
+    setUp();
     await using screen = await renderSidebar();
-    await userEvent.click(screen.getByTestId("sidebar-nav-new"));
-    expect(startScratchThread).toHaveBeenCalledExactlyOnceWith(EnvironmentId.make("local"));
+    await act(async () => setSidebarShow("chats"));
+    await expect.element(screen.getByText("A chat")).toBeInTheDocument();
+    await expect.element(screen.getByText("A task")).not.toBeInTheDocument();
+    await expect.element(screen.getByText("Another task")).not.toBeInTheDocument();
+    await expect.element(screen.getByText("2 threads hidden by filters")).toBeInTheDocument();
   });
 
-  it("follows the open thread, and a manual toggle on it sticks", async () => {
-    setUp("work");
+  it("pages older settled chats in by chats only when Show is Chats", async () => {
+    setUp();
+    onTestFinished(() => void vi.mocked(useServerConfigs).mockReset());
 
-    const ui = () => (
-      <SidebarProvider>
-        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
-      </SidebarProvider>
+    const settledTasks = Array.from({ length: 30 }, (_, index) =>
+      makeThreadFixture({
+        environmentId: work.environmentId,
+        projectId: work.id,
+        id: ThreadId.make(`settled-task-${index}`),
+        title: `Settled task ${index}`,
+        settledOverride: "settled",
+        settledAt: "2026-01-01T00:00:00.000Z",
+      }),
     );
 
-    await using screen = await render(ui());
-    openThread(chat);
-    await screen.rerender(ui());
-    await vi.waitFor(() =>
-      expect(window.localStorage.getItem("t3code:sidebar:mode")).toBe('"chat"'),
-    );
-    await act(async () => setSidebarMode("work"));
-    await screen.rerender(ui());
-    expect(window.localStorage.getItem("t3code:sidebar:mode")).toBe('"work"');
-    await expect.element(screen.getByText("Old task")).toBeInTheDocument();
+    vi.mocked(useQuietThreadShells).mockReturnValue([chat, ...settledTasks]);
+    // SAFETY: the sidebar reads only the config map's keys here.
+    const serverConfig = {} as EnvironmentServerConfig;
+    vi.mocked(useServerConfigs).mockReturnValue(new Map([[scratch.environmentId, serverConfig]]));
+    vi.mocked(shelfHooks.useOlderSettledShelf).mockClear();
+    vi.mocked(shelfHooks.useOlderSettledShelfGrowth).mockClear();
+    await using screen = await renderSidebar();
+    await act(async () => setSidebarShow("chats"));
+    await expect.element(screen.getByText("A chat")).toBeInTheDocument();
+
+    expect(vi.mocked(shelfHooks.useOlderSettledShelf).mock.lastCall?.[0].scopes).toEqual([
+      { environmentId: "local", projectIds: [scratch.id] },
+    ]);
+    expect(vi.mocked(shelfHooks.useOlderSettledShelfGrowth).mock.lastCall?.[1]).toHaveLength(0);
+  });
+
+  it("keeps an unsent New draft listed under a chosen project scope", async () => {
+    using stack = new DisposableStack();
+    const initial = useComposerDraftStore.getState();
+    stack.defer(() => useComposerDraftStore.setState(initial, true));
+    const previousScope = useUiStateStore.getState().sidebarProjectScopeKeys;
+    stack.defer(() => useUiStateStore.getState().setSidebarProjectScopeKeys(previousScope));
+    setUp();
+    const work2 = project("work2");
+    vi.mocked(useProjects).mockReturnValue([scratch, work, work2]);
+    const threadRef = scopeThreadRef(task.environmentId, task.id);
+    vi.mocked(useThreadRouteTarget).mockReturnValue({ kind: "server", threadRef });
+    const draftId = DraftId.make("unsent-new-draft");
+    initial.setProjectDraftThreadId(scopeProjectRef(scratch.environmentId, scratch.id), draftId, {
+      threadId: ThreadId.make("unsent-new-draft-thread"),
+      createdAt: "2026-01-02T00:00:00.000Z",
+    });
+    initial.setPrompt(draftId, "Unsent New message");
+    useUiStateStore.getState().setSidebarProjectScopeKeys(["local:/projects/work"]);
+
+    await using screen = await renderSidebar();
+
+    await expect.element(screen.getByTestId("sidebar-draft-row")).toBeInTheDocument();
   });
 });
 
