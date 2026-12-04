@@ -37,7 +37,9 @@ Every thread you open gets a tab at the top of the conversation, like a browser;
 
 ### Projects and branches (web/desktop)
 
-Active threads are listed under their project, newest first. Projects stay open; to hide one, deselect it in the **Projects** picker at the top of the sidebar. Threads on a Git branch nest under that branch's line, which you can fold. Pinned threads stay above the projects, and Snoozed and Settled below. Drag-reordering is off here (dragging a thread onto the composer still works).
+Active threads are listed under their project, newest first. Projects stay open; to hide one, deselect it in the **Projects** picker at the top of the sidebar. Threads on a Git branch nest under that branch's line, which you can fold. Pinned threads stay above the projects, and Working, Snoozed, and Settled below. Drag-reordering is off here (dragging a thread onto the composer still works).
+
+While a thread runs, or waits on subagents, watched PRs, or monitors, it leaves its project for the **Working** section. When it finishes, fails, or needs input, it returns to the top of its project marked **Done** until you open it. Settle it once you're finished with it.
 
 **Needs a look**, above the list, shows the projects whose threads are waiting on you, have failed, or finished unread; click one to open its most urgent thread. A folded section or branch shows a colored dot for the most urgent thread it hides.
 

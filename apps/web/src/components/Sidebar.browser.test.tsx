@@ -13,6 +13,7 @@ import {
   EnvironmentId,
   type LocalApi,
   ProjectId,
+  ProviderInstanceId,
   ThreadId,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
@@ -1037,5 +1038,32 @@ describe("sidebar view", () => {
     await expect.element(branch).toHaveAttribute("aria-expanded", "false");
     expect(screen.getByText("second on feature").query()).toBeNull();
     await expect.element(screen.getByText("alone on main")).toBeVisible();
+  });
+
+  it("moves a running thread out of its project folder into Working", async () => {
+    onTestFinished(() => window.localStorage.removeItem("t3code:sidebar:working-expanded"));
+
+    await using screen = await renderSidebarView([
+      thread("idle work"),
+      thread("running work", {
+        runtime: {
+          status: "running",
+          providerName: "codex",
+          providerInstanceId: ProviderInstanceId.make("codex"),
+          activeRunId: null,
+          lastError: null,
+          updatedAt: "2026-03-29T00:00:10.000Z",
+        },
+      }),
+    ]);
+
+    // Working starts folded, so a running row still in its folder would show here.
+    await expect.element(screen.getByText("idle work")).toBeVisible();
+    expect(screen.getByText("running work").query()).toBeNull();
+
+    const working = screen.getByTestId("sidebar-working-shelf-toggle");
+    await userEvent.click(working);
+
+    await expect.element(screen.getByText("running work")).toBeVisible();
   });
 });
