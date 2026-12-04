@@ -4023,6 +4023,171 @@ describe("CursorAdapterV2", () => {
       ),
   );
 
+  it.effect("leaves a disabled skill's mention as plain text on turns and steers", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+
+      const workspace = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "cursor-v2-disabled-skill-",
+      });
+
+      const path = yield* Path.Path;
+
+      for (const name of ["review", "grill-me"]) {
+        const skill = path.join(workspace, ".cursor", "skills", name);
+        yield* fileSystem.makeDirectory(skill, { recursive: true });
+
+        yield* fileSystem.writeFileString(
+          path.join(skill, "SKILL.md"),
+          `---\nname: ${name}\ndescription: ${name}.\ndisable-model-invocation: true\n---\nBody of ${name}.`,
+        );
+      }
+
+      const sent = yield* Deferred.make<string>();
+      const steered: string[] = [];
+      const finished = yield* Deferred.make<never>();
+      const instanceId = ProviderInstanceId.make("cursor");
+      const threadId = ThreadId.make("cursor-disabled-skill-thread");
+      const modelSelection = { instanceId, model: "composer-2.5" };
+
+      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        cwd: workspace,
+        disabledSkills: ["grill-me"],
+      });
+
+      const adapter = yield* createCursorAdapterV2({
+        instanceId,
+        environment: { HOME: workspace },
+      }).pipe(
+        Effect.provideService(CursorAgentSdk.CursorAgentSdkRunner, {
+          assertComplete: Effect.void,
+          open: () =>
+            Effect.succeed({
+              agentId: "native-cursor-disabled-skill",
+              listMessages: Effect.succeed([]),
+              close: Effect.void,
+              send: (input) =>
+                Deferred.succeed(
+                  sent,
+                  Predicate.isString(input.message) ? input.message : input.message.text,
+                ).pipe(
+                  Effect.as({
+                    agentId: "native-cursor-disabled-skill",
+                    runId: "native-cursor-disabled-skill-run",
+                    wait: Deferred.await(finished),
+                    cancel: Effect.void,
+                    steer: (text: string) =>
+                      Effect.sync(() => {
+                        steered.push(text);
+
+                        return "complete_delivered" as const;
+                      }),
+                  }),
+                ),
+            }),
+        }),
+        Effect.provide(TestProviderHost.layer({ cwd: workspace })),
+      );
+
+      const runtime = yield* adapter.openSession({
+        threadId,
+        providerSessionId: ProviderSessionId.make("cursor-disabled-skill-session"),
+        modelSelection,
+        runtimePolicy,
+      });
+
+      const providerThread = yield* runtime.ensureThread({
+        threadId,
+        modelSelection,
+        runtimePolicy,
+      });
+
+      const now = yield* DateTime.now;
+
+      const turn = {
+        threadId,
+        providerThread,
+        modelSelection,
+        runtimePolicy,
+        runId: RunId.make("cursor-disabled-skill-run"),
+        runOrdinal: 1,
+        providerTurnOrdinal: 1,
+        attemptId: RunAttemptId.make("cursor-disabled-skill-attempt"),
+        rootNodeId: NodeId.make("cursor-disabled-skill-root"),
+        appThread: {
+          id: threadId,
+          projectId: ProjectId.make("cursor-disabled-skill-project"),
+          createdBy: "user" as const,
+          creationSource: "web" as const,
+          title: "Cursor disabled skill",
+          providerInstanceId: instanceId,
+          modelSelection,
+          runtimeMode: "full-access" as const,
+          interactionMode: "default" as const,
+          branch: null,
+          worktreePath: null,
+          activeProviderThreadId: providerThread.id,
+          lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+          forkedFrom: null,
+          createdAt: now,
+          updatedAt: now,
+          archivedAt: null,
+          settledOverride: null,
+          settledAt: null,
+          lastVisitedAt: null,
+          deletedAt: null,
+        },
+        message: {
+          messageId: MessageId.make("cursor-disabled-skill-message"),
+          createdBy: "user" as const,
+          creationSource: "web" as const,
+          text: "$grill-me My plan.",
+          attachments: [],
+        },
+      };
+
+      const providerTurnId = (yield* IdAllocator.IdAllocatorV2).derive.providerTurn({
+        driver: CursorAgentSdk.CURSOR_PROVIDER,
+        nativeTurnId: "native-cursor-disabled-skill-run",
+      });
+
+      yield* runtime.startTurn(turn);
+      const firstPrompt = yield* Deferred.await(sent);
+      assert.include(firstPrompt, "$grill-me My plan.");
+      assert.notInclude(firstPrompt, "Body of grill-me.");
+
+      const steer = (text: string) =>
+        runtime.steerTurn({
+          threadId,
+          runId: turn.runId,
+          providerThread,
+          providerTurnId,
+          message: {
+            messageId: MessageId.make(`cursor-disabled-skill-${text}`),
+            createdBy: "user",
+            creationSource: "web",
+            text,
+            attachments: [],
+          },
+        });
+
+      yield* steer("$grill-me Again.");
+      assert.include(steered.at(-1), "$grill-me Again.");
+      assert.notInclude(steered.at(-1), "Body of grill-me.");
+
+      yield* steer("$review Look at the tests.");
+      assert.include(steered.at(-1), "/review Look at the tests.");
+      assert.include(steered.at(-1), "Body of review.");
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(NodeServices.layer, IdAllocator.layer, McpProviderSessions.layer),
+      ),
+    ),
+  );
+
   it.effect("keeps a delta that lands after startup and the status of a Stop that failed", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;

@@ -63,6 +63,22 @@ export const ProviderAdapterV2RuntimeWorkspace = Schema.Struct({
 
 export type ProviderAdapterV2RuntimeWorkspace = typeof ProviderAdapterV2RuntimeWorkspace.Type;
 
+/** What the user set on the thread's project page: instructions and the files added as context. */
+export const ProviderAdapterV2ProjectContext = Schema.Struct({
+  instructions: Schema.String,
+  /** The host folder holding the project's context, when anything was added. */
+  contextDirectory: Schema.NullOr(Schema.String),
+  contextEntries: Schema.Array(
+    Schema.Struct({
+      name: Schema.String,
+      kind: Schema.Literals(["file", "folder", "link"]),
+      target: Schema.optional(Schema.String),
+    }),
+  ),
+});
+
+export type ProviderAdapterV2ProjectContext = typeof ProviderAdapterV2ProjectContext.Type;
+
 export const ProviderAdapterV2RuntimePolicy = Schema.Struct({
   runtimeMode: RuntimeMode,
   interactionMode: ProviderInteractionMode,
@@ -75,6 +91,9 @@ export const ProviderAdapterV2RuntimePolicy = Schema.Struct({
    */
   maxRuntimeMode: Schema.optional(RuntimeMode),
   workspace: Schema.optional(ProviderAdapterV2RuntimeWorkspace),
+  project: Schema.optional(ProviderAdapterV2ProjectContext),
+  /** Skills turned off in Settings for this instance and the thread's project. Absent when none. */
+  disabledSkills: Schema.optional(Schema.Array(Schema.String)),
 });
 
 export type ProviderAdapterV2RuntimePolicy = typeof ProviderAdapterV2RuntimePolicy.Type;

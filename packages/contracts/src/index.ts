@@ -108,6 +108,8 @@ export * from "./editor.ts";
 
 export * from "./project.ts";
 
+export * from "./projectContext.ts";
+
 export * from "./workspaceFolders.ts";
 
 export * from "./filesystem.ts";

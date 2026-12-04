@@ -3436,7 +3436,11 @@ export const createCursorAdapterV2 = Effect.fn("createCursorAdapterV2")(function
         let cursorSkills: ReadonlyMap<string, ServerProviderSkill> | undefined;
 
         const resolveCursorSkillText = Effect.fn("CursorAdapterV2.resolveCursorSkillText")(
-          function* (rawText: string, cwd: string | undefined) {
+          function* (
+            rawText: string,
+            cwd: string | undefined,
+            disabledSkills: ReadonlyArray<string> | undefined,
+          ) {
             if (
               cursorSkills === undefined &&
               (hasCursorSkillMention(rawText) || cursorSlashSkillNames(rawText).size > 0)
@@ -3454,7 +3458,10 @@ export const createCursorAdapterV2 = Effect.fn("createCursorAdapterV2")(function
             }
 
             if (cursorSkills === undefined) return rawText;
-            const skillsByName = cursorSkills;
+            const disabled = new Set(disabledSkills);
+
+            // Settings change between turns, so the cached catalog is filtered per turn.
+            const skillsByName = new Map([...cursorSkills].filter(([name]) => !disabled.has(name)));
             const text = rewriteCursorSkillMentions(rawText, new Set(skillsByName.keys()));
 
             const invoked = yield* Effect.forEach(cursorSlashSkillNames(text), (name) => {
@@ -3495,6 +3502,7 @@ export const createCursorAdapterV2 = Effect.fn("createCursorAdapterV2")(function
               text: yield* resolveCursorSkillText(
                 rawText,
                 turnInput.runtimePolicy.cwd ?? undefined,
+                turnInput.runtimePolicy.disabledSkills,
               ),
               attachments: turnInput.message.attachments,
               resolveAttachmentPath: host.resolveAttachmentPath,
@@ -4123,6 +4131,7 @@ export const createCursorAdapterV2 = Effect.fn("createCursorAdapterV2")(function
                 text: yield* resolveCursorSkillText(
                   turnInput.message.text,
                   context.input.runtimePolicy.cwd ?? undefined,
+                  context.input.runtimePolicy.disabledSkills,
                 ),
                 attachments: turnInput.message.attachments,
                 resolveAttachmentPath: host.resolveAttachmentPath,

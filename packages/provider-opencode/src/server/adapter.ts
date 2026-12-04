@@ -703,6 +703,17 @@ const OPENCODE_RESTRICTED_PERMISSIONS = [
   "doom_loop",
 ] as const;
 
+// Last match wins, so these go after every allow. Children inherit deny rules.
+function openCodeSkillDenyRules(
+  runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy,
+): PermissionRuleset {
+  return (runtimePolicy.disabledSkills ?? []).map((name) => ({
+    permission: "skill",
+    pattern: name,
+    action: "deny" as const,
+  }));
+}
+
 /** OpenCode has no OS sandbox; permission rules must enforce non-interactive policies too. */
 export function openCodePermissionRules(
   runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy,
@@ -735,6 +746,7 @@ export function openCodePermissionRules(
     return [
       { permission: "*", pattern: "*", action: "allow" },
       { permission: "external_directory", pattern: "*", action: "allow" },
+      ...openCodeSkillDenyRules(runtimePolicy),
     ];
   }
 
@@ -817,6 +829,8 @@ export function openCodePermissionRules(
       action: "allow",
     });
   }
+
+  rules.push(...openCodeSkillDenyRules(runtimePolicy));
 
   return rules;
 }

@@ -1,16 +1,38 @@
 import * as NodeUtil from "node:util";
 
-import { type ProjectSettingsOverrides } from "@t3tools/contracts";
+import {
+  type ProjectId,
+  type ProjectSettingsOverrides,
+  type ServerSettingsPatch,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as Settings from "../serverSettings.ts";
 
 export function deletedProjectOverridePatch(entry: ProjectSettingsOverrides | undefined) {
+  if (entry?.worktreeCleanup === undefined) return null;
+
   // Keep cleanup policy for deleted threads; omitting providerInstances would preserve obsolete references in the merge.
-  return entry?.worktreeCleanup !== undefined
-    ? { worktreeCleanup: entry.worktreeCleanup, providerInstances: {} }
-    : null;
+  const kept: NonNullable<ServerSettingsPatch["projectSettingsOverrides"]>[ProjectId] = {
+    worktreeCleanup: entry.worktreeCleanup,
+    providerInstances: {},
+  };
+
+  // skillToggles merges per skill, so stored choices are removed with a null each. Absent when none are stored, so the swept entry equals its own patch.
+  const stored = Object.entries(entry.skillToggles ?? {});
+
+  if (stored.length === 0) return kept;
+
+  return {
+    ...kept,
+    skillToggles: Object.fromEntries(
+      stored.map(([instanceId, toggles]) => [
+        instanceId,
+        Object.fromEntries(Object.keys(toggles).map((skill) => [skill, null])),
+      ]),
+    ),
+  };
 }
 
 export const sweep = Effect.gen(function* () {

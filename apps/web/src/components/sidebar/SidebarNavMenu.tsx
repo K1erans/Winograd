@@ -19,6 +19,7 @@ export function SidebarNavMenu(props: {
     shortcutLabel: string | null | undefined;
     tooltip: ReactNode;
   };
+  projectsActive: boolean;
   onOpenProjects: () => void;
   scheduledActive: boolean;
   onOpenScheduled: () => void;
@@ -44,7 +45,13 @@ export function SidebarNavMenu(props: {
         <span className="min-w-0 flex-1 truncate">{gt("New", { $context: "new thread" })}</span>
         {props.newThread.shortcutLabel ? <Kbd>{props.newThread.shortcutLabel}</Kbd> : null}
       </SharedTooltipTrigger>
-      <button type="button" onClick={props.onOpenProjects} className={ROW_CLASS_NAME}>
+      <button
+        type="button"
+        aria-current={props.projectsActive ? "page" : undefined}
+        data-testid="sidebar-nav-projects"
+        onClick={props.onOpenProjects}
+        className={cn(ROW_CLASS_NAME, props.projectsActive && "bg-sidebar-row-selected")}
+      >
         <FoldersIcon aria-hidden className={ICON_CLASS_NAME} />
         <span className="min-w-0 flex-1 truncate">
           {gt("Projects", { $context: "sidebar menu" })}

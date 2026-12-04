@@ -253,6 +253,26 @@ function withoutToolSelectionArgs(args: ReadonlyArray<string>): ReadonlyArray<st
   return filtered;
 }
 
+function withoutSkillSelectionArgs(args: ReadonlyArray<string>): ReadonlyArray<string> {
+  const filtered: string[] = [];
+
+  for (let index = 0; index < args.length; index += 1) {
+    const arg = args[index];
+
+    if (arg === undefined) continue;
+
+    if (arg === "--skill") {
+      index += 1;
+      continue;
+    }
+
+    if (arg === "--no-skills" || arg === "-ns") continue;
+    filtered.push(arg);
+  }
+
+  return filtered;
+}
+
 function piT3McpExtensionDestPath(cacheDir: string): string {
   return `${cacheDir.replace(/\\/g, "/")}/${PI_T3_MCP_EXTENSION_FILENAME}`;
 }
@@ -298,6 +318,8 @@ export function buildPiRpcLaunch(input: {
   readonly shortLived?: boolean;
   readonly disableExtensions?: boolean;
   readonly disableTools?: boolean;
+  /** Loads exactly these skill files or folders; Pi's own discovery and any launch-arg skills are off. */
+  readonly skillPaths?: ReadonlyArray<string> | undefined;
   readonly runtimeMode?: "approval-required" | "auto-accept-edits" | "auto" | "full-access";
 }): PiRpcLaunch {
   const hasT3Extension = input.disableExtensions !== true && input.extensionPath !== undefined;
@@ -308,8 +330,11 @@ export function buildPiRpcLaunch(input: {
       ? withoutExplicitExtensions(input.launchArgs)
       : input.launchArgs;
 
-  const launchArgs =
+  const toolSafeArgs =
     input.disableTools === true ? withoutToolSelectionArgs(extensionSafeArgs) : extensionSafeArgs;
+
+  const launchArgs =
+    input.skillPaths === undefined ? toolSafeArgs : withoutSkillSelectionArgs(toolSafeArgs);
 
   const args = [
     "--mode",
@@ -324,6 +349,9 @@ export function buildPiRpcLaunch(input: {
     // Restrictions must follow launch args so user flags cannot re-enable unattended tools/extensions.
     ...(input.disableExtensions === true ? ["--no-extensions"] : []),
     ...(input.disableTools === true ? ["--no-tools"] : []),
+    ...(input.skillPaths === undefined
+      ? []
+      : ["--no-skills", ...input.skillPaths.flatMap((path) => ["--skill", path])]),
   ];
 
   if (

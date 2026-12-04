@@ -40,10 +40,12 @@ import {
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
 import { planThreadDeletion } from "../orchestration-v2/ThreadDeletion.ts";
+import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { deletedProjectOverridePatch } from "../provider/ProjectSettingsOverrideSweep.ts";
 import * as WorktreesDirectory from "../worktreesDirectory.ts";
 import * as ProcessRunner from "../processRunner.ts";
+import * as ProjectContext from "./ProjectContext.ts";
 import * as ProjectEnrichmentService from "./ProjectEnrichmentService.ts";
 import * as WorktreeContainer from "./worktreeContainer.ts";
 import { isWithinRoot } from "../workspace/KnownWorkspaces.ts";
@@ -203,6 +205,7 @@ export const make = Effect.gen(function* () {
   const legacyImporter = yield* LegacyV1ThreadImporter.LegacyV1ThreadImporter;
   const threadCommands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
+  const serverConfig = yield* ServerConfig.ServerConfig;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const { isManagedWorktreePath } = yield* WorktreesDirectory.ManagedWorktreePaths;
@@ -927,6 +930,22 @@ export const make = Effect.gen(function* () {
       ),
     );
 
+  // Best-effort and repeated on retries, since a missing folder is already done.
+  const removeProjectContext = (projectId: ProjectId) =>
+    ProjectContext.removeAll(projectId).pipe(
+      Effect.provideService(ServerConfig.ServerConfig, serverConfig),
+      Effect.tap((removed) =>
+        removed
+          ? Effect.void
+          : Effect.logInfo(
+              `Kept the context of deleted project ${projectId}: another project links it.`,
+            ),
+      ),
+      Effect.catchCause((cause) =>
+        Effect.logWarning(`Failed to delete the context of deleted project ${projectId}.`, cause),
+      ),
+    );
+
   const deleteProject: ProjectService["Service"]["delete"] = Effect.fn("ProjectService.delete")(
     function* (input) {
       const { projectId } = input;
@@ -948,6 +967,8 @@ export const make = Effect.gen(function* () {
       if (isFirstDelete) {
         yield* clearProjectSettingsOverrides(projectId);
       }
+
+      yield* removeProjectContext(projectId);
 
       yield* projectEnrichment.invalidate([existing.value.workspaceRoot]);
 

@@ -1,6 +1,6 @@
 import { expect, it } from "@effect/vitest";
 
-import { parsePiDiscoveredCommands } from "./commands.ts";
+import { parsePiDiscoveredCommands, piSkillPathsExcluding } from "./commands.ts";
 
 it("maps current Pi skill metadata to T3's user and project skill scopes", () => {
   expect(
@@ -46,4 +46,20 @@ it("maps current Pi skill metadata to T3's user and project skill scopes", () =>
     ],
     slashCommands: [{ name: "hello", description: "Say hello." }],
   });
+});
+
+it("lists the file of every skill that is not turned off and skips skills without a real path", () => {
+  const skill = (name: string, path: string) => ({ name, path, enabled: true as const });
+
+  expect(
+    piSkillPathsExcluding(
+      [
+        skill("a", "/skills/a/SKILL.md"),
+        skill("b", "/skills/b/SKILL.md"),
+        skill("c", "C:\\skills\\c\\SKILL.md"),
+        skill("d", "pi:skill:d"),
+      ],
+      ["b"],
+    ),
+  ).toEqual(["/skills/a/SKILL.md", "C:\\skills\\c\\SKILL.md"]);
 });

@@ -183,6 +183,12 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       continuationGroupKey,
     });
 
+    // Sessions this driver opens keep Settings-disabled skills from the model.
+    const stampSnapshot = (provider: Parameters<typeof stampIdentity>[0]) => ({
+      ...stampIdentity(provider),
+      supportsSkillToggles: true as const,
+    });
+
     const scopedLimitNames = yield* createClaudeScopedLimitNames;
 
     // The SDK's user source is the host's home, not a custom one; same rule as the adapter.
@@ -333,7 +339,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
               ? Cache.invalidateAll(capabilitiesProbeCache)
               : Effect.void,
           ),
-          Effect.map(stampIdentity),
+          Effect.map(stampSnapshot),
         ),
       ),
       // Disabled, failed version checks and interruption never reach the probe.
@@ -429,7 +435,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       initialSnapshot: (settings) =>
         modelCatalog.pipe(
           Effect.flatMap((catalog) => buildPendingClaudeProvider(settings.provider, catalog)),
-          Effect.map(stampIdentity),
+          Effect.map(stampSnapshot),
         ),
       checkProvider,
       checkUsageLimits,

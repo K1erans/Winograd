@@ -1139,6 +1139,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     select: (location) => location.pathname === "/scheduled",
   });
 
+  const projectsPageOpen = useLocation({
+    select: (location) =>
+      location.pathname === "/projects" || location.pathname.startsWith("/projects/"),
+  });
+
   const [automationsQuery, setAutomationsQuery] = useState("");
 
   // The same state the folder and shelf dots read, so filters and roll-ups agree.
@@ -3692,7 +3697,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     </span>
                   ),
                 }}
-                onOpenProjects={() => void router.navigate({ to: "/settings/projects" })}
+                projectsActive={projectsPageOpen}
+                onOpenProjects={() => void router.navigate({ to: "/projects" })}
                 scheduledActive={scheduledPageOpen}
                 onOpenScheduled={() => {
                   setSidebarLens("threads");

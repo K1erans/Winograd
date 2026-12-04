@@ -48,6 +48,22 @@ export function isProviderSkillUserInvocable(
   return skill.enabled && skill.userInvocable !== false;
 }
 
+/**
+ * Drops skills turned off in Settings, and provider slash commands that carry a disabled skill's
+ * name, so the composer cannot offer them under another form. Returns the input when nothing matches.
+ */
+export function omitDisabledProviderSkillNames<T extends { readonly name: string }>(
+  items: ReadonlyArray<T>,
+  disabledNames: ReadonlyArray<string>,
+): ReadonlyArray<T> {
+  if (disabledNames.length === 0) return items;
+
+  const disabled = new Set(disabledNames);
+  const kept = items.filter((item) => !disabled.has(item.name));
+
+  return kept.length === items.length ? items : kept;
+}
+
 export function getProviderSkillsForSlashMenu(
   skills: ReadonlyArray<ServerProviderSkill>,
   showSkillsInSlashMenu: boolean,

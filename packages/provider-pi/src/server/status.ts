@@ -58,6 +58,7 @@ import {
 } from "./commands.ts";
 
 const PI_PRESENTATION = {
+  supportsSkillToggles: true,
   displayName: "Pi",
   showInteractionModeToggle: false,
   supportedRuntimeModes: ["approval-required", "auto-accept-edits", "full-access"],

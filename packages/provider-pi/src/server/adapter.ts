@@ -50,7 +50,8 @@ import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import { providerMessageTextWithAttachmentPaths } from "@t3tools/provider-core/server/attachmentPrompt";
 import { mcpToolPresentation } from "@t3tools/provider-core/server/mcpToolPresentation";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
-import { parsePiCompactCommand, type PiCompactCommand } from "./commands.ts";
+import { parsePiCompactCommand, piSkillPathsExcluding, type PiCompactCommand } from "./commands.ts";
+import { discoverPiCommandsForCwd } from "./status.ts";
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -83,12 +84,18 @@ import {
   materializePiT3McpExtension,
   resolvePiLaunchArgs,
 } from "./mcpInjection.ts";
-import { PI_FILE_CHANGE_TOOLS, PI_T3_SERVICE_TIER_COMMAND } from "./mcpExtensionSource.ts";
+import {
+  PI_FILE_CHANGE_TOOLS,
+  PI_T3_DISABLED_SKILLS_COMMAND,
+  PI_T3_SERVICE_TIER_COMMAND,
+} from "./mcpExtensionSource.ts";
 import { PI_STANDARD_SERVICE_TIER } from "./modelCapabilities.ts";
 
 export const PI_PROVIDER = ProviderDriverKind.make("pi");
 const PI_DRIVER_KIND = PI_PROVIDER;
 const DEFAULT_PI_SETTINGS = Schema.decodeSync(PiSettings)({});
+
+const encodeSkillNames = Schema.encodeSync(Schema.fromJsonString(Schema.Array(Schema.String)));
 
 // Inherit Pi's configured defaultProvider/defaultModel without calling set_model.
 const PI_INHERIT_MODEL_SLUG = "default";
@@ -662,6 +669,26 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         return yield* protocolError(resolvedLaunchArgs.message);
       }
 
+      // Pi has no deny list: keep Pi's discovery off and load every other skill it finds here by path.
+      const disabledSkills = input.runtimePolicy.disabledSkills ?? [];
+
+      const skillPaths =
+        disabledSkills.length === 0
+          ? undefined
+          : piSkillPathsExcluding(
+              (yield* discoverPiCommandsForCwd(options.settings, options.environment, cwd).pipe(
+                Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+                Effect.mapError((cause) =>
+                  protocolError(
+                    `Could not list Pi skills to apply the skills turned off in Settings: ${
+                      cause instanceof Error ? cause.message : String(cause)
+                    }`,
+                  ),
+                ),
+              )).skills,
+              disabledSkills,
+            );
+
       // A workspace handoff restarts Pi in a new cwd, but the session header still names the old one.
       const sessionHeaderNamesCwd = Effect.fnUntraced(function* (sessionFile: string) {
         const header = yield* fileSystem.stream(sessionFile).pipe(
@@ -699,6 +726,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             mcpSession,
             extensionPath,
             sessionPath,
+            skillPaths,
             runtimeMode: input.runtimePolicy.runtimeMode,
           });
 
@@ -902,6 +930,8 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
       // Pi reloads extensions (resetting the tier) on paths the adapter cannot see, so a chosen tier
       // is resent every turn; Standard sends a clear only when an earlier tier may still be set.
       let serviceTierMayBeSet = false;
+      // The extension also forgets this on reload, so a non-empty set is resent every turn.
+      let disabledSkillsMayBeSet = false;
       let appliedSessionName: string | null = null;
       const outOfTurnExtensionErrors: Array<PiRpcRecord> = [];
       let lastKnownLeaf: string | null = null;
@@ -4122,6 +4152,24 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         }
       });
 
+      const applyDisabledSkills = Effect.fnUntraced(function* (names: ReadonlyArray<string>) {
+        if (names.length === 0 && !disabledSkillsMayBeSet) return;
+        disabledSkillsMayBeSet = true;
+
+        const result = yield* request({
+          type: "prompt",
+          message: `/${PI_T3_DISABLED_SKILLS_COMMAND} ${encodeSkillNames(names)}`,
+        });
+
+        const disposition = recordString(result, "disposition");
+
+        if (disposition !== undefined && disposition !== "handled") {
+          return yield* protocolError("Winograd's Pi extension did not apply the disabled skills");
+        }
+
+        disabledSkillsMayBeSet = names.length > 0;
+      });
+
       const resolvePromptPayload = Effect.fnUntraced(function* (
         text: string,
         attachments: ReadonlyArray<ChatAttachment>,
@@ -4257,7 +4305,10 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
               turnInput.message.createdBy === "agent" &&
               turnInput.message.creationSource === "provider";
 
-            if (!continuation) yield* applySelection(turnInput.modelSelection);
+            if (!continuation) {
+              yield* applySelection(turnInput.modelSelection);
+              yield* applyDisabledSkills(turnInput.runtimePolicy.disabledSkills ?? []);
+            }
 
             if (turnInput.appThread.title !== appliedSessionName) {
               yield* request({

@@ -11,8 +11,14 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as TestClock from "effect/testing/TestClock";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
+import * as Layer from "effect/Layer";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as Schema from "effect/Schema";
+import { CodexSettings } from "@t3tools/contracts";
+
 import {
   applyPreferredCodexDefaultModel,
+  checkCodexProviderStatus,
   codexCustomEndpoint,
   codexRoutesSpendNativeQuota,
   createCodexSkillsProbe,
@@ -369,3 +375,32 @@ it("reports native quota only for an OpenAI login on a native route", () => {
   assert.strictEqual(codexCustomEndpoint({ openai_base_url: "https://chatgpt.com/x" }), undefined);
   assert.strictEqual(codexCustomEndpoint({}), undefined);
 });
+
+const defaultCodexSettings = Schema.decodeSync(CodexSettings)({});
+
+it.effect("marks its provider snapshot as enforcing skill toggles", () =>
+  Effect.gen(function* () {
+    const status = yield* checkCodexProviderStatus(defaultCodexSettings, () =>
+      Effect.succeed({
+        version: "1.0.0",
+        account: { account: null, requiresOpenaiAuth: false },
+        models: [],
+        skills: [{ name: "pdf", path: "/skills/pdf/SKILL.md", enabled: true }],
+      }),
+    );
+
+    assert.strictEqual(status.supportsSkillToggles, true);
+    assert.deepStrictEqual(
+      status.skills.map((skill) => skill.name),
+      ["pdf"],
+    );
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        NodeServices.layer,
+        Layer.succeed(HostProcess.HomeDirectory, "/home/test"),
+        Layer.succeed(HostProcess.Environment, {}),
+      ),
+    ),
+  ),
+);

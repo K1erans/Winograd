@@ -10,6 +10,7 @@ import {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -32,6 +33,7 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectSettingsOverrideSweep from "../provider/ProjectSettingsOverrideSweep.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
+import * as ProjectContext from "./ProjectContext.ts";
 import * as ProjectEnrichmentService from "./ProjectEnrichmentService.ts";
 import * as ProjectFaviconResolver from "./ProjectFaviconResolver.ts";
 import * as ProjectService from "./ProjectService.ts";
@@ -481,6 +483,26 @@ it.effect("rejects a child deletion command ID already accepted for an unrelated
   }).pipe(Effect.provide(layerDatabase)),
 );
 
+it.effect("deletes the project's context folder with the project", () =>
+  Effect.gen(function* () {
+    const projectId = ProjectId.make("project:with-context");
+    yield* seedProject(projectId);
+
+    const { directory } = yield* ProjectContext.addText({
+      projectId,
+      title: "Brief",
+      contents: "Ship it.",
+    });
+
+    yield* Effect.gen(function* () {
+      const service = yield* ProjectService.make.pipe(Effect.provide(layerWorktreeChecks));
+      yield* service.delete({ commandId: CommandId.make("command:with-context"), projectId });
+    }).pipe(Effect.provide(layerServices));
+
+    assert.isFalse(yield* (yield* FileSystem.FileSystem).exists(directory));
+  }).pipe(Effect.provide(layerDatabase)),
+);
+
 it.effect("deletes a project without force once its imported threads were deleted in V2", () =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
@@ -584,10 +606,15 @@ it.effect.each([
           projectSettingsOverrides: {
             [projectId]:
               worktreeCleanup === undefined
-                ? { providerInstances: { [instanceId]: { enabled: true } }, defaultAutoPull: true }
+                ? {
+                    providerInstances: { [instanceId]: { enabled: true } },
+                    defaultAutoPull: true,
+                    skillToggles: { [instanceId]: { pdf: false } },
+                  }
                 : {
                     providerInstances: { [instanceId]: { enabled: true } },
                     defaultAutoPull: true,
+                    skillToggles: { [instanceId]: { pdf: false } },
                     worktreeCleanup,
                   },
           },
@@ -614,10 +641,15 @@ it.effect.each([
           projectSettingsOverrides: {
             [projectId]:
               worktreeCleanup === undefined
-                ? { providerInstances: { [instanceId]: { enabled: true } }, defaultAutoPull: true }
+                ? {
+                    providerInstances: { [instanceId]: { enabled: true } },
+                    defaultAutoPull: true,
+                    skillToggles: { [instanceId]: { pdf: false } },
+                  }
                 : {
                     providerInstances: { [instanceId]: { enabled: true } },
                     defaultAutoPull: true,
+                    skillToggles: { [instanceId]: { pdf: false } },
                     worktreeCleanup,
                   },
             [liveProjectId]: { defaultAutoPull: true },

@@ -7,7 +7,11 @@ import * as NodeVM from "node:vm";
 import { assert, describe, it } from "@effect/vitest";
 import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@t3tools/provider-core/server/runtimeInstructions";
 
-import { PI_T3_MCP_EXTENSION_SOURCE, PI_T3_SERVICE_TIER_COMMAND } from "./mcpExtensionSource.ts";
+import {
+  PI_T3_DISABLED_SKILLS_COMMAND,
+  PI_T3_MCP_EXTENSION_SOURCE,
+  PI_T3_SERVICE_TIER_COMMAND,
+} from "./mcpExtensionSource.ts";
 import { loadMcpBridge } from "./mcpBridge.testkit.ts";
 import type { PiRpcRecord } from "./rpc.ts";
 
@@ -46,6 +50,7 @@ interface ExtensionHookSlots {
 async function loadHooks(
   commands: ReadonlyArray<SkillCommand> = [],
   argv: ReadonlyArray<string> = [],
+  commandHandlers: Map<string, CommandHandler> = new Map(),
 ) {
   const hooks: ExtensionHookSlots = {};
 
@@ -65,7 +70,8 @@ async function loadHooks(
       on: <K extends keyof ExtensionHookSlots>(name: K, handler: ExtensionHookSlots[K]) => {
         hooks[name] = handler;
       },
-      registerCommand: () => {},
+      registerCommand: (name: string, options: { handler: CommandHandler }) =>
+        commandHandlers.set(name, options.handler),
       getCommands: () => commands,
     },
   });
@@ -776,6 +782,48 @@ describe("Pi skill references", () => {
       assert.equal(result?.text.split("BETA_INSTRUCTIONS").length, 2);
       assert.include(result?.text ?? "", `References are relative to ${directory}.`);
       assert.strictEqual(result?.images, images);
+    } finally {
+      await NodeFSP.rm(directory, { recursive: true });
+    }
+  });
+
+  it("leaves a chip for a skill turned off in Settings as plain text until it is turned back on", async () => {
+    const directory = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "pi-skill-mentions-"));
+
+    try {
+      const alpha = NodePath.join(directory, "alpha.md");
+      const beta = NodePath.join(directory, "beta.md");
+      await NodeFSP.writeFile(alpha, "ALPHA_INSTRUCTIONS");
+      await NodeFSP.writeFile(beta, "BETA_INSTRUCTIONS");
+      const handlers = new Map<string, CommandHandler>();
+
+      const hooks = await loadHooks(
+        [
+          { name: "skill:alpha", source: "skill", sourceInfo: { path: alpha } },
+          { name: "skill:beta", source: "skill", sourceInfo: { path: beta } },
+        ],
+        [],
+        handlers,
+      );
+
+      const hook = hooks.input!;
+      const setDisabled = handlers.get(PI_T3_DISABLED_SKILLS_COMMAND)!;
+      const text = "use $alpha and $beta";
+
+      await setDisabled(JSON.stringify(["alpha"]));
+      const result = await hook({ text }, { ui: { notify: assert.fail } });
+      assert.notInclude(result?.text ?? "", "ALPHA_INSTRUCTIONS");
+      assert.include(result?.text ?? "", "BETA_INSTRUCTIONS");
+      assert.isTrue(result?.text.startsWith(text + "\n\n"));
+
+      await setDisabled("[]");
+      assert.include(
+        (await hook({ text }, { ui: { notify: assert.fail } }))?.text ?? "",
+        "ALPHA_INSTRUCTIONS",
+      );
+
+      await setDisabled(JSON.stringify(["alpha", "beta"]));
+      assert.isUndefined(await hook({ text }, { ui: { notify: assert.fail } }));
     } finally {
       await NodeFSP.rm(directory, { recursive: true });
     }

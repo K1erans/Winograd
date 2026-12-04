@@ -18,7 +18,11 @@ const EMPTY_THREAD_SHELLS: ReadonlyArray<EnvironmentThreadShell> = [];
 const EMPTY_ENVIRONMENTS: ReadonlyArray<ComposerEnvironmentCandidate> = [];
 const NO_LINKED_ENVIRONMENTS: ReadonlyMap<EnvironmentId, string> = new Map();
 
-import { COMPOSER_CONTEXT_MAX_RECORDS } from "@t3tools/contracts";
+import {
+  COMPOSER_CONTEXT_MAX_RECORDS,
+  resolveDisabledSkills,
+  type ServerConfig,
+} from "@t3tools/contracts";
 import {
   formatComposerContextReference,
   threadContextRecord,
@@ -47,6 +51,7 @@ import {
   getProviderSkillsForSlashMenu,
   getProviderSlashCommandsForSlashMenu,
   isProviderSkillUserInvocable,
+  omitDisabledProviderSkillNames,
   resolveProviderSkillsForCwd,
   resolveProviderSlashCommandsForCwd,
 } from "@t3tools/client-runtime/providerSkills";
@@ -54,13 +59,14 @@ import {
   formatComposerModelMention,
   rankComposerModelMentions,
 } from "@t3tools/client-runtime/composer-model-mentions";
-import { useAtomRefresh } from "@effect/atom-react";
+import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { Atom } from "effect/reactivity";
 import { msg, useGT, useMessages } from "gt-react-native";
 import { useEffect, useState } from "react";
 
 import type { ComposerEditorSelection } from "../../components/ComposerEditor";
 import { providerWorkspaceSnapshotRefresh } from "../../state/provider-workspace-snapshot-refresh";
+import { serverEnvironment } from "../../state/server";
 import {
   useComposerPathSearch,
   useComposerPullRequestSearch,
@@ -70,6 +76,10 @@ import type { ModelOption } from "../../lib/modelOptions";
 import { m, type MessageResolver } from "../../i18n/messages";
 import type { ComposerCommandItem } from "./ComposerCommandPopover";
 import { scoreSlashSkillQuery } from "./composerSlashSkillSearch";
+
+const idleServerConfigAtom = Atom.make<ServerConfig | null>(null).pipe(
+  Atom.withLabel("mobile:composer-server-config:idle"),
+);
 
 const idleWorkspaceSnapshotRefreshAtom: Atom.Atom<unknown> = Atom.make<void>(undefined).pipe(
   Atom.withLabel("mobile:provider-workspace-snapshot-refresh:idle"),
@@ -344,8 +354,27 @@ export function useComposerCommandMenu({
   const setSelection = (next: ComposerEditorSelection) =>
     setLocalSelection({ ownerKey, start: next.start, end: next.end });
 
+  const serverSettings = useAtomValue(
+    environmentId === null
+      ? idleServerConfigAtom
+      : serverEnvironment.configValueAtom(environmentId),
+    (config) => config?.settings ?? null,
+  );
+
+  const disabledSkillNames =
+    serverSettings && selectedProviderStatus
+      ? resolveDisabledSkills(
+          serverSettings,
+          pullRequestProjectId,
+          selectedProviderStatus.instanceId,
+        )
+      : [];
+
   const skills = selectedProviderStatus
-    ? resolveProviderSkillsForCwd(selectedProviderStatus, projectCwd)
+    ? omitDisabledProviderSkillNames(
+        resolveProviderSkillsForCwd(selectedProviderStatus, projectCwd),
+        disabledSkillNames,
+      )
     : [];
 
   const selectedProviderInstanceId = selectedProviderStatus?.instanceId;
@@ -447,7 +476,10 @@ export function useComposerCommandMenu({
             ? {
                 ...selectedProviderStatus,
                 slashCommands: getProviderSlashCommandsForSlashMenu(
-                  resolveProviderSlashCommandsForCwd(selectedProviderStatus, projectCwd),
+                  omitDisabledProviderSkillNames(
+                    resolveProviderSlashCommandsForCwd(selectedProviderStatus, projectCwd),
+                    disabledSkillNames,
+                  ),
                   visibleSkills,
                 ),
               }

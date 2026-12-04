@@ -102,6 +102,54 @@ describe("pi T3 MCP injection", () => {
     );
   });
 
+  it("loads only the allowed skills, replacing any skill launch arguments", () => {
+    const resolvedArgs = resolvePiLaunchArgs("--skill /user/own --no-skills --model m --name n");
+    assert.isTrue(resolvedArgs.ok);
+
+    if (!resolvedArgs.ok) return;
+
+    const launch = buildPiRpcLaunch({
+      launchArgs: resolvedArgs.args,
+      environment: {},
+      mcpSession: undefined,
+      extensionPath: undefined,
+      skillPaths: ["/skills/a/SKILL.md", "/skills/b"],
+    });
+
+    assert.deepEqual(launch.args, [
+      "--mode",
+      "rpc",
+      "--model",
+      "m",
+      "--name",
+      "n",
+      "--no-skills",
+      "--skill",
+      "/skills/a/SKILL.md",
+      "--skill",
+      "/skills/b",
+    ]);
+
+    const none = buildPiRpcLaunch({
+      launchArgs: [],
+      environment: {},
+      mcpSession: undefined,
+      extensionPath: undefined,
+      skillPaths: [],
+    });
+
+    assert.deepEqual(none.args, ["--mode", "rpc", "--no-skills"]);
+
+    const untouched = buildPiRpcLaunch({
+      launchArgs: ["--skill", "/user/own"],
+      environment: {},
+      mcpSession: undefined,
+      extensionPath: undefined,
+    });
+
+    assert.deepEqual(untouched.args, ["--mode", "rpc", "--skill", "/user/own"]);
+  });
+
   it("forces tools and user extensions off for unattended text generation", () => {
     const launch = buildPiRpcLaunch({
       launchArgs: [

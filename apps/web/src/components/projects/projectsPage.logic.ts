@@ -1,0 +1,109 @@
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
+
+export type ProjectsSort = "activity" | "name" | "created";
+
+export interface ProjectCardSource {
+  readonly environmentId: EnvironmentId;
+  readonly id: ProjectId;
+  readonly title: string;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+  readonly archivedAt?: string | null | undefined;
+}
+
+export interface ThreadActivitySource {
+  readonly environmentId: EnvironmentId;
+  readonly projectId: ProjectId;
+  readonly updatedAt: string;
+}
+
+const projectKey = (environmentId: EnvironmentId, projectId: ProjectId) =>
+  `${environmentId}\u0000${projectId}`;
+
+/** The newest thread update in each project, which says more about use than the project's own row. */
+export function latestThreadActivity(
+  threads: ReadonlyArray<ThreadActivitySource>,
+): ReadonlyMap<string, string> {
+  const latest = new Map<string, string>();
+
+  for (const thread of threads) {
+    const key = projectKey(thread.environmentId, thread.projectId);
+    const current = latest.get(key);
+
+    if (current === undefined || thread.updatedAt > current) latest.set(key, thread.updatedAt);
+  }
+
+  return latest;
+}
+
+/** How many threads each project has, keyed like `latestThreadActivity`. */
+export function threadCountByProject(
+  threads: ReadonlyArray<ThreadActivitySource>,
+): ReadonlyMap<string, number> {
+  const counts = new Map<string, number>();
+
+  for (const thread of threads) {
+    const key = projectKey(thread.environmentId, thread.projectId);
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+
+  return counts;
+}
+
+export const projectCountKey = (project: Pick<ProjectCardSource, "environmentId" | "id">) =>
+  projectKey(project.environmentId, project.id);
+
+function projectLastActivity(
+  project: ProjectCardSource,
+  activity: ReadonlyMap<string, string>,
+): string {
+  const thread = activity.get(projectKey(project.environmentId, project.id));
+
+  return thread !== undefined && thread > project.updatedAt ? thread : project.updatedAt;
+}
+
+type ProjectCard<Project> = { readonly project: Project; readonly lastActivity: string };
+
+const PROJECT_ORDER: Record<
+  ProjectsSort,
+  (left: ProjectCard<ProjectCardSource>, right: ProjectCard<ProjectCardSource>) => number
+> = {
+  activity: (left, right) => right.lastActivity.localeCompare(left.lastActivity),
+  name: (left, right) => left.project.title.localeCompare(right.project.title),
+  created: (left, right) => right.project.createdAt.localeCompare(left.project.createdAt),
+};
+
+export function visibleProjectCards<Project extends ProjectCardSource>(
+  projects: ReadonlyArray<Project>,
+  options: {
+    readonly query: string;
+    readonly sort: ProjectsSort;
+    readonly activity: ReadonlyMap<string, string>;
+    readonly isHidden: (project: Project) => boolean;
+  },
+): ReadonlyArray<ProjectCard<Project>> {
+  const query = options.query.trim().toLocaleLowerCase();
+
+  return projects
+    .flatMap((project) =>
+      project.archivedAt == null &&
+      !options.isHidden(project) &&
+      (query === "" || project.title.toLocaleLowerCase().includes(query))
+        ? [{ project, lastActivity: projectLastActivity(project, options.activity) }]
+        : [],
+    )
+    .toSorted(PROJECT_ORDER[options.sort]);
+}
+
+/** "24 Nov" this year, "24 Nov 2025" before it. */
+export function projectDateLabel(isoDate: string, locale: string, now = new Date()): string {
+  const date = new Date(isoDate);
+
+  if (Number.isNaN(date.getTime())) return "";
+
+  const format: Intl.DateTimeFormatOptions = { day: "numeric", month: "short" };
+
+  if (date.getFullYear() !== now.getFullYear()) format.year = "numeric";
+
+  return new Intl.DateTimeFormat(locale, format).format(date);
+}

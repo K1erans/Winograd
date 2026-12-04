@@ -6,6 +6,7 @@ import { describe, it } from "vite-plus/test";
 import {
   buildCodexAdditionalContext,
   CODEX_ADDITIONAL_CONTEXT_VALUE_MAX_BYTES,
+  codexProjectContextEntries,
 } from "./CodexDeveloperInstructions.ts";
 
 describe("buildCodexAdditionalContext", () => {
@@ -82,3 +83,44 @@ describe("Codex device context", () => {
 function runtimeInstructions(runtime: Parameters<typeof buildCodexAdditionalContext>[0]) {
   return buildCodexAdditionalContext(runtime).t3_code_runtime!.value;
 }
+
+describe("codexProjectContextEntries", () => {
+  it("splits long project instructions into ordered entries under Codex's cap", () => {
+    const line = "Prefer small, reviewable changes over sweeping rewrites. ".repeat(10);
+    const text = Array.from({ length: 30 }, (_, index) => `${index}: ${line}`).join("\n");
+    const entries = codexProjectContextEntries(text) ?? {};
+    const keys = Object.keys(entries);
+
+    NodeAssert.ok(keys.length > 1);
+    NodeAssert.deepEqual(keys, keys.toSorted());
+
+    for (const entry of Object.values(entries)) {
+      NodeAssert.ok(
+        new TextEncoder().encode(entry.value).length <= CODEX_ADDITIONAL_CONTEXT_VALUE_MAX_BYTES,
+      );
+    }
+
+    NodeAssert.equal(
+      Object.values(entries)
+        .map((entry) => entry.value)
+        .join(""),
+      text,
+    );
+  });
+
+  it("cuts a single line longer than the cap", () => {
+    const entries = codexProjectContextEntries("é".repeat(5000)) ?? {};
+
+    NodeAssert.equal(Object.keys(entries).length, 3);
+    NodeAssert.equal(
+      Object.values(entries)
+        .map((entry) => entry.value)
+        .join(""),
+      "é".repeat(5000),
+    );
+  });
+
+  it("adds nothing for a project without instructions or context", () => {
+    NodeAssert.equal(codexProjectContextEntries(""), undefined);
+  });
+});

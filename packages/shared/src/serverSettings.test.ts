@@ -15,6 +15,7 @@ import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 import { resolveServerBackgroundActivitySettings } from "./backgroundActivitySettings.ts";
 import { createModelSelection } from "./model.ts";
+import { hasProjectSettingsOverrides } from "./projectSettings.ts";
 import { resolveProjectScripts } from "./projectScripts.ts";
 import {
   applyServerSettingsPatch,
@@ -710,6 +711,155 @@ describe("serverSettings helpers", () => {
     expect(patched.projectSettingsOverrides[projectId]).toEqual({
       newWorktreesStartFromOrigin: true,
       providerInstances: {},
+    });
+  });
+
+  it("merges skillToggles per instance and skill, and null removes a choice", () => {
+    const claude = ProviderInstanceId.make("claude");
+    const codex = ProviderInstanceId.make("codex");
+
+    const current = {
+      ...DEFAULT_SERVER_SETTINGS,
+      skillToggles: { [claude]: { pdf: false }, [codex]: { docx: false } },
+    };
+
+    const added = applyServerSettingsPatch(current, {
+      skillToggles: { [claude]: { xlsx: false } },
+    });
+
+    expect(added.skillToggles).toEqual({
+      [claude]: { pdf: false, xlsx: false },
+      [codex]: { docx: false },
+    });
+
+    const removed = applyServerSettingsPatch(added, { skillToggles: { [claude]: { pdf: null } } });
+    expect(removed.skillToggles).toEqual({
+      [claude]: { xlsx: false },
+      [codex]: { docx: false },
+    });
+
+    const emptied = applyServerSettingsPatch(removed, {
+      skillToggles: { [claude]: { xlsx: null, missing: null } },
+    });
+
+    expect(emptied.skillToggles).toEqual({ [codex]: { docx: false } });
+  });
+
+  it("keeps a project's skillToggles override when a patch entry omits the key", () => {
+    const instanceId = ProviderInstanceId.make("claude");
+    const projectId = ProjectId.make("project-a");
+
+    const current = {
+      ...DEFAULT_SERVER_SETTINGS,
+      projectSettingsOverrides: {
+        [projectId]: {
+          newWorktreesStartFromOrigin: true,
+          skillToggles: { [instanceId]: { pdf: false } },
+        },
+      },
+    };
+
+    const patched = applyServerSettingsPatch(current, {
+      projectSettingsOverrides: { [projectId]: { newWorktreesStartFromOrigin: false } },
+    });
+
+    expect(patched.projectSettingsOverrides[projectId]).toEqual({
+      newWorktreesStartFromOrigin: false,
+      skillToggles: { [instanceId]: { pdf: false } },
+    });
+  });
+
+  it("merges project skill choices per skill, so two patches from one stale snapshot keep both", () => {
+    const instanceId = ProviderInstanceId.make("codex");
+    const projectId = ProjectId.make("project-a");
+    const snapshot = DEFAULT_SERVER_SETTINGS;
+
+    const afterFirst = applyServerSettingsPatch(snapshot, {
+      projectSettingsOverrides: { [projectId]: { skillToggles: { [instanceId]: { pdf: false } } } },
+    });
+
+    const afterSecond = applyServerSettingsPatch(afterFirst, {
+      projectSettingsOverrides: {
+        [projectId]: { skillToggles: { [instanceId]: { docx: false } } },
+      },
+    });
+
+    expect(afterSecond.projectSettingsOverrides[projectId]).toEqual({
+      skillToggles: { [instanceId]: { pdf: false, docx: false } },
+    });
+  });
+
+  it("clears a project skill choice with null and leaves other skills", () => {
+    const instanceId = ProviderInstanceId.make("codex");
+    const projectId = ProjectId.make("project-a");
+
+    const current = {
+      ...DEFAULT_SERVER_SETTINGS,
+      projectSettingsOverrides: {
+        [projectId]: { skillToggles: { [instanceId]: { pdf: false, docx: false } } },
+      },
+    };
+
+    const patched = applyServerSettingsPatch(current, {
+      projectSettingsOverrides: { [projectId]: { skillToggles: { [instanceId]: { pdf: null } } } },
+    });
+
+    expect(patched.projectSettingsOverrides[projectId]).toEqual({
+      skillToggles: { [instanceId]: { docx: false } },
+    });
+  });
+
+  it("drops skillToggles and then the entry when the last project skill choice is cleared", () => {
+    const instanceId = ProviderInstanceId.make("codex");
+    const projectId = ProjectId.make("project-a");
+
+    const current = {
+      ...DEFAULT_SERVER_SETTINGS,
+      projectSettingsOverrides: {
+        [projectId]: { defaultAutoPull: true, skillToggles: { [instanceId]: { pdf: false } } },
+      },
+    };
+
+    const clearedChoice = applyServerSettingsPatch(current, {
+      projectSettingsOverrides: {
+        [projectId]: { defaultAutoPull: true, skillToggles: { [instanceId]: { pdf: null } } },
+      },
+    });
+
+    expect(clearedChoice.projectSettingsOverrides[projectId]).toEqual({ defaultAutoPull: true });
+
+    const onlyChoice = {
+      ...DEFAULT_SERVER_SETTINGS,
+      projectSettingsOverrides: {
+        [projectId]: { skillToggles: { [instanceId]: { pdf: false } } },
+      },
+    };
+
+    const clearedOnlyChoice = applyServerSettingsPatch(onlyChoice, {
+      projectSettingsOverrides: { [projectId]: { skillToggles: { [instanceId]: { pdf: null } } } },
+    });
+
+    expect(clearedOnlyChoice.projectSettingsOverrides).toEqual({});
+    expect(hasProjectSettingsOverrides(clearedOnlyChoice)).toBe(false);
+  });
+
+  it("changes nothing when a project patch sends an empty skillToggles map", () => {
+    const instanceId = ProviderInstanceId.make("claude");
+    const projectId = ProjectId.make("project-a");
+
+    const current = {
+      ...DEFAULT_SERVER_SETTINGS,
+      projectSettingsOverrides: {
+        [projectId]: { skillToggles: { [instanceId]: { pdf: false } } },
+      },
+    };
+
+    const patched = applyServerSettingsPatch(current, {
+      projectSettingsOverrides: { [projectId]: { skillToggles: {} } },
+    });
+
+    expect(patched.projectSettingsOverrides[projectId]).toEqual({
+      skillToggles: { [instanceId]: { pdf: false } },
     });
   });
 

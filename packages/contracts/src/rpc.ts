@@ -492,6 +492,15 @@ import {
 } from "./sourceControl.ts";
 import { VcsError } from "./vcs.ts";
 import { Project, ProjectMutation, ProjectMutationError } from "./project.ts";
+import {
+  ProjectContextAddTextInput,
+  ProjectContextAddUploadsInput,
+  ProjectContextError,
+  ProjectContextLinkFolderInput,
+  ProjectContextListInput,
+  ProjectContextListResult,
+  ProjectContextRemoveInput,
+} from "./projectContext.ts";
 
 export const WS_METHODS = {
   projectsListEntries: "projects.listEntries",
@@ -500,6 +509,11 @@ export const WS_METHODS = {
   projectsSearchContents: "projects.searchContents",
   projectsSearchEntries: "projects.searchEntries",
   projectsWriteFile: "projects.writeFile",
+  projectContextList: "projectContext.list",
+  projectContextAddUploads: "projectContext.addUploads",
+  projectContextAddText: "projectContext.addText",
+  projectContextLinkFolder: "projectContext.linkFolder",
+  projectContextRemove: "projectContext.remove",
   projectsMutate: "projects.mutate",
   projectsEnsureScratch: "projects.ensureScratch",
   projectsCreateNew: "projects.createNew",
@@ -1692,6 +1706,38 @@ const WsProjectsWriteFileRpc = Rpc.make(WS_METHODS.projectsWriteFile, {
   error: Schema.Union([ProjectWriteFileError, EnvironmentAuthorizationError]),
 });
 
+const ProjectContextRpcError = Schema.Union([ProjectContextError, EnvironmentAuthorizationError]);
+
+const WsProjectContextListRpc = Rpc.make(WS_METHODS.projectContextList, {
+  payload: ProjectContextListInput,
+  success: ProjectContextListResult,
+  error: ProjectContextRpcError,
+});
+
+const WsProjectContextAddUploadsRpc = Rpc.make(WS_METHODS.projectContextAddUploads, {
+  payload: ProjectContextAddUploadsInput,
+  success: ProjectContextListResult,
+  error: ProjectContextRpcError,
+});
+
+const WsProjectContextAddTextRpc = Rpc.make(WS_METHODS.projectContextAddText, {
+  payload: ProjectContextAddTextInput,
+  success: ProjectContextListResult,
+  error: ProjectContextRpcError,
+});
+
+const WsProjectContextLinkFolderRpc = Rpc.make(WS_METHODS.projectContextLinkFolder, {
+  payload: ProjectContextLinkFolderInput,
+  success: ProjectContextListResult,
+  error: ProjectContextRpcError,
+});
+
+const WsProjectContextRemoveRpc = Rpc.make(WS_METHODS.projectContextRemove, {
+  payload: ProjectContextRemoveInput,
+  success: ProjectContextListResult,
+  error: ProjectContextRpcError,
+});
+
 const WsProjectsMutateRpc = Rpc.make(WS_METHODS.projectsMutate, {
   payload: ProjectMutation,
   success: Project,
@@ -2678,6 +2724,11 @@ export const WsRpcGroup = RpcGroup.make(
   WsProjectsCreateNewRpc,
   WsProjectsCreateFromThreadRpc,
   WsProjectsWriteFileRpc,
+  WsProjectContextListRpc,
+  WsProjectContextAddUploadsRpc,
+  WsProjectContextAddTextRpc,
+  WsProjectContextLinkFolderRpc,
+  WsProjectContextRemoveRpc,
   WsProjectsMutateRpc,
   WsShellOpenInEditorRpc,
   WsFilesystemBrowseRpc,

@@ -24,8 +24,10 @@ export function buildRuntimeInstructions(runtime: {
   readonly reasoningEffort?: string | undefined;
   /** False when the session's system prompt already carries the linking instructions. */
   readonly pullRequestLinking?: boolean;
-  /** Adds the folder list of a multi-folder thread. */
-  readonly runtimePolicy?: Pick<ProviderAdapterV2RuntimePolicy, "cwd" | "workspace"> | undefined;
+  /** Adds the folder list of a multi-folder thread and the project's instructions and context. */
+  readonly runtimePolicy?:
+    | Pick<ProviderAdapterV2RuntimePolicy, "cwd" | "workspace" | "project">
+    | undefined;
 }): string {
   const harness = toSingleLine(runtime.harness);
   const model = toSingleLine(runtime.model ?? "");
@@ -44,12 +46,15 @@ export function buildRuntimeInstructions(runtime: {
   const workspace =
     runtime.runtimePolicy === undefined ? "" : buildWorkspaceInstructions(runtime.runtimePolicy);
 
+  const project =
+    runtime.runtimePolicy === undefined ? "" : buildProjectInstructions(runtime.runtimePolicy);
+
   const linked =
     runtime.pullRequestLinking === false
       ? runtimeInfo
       : `${runtimeInfo}\n\n${PULL_REQUEST_LINKING_INSTRUCTIONS}`;
 
-  return [linked + feedback, ...(workspace === "" ? [] : [workspace])].join("\n\n");
+  return [linked + feedback, workspace, project].filter((part) => part !== "").join("\n\n");
 }
 
 function toSingleLine(value: string): string {
@@ -121,4 +126,51 @@ export function buildWorkspaceInstructions(
   return [...head, ...shown, ...(hidden > 0 ? [`- Not listed: ${hidden} more`] : []), ...tail].join(
     "\n",
   );
+}
+
+const PROJECT_CONTEXT_LISTED_ENTRIES = 100;
+
+/** The instructions and context the user set on the thread's project page. Empty when neither is set. */
+export function buildProjectInstructions(
+  runtimePolicy: Pick<ProviderAdapterV2RuntimePolicy, "project">,
+): string {
+  const project = runtimePolicy.project;
+
+  if (project === undefined) return "";
+  const instructions = project.instructions.trim();
+
+  const parts =
+    instructions === ""
+      ? []
+      : [
+          [
+            "<project_instructions>",
+            "The user set these instructions for every thread in this project. Follow them alongside your other instructions:",
+            instructions,
+            "</project_instructions>",
+          ].join("\n"),
+        ];
+
+  if (project.contextDirectory !== null && project.contextEntries.length > 0) {
+    const shown = project.contextEntries.slice(0, PROJECT_CONTEXT_LISTED_ENTRIES);
+    const hidden = project.contextEntries.length - shown.length;
+
+    parts.push(
+      [
+        "<project_context>",
+        `The user added these files and folders as context for this project. They are in ${folderPath(project.contextDirectory)}. Read the ones that bear on the task before answering; don't change them unless asked.`,
+        ...shown.map((entry) =>
+          entry.kind === "file"
+            ? `- ${folderPath(entry.name)}`
+            : entry.kind === "link" && entry.target !== undefined
+              ? `- ${folderPath(entry.name)}/ (linked folder: ${folderPath(entry.target)})`
+              : `- ${folderPath(entry.name)}/`,
+        ),
+        ...(hidden > 0 ? [`- Not listed: ${hidden} more`] : []),
+        "</project_context>",
+      ].join("\n"),
+    );
+  }
+
+  return parts.join("\n\n");
 }

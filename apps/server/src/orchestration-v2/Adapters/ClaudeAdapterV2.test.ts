@@ -417,6 +417,38 @@ describe("ClaudeAdapterV2 runtime query policy", () => {
     assert.equal(options.extraArgs?.["thinking-display"], "summarized");
   });
 
+  it("hides disabled skills from the model and merges them with launch-argument settings", () => {
+    const options = ClaudeAdapterV2.buildClaudeQueryOptions({
+      modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+      nativeThreadId: "native-disabled-skills",
+      resume: false,
+      cwd: "/workspace",
+      settings: DEFAULT_CLAUDE_SETTINGS,
+      sdkSettings: { skillOverrides: { lint: "name-only", review: "off" } },
+      disallowedTools: ["WebSearch"],
+      disabledSkills: ["lint", "pstack:poteto-mode"],
+    });
+
+    assert.deepInclude(options.settings, {
+      skillOverrides: { lint: "off", review: "off" },
+    });
+    assert.deepEqual(options.disallowedTools, ["WebSearch", "Skill(pstack:poteto-mode)"]);
+  });
+
+  it("adds no skill settings or denials when no skill is disabled", () => {
+    const options = ClaudeAdapterV2.buildClaudeQueryOptions({
+      modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+      nativeThreadId: "native-enabled-skills",
+      resume: false,
+      cwd: "/workspace",
+      settings: DEFAULT_CLAUDE_SETTINGS,
+      disabledSkills: [],
+    });
+
+    assert.notProperty(options.settings ?? {}, "skillOverrides");
+    assert.isUndefined(options.disallowedTools);
+  });
+
   it.each([
     ["--permission-mode acceptEdits", "acceptEdits"],
     ["--dangerously-skip-permissions", "bypassPermissions"],
@@ -7755,6 +7787,64 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     ),
   );
 
+  it.effect("leaves a disabled skill's mention as plain text while dispatching enabled ones", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const homePath = yield* fs.makeTempDirectoryScoped({ prefix: "t3-claude-skill-disabled-" });
+
+      for (const name of ["review", "implement"]) {
+        const directory = path.join(homePath, "skills", name);
+        yield* fs.makeDirectory(directory, { recursive: true });
+        yield* fs.writeFileString(
+          path.join(directory, "SKILL.md"),
+          `---\nname: ${name}\ndisable-model-invocation: true\n---\nFollow the ${name} instructions.\n`,
+        );
+      }
+
+      const harness = yield* makeWakeHarnessWithOptions({
+        settings: { ...DEFAULT_CLAUDE_SETTINGS, homePath },
+      });
+
+      yield* harness.runtime.startTurn(
+        makeClaudeTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make("skill-disabled"),
+          text: "$review then $implement the fixes",
+          attachments: [],
+          runtimePolicy: {
+            ...CLAUDE_TEST_RUNTIME_POLICY,
+            cwd: homePath,
+            disabledSkills: ["review"],
+          },
+        }),
+      );
+
+      const content = harness.offeredMessages[0]?.message.content;
+
+      const text = (Predicate.isString(content) ? [content] : (content ?? []))
+        .map((block) =>
+          Predicate.isString(block) ? block : block.type === "text" ? block.text : "",
+        )
+        .join("\n");
+
+      assert.include(text, "$review then");
+      assert.notInclude(text, "/review");
+      assert.include(text, "/implement");
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
   // regression: #34393 a provider switch replayed a $skill from the handoff history
   it.effect("dispatches only skills from the user's text, not from inline handoff history", () =>
     Effect.gen(function* () {
@@ -8827,6 +8917,76 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         yield* runTurn(5, "Created Jira issue PROJ-43"),
         `<external_mcp_app_item-1 updated_at="${noteSetAt}">Created Jira issue PROJ-43`,
       );
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
+  it.effect("tells a running Claude session when the project's instructions change", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeWakeHarnessWithOptions({
+        close: (sdkMessages) => Queue.shutdown(sdkMessages),
+        freshQueueOnReopen: true,
+      });
+
+      const compact = harness.offerAndWait(
+        claudeSdkFrame({
+          type: "system",
+          subtype: "compact_boundary",
+          compact_metadata: { trigger: "auto", pre_tokens: 1500, post_tokens: 400 },
+          uuid: "00000000-0000-4000-8000-000000044001",
+          session_id: WAKE_NATIVE_SESSION,
+        }),
+      );
+
+      const runTurn = Effect.fnUntraced(function* (
+        ordinal: number,
+        instructions: string,
+        during: Effect.Effect<void> = Effect.void,
+      ) {
+        yield* harness.runtime.startTurn(
+          makeClaudeTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now: yield* DateTime.now,
+            attemptId: RunAttemptId.make(`project-update-${ordinal}`),
+            providerTurnOrdinal: ordinal,
+            text: "Carry on.",
+            attachments: [],
+            runtimePolicy: {
+              ...CLAUDE_TEST_RUNTIME_POLICY,
+              project: { instructions, contextDirectory: null, contextEntries: [] },
+            },
+          }),
+        );
+        const content = harness.offeredMessages.at(-1)?.message.content;
+        yield* during;
+        yield* harness.offerAndWait(
+          makeResultFrame({ uuid: `project-update-result-${ordinal}`, result: "Done." }),
+        );
+        yield* Queue.take(harness.terminalReceipts);
+
+        return Predicate.isString(content)
+          ? content
+          : (content ?? []).map((block) => (block.type === "text" ? block.text : "")).join("\n");
+      });
+
+      // The first turn's instructions are in the system prompt already.
+      assert.notInclude(yield* runTurn(1, "Use British spelling."), "<project_update>");
+      const changed = yield* runTurn(2, "Answer in French.");
+      assert.include(changed, "<project_update>");
+      assert.include(changed, "Answer in French.");
+      assert.notInclude(yield* runTurn(3, "Answer in French.", compact), "<project_update>");
+      // Compaction may summarize the note away, while the system prompt still has the old text.
+      assert.include(yield* runTurn(4, "Answer in French."), "Answer in French.");
+      assert.include(yield* runTurn(5, ""), "removed this project's instructions");
     }).pipe(
       Effect.provide(
         Layer.mergeAll(

@@ -670,9 +670,10 @@ export async function refreshExpiredAttachmentUploads(input: {
       const verification = await verifyStashedAttachmentUpload({
         environmentId: input.environmentId,
         attachmentId: upload.attachmentId,
-      }).catch(
-        (cause: unknown): PersistedAttachmentVerification => ({ status: "failed", error: cause }),
-      );
+      }).catch((cause: unknown): PersistedAttachmentVerification => ({
+        status: "failed",
+        error: cause,
+      }));
 
       // The user may have removed or replaced the attachment while verification was in flight.
       if (readAttachmentUpload(image.id) !== upload) return;
@@ -759,4 +760,44 @@ export function releaseDraftAttachments(
   for (const attachment of attachments) {
     releaseDraftAttachment(attachment);
   }
+}
+
+/**
+ * Uploads a file from this device to an environment and resolves with the pending attachment id,
+ * for features that move the upload somewhere other than a composer, such as project context.
+ */
+export async function uploadFileToEnvironment(input: {
+  readonly environmentId: EnvironmentId;
+  readonly file: File;
+}): Promise<string> {
+  const mimeType = input.file.type || "application/octet-stream";
+
+  const result = await Effect.runPromise(
+    runAttachmentUploadCycle({
+      registry: appAtomRegistry,
+      createUploadUrl: attachmentEnvironment.createUploadUrl,
+      remove: attachmentEnvironment.remove,
+      environmentId: input.environmentId,
+      upload: { type: "file", name: input.file.name, mimeType, sizeBytes: input.file.size },
+      resolveUploadUrl: (relativeUrl) => {
+        const connection = readPreparedConnection(input.environmentId);
+
+        return connection ? resolveAssetUrl(connection.httpBaseUrl, relativeUrl) : null;
+      },
+      transport: (url) =>
+        Effect.tryPromise({
+          try: (signal) =>
+            uploadBytes({ url, file: input.file, mimeType, signal, onProgress: () => {} }),
+          catch: attachmentUploadError,
+        }),
+    }),
+  );
+
+  if (result.status === "uploaded") return result.attachmentId;
+
+  if (result.attachmentId !== null) deletePendingUpload(input.environmentId, result.attachmentId);
+
+  throw result.error instanceof Error
+    ? result.error
+    : new Error(m(msg("Could not upload {name}", { name: input.file.name })));
 }
