@@ -5,9 +5,6 @@ import type { EnvironmentThreadShell } from "./models.ts";
 
 /** How a device narrows its thread list. A key missing from a stored value reads as its default. */
 export const ThreadListFilter = Schema.Struct({
-  show: Schema.Literals(["everything", "chats", "projects"]).pipe(
-    Schema.withDecodingDefaultKey(Effect.succeed("everything" as const)),
-  ),
   status: Schema.Literals(["active", "needs-you", "working", "settled", "all"]).pipe(
     Schema.withDecodingDefaultKey(Effect.succeed("active" as const)),
   ),
@@ -26,7 +23,6 @@ export const ThreadListFilter = Schema.Struct({
 export type ThreadListFilter = typeof ThreadListFilter.Type;
 
 export const DEFAULT_THREAD_LIST_FILTER: ThreadListFilter = Object.freeze({
-  show: "everything",
   status: "active",
   lastActivity: "any",
   environmentId: null,
@@ -44,7 +40,6 @@ const ACTIVITY_WINDOW_MS: Record<ThreadListFilter["lastActivity"], number> = {
 
 export function isDefaultThreadListFilter(filter: ThreadListFilter): boolean {
   return (
-    filter.show === DEFAULT_THREAD_LIST_FILTER.show &&
     filter.status === DEFAULT_THREAD_LIST_FILTER.status &&
     filter.lastActivity === DEFAULT_THREAD_LIST_FILTER.lastActivity &&
     filter.environmentId === DEFAULT_THREAD_LIST_FILTER.environmentId &&
@@ -110,8 +105,6 @@ export type ThreadListFilterThread = ThreadActivityInput &
 
 /** What the list already knows about a thread, from its own section and status logic. */
 export interface ThreadListFilterFacts {
-  /** The thread lives in the scratch (No project) project. */
-  readonly isChat: boolean;
   readonly settled: boolean;
   /** Waiting on the user: an approval, a question, a guest message, or a usage limit. */
   readonly needsYou: boolean;
@@ -124,10 +117,6 @@ export function threadMatchesListFilter(
   facts: ThreadListFilterFacts,
   nowMs: number,
 ): boolean {
-  if (filter.show === "chats" && !facts.isChat) return false;
-
-  if (filter.show === "projects" && facts.isChat) return false;
-
   if (filter.environmentId !== null && thread.environmentId !== filter.environmentId) return false;
 
   if (filter.scheduledRuns === "hidden" && thread.source.scheduledTaskId !== undefined) {

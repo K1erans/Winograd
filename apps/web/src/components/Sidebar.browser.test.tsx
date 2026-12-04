@@ -26,6 +26,7 @@ import { DraftId, useComposerDraftStore } from "../composerDraftStore";
 import { makeThreadFixture } from "../test-fixtures";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
 import { useNowMinute } from "../hooks/useNowMinute";
+import { useScratchProject } from "../hooks/useScratchProject";
 import { __setClientSettingsForTests, getClientSettings } from "../hooks/useSettings";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
 import { useProjects, useServerConfigs, useQuietThreadShells } from "../state/entities";
@@ -39,6 +40,7 @@ import type { Project } from "../types";
 import Sidebar from "./Sidebar";
 import { THREAD_JUMP_HINT_SHOW_DELAY_MS } from "./Sidebar.logic";
 import { SortableThreadRow } from "./sidebar/SidebarThreadRow";
+import { setSidebarMode } from "./sidebar/sidebarViewFilter";
 import { SidebarProvider, useSidebar } from "./ui/sidebar";
 import { AsyncResult } from "effect/reactivity";
 
@@ -63,6 +65,8 @@ vi.mock("../state/environments", { spy: true });
 vi.mock("../hooks/useHandleNewThread", { spy: true });
 
 vi.mock("../hooks/useNowMinute", { spy: true });
+
+vi.mock("../hooks/useScratchProject", { spy: true });
 
 vi.mock("../hooks/useThreadRouteTarget", { spy: true });
 
@@ -163,6 +167,93 @@ describe("sidebar header new thread", () => {
       expect(openCommandPalette).not.toHaveBeenCalled();
       expect(startThread).toHaveBeenCalledExactlyOnceWith(currentProjectRef);
     }
+  });
+});
+
+describe("sidebar mode", () => {
+  const scratch = { ...project("scratch"), isScratch: true as const };
+  const work = project("work");
+
+  const chat = { ...threadShell(scratch.id, 1), title: "A chat" };
+  const task = { ...threadShell(work.id, 2), title: "A task" };
+
+  function openThread(thread: EnvironmentThreadShell) {
+    const threadRef = scopeThreadRef(thread.environmentId, thread.id);
+    vi.mocked(useThreadRouteTarget).mockReturnValue({ kind: "server", threadRef });
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: null,
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn(),
+      routeDraftId: null,
+      routeThreadRef: threadRef,
+    });
+  }
+
+  function setUp(route: "chat" | "work", startScratchThread = vi.fn()) {
+    onTestFinished(() => window.localStorage.removeItem("t3code:sidebar:mode"));
+    const hidden = { ...threadShell(work.id, 3), title: "Old task" };
+    vi.mocked(useProjects).mockReturnValue([scratch, work]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([chat, task, hidden]);
+
+    vi.mocked(useScratchProject).mockReturnValue({
+      scratchWorkspaceRootFor: () => "/scratch",
+      scratchEnvironmentId: () => EnvironmentId.make("local"),
+      openScratchProject: vi.fn().mockResolvedValue(null),
+      startScratchThread,
+    });
+    openThread(route === "chat" ? chat : task);
+  }
+
+  const renderSidebar = () =>
+    render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+
+  it("lists one kind per mode without counting the other as filtered out", async () => {
+    setUp("work");
+    await using screen = await renderSidebar();
+    await expect.element(screen.getByText("Old task")).toBeInTheDocument();
+    await expect.element(screen.getByText("A chat")).not.toBeInTheDocument();
+
+    // The open thread stays listed in the other mode.
+    await act(async () => setSidebarMode("chat"));
+    await expect.element(screen.getByText("A chat")).toBeInTheDocument();
+    await expect.element(screen.getByText("A task")).toBeInTheDocument();
+    await expect.element(screen.getByText("Old task")).not.toBeInTheDocument();
+    expect(screen.getByText(/hidden by filters/).elements()).toHaveLength(0);
+  });
+
+  it("starts a chat from New in Chat mode", async () => {
+    const startScratchThread = vi.fn();
+    setUp("chat", startScratchThread);
+    await using screen = await renderSidebar();
+    await userEvent.click(screen.getByTestId("sidebar-nav-new"));
+    expect(startScratchThread).toHaveBeenCalledExactlyOnceWith(EnvironmentId.make("local"));
+  });
+
+  it("follows the open thread, and a manual toggle on it sticks", async () => {
+    setUp("work");
+
+    const ui = () => (
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>
+    );
+
+    await using screen = await render(ui());
+    openThread(chat);
+    await screen.rerender(ui());
+    await vi.waitFor(() =>
+      expect(window.localStorage.getItem("t3code:sidebar:mode")).toBe('"chat"'),
+    );
+    await act(async () => setSidebarMode("work"));
+    await screen.rerender(ui());
+    expect(window.localStorage.getItem("t3code:sidebar:mode")).toBe('"work"');
+    await expect.element(screen.getByText("Old task")).toBeInTheDocument();
   });
 });
 

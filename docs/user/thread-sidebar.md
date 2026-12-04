@@ -10,7 +10,7 @@ Use a separate thread for each task. Choose **New worktree** when a task needs i
 
 ### Start without a project
 
-Threads don't require a project. Click **New chat** in the sidebar, pick **No project**, or press `mod+alt+n` on web/desktop to start a scratch thread in `~/.t3/scratch/<date>-<slug>-<id>`.
+Threads don't require a project. Switch the sidebar to **Chat** and click **New**, pick **No project**, or press `mod+alt+n` on web/desktop to start a scratch thread in `~/.t3/scratch/<date>-<slug>-<id>`.
 
 - [Chat routing](./chat-routing.md) can pick the project for a New chat for you, if you turn it on.
 - Deleting a scratch thread leaves its folder on disk.
@@ -42,15 +42,18 @@ Active threads are listed under their project, newest first. Projects stay open;
 
 **Scheduled** at the top of the sidebar swaps the thread list for your scheduled tasks and webhooks; click it again to go back. It lists them with failures marked and the time until each next run. Click one to open it in **Settings → Scheduled tasks**.
 
+### Chat and Work (web/desktop)
+
+The toggle next to the app name switches the sidebar between **Chat**, your threads started with **No project**, and **Work**, your project threads. **New** starts a thread of the kind you're looking at; `mod+alt+n` always starts a chat. Opening a thread of the other kind, from **Needs a look**, search, or anywhere else, switches the sidebar to match. The choice is remembered on this device, and the command palette has **Switch to Chat** and **Switch to Work**.
+
 ### Filter the thread list (web/desktop)
 
-The filter button next to **Search** narrows the list without changing how it is grouped:
+The filter button next to **Search** narrows the list without changing how it is grouped, in both Chat and Work:
 
-- **Show**: everything, only **Chats** (threads started with **No project**), or only project threads.
 - **Status**: **Active** is the usual list. **Needs you**, **Working**, and **Settled** show only those threads, and **All** opens the Snoozed and Settled sections too.
 - **Last activity**, **Machine** (with more than one connected), and **Scheduled runs** hide older threads, other machines' threads, or threads your scheduled tasks started. Scheduled runs from before this version of T3 Code stay listed.
 
-Filters are remembered on this device. A dot on the button means one is on, and a line at the end of the list counts the threads it hides, with **Reset**. The thread you have open is never hidden, and **Needs a look** and search ignore these filters. The command palette also has **Show chats in sidebar**, **Show projects in sidebar**, **Show everything in sidebar**, and **Reset sidebar filters**.
+Filters are remembered on this device. A dot on the button means one is on, and a line at the end of the list counts the threads it hides, with **Reset**. The thread you have open is never hidden, and **Needs a look** and search ignore these filters. Resetting filters leaves Chat or Work as it is. The command palette also has **Reset sidebar filters**.
 
 ## Settle, snooze, and archive
 

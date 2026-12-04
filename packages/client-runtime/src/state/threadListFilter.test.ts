@@ -29,7 +29,6 @@ function thread(overrides: Partial<ThreadListFilterThread> = {}): ThreadListFilt
 }
 
 const facts: ThreadListFilterFacts = {
-  isChat: false,
   settled: false,
   needsYou: false,
   working: false,
@@ -50,20 +49,13 @@ const matches = (
 describe("threadMatchesListFilter", () => {
   it("passes every thread with the default filter", () => {
     expect(matches({})).toBe(true);
-    expect(matches({}, thread(), { isChat: true, settled: true })).toBe(true);
+    expect(matches({}, thread(), { settled: true })).toBe(true);
 
     expect(
       matches({}, thread({ createdAt: "2020-01-01T00:00:00.000Z" }), {
         settled: true,
       }),
     ).toBe(true);
-  });
-
-  it("splits chats from project threads", () => {
-    expect(matches({ show: "chats" }, thread(), { isChat: true })).toBe(true);
-    expect(matches({ show: "chats" }, thread(), { isChat: false })).toBe(false);
-    expect(matches({ show: "projects" }, thread(), { isChat: true })).toBe(false);
-    expect(matches({ show: "projects" }, thread(), { isChat: false })).toBe(true);
   });
 
   it.each([
@@ -114,7 +106,6 @@ describe("threadListFilterNarrowsSettled", () => {
     [{ status: "all" }, false],
     [{ status: "needs-you" }, true],
     [{ status: "working" }, true],
-    [{ show: "chats" }, true],
     [{ lastActivity: "7d" }, true],
     [{ environmentId: local }, true],
     [{ scheduledRuns: "hidden" }, true],
@@ -145,7 +136,11 @@ describe("ThreadListFilter", () => {
 
   it("reads missing keys as their defaults", () => {
     expect(decode({})).toEqual(DEFAULT_THREAD_LIST_FILTER);
-    expect(decode({ show: "chats" })).toEqual({ ...DEFAULT_THREAD_LIST_FILTER, show: "chats" });
+    // A value stored while the filter had a Show row still reads.
+    expect(decode({ show: "chats", status: "all" })).toEqual({
+      ...DEFAULT_THREAD_LIST_FILTER,
+      status: "all",
+    });
   });
 
   it("knows the default", () => {
