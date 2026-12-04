@@ -110,6 +110,15 @@ import { configuredHostedAppUrl } from "../hostedPairing";
 import { useSidebarPendingFileDropStore } from "../sidebarPendingFileDropStore";
 import { SidebarFolderDrop } from "./sidebar/SidebarFolderDrop";
 import {
+  effectiveThreadListFilter,
+  isDefaultThreadListFilter,
+  threadListFilterNarrowsSettled,
+  threadMatchesListFilter,
+  type ThreadListFilter,
+} from "@t3tools/client-runtime/state/thread-list-filter";
+import { resetSidebarFilters, useSidebarViewFilter } from "./sidebar/sidebarViewFilter";
+import { SidebarHiddenByFiltersRow, SidebarViewFilterMenu } from "./sidebar/SidebarViewFilterMenu";
+import {
   pickableProjectGroups,
   selectProjectGroupingSettings,
 } from "@t3tools/client-runtime/state/project-grouping";
@@ -478,6 +487,10 @@ function useSidebarThreads(input: {
   readonly folderGroups: readonly SidebarProjectSnapshot[];
   // Keeps folders with no active threads, so a project the user filtered to or pinned can start one.
   readonly keepEmptyFolders: (group: SidebarProjectSnapshot) => boolean;
+  readonly viewFilter: ThreadListFilter;
+  readonly viewFilterActive: boolean;
+  // `${environmentId}:${projectId}` of the scratch (No project) projects, whose threads are chats.
+  readonly scratchProjectKeys: ReadonlySet<string>;
 }) {
   const {
     projectScopeKey,
@@ -491,6 +504,9 @@ function useSidebarThreads(input: {
     departingThreadKey,
     folderGroups,
     keepEmptyFolders: keepEmpty,
+    viewFilter,
+    viewFilterActive,
+    scratchProjectKeys,
   } = input;
 
   const shelfRouteThreadKey = routeRowThreadKey === departingThreadKey ? null : routeRowThreadKey;
@@ -542,6 +558,32 @@ function useSidebarThreads(input: {
   const settledVisibleCount =
     settledTail.scopeKey === projectScopeKey ? settledTail.count : SETTLED_TAIL_INITIAL_COUNT;
 
+  // A status other than Active opens the Snoozed and Settled shelves without touching the stored
+  // preference; collapsing one is remembered only while that status stays chosen.
+  const shelvesForced = viewFilter.status !== "active";
+
+  const [shelfOverride, setShelfOverride] = useState({
+    status: viewFilter.status,
+    settledCollapsed: false,
+    snoozedCollapsed: false,
+  });
+
+  if (shelfOverride.status !== viewFilter.status) {
+    setShelfOverride({
+      status: viewFilter.status,
+      settledCollapsed: false,
+      snoozedCollapsed: false,
+    });
+  }
+
+  const settledShelfShown = shelvesForced
+    ? shelfOverride.status !== viewFilter.status || !shelfOverride.settledCollapsed
+    : settledShelfExpanded;
+
+  const snoozedShelfShown = shelvesForced
+    ? shelfOverride.status !== viewFilter.status || !shelfOverride.snoozedCollapsed
+    : snoozedShelfExpanded;
+
   const partition = partitionSidebarThreads({
     threads,
     scopedProjectKeys,
@@ -554,21 +596,71 @@ function useSidebarThreads(input: {
     clockKey: `${nowMinute}:${snoozeWakeClock}:${inboxReturnsVersion}`,
   });
 
-  const { pinnedThreads, activeThreads, workingThreads, snoozedThreads, settledThreads } =
-    partition;
+  const {
+    pinnedThreads: allPinnedThreads,
+    activeThreads: allActiveThreads,
+    workingThreads: allWorkingThreads,
+    snoozedThreads: allSnoozedThreads,
+    settledThreads: allSettledThreads,
+  } = partition;
+
+  // The view filter only hides threads; grouping and order stay as partitioned. The open thread stays.
+  const nowMs = viewFilterActive ? Date.parse(`${nowMinute}:00Z`) : 0;
+
+  const keepThread = (thread: EnvironmentThreadShell, section: SidebarSection) =>
+    !viewFilterActive ||
+    threadShellKey(thread) === routeRowThreadKey ||
+    threadMatchesListFilter(
+      thread,
+      viewFilter,
+      {
+        isChat: scratchProjectKeys.has(`${thread.environmentId}:${thread.projectId}`),
+        settled: section === "settled",
+        needsYou: resolveSidebarFolderDot([thread]) === "attention",
+        working: isThreadWorking(thread),
+      },
+      nowMs,
+    );
+
+  const narrowThreads = (list: readonly EnvironmentThreadShell[], section: SidebarSection) =>
+    viewFilterActive ? list.filter((thread) => keepThread(thread, section)) : list;
+
+  const pinnedThreads = narrowThreads(allPinnedThreads, "pinned");
+  const activeThreads = narrowThreads(allActiveThreads, "active");
+  const workingThreads = narrowThreads(allWorkingThreads, "working");
+  const snoozedThreads = narrowThreads(allSnoozedThreads, "snoozed");
+  const settledThreads = narrowThreads(allSettledThreads, "settled");
 
   // Older settled threads load in pages; the shelf lists them only as far as they are loaded.
   const olderSettledShelf = useOlderSettledShelf({
     scopes: olderSettledScopes([...serverConfigs.keys()], scopedProjectKeys),
-    expanded: settledShelfExpanded,
+    expanded: shelvesForced
+      ? settledShelfShown && (viewFilter.status === "settled" || viewFilter.status === "all")
+      : settledShelfExpanded,
     visibleCount: settledVisibleCount,
   });
 
   const listedSettledThreads = settledThreads.filter(olderSettledShelf.isListed);
-  useOlderSettledShelfGrowth(olderSettledShelf, listedSettledThreads);
 
-  const settledCount =
-    settledThreads.length + olderSettledShelf.unloadedCount(partition.visibleThreads);
+  // Growth reads pages for the unfiltered shelf, so a narrow filter never pulls the whole history.
+  useOlderSettledShelfGrowth(
+    olderSettledShelf,
+    viewFilterActive ? allSettledThreads.filter(olderSettledShelf.isListed) : listedSettledThreads,
+  );
+
+  // Unloaded older threads cannot be matched against a filter, so they count only when
+  // the filter leaves every settled thread in.
+  const settledCount = threadListFilterNarrowsSettled(viewFilter)
+    ? settledThreads.length
+    : settledThreads.length + olderSettledShelf.unloadedCount(partition.visibleThreads);
+
+  const hiddenByFiltersCount =
+    allPinnedThreads.length -
+    pinnedThreads.length +
+    (allActiveThreads.length - activeThreads.length) +
+    (allWorkingThreads.length - workingThreads.length) +
+    (allSnoozedThreads.length - snoozedThreads.length) +
+    (allSettledThreads.length - settledThreads.length);
 
   const visibleSettledThreads = (() => {
     const visible = listedSettledThreads.slice(0, settledVisibleCount);
@@ -587,11 +679,11 @@ function useSidebarThreads(input: {
     return visible.length === settledThreads.length ? settledThreads : visible;
   })();
 
-  const renderedSettledThreads = settledShelfExpanded
+  const renderedSettledThreads = settledShelfShown
     ? visibleSettledThreads
     : routeThreadOnly(visibleSettledThreads, shelfRouteThreadKey);
 
-  const visibleSnoozedThreads = snoozedShelfExpanded
+  const visibleSnoozedThreads = snoozedShelfShown
     ? snoozedThreads
     : routeThreadOnly(snoozedThreads, shelfRouteThreadKey);
 
@@ -645,16 +737,22 @@ function useSidebarThreads(input: {
 
   return {
     ...partition,
+    pinnedThreads,
+    activeThreads,
+    workingThreads,
+    snoozedThreads,
+    settledThreads,
     threads,
     workingShelfEnabled,
+    hiddenByFiltersCount,
     searchableThreads: [
-      ...pinnedThreads,
-      ...activeThreads,
-      ...workingThreads,
-      ...snoozedThreads,
-      ...settledThreads,
+      ...allPinnedThreads,
+      ...allActiveThreads,
+      ...allWorkingThreads,
+      ...allSnoozedThreads,
+      ...allSettledThreads,
     ],
-    liveThreads: [...pinnedThreads, ...activeThreads, ...workingThreads],
+    liveThreads: [...allPinnedThreads, ...allActiveThreads, ...allWorkingThreads],
     settledVisibleCount,
     settledCount,
     olderSettledShelf,
@@ -664,10 +762,22 @@ function useSidebarThreads(input: {
         scopeKey: current.scopeKey,
         count: current.count + SETTLED_TAIL_PAGE_COUNT,
       })),
-    settledShelfExpanded,
-    toggleSettledShelf: () => setSettledShelfExpanded((value) => !value),
-    snoozedShelfExpanded,
-    toggleSnoozedShelf: () => setSnoozedShelfExpanded((value) => !value),
+    settledShelfExpanded: settledShelfShown,
+    toggleSettledShelf: () =>
+      shelvesForced
+        ? setShelfOverride((current) => ({
+            ...current,
+            settledCollapsed: !current.settledCollapsed,
+          }))
+        : setSettledShelfExpanded((value) => !value),
+    snoozedShelfExpanded: snoozedShelfShown,
+    toggleSnoozedShelf: () =>
+      shelvesForced
+        ? setShelfOverride((current) => ({
+            ...current,
+            snoozedCollapsed: !current.snoozedCollapsed,
+          }))
+        : setSnoozedShelfExpanded((value) => !value),
     workingShelfExpanded,
     toggleWorkingShelf: () => setWorkingShelfExpanded((value) => !value),
     folders,
@@ -966,8 +1076,16 @@ function useSidebarLookups() {
     })),
   ];
 
+  const scratchProjectKeys = new Set(
+    projects.flatMap((project) =>
+      project.isScratch === true ? [`${project.environmentId}:${project.id}`] : [],
+    ),
+  );
+
   return {
     projects,
+    environments,
+    scratchProjectKeys,
     serverConfigs,
     projectGroups,
     environmentLabelById,
@@ -1046,6 +1164,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
 
   const {
     projects,
+    environments,
+    scratchProjectKeys,
     serverConfigs,
     projectGroups,
     environmentLabelById,
@@ -1134,6 +1254,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const localLastVisitedAtById = useUiStateStore((state) => state.threadLastVisitedAtById);
 
   const [sidebarLens, setSidebarLens] = useLocalStorage(SIDEBAR_LENS_KEY, "threads", SidebarLens);
+  const [storedViewFilter, setStoredViewFilter] = useSidebarViewFilter();
+
+  const viewFilter = effectiveThreadListFilter(
+    storedViewFilter,
+    environments.map((environment) => environment.environmentId),
+  );
+
+  // Chats are not in a project, so the project scope has nothing to say; it stays stored for later.
+  const chatsOnly = viewFilter.show === "chats";
+  const viewFilterActive = !isDefaultThreadListFilter(viewFilter);
 
   const scheduledPageOpen = useLocation({
     select: (location) => location.pathname === "/scheduled",
@@ -1264,6 +1394,23 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     scrollSidebarToTop(sidebarContentRef.current);
   };
 
+  // The menu edits the filter as it applies, so a machine that is offline for now keeps its choice.
+  const changeViewFilter = (next: ThreadListFilter) => {
+    clearSelection();
+    setStoredViewFilter(
+      next.environmentId === viewFilter.environmentId
+        ? { ...next, environmentId: storedViewFilter.environmentId }
+        : next,
+    );
+    scrollSidebarToTop(sidebarContentRef.current);
+  };
+
+  const resetViewFilters = () => {
+    clearSelection();
+    resetSidebarFilters();
+    scrollSidebarToTop(sidebarContentRef.current);
+  };
+
   // A scope whose project is gone reads as all projects once every snapshot has
   // loaded. The stored keys are left alone, so the scope returns with its project.
   // An archived project's scope reads as all projects, matching the menu.
@@ -1326,12 +1473,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     routeKey: routeRowThreadKey,
     routeKeyInPlace,
     isSearching: isSearchingThreads,
-    scopedProjectKeys: chosenScopeProjectKeys,
+    scopedProjectKeys: chatsOnly ? null : chosenScopeProjectKeys,
     delegatedUnderParent,
     findThread: (key) => threads.find((candidate) => threadShellKey(candidate) === key),
   });
 
-  const projectScopeKeys = revealWidensScope ? [] : chosenProjectScopeKeys;
+  const projectScopeKeys = revealWidensScope || chatsOnly ? [] : chosenProjectScopeKeys;
   const projectScopeKey = projectScopeKeys.length === 0 ? null : projectScopeKeys.join("\n");
 
   const toggleProjectScopeKey = (key: string) =>
@@ -1385,9 +1532,26 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       projectScopeFilter.contains(item, query, (candidate) => candidate.label),
   });
 
-  const scopedProjectGroups = revealWidensScope ? [] : chosenProjectGroups;
+  const scopedProjectGroups = revealWidensScope || chatsOnly ? [] : chosenProjectGroups;
   const scopedProjectRefs = scopedProjectGroups.flatMap((project) => project.memberProjectRefs);
-  const scopedProjectKeys = revealWidensScope ? null : chosenScopeProjectKeys;
+  const scopedProjectKeys = revealWidensScope || chatsOnly ? null : chosenScopeProjectKeys;
+
+  // A draft has no status or activity yet, so of the view filter only Show narrows drafts.
+  const draftProjectKeys = Match.value(viewFilter.show).pipe(
+    Match.when("chats", (): ReadonlySet<string> | null => scratchProjectKeys),
+    Match.when(
+      "projects",
+      () =>
+        new Set(
+          (scopedProjectKeys === null
+            ? projects.map((project) => `${project.environmentId}:${project.id}`)
+            : [...scopedProjectKeys]
+          ).filter((key) => !scratchProjectKeys.has(key)),
+        ),
+    ),
+    Match.when("everything", () => scopedProjectKeys),
+    Match.exhaustive,
+  );
 
   const threadSearch = useThreadSearch(
     connectedEnvironmentIds,
@@ -1416,8 +1580,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       }
 
       if (
-        scopedProjectKeys !== null &&
-        !scopedProjectKeys.has(`${session.environmentId}:${session.projectId}`)
+        draftProjectKeys !== null &&
+        !draftProjectKeys.has(`${session.environmentId}:${session.projectId}`)
       ) {
         continue;
       }
@@ -1575,6 +1739,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     activeKeys,
     pinnedKeysById,
     activeKeysById,
+    hiddenByFiltersCount,
   } = useSidebarThreads({
     projectScopeKey,
     scopedProjectKeys,
@@ -1591,7 +1756,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           [...scopeGroups, ...projectGroups.filter((project) => project.archived)]
         : scopedProjectGroups,
     keepEmptyFolders: (group) =>
-      scopedProjectGroups.length > 0 || (group.pinned && !group.archived),
+      scopedProjectGroups.length > 0 || (!viewFilterActive && group.pinned && !group.archived),
+    viewFilter,
+    viewFilterActive,
+    scratchProjectKeys,
   });
 
   // Ranked across environments as the palette ranks them, so one
@@ -1688,7 +1856,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const snoozedThreadKeysRef = useRef(snoozedThreadKeys);
 
   const { draftIds, routeDraftComposer } = useSidebarDrafts(
-    scopedProjectKeys,
+    draftProjectKeys,
     routeDraftIdForRows,
     draftTerminalLabels,
   );
@@ -2359,6 +2527,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       items.push({ kind: "marker", marker: "snoozed-header" });
       items.push(...rowsOf(visibleSnoozedThreads, "snoozed"));
     }
+
+    // A filtered view with nothing settled in it has no use for an empty "Settled 0".
+    if (viewFilterActive && settledThreads.length === 0 && settledCount === 0) return items;
 
     items.push({ kind: "marker", marker: "settled-header" });
     const settledRows = rowsOf(renderedSettledThreads, "settled");
@@ -3701,7 +3872,18 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               />
             </div>
             <SidebarThreadHeader
-              hasProjects={projectGroups.length > 0}
+              hasProjects={projectGroups.length > 0 && !chatsOnly}
+              viewFilter={
+                sidebarLens === "threads" ? (
+                  <SidebarViewFilterMenu
+                    filter={viewFilter}
+                    onFilterChange={changeViewFilter}
+                    environments={environments}
+                    active={viewFilterActive}
+                    onReset={resetViewFilters}
+                  />
+                ) : null
+              }
               projectScope={
                 <Combobox
                   items={projectScopeItems}
@@ -4076,6 +4258,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             workingThreads.length +
             snoozedThreads.length ===
             0 &&
+          hiddenByFiltersCount === 0 &&
           (settledCount === 0 || scopedProjectGroups.length > 0) ? (
             <div className="flex flex-col items-center gap-2 px-2 py-6 text-center text-xs text-muted-foreground/60">
               {projects.length === 0 ? (
@@ -4502,6 +4685,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               )}
                       </button>
                     </li>
+                  ) : null}
+                  {hiddenByFiltersCount > 0 ? (
+                    <SidebarHiddenByFiltersRow
+                      count={hiddenByFiltersCount}
+                      onReset={resetViewFilters}
+                    />
                   ) : null}
                 </ul>
               </SortableContext>

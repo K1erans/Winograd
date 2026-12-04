@@ -509,6 +509,8 @@ it.effect.each(
 
       assert.isDefined(thread);
       assert.equal(result.threadId, thread!.id);
+      const shell = yield* threads.getThreadShell(thread!.id);
+      assert.equal(shell?.scheduledTaskId, target === "new" ? task.id : undefined);
       const projection = yield* threads.getThreadProjection(thread!.id);
       const wire = yield* encodeThreadProjection(projection);
       assert.equal(wire.messages[0]?.text, task.prompt);

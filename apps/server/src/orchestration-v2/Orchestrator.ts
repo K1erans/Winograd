@@ -4732,6 +4732,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
     if (command.workflowRun !== undefined) thread.workflowRun = command.workflowRun;
 
+    if (command.initialMessage?.scheduledTaskId !== undefined) {
+      thread.scheduledTaskId = command.initialMessage.scheduledTaskId;
+    }
+
     yield* emitEvent({
       type: "thread.created",
       threadId: command.threadId,

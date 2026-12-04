@@ -1,4 +1,7 @@
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
+import {
+  type ThreadActivityInput,
+  threadActivityMs,
+} from "@t3tools/client-runtime/state/thread-list-filter";
 
 import type { SidebarSection } from "../Sidebar.logic";
 
@@ -29,27 +32,6 @@ export function rolledUpDot(
   expanded: boolean,
 ): SidebarFolderDot | null {
   return !expanded || dot === "attention" ? dot : null;
-}
-
-type ActivityInput = Pick<
-  EnvironmentThreadShell,
-  "createdAt" | "latestRun" | "latestUserAuthoredMessageAt"
->;
-
-function timestampMs(value: string | null | undefined): number {
-  if (!value) return 0;
-  const ms = Date.parse(value);
-
-  return Number.isNaN(ms) ? 0 : ms;
-}
-
-/** When the thread last moved: created, last sent to, or last finished a run. */
-function threadActivityMs(thread: ActivityInput): number {
-  return Math.max(
-    timestampMs(thread.createdAt),
-    timestampMs(thread.latestUserAuthoredMessageAt ?? thread.latestRun?.requestedAt),
-    timestampMs(thread.latestRun?.completedAt),
-  );
 }
 
 /**
@@ -125,7 +107,7 @@ export function sidebarBranchRowId(projectKey: string, branch: string): string {
  * Projects whose live threads call for something, the most urgent first, each with the thread a
  * click should open: its most urgent, then most recently active.
  */
-export function sidebarAttentionProjects<T extends ActivityInput>(
+export function sidebarAttentionProjects<T extends ThreadActivityInput>(
   entries: ReadonlyArray<{
     readonly projectKey: string;
     readonly section: SidebarSection;

@@ -265,6 +265,7 @@ export function useSidebarDrafts(
         if (session.promotedTo != null) continue;
 
         if (
+          draftKey !== routeDraftId &&
           scopedProjectKeys !== null &&
           !scopedProjectKeys.has(`${session.environmentId}:${session.projectId}`)
         ) {

@@ -14,6 +14,7 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 export interface SidebarThreadHeaderProps {
   hasProjects: boolean;
+  viewFilter: ReactNode;
   projectScope: ReactNode;
   searchLabel: string;
   searchInputRef: RefObject<HTMLInputElement | null>;
@@ -28,6 +29,7 @@ export interface SidebarThreadHeaderProps {
 
 export function SidebarThreadHeader({
   hasProjects,
+  viewFilter,
   projectScope,
   searchLabel,
   searchInputRef,
@@ -84,6 +86,7 @@ export function SidebarThreadHeader({
           </Button>
         ) : null}
       </div>
+      {viewFilter}
       <div className="flex shrink-0 items-center">{hasProjects ? projectScope : null}</div>
     </div>
   );

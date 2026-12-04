@@ -1993,6 +1993,7 @@ function optionalThreadShellFields(
   | "linkOrigin"
   | "delegatedFrom"
   | "workflowRun"
+  | "scheduledTaskId"
   | "tags"
 > {
   const fields: Types.Mutable<ReturnType<typeof optionalThreadShellFields>> = {};
@@ -2012,6 +2013,8 @@ function optionalThreadShellFields(
   if (thread.delegatedFrom !== undefined) fields.delegatedFrom = thread.delegatedFrom;
 
   if (thread.workflowRun !== undefined) fields.workflowRun = thread.workflowRun;
+
+  if (thread.scheduledTaskId !== undefined) fields.scheduledTaskId = thread.scheduledTaskId;
 
   if (thread.tags?.length) fields.tags = thread.tags;
 

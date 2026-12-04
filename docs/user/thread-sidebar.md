@@ -41,6 +41,16 @@ Active threads are listed under their project, newest first. Projects stay open;
 
 **Scheduled** at the top of the sidebar swaps the thread list for your scheduled tasks and webhooks; click it again to go back. It lists them with failures marked and the time until each next run. Click one to open it in **Settings → Scheduled tasks**.
 
+### Filter the thread list (web/desktop)
+
+The filter button next to **Search** narrows the list without changing how it is grouped:
+
+- **Show**: everything, only **Chats** (threads started with **No project**), or only project threads.
+- **Status**: **Active** is the usual list. **Needs you**, **Working**, and **Settled** show only those threads, and **All** opens the Snoozed and Settled sections too.
+- **Last activity**, **Machine** (with more than one connected), and **Scheduled runs** hide older threads, other machines' threads, or threads your scheduled tasks started. Scheduled runs from before this version of T3 Code stay listed.
+
+Filters are remembered on this device. A dot on the button means one is on, and a line at the end of the list counts the threads it hides, with **Reset**. The thread you have open is never hidden, and **Needs a look** and search ignore these filters. The command palette also has **Show chats in sidebar**, **Show projects in sidebar**, **Show everything in sidebar**, and **Reset sidebar filters**.
+
 ## Settle, snooze, and archive
 
 | Action      | When to use          | Effect                                                                                                                                         |
