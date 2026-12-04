@@ -35,6 +35,7 @@ import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
 import { useThreadSelectionStore } from "../threadSelectionStore";
+import { useUiStateStore } from "../uiStateStore";
 import { readLocalApi } from "../localApi";
 import type { Project } from "../types";
 import Sidebar from "./Sidebar";
@@ -192,7 +193,12 @@ describe("sidebar mode", () => {
   }
 
   function setUp(route: "chat" | "work", startScratchThread = vi.fn()) {
-    onTestFinished(() => window.localStorage.removeItem("t3code:sidebar:mode"));
+    onTestFinished(() => {
+      window.localStorage.removeItem("t3code:sidebar:mode");
+      // A route left on the chat thread would switch later tests into Chat mode.
+      vi.mocked(useThreadRouteTarget).mockRestore();
+      vi.mocked(useHandleNewThread).mockRestore();
+    });
     const hidden = { ...threadShell(work.id, 3), title: "Old task" };
     vi.mocked(useProjects).mockReturnValue([scratch, work]);
     vi.mocked(useQuietThreadShells).mockReturnValue([chat, task, hidden]);
@@ -254,6 +260,89 @@ describe("sidebar mode", () => {
     await screen.rerender(ui());
     expect(window.localStorage.getItem("t3code:sidebar:mode")).toBe('"work"');
     await expect.element(screen.getByText("Old task")).toBeInTheDocument();
+  });
+});
+
+// regression: #41549 a grouped project's folder New thread went to the primary copy
+describe("sidebar project scope picker", () => {
+  const modifier = isMacPlatform(navigator.platform) ? "Meta" : "Control";
+
+  async function openPicker() {
+    useUiStateStore.getState().setSidebarProjectScopeKeys([]);
+    vi.mocked(useProjects).mockReturnValue([project("alpha"), project("beta"), project("gamma")]);
+
+    const screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+
+    const trigger = screen.getByRole("combobox", { name: /^Projects/ });
+    await userEvent.click(trigger);
+    await expect.element(screen.getByRole("option", { name: "alpha" })).toBeVisible();
+
+    return {
+      screen,
+      trigger,
+      async [Symbol.asyncDispose]() {
+        useUiStateStore.getState().setSidebarProjectScopeKeys([]);
+        await screen[Symbol.asyncDispose]();
+      },
+    };
+  }
+
+  const scopedNames = (trigger: { element(): Element }) =>
+    (trigger.element().getAttribute("aria-label") ?? "")
+      .replace(/^Projects:?\s*/, "")
+      .split(", ")
+      .filter(Boolean)
+      .toSorted();
+
+  it("replaces the scope on a plain click", async () => {
+    await using picker = await openPicker();
+    const { screen, trigger } = picker;
+    await userEvent.click(screen.getByRole("option", { name: "alpha" }));
+    await vi.waitFor(() => expect(scopedNames(trigger)).toEqual(["alpha"]));
+    await userEvent.click(trigger);
+    await userEvent.click(screen.getByRole("option", { name: "beta" }));
+    await vi.waitFor(() => expect(scopedNames(trigger)).toEqual(["beta"]));
+  });
+
+  it.each<{ name: string; modifiers: ("Alt" | "Control" | "Meta")[] }>([
+    { name: "Cmd/Ctrl", modifiers: [modifier] },
+    { name: "Alt", modifiers: ["Alt"] },
+  ])("$name+click toggles a project in the scope", async ({ modifiers }) => {
+    await using picker = await openPicker();
+    const { screen, trigger } = picker;
+    await userEvent.click(screen.getByRole("option", { name: "alpha" }), { modifiers });
+    await userEvent.click(screen.getByRole("option", { name: "beta" }), { modifiers });
+    await vi.waitFor(() => expect(scopedNames(trigger)).toEqual(["alpha", "beta"]));
+    await userEvent.click(screen.getByRole("option", { name: "alpha" }), { modifiers });
+    await vi.waitFor(() => expect(scopedNames(trigger)).toEqual(["beta"]));
+  });
+
+  it("no longer toggles on Shift+click", async () => {
+    await using picker = await openPicker();
+    const { screen, trigger } = picker;
+    await userEvent.click(screen.getByRole("option", { name: "alpha" }), { modifiers: ["Shift"] });
+    await vi.waitFor(() => expect(scopedNames(trigger)).toEqual(["alpha"]));
+    await userEvent.click(trigger);
+    await userEvent.click(screen.getByRole("option", { name: "beta" }), { modifiers: ["Shift"] });
+    await vi.waitFor(() => expect(scopedNames(trigger)).toEqual(["beta"]));
+  });
+
+  it.each([
+    { name: "Cmd/Ctrl+Enter", chord: `{${modifier}>}{Enter}{/${modifier}}` },
+    { name: "Alt+Enter", chord: "{Alt>}{Enter}{/Alt}" },
+  ])("$name toggles the highlighted project", async ({ chord }) => {
+    await using picker = await openPicker();
+    const { trigger } = picker;
+    await userEvent.keyboard("{ArrowDown}");
+    await userEvent.keyboard(chord);
+    await vi.waitFor(() => expect(scopedNames(trigger)).toHaveLength(1));
+    await userEvent.keyboard("{ArrowDown}");
+    await userEvent.keyboard(chord);
+    await vi.waitFor(() => expect(scopedNames(trigger)).toHaveLength(2));
   });
 });
 

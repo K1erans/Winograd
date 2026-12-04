@@ -208,6 +208,7 @@ import {
   ADD_PROJECT_SCOPE_ITEM_VALUE,
   filterSidebarProjectScopeItems,
   firstValidTimestampMs,
+  isProjectScopeToggleGesture,
   isSidebarNestedLinkClick,
   isTrailingDoubleClick,
   orderItemsByPreferredIds,
@@ -389,7 +390,7 @@ const SETTLED_TAIL_INITIAL_COUNT = 10;
 const SETTLED_TAIL_PAGE_COUNT = 25;
 
 const REVEAL_ROW_CLASS_NAME =
-  "flex h-9 w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 text-left text-sm text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground aria-disabled:cursor-default";
+  "flex h-9 w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 text-left text-sm text-sidebar-muted-foreground outline-none hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring aria-disabled:cursor-default";
 
 const SETTLED_SHELF_EXPANDED_KEY = "t3code:sidebar:settled-expanded";
 const SNOOZED_SHELF_EXPANDED_KEY = "t3code:sidebar:snoozed-expanded";
@@ -2160,38 +2161,41 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
 
   const readOpensPullRequestsInRightPanel = useStableCallback(() => routeThreadRef !== null);
 
-  const handleThreadClick = (event: ReactMouseEvent, threadRef: ScopedThreadRef) => {
-    if (isSidebarNestedLinkClick(event.target)) return;
-    const isMac = isMacPlatform(navigator.platform);
-    const isModClick = isMac ? event.metaKey : event.ctrlKey;
-    const threadKey = scopedThreadKey(threadRef);
+  // Reading the order ref stops the compiler memoizing a plain function, and every row receives it.
+  const handleThreadClick = useStableCallback(
+    (event: ReactMouseEvent, threadRef: ScopedThreadRef) => {
+      if (isSidebarNestedLinkClick(event.target)) return;
+      const isMac = isMacPlatform(navigator.platform);
+      const isModClick = isMac ? event.metaKey : event.ctrlKey;
+      const threadKey = scopedThreadKey(threadRef);
 
-    const openThreadKey =
-      routeRowThreadKey !== null && orderedThreadKeysRef.current.includes(routeRowThreadKey)
-        ? routeRowThreadKey
-        : null;
+      const openThreadKey =
+        routeRowThreadKey !== null && orderedThreadKeysRef.current.includes(routeRowThreadKey)
+          ? routeRowThreadKey
+          : null;
 
-    if (isModClick) {
-      event.preventDefault();
-      toggleThreadSelection(threadKey, openThreadKey);
+      if (isModClick) {
+        event.preventDefault();
+        toggleThreadSelection(threadKey, openThreadKey);
 
-      return;
-    }
+        return;
+      }
 
-    if (event.shiftKey) {
-      event.preventDefault();
-      rangeSelectTo(threadKey, orderedThreadKeysRef.current, openThreadKey);
+      if (event.shiftKey) {
+        event.preventDefault();
+        rangeSelectTo(threadKey, orderedThreadKeysRef.current, openThreadKey);
 
-      return;
-    }
+        return;
+      }
 
-    // macOS keeps counting quick clicks across rows, so only the open row's trailing click is a double-click.
-    if (isTrailingDoubleClick(event.detail) && routeThreadKey === threadKey) {
-      return;
-    }
+      // macOS keeps counting quick clicks across rows, so only the open row's trailing click is a double-click.
+      if (isTrailingDoubleClick(event.detail) && routeThreadKey === threadKey) {
+        return;
+      }
 
-    navigateToThread(threadRef);
-  };
+      navigateToThread(threadRef);
+    },
+  );
 
   // Snapshot navigation before partition mutation; background parks use a null plan.
   const planForwardNavigation = (
@@ -4090,11 +4094,18 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       openAddProjectCommandPalette();
                     } else if (item.value === "all") {
                       setProjectScopeKeys([]);
-                    } else {
-                      // Projects toggle so several can be picked; canceling skips Base UI's commit,
-                      // which would freeze the search query, and its close.
+                    } else if (
+                      eventDetails.event instanceof MouseEvent &&
+                      isProjectScopeToggleGesture(
+                        eventDetails.event,
+                        isMacPlatform(navigator.platform),
+                      )
+                    ) {
+                      // Canceling skips Base UI's commit, which would freeze the search query, and its close.
                       eventDetails.cancel();
                       toggleProjectScopeKey(item.value);
+                    } else {
+                      setProjectScopeKeys([item.value]);
                     }
                   }}
                 >
@@ -4169,6 +4180,18 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           event.preventDefault();
                           event.stopPropagation();
                           toggleProjectGroupPin(project);
+
+                          return;
+                        }
+
+                        if (
+                          event.key === "Enter" &&
+                          isProjectScopeToggleGesture(event, isMacPlatform(navigator.platform))
+                        ) {
+                          if (!project) return;
+                          event.preventDefault();
+                          event.stopPropagation();
+                          toggleProjectScopeKey(project.projectKey);
 
                           return;
                         }

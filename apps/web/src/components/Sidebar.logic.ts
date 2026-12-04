@@ -1281,6 +1281,14 @@ export function pullRequestMatchesSearchQuery(
 
 export const ADD_PROJECT_SCOPE_ITEM_VALUE = "add-project";
 
+/** A plain click or Enter replaces the project scope; Cmd (Ctrl off macOS) or Alt/Option toggles one project in it. */
+export function isProjectScopeToggleGesture(
+  event: { readonly metaKey: boolean; readonly ctrlKey: boolean; readonly altKey: boolean },
+  isMac: boolean,
+): boolean {
+  return event.altKey || (isMac ? event.metaKey : event.ctrlKey);
+}
+
 export function filterSidebarProjectScopeItems<TItem extends { readonly value: string }>(input: {
   items: readonly TItem[];
   query: string;

@@ -9,6 +9,7 @@ import { AsyncResult } from "effect/reactivity";
 import {
   ADD_PROJECT_SCOPE_ITEM_VALUE,
   filterSidebarProjectScopeItems,
+  isProjectScopeToggleGesture,
   shouldCreateNewThreadInCurrentProject,
   deleteSelectedThreadEntries,
   getFallbackThreadIdAfterDelete,
@@ -1841,6 +1842,23 @@ describe("shouldCreateNewThreadInCurrentProject", () => {
     expect(shouldCreateNewThreadInCurrentProject(false, 1, 3)).toBe(true);
     expect(shouldCreateNewThreadInCurrentProject(false, 0, 0)).toBe(true);
     expect(shouldCreateNewThreadInCurrentProject(true, 2, 2)).toBe(true);
+  });
+});
+
+describe("isProjectScopeToggleGesture", () => {
+  const none = { metaKey: false, ctrlKey: false, altKey: false };
+
+  it("toggles on Cmd on macOS and Ctrl elsewhere, or on Alt anywhere", () => {
+    expect(isProjectScopeToggleGesture({ ...none, metaKey: true }, true)).toBe(true);
+    expect(isProjectScopeToggleGesture({ ...none, ctrlKey: true }, false)).toBe(true);
+    expect(isProjectScopeToggleGesture({ ...none, altKey: true }, true)).toBe(true);
+    expect(isProjectScopeToggleGesture({ ...none, altKey: true }, false)).toBe(true);
+  });
+
+  it("replaces on a plain click, Shift, or the other platform's modifier", () => {
+    expect(isProjectScopeToggleGesture(none, true)).toBe(false);
+    expect(isProjectScopeToggleGesture({ ...none, ctrlKey: true }, true)).toBe(false);
+    expect(isProjectScopeToggleGesture({ ...none, metaKey: true }, false)).toBe(false);
   });
 });
 

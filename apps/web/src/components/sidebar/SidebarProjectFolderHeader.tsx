@@ -124,7 +124,7 @@ export const SidebarFolderHeader = memo(function SidebarFolderHeader(props: {
           {props.label}
         </span>
       </div>
-      <span className="absolute inset-y-0 right-1 flex items-center opacity-0 focus-within:opacity-100 group-hover/project-folder:opacity-100 pointer-coarse:opacity-100">
+      <span className="absolute inset-y-0 right-1 flex items-center opacity-0 has-[:focus-visible]:opacity-100 group-hover/project-folder:opacity-100 pointer-coarse:opacity-100">
         <SharedTooltipTrigger
           render={
             <Button
