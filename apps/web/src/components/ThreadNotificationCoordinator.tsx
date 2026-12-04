@@ -9,6 +9,7 @@ import { isShownUnderParent } from "@t3tools/client-runtime/state/threads";
 import type { AnyRouter } from "@tanstack/react-router";
 import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
 import type { EnvironmentId, OrchestrationV2ThreadShell, ThreadId } from "@t3tools/contracts";
+import { hasUnseenRunFailure } from "@t3tools/client-runtime/state/thread-settled";
 import { monitorHoldsWakeCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import type { ClientSettings } from "@t3tools/contracts/settings";
 import * as Option from "effect/Option";
@@ -52,6 +53,32 @@ interface NotificationState extends ThreadNotificationObservation {
 
 type ToastId = ReturnType<typeof toastManager.add>;
 
+/** Whether the thread still needs the look a notification asked for, as its sidebar row shows it. */
+function stillNeedsLook(
+  raised: NotificationState,
+  kind: ThreadNotificationKind,
+  current: NotificationState | undefined,
+): boolean {
+  if (!current || current.thread.archivedAt !== null) return false;
+  const visitedAt = Date.parse(current.thread.lastVisitedAt ?? "");
+
+  if (kind === "completion") {
+    return (
+      current.settled &&
+      current.completedAt === raised.completedAt &&
+      !(raised.completedAt !== null && visitedAt >= raised.completedAt)
+    );
+  }
+
+  if (current.attention !== raised.attention) return false;
+
+  return (
+    current.status !== "failed" ||
+    current.thread.latestRun?.status !== "failed" ||
+    hasUnseenRunFailure(current.thread)
+  );
+}
+
 interface WatchedEnvironment {
   unsubscribe: () => void;
   previous: Map<ThreadId, NotificationState>;
@@ -69,19 +96,50 @@ export function startThreadNotifications(
 ): () => void {
   const pending = new Map<
     string,
-    { environmentId: EnvironmentId; threadId: ThreadId; notification: Notification }
+    {
+      environmentId: EnvironmentId;
+      threadId: ThreadId;
+      notification: Notification;
+      raised: NotificationState;
+      kind: ThreadNotificationKind;
+    }
   >();
 
   const watched = new Map<EnvironmentId, WatchedEnvironment>();
 
   const trackNotification = (
     environmentId: EnvironmentId,
-    threadId: ThreadId,
+    raised: NotificationState,
+    kind: ThreadNotificationKind,
     notification: Notification,
   ) => {
     pending.get(notification.tag)?.notification.close();
-    pending.set(notification.tag, { environmentId, threadId, notification });
+    pending.set(notification.tag, {
+      environmentId,
+      threadId: raised.thread.id,
+      notification,
+      raised,
+      kind,
+    });
     setNotificationBadge(pending.size);
+  };
+
+  // Answered, read on another device, restarted, or archived: the badge only counts threads still waiting.
+  const closeResolvedPending = (
+    environmentId: EnvironmentId,
+    states: ReadonlyMap<ThreadId, NotificationState>,
+  ) => {
+    const count = pending.size;
+
+    for (const [tag, entry] of pending) {
+      if (entry.environmentId !== environmentId) continue;
+
+      if (stillNeedsLook(entry.raised, entry.kind, states.get(entry.threadId))) continue;
+      entry.notification.close();
+      pending.delete(tag);
+    }
+
+    if (count !== pending.size) setNotificationBadge(pending.size);
   };
 
   // Toast ids by thread key, so hiding or opening a thread, or removing its environment, closes them.
@@ -243,7 +301,7 @@ export function startThreadNotifications(
         requireInteraction: kind === "completion" && isWindowsPlatform(navigator.platform),
       });
 
-      trackNotification(environmentId, thread.id, notification);
+      trackNotification(environmentId, state, kind, notification);
       notification.addEventListener("click", () => {
         notification.close();
         window.focus();
@@ -342,6 +400,7 @@ export function startThreadNotifications(
 
     entry.reconnecting = false;
     entry.previous = next;
+    closeResolvedPending(environmentId, next);
     entry.gate.retain(new Set(next.keys()));
     const now = Date.now();
 

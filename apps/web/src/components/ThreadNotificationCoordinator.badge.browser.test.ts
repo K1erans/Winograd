@@ -133,6 +133,7 @@ const thread = {
   id: "thread",
   title: "Test thread",
   archivedAt: null as string | null,
+  lastVisitedAt: null as string | null,
   hasPendingApprovals: false,
   hasPendingUserInput: false,
   pendingRequestId: "request-1",
@@ -195,7 +196,7 @@ function toV2ThreadShell(input: typeof thread) {
     archivedAt: input.archivedAt ? DateTime.makeUnsafe(input.archivedAt) : null,
     settledOverride: null,
     settledAt: null,
-    lastVisitedAt: null,
+    lastVisitedAt: input.lastVisitedAt ? DateTime.makeUnsafe(input.lastVisitedAt) : null,
     deletedAt: null,
   };
 }
@@ -289,6 +290,27 @@ it.each(["hasPendingApprovals", "hasPendingUserInput"] as const)(
     expect(notification.close).toHaveBeenCalled();
   },
 );
+
+it("clears the badge once the request is answered elsewhere", async () => {
+  await using app = setup();
+  app.start();
+  shells.set("one", shell({ hasPendingUserInput: true }));
+  expect(state.badge).toHaveBeenLastCalledWith(1);
+  const notification = TestNotification.sent[0]!;
+  shells.set("one", shell());
+  expect(state.badge).toHaveBeenLastCalledWith(0);
+  expect(notification.close).toHaveBeenCalled();
+});
+
+it("clears the badge once a completed thread is read on another device", async () => {
+  await using app = setup();
+  app.start();
+  const completed = { turnId: "turn", state: "completed", completedAt: "2026-09-13T07:00:01.000Z" };
+  shells.set("one", shell({ latestTurn: completed }));
+  expect(state.badge).toHaveBeenLastCalledWith(1);
+  shells.set("one", shell({ latestTurn: completed, lastVisitedAt: "2026-09-13T07:00:05.000Z" }));
+  expect(state.badge).toHaveBeenLastCalledWith(0);
+});
 
 it.each(["hasPendingApprovals", "hasPendingUserInput"] as const)(
   "notifies once per %s request, not again as queued runs start behind it",
