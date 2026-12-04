@@ -8,9 +8,11 @@ import type { SidebarMode } from "./sidebarViewFilter";
 export function SidebarModeToggle({
   mode,
   onModeChange,
+  onBackdrop,
 }: {
   mode: SidebarMode;
   onModeChange: (mode: SidebarMode) => void;
+  onBackdrop: boolean;
 }) {
   const gt = useGT();
   const chatLabel = gt("Chat", { $context: "sidebar mode, threads without a project" });
@@ -19,6 +21,7 @@ export function SidebarModeToggle({
   return (
     <ToggleGroup
       aria-label={gt("Sidebar mode")}
+      variant={onBackdrop ? "media-segmented" : "segmented"}
       className="shrink-0 [-webkit-app-region:no-drag]"
       value={[mode]}
       onValueChange={(value) => {
