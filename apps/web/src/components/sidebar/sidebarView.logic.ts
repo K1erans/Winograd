@@ -105,7 +105,8 @@ export function sidebarBranchRowId(projectKey: string, branch: string): string {
 
 /**
  * Projects whose live threads call for something, the most urgent first, each with the thread a
- * click should open: its most urgent, then most recently active.
+ * click should open: its most urgent, then most recently active. A working thread asks for
+ * nothing until it finishes, so it never lands a project here.
  */
 export function sidebarAttentionProjects<T extends ThreadActivityInput>(
   entries: ReadonlyArray<{
@@ -118,7 +119,15 @@ export function sidebarAttentionProjects<T extends ThreadActivityInput>(
   const best = new Map<string, { projectKey: string; dot: SidebarFolderDot; thread: T }>();
 
   for (const entry of entries) {
-    if (entry.dot === null || entry.section === "snoozed" || entry.section === "settled") continue;
+    if (
+      entry.dot === null ||
+      entry.dot === "working" ||
+      entry.section === "snoozed" ||
+      entry.section === "settled"
+    ) {
+      continue;
+    }
+
     const current = best.get(entry.projectKey);
 
     if (

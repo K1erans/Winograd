@@ -292,7 +292,8 @@ describe("deriveMessagesTimelineRows", () => {
     });
     const afterSteer = rows([first, steer]);
     expect(afterSteer.some((row) => row.kind === "work-live")).toBe(false);
-    expect(afterSteer.at(-1)?.kind).toBe("thinking");
+    expect(afterSteer.some((row) => row.kind === "thinking")).toBe(false);
+    expect(afterSteer.some((row) => row.kind === "working")).toBe(true);
     expect(afterSteer.find((row) => row.kind === "work")).toMatchObject({
       groupedEntries: [{ id: "first-thought", toolLifecycleStatus: "completed" }],
     });
@@ -686,7 +687,8 @@ describe("deriveMessagesTimelineRows", () => {
         label: "Context compacted 899K → 19K tokens",
         tokenCounts: { before: "899K", after: "19K" },
       });
-      expect(completedRows.at(-1)?.kind).toBe("thinking");
+      expect(completedRows.some((row) => row.kind === "working")).toBe(true);
+      expect(completedRows.some((row) => row.kind === "thinking")).toBe(false);
 
       const settledRows = deriveMessagesTimelineRows({
         ...input,
@@ -1920,11 +1922,9 @@ describe("deriveMessagesTimelineRows", () => {
       "assistant-final-entry",
       "user-followup-entry",
       "working-indicator-row",
-      "live-activity-row",
     ]);
     const finalRow = rows.find((row) => row.id === "assistant-final-entry");
     expect(finalRow?.kind === "message" && finalRow.showAssistantMeta).toBe(true);
-    expect(rows.at(-1)).toMatchObject({ kind: "thinking" });
   });
 
   it("does not show Thinking once the provider turn has ended or its reply is streaming", () => {
@@ -1957,7 +1957,7 @@ describe("deriveMessagesTimelineRows", () => {
       supportsConversationRollback: false,
     };
 
-    expect(deriveMessagesTimelineRows(input).at(-1)?.kind).toBe("thinking");
+    expect(deriveMessagesTimelineRows(input).at(-1)?.kind).toBe("working");
 
     const ended = deriveMessagesTimelineRows({
       ...input,
@@ -2792,7 +2792,8 @@ describe("deriveMessagesTimelineRows", () => {
     });
 
     expect(rows.some((row) => row.kind === "work-live")).toBe(false);
-    expect(rows.at(-1)?.kind).toBe("thinking");
+    expect(rows.some((row) => row.kind === "thinking")).toBe(false);
+    expect(rows.some((row) => row.kind === "working")).toBe(true);
   });
 
   it("keeps separated in-progress tool runs visible", () => {
@@ -3010,7 +3011,7 @@ describe("deriveMessagesTimelineRows", () => {
     const runningActivityRow = runningRows.find((row) => row.id === "live-activity-row");
     const completedActivityRow = completedRows.find((row) => row.id === "live-activity-row");
 
-    expect(initialActivityRow).toMatchObject({ kind: "thinking" });
+    expect(initialActivityRow).toBeUndefined();
     expect(runningActivityRow).toMatchObject({ kind: "work-live", active: true });
     expect(completedActivityRow).toMatchObject({ kind: "work-live", active: true });
     expect(failedRows.some((row) => row.kind === "work-live")).toBe(false);
@@ -3429,11 +3430,7 @@ describe("v2 run and attempt history", () => {
       "answer",
       "live-activity-row",
     ]);
-    expect(rows([user, step, passed], "zen", running)).toEqual([
-      "user",
-      "working-indicator-row",
-      "live-activity-row",
-    ]);
+    expect(rows([user, step, passed], "zen", running)).toEqual(["user", "working-indicator-row"]);
     expect(rows(turn, "zen", ended)).toEqual(["user", "final"]);
     const followUp = message("follow-up", "user", 30);
     expect(rows([...turn, followUp], "zen", ended)).toEqual([
@@ -5005,7 +5002,7 @@ it("keeps the working header in place across worktree setup handoff", () => {
     worktreeSetup: asyncSnapshot,
   });
 
-  expect(asyncRows.map((row) => row.kind)).toEqual(["message", "working", "thinking"]);
+  expect(asyncRows.map((row) => row.kind)).toEqual(["message", "working"]);
 
   const handoffRows = deriveMessagesTimelineRows({
     timelineEntries: [userEntry],
@@ -5535,10 +5532,10 @@ describe("parent run waiting on foreground subagents", () => {
     };
 
     expect(liveRow([status])).toEqual({ ...thinking, label: "Waiting on 2 subagents" });
-    expect(liveRow([{ ...status, runId: RunId.make("other-run") }])).toEqual(thinking);
+    expect(liveRow([{ ...status, runId: RunId.make("other-run") }])).toBeUndefined();
   });
 
-  it("keeps Thinking when a hidden newer parent command follows the children", () => {
+  it("leaves the working row alone when a hidden newer parent command follows the children", () => {
     const command: OrchestrationV2TurnItem = {
       ...base("command", 5),
       status: "running",
@@ -5547,7 +5544,7 @@ describe("parent run waiting on foreground subagents", () => {
       input: "sleep 5",
     };
 
-    expect(liveRow([command], "hideAll")).toEqual(thinking);
+    expect(liveRow([command], "hideAll")).toBeUndefined();
   });
 });
 

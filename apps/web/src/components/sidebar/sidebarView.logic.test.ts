@@ -74,6 +74,7 @@ describe("sidebarAttentionProjects", () => {
       { projectKey: "b", section: "working", dot: "attention", thread: old },
       { projectKey: "c", section: "snoozed", dot: "failed", thread: old },
       { projectKey: "d", section: "active", dot: null, thread: old },
+      { projectKey: "e", section: "working", dot: "working", thread: recent },
     ]);
 
     expect(projects.map((p) => [p.projectKey, p.dot, p.thread.title])).toEqual([
