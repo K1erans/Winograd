@@ -72,9 +72,10 @@ interface EnvironmentQueryStub {
   data: unknown;
 }
 
-const environmentQuery = vi.hoisted(
-  (): EnvironmentQueryStub => ({ error: "Pull request not found", data: null }),
-);
+const environmentQuery = vi.hoisted((): EnvironmentQueryStub => ({
+  error: "Pull request not found",
+  data: null,
+}));
 
 vi.mock(import("~/state/query"), async (original) => ({
   ...(await original()),
@@ -262,9 +263,7 @@ async function renderElement(element: ReactElement, options: { router?: false } 
 }
 
 function renderTimeline(entries: Entry[], props: Partial<TimelineProps> = {}) {
-  return renderElement(
-    <MessagesTimeline {...baseProps()} timelineEntries={entries} {...props} />,
-  );
+  return renderElement(<MessagesTimeline {...baseProps()} timelineEntries={entries} {...props} />);
 }
 
 async function click(element: HTMLElement) {
@@ -384,7 +383,7 @@ describe("MessagesTimeline work rows", () => {
       { container },
     );
 
-    const heading = screen.getByRole("button", { name: /^Worked for/ });
+    const heading = screen.getByRole("button", { name: /^\w+ for \d/ });
     // LegendList keeps rows click-through until its initial scroll settles on animation
     // frames, which the fake clock below would freeze.
     await expect.element(heading).toHaveStyle({ pointerEvents: "auto" });
@@ -428,7 +427,7 @@ describe("MessagesTimeline work rows", () => {
       container,
     });
 
-    const heading = screen.getByRole("button", { name: /^Worked for/ });
+    const heading = screen.getByRole("button", { name: /^\w+ for \d/ });
     await expect.element(heading).toHaveStyle({ pointerEvents: "auto" });
     const viewport = props.listRef.current!.getScrollableNode()!;
 

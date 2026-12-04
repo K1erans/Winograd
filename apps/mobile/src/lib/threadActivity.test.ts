@@ -1,3 +1,4 @@
+import { workedTurnLabel, workingTurnLabel } from "@t3tools/client-runtime/work-log/turn-verb";
 import {
   MessageId,
   RuntimeRequestId,
@@ -1010,7 +1011,7 @@ describe("buildThreadFeed", () => {
     expect(collapsed[1]).toMatchObject({
       type: "run-fold",
       createdAt: "2026-06-20T00:00:01.500Z",
-      label: "Worked for 2s",
+      label: workedTurnLabel(runId, "2s"),
     });
 
     const expanded = deriveThreadFeedPresentation(feed, latestRun, new Set([runId]));
@@ -1337,7 +1338,13 @@ describe("buildThreadFeed", () => {
     const outline = (entries: ReadonlyArray<ThreadFeedEntry>) =>
       entries.map((entry) =>
         Match.value(entry).pipe(
-          Match.when({ type: "run-fold" }, (fold) => `fold:${fold.label}`),
+          Match.when({ type: "run-fold" }, (fold) =>
+            fold.label === workedTurnLabel(fold.runId, "8s")
+              ? "fold:8s"
+              : fold.label === workingTurnLabel(fold.runId)
+                ? "fold:working"
+                : `fold:${fold.label}`,
+          ),
           Match.when({ type: "message" }, ({ message }) => `${message.role}:${message.id}`),
           Match.orElse(({ type }) => type),
         ),
@@ -1346,10 +1353,10 @@ describe("buildThreadFeed", () => {
     const settled = deriveThreadFeedPresentation(feed(false), null, new Set());
     expect(outline(settled)).toEqual([
       "user:launch",
-      "fold:Worked for 8s",
+      "fold:8s",
       "assistant:launch-answer",
       "user:resume",
-      "fold:Worked for 8s",
+      "fold:8s",
       "assistant:resume-answer",
     ]);
     const launchFold = settled.find((entry) => entry.type === "run-fold");
@@ -1359,11 +1366,11 @@ describe("buildThreadFeed", () => {
       outline(deriveThreadFeedPresentation(feed(false), null, new Set([launchFold.runId]))),
     ).toEqual([
       "user:launch",
-      "fold:Worked for 8s",
+      "fold:8s",
       "activity-group",
       "assistant:launch-answer",
       "user:resume",
-      "fold:Worked for 8s",
+      "fold:8s",
       "assistant:resume-answer",
     ]);
 
@@ -1378,10 +1385,10 @@ describe("buildThreadFeed", () => {
 
     expect(outline(working)).toEqual([
       "user:launch",
-      "fold:Worked for 8s",
+      "fold:8s",
       "assistant:launch-answer",
       "user:resume",
-      "fold:Working",
+      "fold:working",
       "activity-group",
     ]);
     // The live timer row becomes the settled fold in place.
@@ -1612,11 +1619,12 @@ describe("buildThreadFeed", () => {
       items: ReadonlyArray<OrchestrationV2TurnItem>,
       toolCallVisibility: "hideSuccessful" | "hideAll" | "zen",
       latestRun: ThreadFeedLatestRun | null = null,
+      expanded = toolCallVisibility !== "zen",
     ) =>
       deriveThreadFeedPresentation(
         buildThreadFeed(items.map((item, index) => projected(item, index))),
         latestRun,
-        new Set([runId]),
+        expanded ? new Set([runId]) : new Set(),
         new Set(),
         latestRun ? at(1) : null,
         false,
@@ -1636,11 +1644,23 @@ describe("buildThreadFeed", () => {
     const turn = [user, step, passed, failed, final];
     expect(rows(turn, "hideSuccessful")).toEqual(["user", "fold", "step", "failed", "final"]);
     expect(rows(turn, "hideAll")).toEqual(["user", "fold", "step", "final"]);
-    expect(rows(turn, "zen")).toEqual(["user", "final"]);
+    expect(rows(turn, "zen")).toEqual(["user", "fold", "final"]);
+    expect(rows(turn, "zen", null, true)).toEqual([
+      "user",
+      "fold",
+      "step",
+      "work-toggle:work-group:local:thread-1:passed",
+      "final",
+    ]);
     const [steer, answer] = [say("steer", 2, true, true), say("answer", 3)];
-    expect(rows([user, steer, answer, final], "zen")).toEqual(["user", "steer", "answer", "final"]);
+    expect(rows([user, steer, answer, final], "zen")).toEqual(["user", "steer", "fold", "final"]);
     const commentary = { ...step, phase: "commentary" as const };
-    expect(rows([user, commentary, steer, final], "zen")).toEqual(["user", "steer", "final"]);
+    expect(rows([user, commentary, steer, final], "zen")).toEqual([
+      "user",
+      "fold",
+      "steer",
+      "final",
+    ]);
 
     for (const phase of ["commentary", "partial_answer", "final_answer", undefined] as const) {
       const partial = phase === undefined ? { ...answer } : { ...answer, phase };
@@ -1670,23 +1690,37 @@ describe("buildThreadFeed", () => {
         (row) => row.type === "message" && row.message.id === answer.messageId,
       ),
     ).toBe(true);
-    expect(rows([user, confirmed, passed, final], "zen")).toEqual(["user", "answer", "final"]);
-    expect(rows([user, steer, step, passed, final], "zen")).toEqual(["user", "steer", "final"]);
+    expect(rows([user, confirmed, passed, final], "zen")).toEqual([
+      "user",
+      "answer",
+      "fold",
+      "final",
+    ]);
+    expect(rows([user, steer, step, passed, final], "zen")).toEqual([
+      "user",
+      "steer",
+      "fold",
+      "final",
+    ]);
     expect(rows([user, steer, answer, step], "zen", running)).toEqual([
       "user",
       "steer",
       "answer",
-      "thinking:step",
+      `thinking:${workingTurnLabel(runId)}`,
     ]);
-    expect(rows([user, step, passed], "zen", running)).toEqual(["user", "thinking:step"]);
+    expect(rows([user, step, passed], "zen", running)).toEqual([
+      "user",
+      `thinking:${workingTurnLabel(runId)}`,
+    ]);
     expect(rows(turn, "zen", { ...running, turnEnded: true })).toEqual(["user", "final"]);
     const nextRun = { ...running, runId: RunId.make("run-2") };
     const followUp = { ...say("follow-up", 6, true), runId: nextRun.runId };
     expect(rows([...turn, followUp], "zen", nextRun)).toEqual([
       "user",
+      "fold",
       "final",
       "follow-up",
-      "thinking:",
+      `thinking:${workingTurnLabel(nextRun.runId)}`,
     ]);
 
     const wake: OrchestrationV2TurnItem = {
@@ -1702,7 +1736,7 @@ describe("buildThreadFeed", () => {
       "user",
       "final",
       "wake",
-      "thinking:",
+      `thinking:${workingTurnLabel(nextRun.runId)}`,
     ]);
   });
 });

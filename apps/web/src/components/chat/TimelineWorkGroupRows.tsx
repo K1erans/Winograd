@@ -8,6 +8,7 @@ import {
   workEntriesViewedImagePaths,
 } from "@t3tools/client-runtime/work-log/presentation";
 import { resolveWorkGroupScrollAnchor } from "@t3tools/client-runtime/work-log/scroll-anchor";
+import { workingTurnLabel } from "@t3tools/client-runtime/work-log/turn-verb";
 import { useAssetUrls } from "~/assets/assetUrls";
 import { observeResize } from "~/lib/observeResize";
 import { tickTextContent } from "~/lib/tickTextContent";
@@ -514,13 +515,12 @@ function CompactingLabel({ createdAt }: { createdAt: string | null }) {
 
 export function ThinkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "thinking" }> }) {
   const ctx = use(TimelineRowCtx);
-  const gt = useGT();
   const m = useMessages();
 
   const {
     isCompacting,
     isPreparingWorktree,
-    liveAnswerPreview,
+    latestRunId,
     providerStartingLabel,
     providerStarting,
   } = use(TimelineRowActivityCtx);
@@ -534,8 +534,7 @@ export function ThinkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind:
       label={
         (providerStartingLabel === null ? null : m(providerStartingLabel)) ??
         row.label ??
-        liveAnswerPreview ??
-        gt("Thinking")
+        workingTurnLabel(latestRunId, m)
       }
       iconName="brain"
       iconNode={

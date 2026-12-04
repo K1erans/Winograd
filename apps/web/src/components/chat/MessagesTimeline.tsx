@@ -92,7 +92,6 @@ import {
   resolveTimelineMinimapHitStrip,
   TIMELINE_MINIMAP_TARGET_OFFSET,
   timelineTurnFoldRunIdsByEntryId,
-  liveAnswerPreview,
   type MessagesTimelineRow,
   type TimelineLatestRun,
 } from "./MessagesTimeline.logic";
@@ -1236,15 +1235,17 @@ const ConversationTimeline = memo(function ConversationTimeline({
 
   // Rows added, removed or rewrapped (chat width) change the content size,
   // which moves the scroll position, the overflow, and the content lane width.
-  const handleContentSizeChanged = useStableCallback((laidOutData: readonly MessagesTimelineRow[]) => {
-    // The first laid-out content of a newly shown thread ends its settling; a
-    // frame the previous thread scheduled laid out the previous thread's rows.
-    if (laidOutData === rows) {
-      setSettlingListIdentity((current) => (current === listIdentityKey ? null : current));
-    }
+  const handleContentSizeChanged = useStableCallback(
+    (laidOutData: readonly MessagesTimelineRow[]) => {
+      // The first laid-out content of a newly shown thread ends its settling; a
+      // frame the previous thread scheduled laid out the previous thread's rows.
+      if (laidOutData === rows) {
+        setSettlingListIdentity((current) => (current === listIdentityKey ? null : current));
+      }
 
-    handleScroll();
-  });
+      handleScroll();
+    },
+  );
 
   // The content lane only moves or changes width with the viewport, the chat
   // width setting or the canvas insets (which resize its row frame), never with
@@ -1377,8 +1378,6 @@ const ConversationTimeline = memo(function ConversationTimeline({
     providerStartingLabel,
     providerStarting,
     latestRunId: latestRun?.runId ?? null,
-    liveAnswerPreview:
-      isWorking && toolCallVisibility === "zen" ? liveAnswerPreview(timelineEntries) : null,
   };
 
   // Mounted in both the empty and filled timeline so a thread's first turn

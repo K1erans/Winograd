@@ -32,9 +32,9 @@ import {
   workEntriesViewedImages,
   type ToolGroupSummaryKind,
   type ViewedImage,
-  liveThoughtLine,
   workEntryHiddenByToolCallVisibility,
 } from "@t3tools/client-runtime/work-log/presentation";
+import { workedTurnLabel } from "@t3tools/client-runtime/work-log/turn-verb";
 import {
   deriveRevertTurnCountByUserMessageId,
   isStreamingMessageTextUpdate,
@@ -1459,9 +1459,7 @@ function deriveTurnFolds(input: {
       ? duration
         ? resolve(msg("You stopped after {duration}", { duration }))
         : resolve(msg("You stopped this response"))
-      : duration
-        ? resolve(msg("Worked for {duration}", { duration }))
-        : resolve(msg("Worked"));
+      : workedTurnLabel(runId, duration, resolve);
 
     // The top row keeps the whole turn's time, steers included. Work after a
     // steer folds under its own row below that steer, keyed apart from the run
@@ -1737,27 +1735,6 @@ function deriveInFlightSteerAnswerIds(entries: ReadonlyArray<TimelineEntry>): Re
   return ids;
 }
 
-export function liveAnswerPreview(entries: ReadonlyArray<TimelineEntry>): string | null {
-  const boundary = lastResponseBoundaryIndex(entries);
-
-  for (let index = entries.length - 1; index > boundary; index -= 1) {
-    const entry = entries[index]!;
-
-    const text =
-      entry.kind === "message" && entry.message.role === "assistant"
-        ? entry.message.text
-        : entry.kind === "work" && entry.entry.itemType === "reasoning"
-          ? (entry.entry.detail ?? "")
-          : "";
-
-    const line = liveThoughtLine(text);
-
-    if (line !== "") return line;
-  }
-
-  return null;
-}
-
 /** Reads entries before tool visibility filters them, so hidden newer parent work still counts. */
 function runningSubagentsAtRunTail(entries: ReadonlyArray<TimelineEntry>, runId: RunId): number {
   let running = 0;
@@ -1796,7 +1773,9 @@ function timelineRowEntries(
     | "latestRun"
     | "runningRunId"
     | "pendingApprovalRequestIds"
+    | "expandedRunIds"
   >,
+  zenFolds: ReadonlyMap<string, TurnFold> | null,
 ) {
   const visibility = input.toolCallVisibility ?? "showAll";
   const entries = input.timelineEntries;
@@ -1813,7 +1792,19 @@ function timelineRowEntries(
     const terminalIds = deriveTerminalAssistantMessageIds(entries);
     const steerAnswerIds = deriveInFlightSteerAnswerIds(entries);
     const retainedReplyIds = retainedAssistantReplyEntryIds(entries);
+    // Finished turns stay in the list so their fold row can hide or reveal them.
+    const foldedIds = new Set<string>();
+
+    for (const fold of zenFolds?.values() ?? []) {
+      const ids = input.expandedRunIds?.has(fold.runId) ? fold.entryIds : fold.hiddenEntryIds;
+
+      for (const id of ids) foldedIds.add(id);
+      foldedIds.add(fold.anchorEntryId);
+    }
+
     shown = entries.filter((entry, index) => {
+      if (foldedIds.has(entry.id)) return true;
+
       if (entry.kind !== "message") {
         return workShownAsFinalAnswerOnly(entry, input.pendingApprovalRequestIds);
       }
@@ -1840,20 +1831,38 @@ function timelineRowEntries(
   return withoutSubagentDelegationRows(settleSupersededReasoning(shown));
 }
 
-function deriveTimelineTurnFolds(
-  input: Pick<
-    MessagesTimelineRowsInput,
-    | "timelineEntries"
-    | "latestRun"
-    | "isWorking"
-    | "runlessWorkActive"
-    | "runningRunId"
-    | "toolCallVisibility"
-    | "revealedMessageId"
-  >,
+type TurnFoldsInput = Pick<
+  MessagesTimelineRowsInput,
+  | "timelineEntries"
+  | "latestRun"
+  | "isWorking"
+  | "runlessWorkActive"
+  | "runningRunId"
+  | "toolCallVisibility"
+  | "revealedMessageId"
+  | "expandedRunIds"
+>;
+
+function deriveTimelineTurnFolds(input: TurnFoldsInput) {
+  return input.toolCallVisibility === "zen"
+    ? deriveZenTurnFolds(input, m)
+    : deriveTurnFoldsOver(timelineRowEntries(input, null), input, m);
+}
+
+/** Zen folds finished turns as Show all would, so each keeps its "{verb} for" row. */
+function deriveZenTurnFolds(input: TurnFoldsInput, resolve: MessageResolver) {
+  return deriveTurnFoldsOver(
+    withoutSubagentDelegationRows(settleSupersededReasoning(input.timelineEntries)),
+    input,
+    resolve,
+  );
+}
+
+function deriveTurnFoldsOver(
+  timelineEntries: ReadonlyArray<TimelineEntry>,
+  input: TurnFoldsInput,
+  resolve: MessageResolver,
 ) {
-  if (input.toolCallVisibility === "zen") return new Map<string, TurnFold>();
-  const timelineEntries = timelineRowEntries(input);
   const unsettledRunId = deriveUnsettledRunId(input.latestRun ?? null, input.runningRunId ?? null);
   const failedRunIds = failedTimelineRunIds(timelineEntries, input.latestRun ?? null);
 
@@ -1871,7 +1880,7 @@ function deriveTimelineTurnFolds(
     runlessWorkActive: input.isWorking && input.runlessWorkActive === true,
     liveSubagentEntryIds: liveSubagentCardEntryIds(timelineEntries),
     retainedAssistantReplyEntryIds: retainedAssistantReplyEntryIds(timelineEntries),
-    resolve: m,
+    resolve,
   });
 }
 
@@ -1900,7 +1909,8 @@ export function deriveMessagesTimelineRows(
   },
   resolve: MessageResolver = m,
 ): MessagesTimelineRow[] {
-  const timelineEntries = timelineRowEntries(input);
+  const zenFolds = input.toolCallVisibility === "zen" ? deriveZenTurnFolds(input, resolve) : null;
+  const timelineEntries = timelineRowEntries(input, zenFolds);
   const embeddedResultRunIds = new Set<RunId>();
 
   for (const entry of timelineEntries) {
@@ -1963,18 +1973,17 @@ export function deriveMessagesTimelineRows(
   const runlessWorkActive = input.isWorking && input.runlessWorkActive === true;
 
   const foldsByAnchorEntryId =
-    input.toolCallVisibility === "zen"
-      ? new Map<string, TurnFold>()
-      : deriveTurnFolds({
-          timelineEntries: timelineEntries,
-          terminalAssistantMessageIds,
-          latestRun: input.latestRun ?? null,
-          unfoldedRunIds: new Set([...activeVisualResponseRunIds, ...failedRunIds]),
-          runlessWorkActive,
-          liveSubagentEntryIds,
-          retainedAssistantReplyEntryIds: retainedAssistantReplyIds,
-          resolve,
-        });
+    zenFolds ??
+    deriveTurnFolds({
+      timelineEntries: timelineEntries,
+      terminalAssistantMessageIds,
+      latestRun: input.latestRun ?? null,
+      unfoldedRunIds: new Set([...activeVisualResponseRunIds, ...failedRunIds]),
+      runlessWorkActive,
+      liveSubagentEntryIds,
+      retainedAssistantReplyEntryIds: retainedAssistantReplyIds,
+      resolve,
+    });
 
   const timelineEntryById = new Map(timelineEntries.map((entry) => [entry.id, entry]));
   const collapsedEntryIds = new Set<string>();

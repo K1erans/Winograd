@@ -10,6 +10,7 @@ import {
   waitingOnSubagentsLabel,
 } from "@t3tools/client-runtime/state/subagentRuntime";
 import { extractToolActivityPresentation } from "@t3tools/client-runtime/work-log/tool-presentation";
+import { workedTurnLabel, workingTurnLabel } from "@t3tools/client-runtime/work-log/turn-verb";
 import {
   turnItemDetailRevision,
   turnItemHasDetail,
@@ -1491,9 +1492,7 @@ function deriveThreadFeedRunFolds(
       ? duration
         ? resolve(msg("You stopped after {duration}", { duration }))
         : resolve(msg("You stopped this response"))
-      : duration
-        ? resolve(msg("Worked for {duration}", { duration }))
-        : resolve(msg("Worked"));
+      : workedTurnLabel(runId, duration, resolve);
 
     // The top row keeps the whole turn's time. Work after a steer folds under
     // its own row below that steer, keyed apart so each segment opens alone.
@@ -1750,6 +1749,42 @@ function zenKeepsActivity(activity: ThreadFeedActivity): boolean {
   );
 }
 
+type ThreadFeedSourceEntry = Exclude<
+  ThreadFeedEntry,
+  { readonly type: "run-fold" | "work-toggle" | "thinking" | "viewed-images" }
+>;
+
+/** Zen folds settled turns as Show all would, so each keeps its "{verb} for" row. */
+function deriveZenRunFolds(
+  feed: ReadonlyArray<ThreadFeedEntry>,
+  start: number,
+  latestRun: ThreadFeedLatestRun | null,
+  runlessWorkActive: boolean,
+  resolve: MessageResolver,
+) {
+  const entries = feed
+    .slice(start)
+    .filter(
+      (entry): entry is ThreadFeedSourceEntry =>
+        entry.type !== "run-fold" &&
+        entry.type !== "work-toggle" &&
+        entry.type !== "thinking" &&
+        entry.type !== "viewed-images",
+    );
+
+  const settled = entries.map((entry, index) =>
+    settleSupersededReasoning(entry, index === entries.length - 1),
+  );
+
+  return deriveThreadFeedRunFolds(
+    settled,
+    latestRun,
+    runlessWorkActive,
+    failedFeedRunIds(settled, latestRun),
+    resolve,
+  );
+}
+
 function activityGroupForVisibility(
   entry: ThreadFeedActivityGroup,
   visibility: ToolCallVisibility,
@@ -1851,34 +1886,6 @@ function zenAnswerMessageIds(
   );
 }
 
-function liveAnswerPreview(feed: ReadonlyArray<ThreadFeedEntry>): string | null {
-  for (let index = feed.length - 1; index >= 0; index -= 1) {
-    const entry = feed[index]!;
-
-    if (startsResponse(entry)) return null;
-
-    const texts = Match.value(entry).pipe(
-      Match.when({ type: "message" }, ({ message }) =>
-        message.role === "assistant" ? [message.text] : [],
-      ),
-      Match.when({ type: "activity-group" }, ({ activities }) =>
-        activities.flatMap((activity) =>
-          activity.workEntry.itemType === "reasoning" ? [activity.workEntry.detail ?? ""] : [],
-        ),
-      ),
-      Match.orElse(() => []),
-    );
-
-    for (let textIndex = texts.length - 1; textIndex >= 0; textIndex -= 1) {
-      const line = compactWorkEntryText(liveThoughtLine(texts[textIndex]!));
-
-      if (line !== "") return line;
-    }
-  }
-
-  return null;
-}
-
 export interface ThreadFeedDisplay {
   readonly toolCallVisibility: ToolCallVisibility;
   readonly revealedMessageId: MessageId | null;
@@ -1950,6 +1957,15 @@ export function deriveThreadFeedPresentation(
     ? zenAnswerMessageIds(feed, start, answering, answering ? activeRunId : null)
     : null;
 
+  const zenFolds = zen
+    ? deriveZenRunFolds(feed, start, latestRun, isWorking && runlessWorkActive, resolve)
+    : null;
+
+  // Folded work stays unfiltered so expanding the fold shows the whole turn.
+  const zenFoldedIds = new Set(
+    [...(zenFolds?.values() ?? [])].flatMap((fold) => [...fold.hiddenEntryIds]),
+  );
+
   for (let index = start; index < feed.length; index += 1) {
     let entry = feed[index]!;
 
@@ -1967,7 +1983,9 @@ export function deriveThreadFeedPresentation(
       lastEntryByRun.set(runId, index);
     }
 
-    if (entry.type === "activity-group" && toolCallVisibility !== "showAll") {
+    if (zenFoldedIds.has(entry.id)) {
+      // Kept whole; the fold collapses it.
+    } else if (entry.type === "activity-group" && toolCallVisibility !== "showAll") {
       const shown = activityGroupForVisibility(entry, toolCallVisibility);
 
       if (shown === null) continue;
@@ -2014,15 +2032,15 @@ export function deriveThreadFeedPresentation(
     }
   }
 
-  const foldsByAnchorId = zen
-    ? new Map<string, ThreadFeedRunFold>()
-    : deriveThreadFeedRunFolds(
-        sourceFeed,
-        latestRun,
-        isWorking && runlessWorkActive,
-        failedRunIds,
-        resolve,
-      );
+  const foldsByAnchorId =
+    zenFolds ??
+    deriveThreadFeedRunFolds(
+      sourceFeed,
+      latestRun,
+      isWorking && runlessWorkActive,
+      failedRunIds,
+      resolve,
+    );
 
   const collapsedEntryIds = new Set<string>();
 
@@ -2033,7 +2051,7 @@ export function deriveThreadFeedPresentation(
   }
 
   // The working run's fold row shows its live timer where "Worked for" lands once it settles.
-  // Zen never folds, so it keeps only the Thinking row.
+  // Zen folds only settled turns, so a working one keeps only the Thinking row.
   // Runless work folds under its prompt's key once it settles, so the live row takes that key.
   const runlessPrompt =
     activeRunId === null && runlessWorkActive
@@ -2203,7 +2221,7 @@ export function deriveThreadFeedPresentation(
         waitingOn > 0
           ? waitingOnSubagentsLabel(waitingOn, resolve)
           : zen
-            ? liveAnswerPreview(feed)
+            ? workingTurnLabel(activeRunId, resolve)
             : null,
         latestRun?.providerStartingLabelMsg === undefined
           ? latestRun?.providerStartingLabel
@@ -2325,7 +2343,7 @@ function runningSubagentsAtRunTail(feed: ReadonlyArray<ThreadFeedEntry>, runId: 
 let cachedLiveRunFoldRow: Extract<ThreadFeedEntry, { readonly type: "run-fold" }> | null = null;
 
 function liveRunFoldRow(runId: RunId, startedAt: string, resolve: MessageResolver) {
-  const label = resolve(msg("Working"));
+  const label = workingTurnLabel(runId, resolve);
 
   if (
     cachedLiveRunFoldRow?.runId !== runId ||
