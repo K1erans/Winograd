@@ -30,7 +30,7 @@ import {
 import * as DateTime from "effect/DateTime";
 import { Match, Predicate } from "effect";
 import { Atom, AsyncResult } from "effect/reactivity";
-import { beforeEach, describe, expect, it, onTestFinished, vi } from "vite-plus/test";
+import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 
 import "~/index.css";
@@ -280,7 +280,7 @@ function setup({
 // These tests exercise tool rows, which the shipped default (Hide all) folds away.
 const TEST_CLIENT_SETTINGS = { ...DEFAULT_CLIENT_SETTINGS, toolCallVisibility: "showAll" as const };
 
-beforeEach(() => __setClientSettingsForTests(TEST_CLIENT_SETTINGS));
+__setClientSettingsForTests(TEST_CLIENT_SETTINGS);
 
 const TASK_ID = ScheduledTaskId.make("task-1");
 const AUTOMATION_PROMPT = "Triage the inbox\n\nLabel every new issue and close duplicates.";
