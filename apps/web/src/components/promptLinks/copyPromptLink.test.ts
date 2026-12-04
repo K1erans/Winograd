@@ -2,14 +2,37 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { ComposerContextId, EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 import { parseNewThreadLink } from "@t3tools/shared/promptLinks";
-import { describe, expect, it } from "vite-plus/test";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { useComposerDraftStore } from "~/composerDraftStore";
 
-import { composerPromptLink } from "./copyPromptLink";
+import { composerPromptLink, promptLinkFor } from "./copyPromptLink";
 
 describe("composerPromptLink", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  const input = (target: ReturnType<typeof scopeThreadRef>) => ({
+    target,
+    project: undefined,
+    providers: [],
+    threadModelSelection: null,
+    threadStarted: false,
+    withContext: false,
+  });
+
+  it("offers no prompt link when no hosted app is configured", () => {
+    vi.stubEnv("VITE_HOSTED_APP_URL", "");
+    const target = scopeThreadRef(EnvironmentId.make("env-1"), ThreadId.make("thread-2"));
+    useComposerDraftStore.getState().setPrompt(target, "Fix the build");
+
+    expect(composerPromptLink(input(target))).toBeNull();
+    expect(promptLinkFor("Fix the build")).toBeNull();
+  });
+
   it("shares a draft's context chips as their labels, as a sent message's link does", () => {
+    vi.stubEnv("VITE_HOSTED_APP_URL", "https://hosted.example.test");
     const target = scopeThreadRef(EnvironmentId.make("env-1"), ThreadId.make("thread-1"));
 
     const image = formatComposerContextReference({

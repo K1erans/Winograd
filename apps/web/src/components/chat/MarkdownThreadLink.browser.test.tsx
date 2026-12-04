@@ -28,15 +28,13 @@ interface ThreadLinkStubs {
   connected: Array<string>;
 }
 
-const state = vi.hoisted(
-  (): ThreadLinkStubs => ({
-    reply: null,
-    remote: null,
-    cached: null,
-    linked: new Map(),
-    connected: [],
-  }),
-);
+const state = vi.hoisted((): ThreadLinkStubs => ({
+  reply: null,
+  remote: null,
+  cached: null,
+  linked: new Map(),
+  connected: [],
+}));
 
 vi.mock(import("../../state/entities"), () => ({
   // SAFETY: the stub keeps the hook's call shape; tests store whatever shell each case needs.
@@ -351,7 +349,7 @@ it("keeps a linked environment thread label when copying a table", async () => {
   const table = screen.container.querySelector("table")!;
   expect(serializeTableElementToCsv(table)).toBe("Thread,Status\nLinked thread,ready");
   expect(serializeTableElementToMarkdown(table)).toBe(
-    "| Thread | Status |\n| --- | --- |\n| [Linked thread](https://app.t3.codes/threads/linked-vm/there) | ready |",
+    "| Thread | Status |\n| --- | --- |\n| [Linked thread](t3-thread://v2/linked-vm/there) | ready |",
   );
   expect(serializeTableElementToHtml(table)).toContain(">Linked thread</td>");
 });

@@ -10,6 +10,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import type * as Types from "effect/Types";
@@ -18,6 +19,7 @@ import packageJson from "../../package.json" with { type: "json" };
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import { resolveServerInstallation } from "../cli/invocation.ts";
 import { readAgentActivityPublishingActive } from "../cloud/config.ts";
+import { hostedAppUrlConfig } from "../cloud/publicConfig.ts";
 import { resolveServerSelfUpdateCapability } from "../cloud/selfUpdate.ts";
 import { resolveServiceLauncherMode } from "../cloud/serviceLauncherClient.ts";
 import * as ServerConfig from "../config.ts";
@@ -220,6 +222,8 @@ export const make = Effect.gen(function* () {
 
   const databaseMigration = databaseMigrationHead(serverConfig.dbPath);
 
+  const hostedAppUrl = yield* hostedAppUrlConfig.pipe(Effect.orElseSucceed(Option.none));
+
   const capabilities: Types.Mutable<ExecutionEnvironmentDescriptor["capabilities"]> = {
     repositoryIdentity: true,
     connectionProbe: true,
@@ -295,11 +299,12 @@ export const make = Effect.gen(function* () {
     linkPairingForLink: true,
     mcpApprovalCodes: true,
     peerLinkPairingCodes: true,
-    mcpHostedApproval: true,
     shellThreadFamilies: true,
     shellOlderSettled: true,
     agentFeedback: true,
   };
+
+  if (Option.isSome(hostedAppUrl)) capabilities.mcpHostedApproval = true;
 
   if (hostPlatform === "darwin") capabilities.fastWorktreeCheckout = true;
 

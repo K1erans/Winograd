@@ -1008,7 +1008,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     id: "mobile-app",
     title: msg("Mobile app"),
     to: "/settings/about",
-    searchTerms: [msg("phone tablet iPhone iPad iOS Android App Store Google Play QR")],
+    searchTerms: [msg("phone tablet iPhone iPad iOS Android")],
   },
   {
     id: "welcome-page",
@@ -1021,7 +1021,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     id: "privacy-policy",
     title: msg("Privacy policy"),
     to: "/settings/about",
-    searchTerms: [msg("telemetry analytics usage data tracking legal opt out")],
+    searchTerms: [msg("privacy data handling legal")],
   },
   {
     id: "telemetry-export",

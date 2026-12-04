@@ -622,10 +622,15 @@ export const pairCommand = Command.make("pair", {
             ? ` --base-dir ${hostShellWord(platform, explicitBaseDir)}`
             : "";
 
+        const serverVersion = target.descriptor.serverVersion;
+
         return yield* new IncompatibleServerProtocolError({
-          serverVersion: target.descriptor.serverVersion,
+          serverVersion,
           serverProtocolVersion,
-          pairCommand: `npx t3@${target.descriptor.serverVersion} pair${baseDirArgs}`,
+          pairCommand:
+            platform === "win32"
+              ? `$env:T3CODE_VERSION='${serverVersion}'; irm https://winograd.computer/install.ps1 | iex; wino pair${baseDirArgs}`
+              : `curl -fsSL https://winograd.computer/install.sh | T3CODE_VERSION=${serverVersion} sh && wino pair${baseDirArgs}`,
         });
       }
 

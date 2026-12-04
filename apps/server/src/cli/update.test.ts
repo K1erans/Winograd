@@ -59,7 +59,7 @@ it.effect("authenticates each release page until the requested channel is found"
     const httpClient = HttpClient.make((request) => {
       const url = new URL(request.url);
       assert.equal(url.origin, "https://api.github.com");
-      assert.equal(url.pathname, "/repos/pingdotgg/t3code/releases");
+      assert.equal(url.pathname, "/repos/K1erans/Winograd/releases");
       assert.equal(request.headers.accept, "application/vnd.github+json");
       assert.equal(request.headers.authorization, "Bearer gh-token");
       const page = url.searchParams.get("page") ?? "";
@@ -723,7 +723,7 @@ it.layer(NodeServices.layer)("wino update checks the database before switching",
       launcherProtocol: 3,
       preflight: preflightOutput("", 1),
       failure:
-        "t3@0.1.8 could not confirm it supports this database (its check exited with code 1), so t3 did not switch to it.",
+        "wino 0.1.8 could not confirm it supports this database (its check exited with code 1), so wino did not switch to it.",
     },
     {
       // Newer builds keep accepting the current launcher protocol, which may drop 3.

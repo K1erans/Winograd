@@ -1,3 +1,4 @@
+import { clerkFrontendApiHostnameFromPublishableKey } from "../../packages/shared/src/relayAuth.ts";
 import type { ExpoConfig } from "expo/config";
 
 import { BRAND_ASSET_PATHS } from "../../scripts/lib/brand-assets.ts";
@@ -28,6 +29,18 @@ const observeEndpointUrl = repoEnv.T3CODE_RELAY_URL?.trim()
   ? new URL("/v1/mobile/observe", repoEnv.T3CODE_RELAY_URL.trim()).toString()
   : "https://observe.invalid";
 
+// Bring-your-own Clerk: the passkey relying party is the key's frontend API host, and no key means none.
+const clerkPublishableKey = repoEnv.EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY?.trim();
+
+const relyingParty = clerkPublishableKey
+  ? clerkFrontendApiHostnameFromPublishableKey(clerkPublishableKey)
+  : undefined;
+
+// Bring-your-own Expo account: without a project id the build has no EAS identity and no OTA updates.
+const easProjectId = repoEnv.EAS_PROJECT_ID?.trim() || undefined;
+const expoOwner = repoEnv.EXPO_OWNER?.trim() || undefined;
+const appleTeamId = repoEnv.EXPO_APPLE_TEAM_ID?.trim() || undefined;
+
 const fromRepoRoot = (relativePath: string) => `../../${relativePath}`;
 const androidAdaptiveForeground = "./assets/android-icon-foreground.png";
 
@@ -37,7 +50,7 @@ if (
     !IOS_BUNDLE_IDENTIFIER_PATTERN.test(personalTeamBundleIdentifier))
 ) {
   throw new Error(
-    "T3CODE_IOS_PERSONAL_TEAM_BUNDLE_ID must be a reverse-DNS identifier such as com.example.t3code when T3CODE_IOS_PERSONAL_TEAM=1.",
+    "T3CODE_IOS_PERSONAL_TEAM_BUNDLE_ID must be a reverse-DNS identifier such as com.example.winograd when T3CODE_IOS_PERSONAL_TEAM=1.",
   );
 }
 
@@ -84,25 +97,22 @@ const VARIANT_CONFIG = {
   development: {
     appName: "Winograd Dev",
     scheme: "t3code-dev",
-    iosBundleIdentifier: "com.t3tools.t3code.dev",
-    androidPackage: "com.t3tools.t3code.dev",
-    relyingParty: "clerk.t3.codes",
+    iosBundleIdentifier: "computer.winograd.dev",
+    androidPackage: "computer.winograd.dev",
     assets: DEVELOPMENT_ASSETS,
   },
   preview: {
     appName: "Winograd Preview",
     scheme: "t3code-preview",
-    iosBundleIdentifier: "com.t3tools.t3code.preview",
-    androidPackage: "com.t3tools.t3code.preview",
-    relyingParty: "clerk.t3.codes",
+    iosBundleIdentifier: "computer.winograd.preview",
+    androidPackage: "computer.winograd.preview",
     assets: PREVIEW_ASSETS,
   },
   production: {
     appName: "Winograd",
     scheme: "t3code",
-    iosBundleIdentifier: "com.t3tools.t3code",
-    androidPackage: "com.t3tools.t3code",
-    relyingParty: "clerk.t3.codes",
+    iosBundleIdentifier: "computer.winograd",
+    androidPackage: "computer.winograd",
     assets: RELEASE_ASSETS,
   },
 } as const;
@@ -121,9 +131,6 @@ function resolveAppVariant(value: string | undefined): AppVariant {
 }
 
 const variant = VARIANT_CONFIG[APP_VARIANT];
-
-// Copied thread links open the app. app.t3.codes/.well-known lists every variant's identifiers.
-const HOSTED_APP_HOST = "app.t3.codes";
 
 const iosBundleIdentifier = isIosPersonalTeamBuild
   ? personalTeamBundleIdentifier!
@@ -261,6 +268,69 @@ const androidGoogleServices = repoEnv.T3CODE_ANDROID_GOOGLE_SERVICES_FILE
   ? { googleServicesFile: repoEnv.T3CODE_ANDROID_GOOGLE_SERVICES_FILE }
   : undefined;
 
+const updates: NonNullable<ExpoConfig["updates"]> = {
+  enabled: Boolean(easProjectId) && repoEnv.T3CODE_MOBILE_UPDATES_ENABLED !== "0",
+  checkAutomatically: "ON_LOAD",
+  fallbackToCacheTimeout: 0,
+};
+
+if (easProjectId) {
+  updates.url = `https://u.expo.dev/${easProjectId}`;
+}
+
+// Winograd ships no hosted web app, so only the builder's Clerk frontend API is an associated domain.
+const associatedDomains = relyingParty
+  ? [`applinks:${relyingParty}`, `webcredentials:${relyingParty}`]
+  : undefined;
+
+const ios: NonNullable<ExpoConfig["ios"]> = {
+  icon: variant.assets.iosIcon,
+  supportsTablet: true,
+  requireFullScreen: process.env.T3_SHOWCASE_CAPTURE_BUILD === "1",
+  bundleIdentifier: iosBundleIdentifier,
+  ...(associatedDomains && { associatedDomains }),
+  entitlements: {
+    "keychain-access-groups": [`$(AppIdentifierPrefix)${variant.iosBundleIdentifier}`],
+  },
+  infoPlist: {
+    UISupportedInterfaceOrientations: [
+      "UIInterfaceOrientationPortrait",
+      "UIInterfaceOrientationLandscapeLeft",
+      "UIInterfaceOrientationLandscapeRight",
+    ],
+    NSAppTransportSecurity: {
+      NSAllowsArbitraryLoads: true,
+    },
+    NSLocalNetworkUsageDescription:
+      "Allow Winograd to connect to Winograd servers on your local network or tailnet.",
+    // Built with the iOS 27 SDK, only view controllers can hide or style the status bar.
+    UIViewControllerBasedStatusBarAppearance: true,
+    NSPhotoLibraryAddUsageDescription: "Allow Winograd to save images to your photo library.",
+    // System picture in picture needs background audio to start and survive outside the app.
+    UIBackgroundModes: ["audio"],
+    ITSAppUsesNonExemptEncryption: false,
+    ...showcaseCaptureInfoPlist,
+  },
+};
+
+// Set EXPO_APPLE_TEAM_ID to avoid the Personal Team fallback: it cannot sign App Groups, Apple sign-in or push entitlements.
+if (appleTeamId) {
+  ios.appleTeamId = appleTeamId;
+}
+
+interface EasExtra {
+  projectId?: string;
+  observe: { endpointUrl: string };
+}
+
+const eas: EasExtra = {
+  observe: { endpointUrl: observeEndpointUrl },
+};
+
+if (easProjectId) {
+  eas.projectId = easProjectId;
+}
+
 const config: ExpoConfig = {
   name: variant.appName,
   slug: "t3-code",
@@ -274,47 +344,8 @@ const config: ExpoConfig = {
   orientation: "portrait",
   icon: variant.assets.appIcon,
   userInterfaceStyle: "automatic",
-  updates: {
-    enabled: repoEnv.T3CODE_MOBILE_UPDATES_ENABLED !== "0",
-    url: "https://u.expo.dev/d763fcb8-d37c-41ea-a773-b54a0ab4a454",
-    checkAutomatically: "ON_LOAD",
-    fallbackToCacheTimeout: 0,
-  },
-  ios: {
-    icon: variant.assets.iosIcon,
-    supportsTablet: true,
-    requireFullScreen: process.env.T3_SHOWCASE_CAPTURE_BUILD === "1",
-    bundleIdentifier: iosBundleIdentifier,
-    // Avoid Personal Team fallback: it cannot sign App Groups, Apple sign-in or push entitlements.
-    appleTeamId: "ARK85ZXQ4Z",
-    associatedDomains: [
-      `applinks:${variant.relyingParty}`,
-      `webcredentials:${variant.relyingParty}`,
-      `applinks:${HOSTED_APP_HOST}`,
-    ],
-    entitlements: {
-      "keychain-access-groups": [`$(AppIdentifierPrefix)${variant.iosBundleIdentifier}`],
-    },
-    infoPlist: {
-      UISupportedInterfaceOrientations: [
-        "UIInterfaceOrientationPortrait",
-        "UIInterfaceOrientationLandscapeLeft",
-        "UIInterfaceOrientationLandscapeRight",
-      ],
-      NSAppTransportSecurity: {
-        NSAllowsArbitraryLoads: true,
-      },
-      NSLocalNetworkUsageDescription:
-        "Allow Winograd to connect to Winograd servers on your local network or tailnet.",
-      // Built with the iOS 27 SDK, only view controllers can hide or style the status bar.
-      UIViewControllerBasedStatusBarAppearance: true,
-      NSPhotoLibraryAddUsageDescription: "Allow Winograd to save images to your photo library.",
-      // System picture in picture needs background audio to start and survive outside the app.
-      UIBackgroundModes: ["audio"],
-      ITSAppUsesNonExemptEncryption: false,
-      ...showcaseCaptureInfoPlist,
-    },
-  },
+  updates,
+  ios,
   android: {
     icon: variant.assets.appIcon,
     package: variant.androidPackage,
@@ -335,14 +366,6 @@ const config: ExpoConfig = {
     predictiveBackGestureEnabled: true,
     // expo-sensors declares this for its pedometer, which the app does not use.
     blockedPermissions: ["android.permission.ACTIVITY_RECOGNITION"],
-    intentFilters: [
-      {
-        action: "VIEW",
-        autoVerify: true,
-        data: [{ scheme: "https", host: HOSTED_APP_HOST, pathPrefix: "/threads/" }],
-        category: ["BROWSABLE", "DEFAULT"],
-      },
-    ],
   },
   web: {
     favicon: variant.assets.appIcon,
@@ -523,20 +546,20 @@ const config: ExpoConfig = {
     EXPO_PUBLIC_CLERK_GOOGLE_ANDROID_CLIENT_ID: repoEnv.EXPO_PUBLIC_CLERK_GOOGLE_ANDROID_CLIENT_ID,
     EXPO_PUBLIC_CLERK_GOOGLE_IOS_URL_SCHEME: repoEnv.EXPO_PUBLIC_CLERK_GOOGLE_IOS_URL_SCHEME,
     observability: {
-      tracesUrl: repoEnv.EXPO_PUBLIC_OTLP_TRACES_URL ?? "https://api.axiom.co/v1/traces",
+      tracesUrl: repoEnv.EXPO_PUBLIC_OTLP_TRACES_URL ?? null,
       tracesDataset: repoEnv.EXPO_PUBLIC_OTLP_TRACES_DATASET ?? null,
       tracesToken: repoEnv.EXPO_PUBLIC_OTLP_TRACES_TOKEN ?? null,
     },
-    eas: {
-      projectId: "d763fcb8-d37c-41ea-a773-b54a0ab4a454",
-      observe: { endpointUrl: observeEndpointUrl },
-    },
+    eas,
   },
-  owner: "pingdotgg",
   experiments: {
     // Metro only runs babel-plugin-react-compiler when this is set; see src/reactCompilerCoverage.test.ts.
     reactCompiler: true,
   },
 };
+
+if (expoOwner) {
+  config.owner = expoOwner;
+}
 
 export default config;

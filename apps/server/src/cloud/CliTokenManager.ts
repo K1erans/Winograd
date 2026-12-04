@@ -287,6 +287,15 @@ export class CloudCliAuthorizationDeniedError extends Schema.TaggedError<CloudCl
   }
 }
 
+export class CloudCliHostedAppNotConfiguredError extends Schema.TaggedError<CloudCliHostedAppNotConfiguredError>()(
+  "CloudCliHostedAppNotConfiguredError",
+  {},
+) {
+  override get message(): string {
+    return "T3 Connect login needs a hosted web app. Set T3CODE_HOSTED_APP_URL to its origin; Winograd ships none.";
+  }
+}
+
 export const CloudCliTokenManagerError = Schema.Union([
   CloudCliCredentialRemovalError,
   CloudCliCredentialRefreshError,
@@ -294,6 +303,7 @@ export const CloudCliTokenManagerError = Schema.Union([
   CloudCliAuthorizationError,
   CloudCliAuthorizationTimeoutError,
   CloudCliAuthorizationDeniedError,
+  CloudCliHostedAppNotConfiguredError,
 ]);
 
 export type CloudCliTokenManagerError = typeof CloudCliTokenManagerError.Type;
@@ -574,7 +584,11 @@ export const make = Effect.gen(function* () {
 
   const login = Effect.fn("cloud.cli_token.login")(function* () {
     const metadata = yield* cloudCliOAuthConfig;
-    const hostedAppUrl = yield* hostedAppUrlConfig;
+    const configuredHostedAppUrl = yield* hostedAppUrlConfig;
+
+    if (Option.isNone(configuredHostedAppUrl))
+      return yield* new CloudCliHostedAppNotConfiguredError();
+    const hostedAppUrl = configuredHostedAppUrl.value;
     const { verifier, challenge, state } = yield* makePkceRequest;
     const callback = yield* Deferred.make<string>();
 
@@ -706,7 +720,10 @@ export const make = Effect.gen(function* () {
         : authorization;
     }).pipe(
       Effect.mapError((cause) =>
-        Terminal.isQuitError(cause) ? cause : new CloudCliAuthorizationError({ cause }),
+        Terminal.isQuitError(cause) ||
+        Predicate.isTagged(cause, "CloudCliHostedAppNotConfiguredError")
+          ? cause
+          : new CloudCliAuthorizationError({ cause }),
       ),
       Effect.provide(services),
     ),

@@ -160,7 +160,7 @@ export const hashBundle = Effect.fn("hashBundle")(function* (root: string) {
 
 type FileSystemError = import("effect/PlatformError").PlatformError;
 
-const bundleId = "com.t3tools.t3code.dev";
+const bundleId = "computer.winograd.dev";
 
 const roots = Effect.gen(function* () {
   const path = yield* Path.Path;
@@ -1023,7 +1023,7 @@ const buildOnBlacksmith = Effect.fn("nativeClient.buildOnBlacksmith")(
       return false;
 
     if (!(yield* isCommandAvailable("gh"))) return false;
-    const repository = environment.T3_NATIVE_CLIENT_REPOSITORY ?? "pingdotgg/t3code";
+    const repository = environment.T3_NATIVE_CLIENT_REPOSITORY ?? "K1erans/Winograd";
     const { repo } = yield* roots;
     const sha = yield* command("git", ["rev-parse", "HEAD"], false, repo);
 

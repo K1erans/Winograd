@@ -568,7 +568,7 @@ const decodeHostSetup = (reason: string): PreviewStreamHostSetup => {
     }
   } catch {}
 
-  return { need: "sandbox", command: "sudo npx t3 browser setup" };
+  return { need: "sandbox", command: "sudo wino browser setup" };
 };
 
 export const previewStreamHostSetupMessage = (

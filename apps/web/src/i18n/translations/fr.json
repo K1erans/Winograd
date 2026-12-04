@@ -3194,7 +3194,6 @@
   "c646366e142ba05f": "L’état WSL de l’app desktop n’est pas disponible.",
   "228dcd284ea651b3": "Échec du chargement de l’état WSL.",
   "b08d105dd2553f8d": "Le projet n’est pas apparu dans l’app desktop.",
-  "bf45d68027d21097": "{organization} a désactivé les données d’utilisation du produit.",
   "d85822b18e9475df": "Géré par {organization}.",
   "a6dd531d58080010": "Connectez-vous à ce serveur pour vérifier les versions.",
   "314cdccee9c14774": "Ce serveur ne prend pas en charge les recherches dans le registre. Mettez-le à jour avant de changer de canal.",
@@ -6358,18 +6357,8 @@
   ],
   "216ab7514aea1d61": "Commencer sans agent",
   "501ce2d99da8bfd1": "Configurez un agent pour commencer.",
-  "bdb24b4f3e0e8a9b": [
-    "Winograd collecte des données d’utilisation du produit pseudonymisées pour améliorer l’app. Pour vous désinscrire, consultez la",
-    " ",
-    {
-      "t": "a",
-      "i": 1,
-      "c": "politique de confidentialité"
-    },
-    "."
-  ],
-  "b33f35083757b42c": [
-    "Consultez la",
+  "41c6250b2dcd5a71": [
+    "Winograd ne collecte aucune analyse d’utilisation du produit. Consultez la",
     " ",
     {
       "t": "a",
@@ -9202,10 +9191,8 @@
   "0be6b2546df12f66": "Arrêter",
   "7dbd7e8943e8931f": "Ouverture du microphone…",
   "efa31f38b611e912": "Impossible de lire cet enregistrement. Essayez de réenregistrer.",
-  "0cebac0a2a6bdc99": "iPhone et iPad",
   "d797c9687a256a50": "Connectez-vous à votre serveur depuis votre téléphone ou votre tablette.",
-  "c21858dee1b62639": "Lien {store}",
-  "cdcdc54a444a3636": "Scannez avec l’appareil photo de votre téléphone.",
+  "78bad7a7fdcb1449": "Obtenir l’app",
   "7ceff7ce96585e5a": [
     "Nous déconseillons de gérer plusieurs comptes ",
     {
@@ -10443,8 +10430,7 @@
   "c424bee294b9f778": "Cet environnement est géré par {organization}. Certains paramètres et fonctionnalités suivent sa politique.",
   "82d9538af590f58c": "Voyez vos agents, importez des projets et configurez votre téléphone.",
   "6a48fd0a37e725a1": "Mentions légales",
-  "34b33f1226859ee4": "Comment nous traitons vos données, y compris les données d’utilisation du produit pseudonymisées collectées par Winograd.",
-  "e741b1ab9396053a": "Comment nous traitons vos données. {telemetryOff}",
+  "f35e46b7c0278431": "Comment Winograd traite vos données. Il ne collecte aucune analyse d’utilisation du produit.",
   "d0112b2ee97d1a24": "Mentions relatives aux dépendances, ressources et outils facultatifs utilisés par Winograd.",
   "e39a57514be028e9": "Consulter",
   "7c0512387c3a42ea": "Stable",
@@ -12116,11 +12102,11 @@
   "0767c794edea8f03": "Commande t3",
   "46dd4dc08c1e552f": "cli terminal shell chemin installer ligne de commande",
   "86479042bae0e2db": "App mobile",
-  "dc2a999ca67ccf31": "téléphone tablette iPhone iPad iOS Android App Store Google Play QR",
+  "cd723c3ad25e5271": "téléphone tablette iPhone iPad iOS Android",
   "6310b97b04ef239f": "Page d’accueil",
   "df9fa3a9cb004b9b": "prise en main configuration premier lancement démarrer agents importer projets",
   "3188bc3b3c4508bc": "Politique de confidentialité",
-  "901a823214edc8c4": "télémétrie analytique données d’utilisation suivi mentions légales refuser",
+  "fccde938b48fb469": "confidentialité traitement des données mentions légales",
   "82136480255a5106": "OTel OTLP télémétrie export points de terminaison journaux traces métriques Grafana",
   "659d081051faf7ff": "journaux traces processus historique des ressources échecs spans cpu mémoire",
   "5eaeacfa9f82051a": "rapport bug problème wino équipe envoyer retour agents outils automatique à ma demande",

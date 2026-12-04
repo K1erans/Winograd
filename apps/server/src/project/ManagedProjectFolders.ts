@@ -209,7 +209,7 @@ function namedProjectReadme(name: string): string {
     "",
     `# ${name}`,
     "",
-    "Created in [Winograd](https://t3.codes).",
+    "Created in [Winograd](https://github.com/K1erans/Winograd).",
     "",
   ].join("\n");
 }

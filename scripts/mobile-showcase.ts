@@ -39,7 +39,7 @@ import { Predicate } from "effect";
 
 const REPO_ROOT = NodePath.resolve(NodePath.dirname(NodeURL.fileURLToPath(import.meta.url)), "..");
 const MOBILE_ROOT = NodePath.join(REPO_ROOT, "apps/mobile");
-const ANDROID_PACKAGE = "com.t3tools.t3code";
+const ANDROID_PACKAGE = "computer.winograd";
 const APP_SCHEME = "t3code";
 
 // Manifest flags update expo-dev-launcher preferences before loading, hiding dev chrome in captures.

@@ -19,7 +19,7 @@ const tools = {
   reloadHyprland: vi.fn<() => Promise<void>>(),
 };
 
-const appId = "com.t3tools.T3Code";
+const appId = "computer.Winograd";
 const install = { operation: "install", chooseFile: false } as const;
 const target = () => ({ desktop: "niri" as const, path, appId });
 

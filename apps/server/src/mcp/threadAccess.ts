@@ -44,7 +44,7 @@ const suggestedThreadId = (threadId: ThreadId) => {
   return encoded === rest ? null : ThreadId.make(`${delegatedTaskPrefix}${encoded}`);
 };
 
-// A pasted link (bare, Markdown, or hosted) names its thread; only this environment's can be read here.
+// A pasted link (bare or Markdown) names its thread; only this environment's can be read here.
 const candidateThreadIds = (threadId: ThreadId, environmentId: EnvironmentId) => {
   if (!hasThreadLinks(threadId)) {
     const suggested = suggestedThreadId(threadId);
