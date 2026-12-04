@@ -4969,7 +4969,9 @@ function ChatContentFrame({ embedded, children }: { embedded: boolean; children:
       {children}
     </div>
   ) : (
-    <WorkspaceFrame className="flex-row [[data-chat-column]:has([data-joins-frame-corner])_&]:rounded-tl-none!">
+    // The chat canvas fills this frame and paints the background itself, so the frame stays
+    // transparent: theme CSS that clears `[data-chat-canvas]` then shows what sits behind the app.
+    <WorkspaceFrame className="flex-row bg-transparent [[data-chat-column]:has([data-joins-frame-corner])_&]:rounded-tl-none!">
       {children}
     </WorkspaceFrame>
   );
