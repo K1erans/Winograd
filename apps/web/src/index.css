@@ -612,16 +612,36 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
 }
 
 @keyframes working-glyph {
-  0% { content: "·"; }
-  10% { content: "✢"; }
-  20% { content: "✳"; }
-  30% { content: "✶"; }
-  40% { content: "✻"; }
-  50% { content: "✽"; }
-  60% { content: "✻"; }
-  70% { content: "✶"; }
-  80% { content: "✳"; }
-  90% { content: "✢"; }
+  0% {
+    content: "·";
+  }
+  10% {
+    content: "✢";
+  }
+  20% {
+    content: "✳";
+  }
+  30% {
+    content: "✶";
+  }
+  40% {
+    content: "✻";
+  }
+  50% {
+    content: "✽";
+  }
+  60% {
+    content: "✻";
+  }
+  70% {
+    content: "✶";
+  }
+  80% {
+    content: "✳";
+  }
+  90% {
+    content: "✢";
+  }
 }
 
 /* Swaps one glyph about eight times a second: a tiny repaint, paused off screen like the shimmer. */
