@@ -5626,7 +5626,7 @@ describe("OpenCodeAdapterV2", () => {
   it.effect("adopts the handed-over provider thread identity on session create", () =>
     Effect.gen(function* () {
       let createCount = 0;
-      const createInputs: Array<unknown> = [];
+      const createInputs: Array<SessionCreateInput> = [];
 
       const fakeClient = fakeOpenCodeClient({
         event: {
@@ -5733,6 +5733,25 @@ describe("OpenCodeAdapterV2", () => {
       for (const input of createInputs) {
         assert.notProperty(input, "title");
       }
+
+      yield* session.ensureThread({
+        threadId,
+        modelSelection,
+        runtimePolicy: runtimePolicy("full-access", { disabledSkills: ["alpha"] }),
+      });
+
+      assert.isTrue(
+        createInputs
+          .at(-1)
+          ?.permission?.some(
+            (rule) =>
+              rule.permission === "skill" && rule.pattern === "alpha" && rule.action === "deny",
+          ),
+      );
+
+      assert.isFalse(
+        createInputs[0]?.permission?.some((rule) => rule.permission === "skill") ?? true,
+      );
     }).pipe(
       Effect.scoped,
       Effect.provide(
@@ -5744,6 +5763,30 @@ describe("OpenCodeAdapterV2", () => {
       ),
     ),
   );
+
+  it("denies each skill turned off in Settings after every allow, for children too", () => {
+    const skillAction = (rules: ReturnType<typeof openCodePermissionRules>, name: string) =>
+      rules.findLast(
+        (rule) =>
+          (rule.permission === "*" || rule.permission === "skill") &&
+          (rule.pattern === "*" || rule.pattern === name),
+      )?.action;
+
+    for (const mode of ["approval-required", "auto-accept-edits", "full-access"] as const) {
+      const policy = runtimePolicy(mode, { disabledSkills: ["alpha"] });
+      const rules = openCodePermissionRules(policy);
+      assert.equal(skillAction(rules, "alpha"), "deny");
+      assert.equal(skillAction(rules, "beta"), "allow");
+
+      assert.equal(skillAction(openCodeChildPermissionRules(policy, []), "alpha"), "deny");
+    }
+
+    assert.isFalse(
+      openCodePermissionRules(runtimePolicy("approval-required")).some(
+        (rule) => rule.permission === "skill" && rule.pattern !== "*",
+      ),
+    );
+  });
 
   it("maps runtime modes to safe OpenCode permission rules", () => {
     const approvalRequired = openCodePermissionRules(runtimePolicy("approval-required"));

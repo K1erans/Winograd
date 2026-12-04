@@ -9,6 +9,7 @@ export const T3_MCP_BEARER_ENV = "T3_MCP_BEARER_TOKEN";
 export const T3_PI_RUNTIME_MODE_ENV = "T3_PI_RUNTIME_MODE";
 export const T3_PI_MCP_EXTENSION_PATH_ENV = "T3_PI_MCP_EXTENSION_PATH";
 export const PI_T3_SERVICE_TIER_COMMAND = "t3-service-tier";
+export const PI_T3_DISABLED_SKILLS_COMMAND = "t3-disabled-skills";
 
 // These tools trigger file-change approvals, bypassed by Auto-accept edits.
 export const PI_FILE_CHANGE_TOOLS = ["edit", "write"] as const;
@@ -27,6 +28,7 @@ const EXTENSION_PATH_ENV = ${JSON.stringify(T3_PI_MCP_EXTENSION_PATH_ENV)};
 const ORCHESTRATION_INSTRUCTIONS = ${JSON.stringify(T3_CODE_ORCHESTRATION_INSTRUCTIONS.trim())};
 const PULL_REQUEST_LINKING_INSTRUCTIONS = ${JSON.stringify(PULL_REQUEST_LINKING_INSTRUCTIONS)};
 const SERVICE_TIER_COMMAND = ${JSON.stringify(PI_T3_SERVICE_TIER_COMMAND)};
+const DISABLED_SKILLS_COMMAND = ${JSON.stringify(PI_T3_DISABLED_SKILLS_COMMAND)};
 const PROTOCOL = "2025-06-18";
 const READ_ONLY_TOOLS = new Set(["read", "grep", "find", "ls"]);
 const FILE_CHANGE_TOOLS = new Set(${JSON.stringify(PI_FILE_CHANGE_TOOLS)});
@@ -267,6 +269,22 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
     );
   });
 
+  // T3 sends the skills turned off in Settings as a JSON array before each turn; their chips stay plain text.
+  let disabledSkills = new Set<string>();
+  pi.registerCommand(DISABLED_SKILLS_COMMAND, {
+    description: "Set the skills Winograd will not expand from chips",
+    handler: async (args) => {
+      try {
+        const names: unknown = JSON.parse(args.trim() || "[]");
+        disabledSkills = new Set(
+          Array.isArray(names) ? names.filter((name) => typeof name === "string") : [],
+        );
+      } catch {
+        disabledSkills = new Set();
+      }
+    },
+  });
+
   // Keep skill chips in the request. Pi expands only one leading /skill:
   // command, so use its own frontmatter loader for every selected chip here.
   pi.on("input", async (event, ctx) => {
@@ -277,7 +295,7 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
     const blocks: string[] = [];
     for (const match of event.text.matchAll(/(^|\\s)\\$([^\\s]+)(?=\\s|$)/g)) {
       const name = match[2];
-      if (name === undefined || seen.has(name)) continue;
+      if (name === undefined || seen.has(name) || disabledSkills.has(name)) continue;
       const command = commands.find((candidate) => candidate.name === "skill:" + name);
       if (command === undefined) continue;
       seen.add(name);

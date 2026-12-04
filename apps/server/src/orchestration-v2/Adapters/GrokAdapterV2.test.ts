@@ -42,6 +42,7 @@ import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderS
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as RuntimePolicy from "../RuntimePolicy.ts";
 import * as WorkspaceFolders from "../../workspace/WorkspaceFolders.ts";
+import * as ServerConfig from "../../config.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import { acpPermissionDisposition } from "@t3tools/provider-acp/server/clientPolicy";
 import { acpCompletedTurnShouldTerminalizeTool } from "@t3tools/provider-acp/server/adapter";
@@ -395,6 +396,11 @@ describe("Grok launch permission mode", () => {
         Effect.provide(
           RuntimePolicy.layerFromProjectStore.pipe(
             Layer.provide(ServerSettings.layerTest()),
+            Layer.provide(
+              ServerConfig.layerTest(process.cwd(), { prefix: "grok-launch-test" }).pipe(
+                Layer.provide(NodeServices.layer),
+              ),
+            ),
             Layer.provide(
               Layer.mock(WorkspaceFolders.WorkspaceFolders)({
                 forThread: () => Effect.succeed({ folders: [], extraRoots: [] }),

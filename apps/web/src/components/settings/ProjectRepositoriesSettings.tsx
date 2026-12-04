@@ -17,7 +17,7 @@ import {
 } from "@t3tools/contracts";
 import { FolderIcon, PlusIcon } from "lucide-react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
-import { useId, useState } from "react";
+import { type ReactNode, useId, useState } from "react";
 
 import { checkProjectAccess, reportProjectFailure } from "../../hooks/useProjectGroupUpdate";
 import type { SidebarProjectGroupMember } from "../../sidebarProjectGrouping";
@@ -265,7 +265,8 @@ function CheckoutRepositories({ member }: { member: SidebarProjectGroupMember })
   );
 }
 
-function AddTrackedFolderDialog(props: {
+/** Picks a folder on the environment's machine, browsing it over the connection. */
+export function AddTrackedFolderDialog(props: {
   readonly environmentId: EnvironmentId;
   readonly workspaceRoot: string;
   readonly platform: string;
@@ -273,6 +274,11 @@ function AddTrackedFolderDialog(props: {
   readonly busy: boolean;
   readonly onAdd: (folder: ProjectTrackedFolder) => void;
   readonly onClose: () => void;
+  readonly copy?: {
+    readonly title: ReactNode;
+    readonly description: ReactNode;
+    readonly submit: ReactNode;
+  };
 }) {
   const inputId = useId();
 
@@ -327,11 +333,11 @@ function AddTrackedFolderDialog(props: {
           }}
         >
           <DialogHeader>
-            <DialogTitle>
-              <T>Add folder</T>
-            </DialogTitle>
+            <DialogTitle>{props.copy?.title ?? <T>Add folder</T>}</DialogTitle>
             <DialogDescription>
-              <T>Track a repository or folder anywhere on this project's machine.</T>
+              {props.copy?.description ?? (
+                <T>Track a repository or folder anywhere on this project's machine.</T>
+              )}
             </DialogDescription>
             <div className="flex flex-col gap-2 pt-1">
               <Label htmlFor={inputId}>
@@ -395,7 +401,7 @@ function AddTrackedFolderDialog(props: {
               <T>Cancel</T>
             </Button>
             <Button type="submit" disabled={folder === null || props.busy}>
-              <T>Add folder</T>
+              {props.copy?.submit ?? <T>Add folder</T>}
             </Button>
           </DialogFooter>
         </form>

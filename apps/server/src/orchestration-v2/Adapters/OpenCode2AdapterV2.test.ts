@@ -673,6 +673,43 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  it.effect("creates the session with a deny rule for each skill turned off in Settings", () =>
+    Effect.gen(function* () {
+      const skillRules = [
+        { action: "skill", resource: "alpha", effect: "deny" },
+        { action: "skill", resource: "beta", effect: "deny" },
+      ];
+
+      const runtime = yield* openCode2ReplayRuntime([
+        ...opening,
+        out("agent.list", "<any>"),
+        reply("agent.list", agentList),
+        out("session.create", {
+          location: { directory: WORK },
+          model: { providerID: "opencode", id: "big-pickle" },
+          permissions: [...supervisedRules, ...skillRules],
+          title: null,
+        }),
+        replyData(
+          "session.create",
+          sessionInfo({ permissions: [...supervisedRules, ...skillRules] }),
+        ),
+      ]);
+
+      const created = yield* runtime
+        .ensureThread({
+          threadId,
+          title: "Seed prompt",
+          modelSelection: bigPickle,
+          runtimePolicy: { ...policy("approval-required"), disabledSkills: ["alpha", "beta"] },
+        })
+        .pipe(Effect.forkScoped);
+
+      yield* TestClock.adjust("250 millis");
+      assert.equal((yield* Fiber.join(created)).nativeThreadRef?.nativeId, SESSION);
+    }),
+  );
+
   it.effect("does not write a seed title into the session before the first turn", () =>
     Effect.gen(function* () {
       const { runtime, thread } = yield* resumed([
@@ -4283,6 +4320,49 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
 
       assert.deepInclude(prompts[0], { skills: [{ id: "greet" }] });
       assert.isTrue(Exit.isSuccess(started));
+      assert.equal((yield* Fiber.join(terminal))?.status, "completed");
+    }),
+  );
+
+  it.effect("sends an enabled $skill but not one turned off in Settings", () =>
+    Effect.gen(function* () {
+      const prompts: Array<unknown> = [];
+
+      const skill = (id: string) => ({
+        id,
+        name: id,
+        path: `${WORK}/.opencode/skills/${id}/SKILL.md`,
+        content: "Say hello.",
+      });
+
+      const { runtime, thread } = yield* resumed(
+        [
+          out("session.update", {
+            sessionID: SESSION,
+            permissions: [...t3Rules, { action: "skill", resource: "greet", effect: "deny" }],
+          }),
+          reply("session.update", null),
+          out("skill.list", { "location[directory]": WORK }),
+          reply("skill.list", {
+            location: { directory: WORK },
+            data: [skill("greet"), skill("wave")],
+          }),
+          out("session.prompt", { sessionID: SESSION, text: "<any>" }),
+          promptAccepted,
+          event("session.execution.succeeded", { sessionID: SESSION }),
+        ],
+        { onPrompt: (input) => prompts.push(input) },
+      );
+
+      const terminal = yield* terminalOf(runtime).pipe(Effect.forkScoped);
+
+      yield* runtime.startTurn({
+        ...turnInput(thread),
+        message: { ...turnInput(thread).message, text: "$greet then $wave" },
+        runtimePolicy: { ...policy(), disabledSkills: ["greet"] },
+      });
+
+      assert.deepInclude(prompts[0], { skills: [{ id: "wave" }] });
       assert.equal((yield* Fiber.join(terminal))?.status, "completed");
     }),
   );

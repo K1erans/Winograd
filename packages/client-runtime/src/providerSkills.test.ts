@@ -14,6 +14,7 @@ import {
   hasCompleteProviderWorkspaceSnapshot,
   isProviderWorkspaceSnapshotScanning,
   isSkillReloadCommand,
+  omitDisabledProviderSkillNames,
   resolveProviderSkillsForCwd,
   resolveProviderSlashCommandsForCwd,
   resolveProvidersForCwd,
@@ -485,5 +486,32 @@ describe("provider workspace snapshot refresh atom", () => {
     registry.set(providersAtom, withSnapshot("2026-01-01T00:00:00.000Z"));
     expect(run).not.toHaveBeenCalled();
     unmount();
+  });
+});
+
+describe("omitDisabledProviderSkillNames", () => {
+  const skills = [
+    { name: "pdf", path: "/skills/pdf/SKILL.md", enabled: true },
+    { name: "pstack:poteto-mode", path: "/skills/poteto/SKILL.md", enabled: true },
+  ];
+
+  it("removes a disabled skill by exact name", () => {
+    expect(omitDisabledProviderSkillNames(skills, ["pdf"]).map((skill) => skill.name)).toEqual([
+      "pstack:poteto-mode",
+    ]);
+    expect(omitDisabledProviderSkillNames(skills, ["PDF"])).toBe(skills);
+  });
+
+  it("removes a provider slash command named like a disabled skill", () => {
+    const slashCommands = [{ name: "pdf" }, { name: "compact" }];
+
+    expect(
+      omitDisabledProviderSkillNames(slashCommands, ["pdf"]).map((command) => command.name),
+    ).toEqual(["compact"]);
+  });
+
+  it("keeps enabled skills and returns the same list when nothing is disabled", () => {
+    expect(omitDisabledProviderSkillNames(skills, [])).toBe(skills);
+    expect(omitDisabledProviderSkillNames(skills, ["other"])).toBe(skills);
   });
 });

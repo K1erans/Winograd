@@ -5,7 +5,7 @@ import * as Stream from "effect/Stream";
 import type * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import { discoverGrokSkills, leadingGrokSkillMention } from "./skills.ts";
+import { discoverGrokSkills, leadingGrokSkillMention, rewriteGrokSkillMention } from "./skills.ts";
 import { Predicate } from "effect";
 
 const inspectPayload = (skills: ReadonlyArray<unknown>) => JSON.stringify({ skills });
@@ -216,4 +216,34 @@ describe("leadingGrokSkillMention", () => {
   ])("reads $text", ({ text, mention }) => {
     assert.deepEqual(leadingGrokSkillMention(text), mention);
   });
+});
+
+describe("rewriteGrokSkillMention", () => {
+  const catalog = inspectPayload([
+    { name: "deploy", source: { type: "user", path: "/home/dev/.grok/skills/deploy/SKILL.md" } },
+    { name: "review", source: { type: "user", path: "/home/dev/.grok/skills/review/SKILL.md" } },
+  ]);
+
+  const rewrite = (text: string, disabledSkills: ReadonlyArray<string> | undefined) =>
+    rewriteGrokSkillMention(text, {
+      settings: { binaryPath: "grok" },
+      environment: {},
+      cwd: undefined,
+      disabledSkills,
+    }).pipe(
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, makeInspectSpawner(catalog)),
+    );
+
+  it.effect("turns a leading mention of an enabled skill into Grok's slash command", () =>
+    Effect.gen(function* () {
+      assert.strictEqual(yield* rewrite("$deploy ship it", undefined), "/deploy ship it");
+      assert.strictEqual(yield* rewrite("$deploy ship it", ["review"]), "/deploy ship it");
+    }),
+  );
+
+  it.effect("leaves a mention of a skill turned off in Settings as plain text", () =>
+    Effect.gen(function* () {
+      assert.strictEqual(yield* rewrite("$deploy ship it", ["deploy"]), "$deploy ship it");
+    }),
+  );
 });

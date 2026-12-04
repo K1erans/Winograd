@@ -245,7 +245,10 @@ interface TurnOwner {
   readonly runOrdinal: number;
   readonly rootNodeId: ProviderAdapter.ProviderAdapterV2TurnInput["rootNodeId"];
   readonly modelSelection: ModelSelection;
-  readonly runtimePolicy: Pick<ProviderAdapter.ProviderAdapterV2RuntimePolicy, "cwd">;
+  readonly runtimePolicy: Pick<
+    ProviderAdapter.ProviderAdapterV2RuntimePolicy,
+    "cwd" | "disabledSkills"
+  >;
 }
 
 interface ActiveTurn {
@@ -418,7 +421,7 @@ type Rule = Permission.Rule;
 
 type RulesPolicy = Pick<
   ProviderAdapter.ProviderAdapterV2RuntimePolicy,
-  "runtimeMode" | "interactionMode" | "workspace"
+  "runtimeMode" | "interactionMode" | "workspace" | "disabledSkills"
 >;
 
 type NativeForm = EventOf<"form.created">["data"]["form"];
@@ -494,6 +497,12 @@ const sessionRules = (
   ...(policy.interactionMode === "plan" ? [rule("edit", "deny")] : []),
   ...paths,
   ...mcpRules(mcpServerName),
+  // Last match wins, so a skill turned off in Settings stays denied whatever the rules above allow.
+  ...(policy.disabledSkills ?? []).map((name): Rule => ({
+    action: "skill",
+    resource: name,
+    effect: "deny",
+  })),
 ];
 
 const sameRules = (left: ReadonlyArray<Rule> | undefined, right: ReadonlyArray<Rule>) =>
@@ -5419,8 +5428,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     const skillsMentioned = Effect.fnUntraced(function* (
       location: { readonly directory: string },
       text: string,
+      disabledSkills: ReadonlyArray<string> | undefined,
     ) {
-      const mentions = skillMentions(text);
+      const mentions = skillMentions(text).filter((name) => !disabledSkills?.includes(name));
 
       if (mentions.length === 0) return [];
       const known = yield* listSkills(location);
@@ -5579,7 +5589,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         }
       }
 
-      const skills = yield* skillsMentioned(location, text);
+      const skills = yield* skillsMentioned(location, text, turnInput.runtimePolicy.disabledSkills);
       const files = yield* promptFiles(turnInput.message.attachments);
       const messageText = turnInput.resume ? "" : yield* promptText(turnInput);
 
@@ -5978,6 +5988,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             const skills = yield* skillsMentioned(
               { directory: directoryOf(turn.input.runtimePolicy.cwd) },
               steerInput.message.text,
+              turn.input.runtimePolicy.disabledSkills,
             );
 
             return { files, messageText, skills };

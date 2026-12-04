@@ -249,6 +249,7 @@ import * as ProjectService from "./project/ProjectService.ts";
 import { threadWorkspaceRoot } from "./project/threadWorkspaceRoot.ts";
 import * as ManagedProjectFolders from "./project/ManagedProjectFolders.ts";
 import * as ProjectRouter from "./project/ProjectRouter.ts";
+import * as ProjectContext from "./project/ProjectContext.ts";
 import * as ScratchThreadPromotion from "./project/ScratchThreadPromotion.ts";
 import { mutateProjectWithClone } from "./project/ProjectMutation.ts";
 import * as ProjectCloneTracker from "./project/ProjectCloneTracker.ts";
@@ -3489,6 +3490,11 @@ export const layerWsRpc = (
                 }),
             ),
           ),
+        [WS_METHODS.projectContextList]: (input) => ProjectContext.list(input.projectId),
+        [WS_METHODS.projectContextAddUploads]: (input) => ProjectContext.addUploads(input),
+        [WS_METHODS.projectContextAddText]: (input) => ProjectContext.addText(input),
+        [WS_METHODS.projectContextLinkFolder]: (input) => ProjectContext.linkFolder(input),
+        [WS_METHODS.projectContextRemove]: (input) => ProjectContext.remove(input),
         [WS_METHODS.projectsMutate]: (mutation) =>
           startup.enqueueCommand(mutateProject(mutation)).pipe(
             Effect.mapError(

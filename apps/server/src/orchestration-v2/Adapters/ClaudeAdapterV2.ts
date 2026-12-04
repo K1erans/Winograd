@@ -235,7 +235,10 @@ import {
   T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
   T3_CODE_ORCHESTRATION_INSTRUCTIONS,
 } from "@t3tools/provider-core/server/orchestrationInstructions";
-import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
+import {
+  buildProjectInstructions,
+  buildRuntimeInstructions,
+} from "@t3tools/provider-core/server/runtimeInstructions";
 import {
   mcpToolPresentation,
   normalizeMcpText,
@@ -2873,6 +2876,7 @@ export function buildClaudeQueryOptions(input: {
   readonly cwd: string | null;
   /** The thread's other folders: listed in the system prompt and granted as directories. */
   readonly workspace?: ProviderAdapter.ProviderAdapterV2RuntimePolicy["workspace"] | undefined;
+  readonly project?: ProviderAdapter.ProviderAdapterV2RuntimePolicy["project"] | undefined;
   readonly attachmentsDir?: string;
   readonly settings?: ClaudeSettings;
   readonly promptSuggestions?: boolean;
@@ -2885,6 +2889,8 @@ export function buildClaudeQueryOptions(input: {
   readonly tools?: ClaudeAgentSdkQueryTools;
   readonly allowedTools?: ReadonlyArray<string> | undefined;
   readonly disallowedTools?: ReadonlyArray<string>;
+  /** Skills turned off in Settings; kept from the model for the life of this session. */
+  readonly disabledSkills?: ReadonlyArray<string> | undefined;
   readonly permissionMode?: PermissionMode;
   readonly canUseTool?: CanUseTool;
   readonly onUserDialog?: ClaudeQueryOptions["onUserDialog"];
@@ -2949,12 +2955,31 @@ export function buildClaudeQueryOptions(input: {
       : (compiledSelection.settings as ClaudeSdkSettings);
 
   // SAFETY: both sides are Claude settings objects; the selection keys override the launch-arg ones.
-  const querySettings =
+  const selectedQuerySettings =
     selectionSettings === undefined
       ? input.sdkSettings
       : input.sdkSettings !== undefined && !Predicate.isString(input.sdkSettings)
         ? ({ ...input.sdkSettings, ...selectionSettings } as ClaudeSdkSettings)
         : selectionSettings;
+
+  // Claude Code's skillOverrides "off" hides a skill from the model and /name but ignores plugin
+  // skills (named plugin:skill), so those are denied at the Skill tool instead.
+  const disabledSkills = input.disabledSkills ?? [];
+  const hiddenSkills = disabledSkills.filter((name) => !name.includes(":"));
+  const deniedSkillTools = disabledSkills.filter((name) => name.includes(":"));
+
+  // A settings file path cannot take extra keys, so it goes through unchanged.
+  // SAFETY: the object branch is a non-string ClaudeSdkSettings, and the spread only adds a skillOverrides map of "off" values, which the settings type accepts.
+  const querySettings =
+    hiddenSkills.length === 0 || Predicate.isString(selectedQuerySettings)
+      ? selectedQuerySettings
+      : ({
+          ...selectedQuerySettings,
+          skillOverrides: {
+            ...selectedQuerySettings?.skillOverrides,
+            ...Object.fromEntries(hiddenSkills.map((name) => [name, "off" as const])),
+          },
+        } as ClaudeSdkSettings);
 
   const autoCompactWindow =
     input.settings?.autoCompactWindow === undefined || input.settings.autoCompactWindow.length === 0
@@ -3029,7 +3054,7 @@ export function buildClaudeQueryOptions(input: {
         buildRuntimeInstructions({
           harness: "Claude Code",
           agentFeedback,
-          runtimePolicy: { cwd: input.cwd, workspace: input.workspace },
+          runtimePolicy: { cwd: input.cwd, workspace: input.workspace, project: input.project },
         }) +
           (input.mcpServers === undefined
             ? ""
@@ -3056,7 +3081,12 @@ export function buildClaudeQueryOptions(input: {
 
   if (input.allowedTools !== undefined) options.allowedTools = [...input.allowedTools];
 
-  if (input.disallowedTools !== undefined) options.disallowedTools = [...input.disallowedTools];
+  if (input.disallowedTools !== undefined || deniedSkillTools.length > 0) {
+    options.disallowedTools = [
+      ...(input.disallowedTools ?? []),
+      ...deniedSkillTools.map((name) => `Skill(${name})`),
+    ];
+  }
 
   if (input.canUseTool !== undefined) options.canUseTool = input.canUseTool;
 
@@ -3939,6 +3969,46 @@ const withClaudeAppContext = (
       ...message.message,
       content: [
         ...contextBlocks,
+        ...(Predicate.isString(content) ? [{ type: "text" as const, text: content }] : content),
+      ],
+    },
+  };
+};
+
+/**
+ * Claude fixes its system prompt when the process starts, so project instructions or context
+ * edited during a live session reach it as a note on the next prompt instead.
+ */
+function claudeProjectUpdateNote(projectInstructions: string): string {
+  return projectInstructions === ""
+    ? "<project_update>The user removed this project's instructions and context. Ignore any earlier <project_instructions> and <project_context>.</project_update>"
+    : `<project_update>\nThe user changed this project's settings during this conversation. This replaces any earlier <project_instructions> and <project_context>:\n\n${projectInstructions}\n</project_update>`;
+}
+
+// Returns `message` itself when it can't carry the note, so the caller retries next turn.
+const withClaudeProjectUpdate = (
+  message: SDKUserMessage,
+  note: string,
+  reservation: Effect.Success<ReturnType<typeof reserveClaudePdfBudget>>,
+): SDKUserMessage => {
+  const content = message.message.content;
+
+  // A slash command runs only when it opens a plain-text prompt; resume prompts are empty.
+  if (Predicate.isString(content) ? content.startsWith("/") : content.length === 0) {
+    return message;
+  }
+
+  const block = { type: "text" as const, text: note };
+  const bytes = Buffer.byteLength(encodeClaudeJson([block]));
+  reservation.budget.pending.bytes += bytes;
+  reservation.bytes += bytes;
+
+  return {
+    ...message,
+    message: {
+      ...message.message,
+      content: [
+        block,
         ...(Predicate.isString(content) ? [{ type: "text" as const, text: content }] : content),
       ],
     },
@@ -6427,6 +6497,10 @@ interface ClaudeLiveQueryContext {
   readonly startedWithApiModelId: string;
   readonly closed: Deferred.Deferred<void, never>;
   lastTurn: ActiveClaudeTurnContext | null;
+  // The project text in the system prompt, fixed at open, and the text the model last saw,
+  // which a later update note replaces until compaction may summarize that note away.
+  readonly systemPromptProjectInstructions: string;
+  projectInstructions: string;
   // "early" echoes on the first frame; "acknowledged" confirms uuid acceptance, but resume turns can still precede the prompt.
   promptEchoMode: "unknown" | "acknowledged" | "early" | "result_only";
   // What the CLI was asked for; launch arguments can make it differ from the thread's mode.
@@ -7178,7 +7252,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
     return "";
   });
 
-  const userInvocableSkills = (cwd: string | null) =>
+  const userInvocableSkills = (cwd: string | null, disabledSkills: ReadonlyArray<string> = []) =>
     discoverClaudeSkills(
       adapterOptions.settings,
       cwd ?? undefined,
@@ -7188,7 +7262,12 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
         (skills) =>
           new Map(
             skills
-              .filter((skill) => skill.enabled && skill.userInvocable !== false)
+              .filter(
+                (skill) =>
+                  skill.enabled &&
+                  skill.userInvocable !== false &&
+                  !disabledSkills.includes(skill.name),
+              )
               .map((skill) => [skill.name, skill]),
           ),
       ),
@@ -7286,6 +7365,16 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
         const interruptedTurns = yield* Ref.make(new Set<OrchestrationV2ProviderTurn["id"]>());
         const steeredTurns = yield* Ref.make(new Set<OrchestrationV2ProviderTurn["id"]>());
         const queryContext = yield* Ref.make<ClaudeLiveQueryContext | null>(null);
+
+        // A reset or compaction may drop an earlier project update note, so resend it if still needed.
+        const forgetProjectUpdate = (nativeThreadId: string) =>
+          Ref.get(queryContext).pipe(
+            Effect.map((liveQuery) => {
+              if (liveQuery?.nativeThreadId !== nativeThreadId) return;
+              liveQuery.projectInstructions = liveQuery.systemPromptProjectInstructions;
+            }),
+          );
+
         // Wake buffers replay result frames, so ledger growth is measured once on arrival.
         const resultLedgerUsage = new WeakMap<SDKMessage, ClaudeLedgerUsage>();
         const resultsReportingNewContextWindow = new WeakSet<SDKMessage>();
@@ -13649,6 +13738,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           if (message.type === "conversation_reset") {
             deliveredAppContext.set(context.nativeThreadId, new Map());
             context.appContextOffered = undefined;
+            yield* forgetProjectUpdate(context.nativeThreadId);
 
             if (context.streamUsage !== null) context.streamUsage.usage = null;
             context.compactionTokens = 0;
@@ -13730,6 +13820,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
 
             deliveredAppContext.set(context.nativeThreadId, new Map());
             context.appContextOffered = undefined;
+            yield* forgetProjectUpdate(context.nativeThreadId);
 
             if (context.streamUsage !== null) context.streamUsage.usage = null;
             const postTokens = message.compact_metadata.post_tokens;
@@ -16121,6 +16212,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             resumeSessionAt,
             cwd: turnInput.runtimePolicy.cwd,
             workspace: turnInput.runtimePolicy.workspace,
+            project: turnInput.runtimePolicy.project,
             attachmentsDir,
             settings: adapterOptions.settings,
             // Delegated threads have no one typing, so they never ask for suggestions.
@@ -16139,6 +16231,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               shouldResume,
             ),
             tools: queryPolicy.tools ?? CLAUDE_CODE_PRESET_TOOLS,
+            disabledSkills: turnInput.runtimePolicy.disabledSkills,
             allowedTools: mcpOverrides.allowedTools,
             mcpServers: mcpOverrides.mcpServers,
             deviceToolsAvailable: mcpSession?.capabilities?.has("device") === true,
@@ -16237,6 +16330,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             startedWithApiModelId: compiledSelection.apiModelId,
             closed,
             lastTurn: null,
+            systemPromptProjectInstructions: buildProjectInstructions(turnInput.runtimePolicy),
+            projectInstructions: buildProjectInstructions(turnInput.runtimePolicy),
             promptEchoMode: "unknown",
             requestedPermissionMode: queryOptions.permissionMode,
             openedPermissionMode: queryOptions.permissionMode,
@@ -16541,7 +16636,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               [
                 promptUuid === null
                   ? Effect.undefined
-                  : userInvocableSkills(turnInput.runtimePolicy.cwd),
+                  : userInvocableSkills(
+                      turnInput.runtimePolicy.cwd,
+                      turnInput.runtimePolicy.disabledSkills,
+                    ),
                 queryPolicyForTurn(turnInput),
               ],
               { concurrency: "unbounded" },
@@ -16561,7 +16659,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             const delivered = deliveredAppContext.get(nativeThreadId);
             let appContextSent = false;
 
-            const userMessage =
+            const promptMessage =
               promptUuid === null
                 ? null
                 : turnInput.resume
@@ -16604,6 +16702,21 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
 
             const querySession = yield* openQuery(turnInput, nativeThreadId, queryPolicy);
             yield* applySessionTitle(querySession.query, nativeThreadId, turnInput.appThread.title);
+
+            const projectInstructions = buildProjectInstructions(turnInput.runtimePolicy);
+
+            const userMessage =
+              promptMessage === null || querySession.projectInstructions === projectInstructions
+                ? promptMessage
+                : withClaudeProjectUpdate(
+                    promptMessage,
+                    claudeProjectUpdateNote(projectInstructions),
+                    pdfReservation,
+                  );
+
+            if (userMessage !== promptMessage) {
+              querySession.projectInstructions = projectInstructions;
+            }
 
             const autoCompactWindow = yield* resolveAutoCompactWindow(
               querySession.settingsCwd,
@@ -17239,7 +17352,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               attachmentsDir,
               fileSystem,
               pdfReservation,
-              skills: yield* userInvocableSkills(currentTurn.input.runtimePolicy.cwd),
+              skills: yield* userInvocableSkills(
+                currentTurn.input.runtimePolicy.cwd,
+                currentTurn.input.runtimePolicy.disabledSkills,
+              ),
             }).pipe(
               Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
               Effect.provideService(Path.Path, path),

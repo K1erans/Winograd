@@ -1661,7 +1661,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
       className={cn(
         "list-none py-0.5 [content-visibility:auto] [contain-intrinsic-size:auto_78px]",
         metaLineEmpty && "[contain-intrinsic-size:auto_60px]",
-        // Under a branch line, past its icon.
+        // Inside a project folder or under a branch line.
         props.nested && "ps-5",
         sortable?.isDragging && "relative z-20",
       )}

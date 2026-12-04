@@ -134,7 +134,48 @@ export function createProjectEnvironmentAtoms<R, E>(
       JSON.stringify([environmentId, input.projectId]),
   };
 
+  const contextList = createEnvironmentRpcQueryAtomFamily(runtime, {
+    label: "environment-data:project-context:list",
+    tag: WS_METHODS.projectContextList,
+    staleTimeMs: 15_000,
+  });
+
+  const contextScheduler = createAtomCommandScheduler();
+
+  const contextCommand = <
+    TTag extends
+      | typeof WS_METHODS.projectContextAddUploads
+      | typeof WS_METHODS.projectContextAddText
+      | typeof WS_METHODS.projectContextLinkFolder
+      | typeof WS_METHODS.projectContextRemove,
+  >(
+    label: string,
+    tag: TTag,
+  ) =>
+    createEnvironmentRpcCommand(runtime, {
+      label: `environment-data:project-context:${label}`,
+      tag,
+      scheduler: contextScheduler,
+      concurrency: projectConcurrency,
+      // Every change answers with the new list, but the list query owns what screens show.
+      onSuccess: ({ environmentId, input }, registry) =>
+        Effect.sync(() =>
+          registry.refresh(contextList({ environmentId, input: { projectId: input.projectId } })),
+        ),
+    });
+
   return {
+    contextList,
+    contextAddUploads: contextCommand("add-uploads", WS_METHODS.projectContextAddUploads),
+    contextAddText: contextCommand("add-text", WS_METHODS.projectContextAddText),
+    contextLinkFolder: contextCommand("link-folder", WS_METHODS.projectContextLinkFolder),
+    contextRemove: contextCommand("remove", WS_METHODS.projectContextRemove),
+    // Clones into the context folder the list reports; the caller refreshes the list after.
+    contextCloneRepository: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:project-context:clone-repository",
+      tag: WS_METHODS.sourceControlCloneRepository,
+      scheduler: contextScheduler,
+    }),
     fileMetadata: fileMetadata.metadata,
     fileMetadataThread: fileMetadata.retainThread,
     invalidateFileMetadata: createEnvironmentCommand(runtime, {

@@ -451,6 +451,7 @@ describe("PiProvider", () => {
         snapshot.slashCommands.map((command) => command.name),
         "compact",
       );
+      assert.equal(snapshot.supportsSkillToggles, true);
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 

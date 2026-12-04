@@ -274,6 +274,27 @@ function mergeSettingsEntries<Value>(
   return Object.fromEntries(next);
 }
 
+function mergeSkillToggles(
+  current: Readonly<Record<string, Readonly<Record<string, boolean>>>>,
+  patch: Readonly<Record<string, Readonly<Record<string, boolean | null>>>>,
+): Record<string, Record<string, boolean>> {
+  const next = new Map(Object.entries(current).map(([id, toggles]) => [id, { ...toggles }]));
+
+  for (const [instanceId, choices] of Object.entries(patch)) {
+    const toggles = { ...next.get(instanceId) };
+
+    for (const [skill, enabled] of Object.entries(choices)) {
+      if (enabled === null) delete toggles[skill];
+      else toggles[skill] = enabled;
+    }
+
+    if (Object.keys(toggles).length === 0) next.delete(instanceId);
+    else next.set(instanceId, toggles);
+  }
+
+  return Object.fromEntries(next);
+}
+
 // Secret persistence keys tokens by trimmed, lowercased host, so merge on the same key.
 const byHost = (tokens: SourceControlHostSettings | undefined) =>
   Object.fromEntries(
@@ -282,7 +303,14 @@ const byHost = (tokens: SourceControlHostSettings | undefined) =>
 
 const knownProjectOverrideKeys = new Set(Object.keys(ProjectSettingsOverrides.fields));
 
-function pickOverrideKeys(entry: ProjectSettingsOverrides | undefined, known: boolean) {
+type ProjectSettingsOverridesPatchEntry = NonNullable<
+  NonNullable<ServerSettingsPatch["projectSettingsOverrides"]>[ProjectId]
+>;
+
+function pickOverrideKeys(
+  entry: Omit<ProjectSettingsOverridesPatchEntry, "skillToggles"> | undefined,
+  known: boolean,
+) {
   return Object.fromEntries(
     Object.entries<unknown>(entry ?? {}).filter(
       ([key]) => knownProjectOverrideKeys.has(key) === known,
@@ -290,10 +318,11 @@ function pickOverrideKeys(entry: ProjectSettingsOverrides | undefined, known: bo
   );
 }
 
-// Older clients omit providerInstances during whole-entry replacement; preserve it to avoid wiping overrides.
+// Older clients omit providerInstances and skillToggles during whole-entry replacement; preserve them to avoid wiping overrides.
+// skillToggles merges per skill instead, so concurrent writers keep each other's choices.
 function mergeProjectSettingsOverridesPatch(
   current: Readonly<Record<string, ProjectSettingsOverrides>>,
-  patch: Readonly<Record<string, ProjectSettingsOverrides | null>>,
+  patch: Readonly<Record<string, ProjectSettingsOverridesPatchEntry | null>>,
 ): Record<string, ProjectSettingsOverrides> {
   const next = new Map(Object.entries(current));
 
@@ -303,19 +332,30 @@ function mergeProjectSettingsOverridesPatch(
       continue;
     }
 
+    const { skillToggles: skillTogglesPatch, ...entryKeys } = entry;
     const storedProviderInstances = current[projectId]?.providerInstances;
+    const storedSkillToggles = current[projectId]?.skillToggles;
 
-    const merged = {
+    const merged: Types.Mutable<ProjectSettingsOverrides> = {
       // Preserve downgraded storage, but reject new unknown writes so clients can detect unsupported settings.
       ...pickOverrideKeys(current[projectId], false),
-      ...pickOverrideKeys(entry, true),
+      ...pickOverrideKeys(entryKeys, true),
     };
+
+    if (!Object.hasOwn(entry, "providerInstances") && storedProviderInstances !== undefined) {
+      merged.providerInstances = storedProviderInstances;
+    }
+
+    const skillToggles =
+      skillTogglesPatch === undefined
+        ? storedSkillToggles
+        : mergeSkillToggles(storedSkillToggles ?? {}, skillTogglesPatch);
 
     next.set(
       projectId,
-      Object.hasOwn(entry, "providerInstances") || storedProviderInstances === undefined
-        ? merged
-        : { ...merged, providerInstances: storedProviderInstances },
+      skillToggles !== undefined && Object.keys(skillToggles).length > 0
+        ? { ...merged, skillToggles }
+        : merged,
     );
   }
 
@@ -371,7 +411,7 @@ function translateLegacyProjectOverridePatch(
   const currentEntries: Readonly<Record<string, ProjectSettingsOverrides>> =
     current.projectSettingsOverrides;
 
-  const entries = new Map<string, ProjectSettingsOverrides | null>(
+  const entries = new Map<string, ProjectSettingsOverridesPatchEntry | null>(
     Object.entries(rest.projectSettingsOverrides ?? {}),
   );
 
@@ -387,7 +427,7 @@ function translateLegacyProjectOverridePatch(
     for (const [projectId, value] of Object.entries(map)) {
       if (canonicalProjectIds.has(projectId)) continue;
 
-      const entry: ProjectSettingsOverrides = {
+      const entry: Types.Mutable<ProjectSettingsOverridesPatchEntry> = {
         ...(entries.get(projectId) ?? currentEntries[projectId]),
       };
 
@@ -457,6 +497,7 @@ export function applyServerSettingsPatch(
     usageLimitSources: usageLimitSourcesPatch,
     textGenerators: textGeneratorsPatch,
     secretProviders: secretProvidersPatch,
+    skillToggles: skillTogglesPatch,
     sourceControlHosts: sourceControlHostsPatch,
     usagePriceOverrides: usagePriceOverridesPatch,
     usageModelAliases: usageModelAliasesPatch,
@@ -700,6 +741,13 @@ export function applyServerSettingsPatch(
     nextWithReplacementsBase.usageLimitSources = mergeSettingsEntries(
       current.usageLimitSources,
       usageLimitSourcesPatch,
+    );
+  }
+
+  if (skillTogglesPatch !== undefined) {
+    nextWithReplacementsBase.skillToggles = mergeSkillToggles(
+      current.skillToggles,
+      skillTogglesPatch,
     );
   }
 

@@ -29,6 +29,36 @@ export function leadingGrokSkillMention(
   return { name: match[2], rest: text.slice(match[0].length) };
 }
 
+/**
+ * Grok expands only a leading `/name`, while the `$` picker inserts `$name` from the
+ * `grok inspect` catalog. Ask that catalog again so other `$` text is left alone, and
+ * leave a skill turned off in Settings as plain text.
+ */
+export const rewriteGrokSkillMention = (
+  text: string,
+  input: {
+    readonly settings: Pick<GrokSettings, "binaryPath">;
+    readonly environment: NodeJS.ProcessEnv;
+    readonly cwd: string | undefined;
+    readonly disabledSkills: ReadonlyArray<string> | undefined;
+  },
+) => {
+  const mention = leadingGrokSkillMention(text);
+
+  if (mention === undefined || input.disabledSkills?.includes(mention.name) === true) {
+    return Effect.succeed(text);
+  }
+
+  return discoverGrokSkills(input.settings, input.environment, input.cwd).pipe(
+    Effect.map((skills) =>
+      skills.some((skill) => skill.enabled && skill.name === mention.name)
+        ? `/${mention.name}${mention.rest}`
+        : text,
+    ),
+    Effect.orElseSucceed(() => text),
+  );
+};
+
 class GrokSkillsProbeError extends Schema.TaggedError<GrokSkillsProbeError>()(
   "GrokSkillsProbeError",
   {

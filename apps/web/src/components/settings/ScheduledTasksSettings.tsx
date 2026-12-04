@@ -1,10 +1,14 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
+import {
+  managedCapabilityDenial,
+  managedRuntimeModeDenial,
+} from "@t3tools/client-runtime/contract-labels";
 import { useAtomValue } from "@effect/atom-react";
 import { connectionStatusTitle } from "@t3tools/client-runtime/connection";
 import { AsyncResult } from "effect/reactivity";
 import {
   ChevronDownIcon,
+  ChevronRightIcon,
   Clock3Icon,
   CopyIcon,
   InboxIcon,
@@ -21,6 +25,7 @@ import type {
   EnvironmentId,
   OrchestrationV2ThreadLaunchWorkspaceStrategy,
   ProjectId,
+  RuntimeMode,
   ScheduledTask,
   ScheduledTaskId,
   ScheduledTaskThreadMode,
@@ -112,8 +117,12 @@ import {
   taskToDraft,
   unbindDraftFromThread,
   type DraftState,
+  type ScheduleMode,
   type WorkspaceMode,
 } from "./scheduledTasksSettings.logic";
+import { cn } from "~/lib/utils";
+import { runtimeModeConfig, runtimeModeOptions } from "../chat/runtimeModeConfig";
+import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { Label } from "../ui/label";
 import { Menu, MenuTrigger, MenuPopup, MenuItem, MenuSeparator } from "../ui/menu";
 import { ToggleGroup, Toggle } from "../ui/toggle-group";
@@ -149,12 +158,7 @@ import { Switch } from "../ui/switch";
 import { Textarea } from "../ui/textarea";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { useSearchableSetting } from "./settingsSearch";
-import {
-  SettingsPageContainer,
-  SettingsRow,
-  SettingsSection,
-  SETTINGS_PICKER_TRIGGER_CLASSNAME,
-} from "./settingsLayout";
+import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 const WEEKDAY_ORDER = [1, 2, 3, 4, 5, 6, 0] as const;
@@ -168,6 +172,50 @@ const WEEKDAY_SHORT = [
   msg("Fr", { $context: "two-letter Friday" }),
   msg("Sa", { $context: "two-letter Saturday" }),
 ] as const;
+
+const ALL_DAYS = [0, 1, 2, 3, 4, 5, 6] as const;
+const WORKDAYS = [1, 2, 3, 4, 5] as const;
+
+const SCHEDULE_FREQUENCIES = ["daily", "weekdays", "specific_days", "once", "interval"] as const;
+
+type ScheduleFrequency = (typeof SCHEDULE_FREQUENCIES)[number];
+
+const SCHEDULE_FREQUENCY_LABELS: Record<ScheduleFrequency, string> = {
+  daily: msg("Daily", { $context: "scheduled task frequency" }),
+  weekdays: msg("Weekdays", { $context: "scheduled task frequency, Monday to Friday" }),
+  specific_days: msg("Specific days", { $context: "scheduled task frequency" }),
+  once: msg("Once", { $context: "scheduled task frequency" }),
+  interval: msg("Every interval", { $context: "scheduled task frequency" }),
+};
+
+const sameDays = (days: ReadonlySet<number>, expected: ReadonlyArray<number>) =>
+  days.size === expected.length && expected.every((day) => days.has(day));
+
+/** The frequency picker's view of a draft; Daily and Weekdays are fixed-time day sets. */
+function scheduleFrequency(draft: DraftState, specificDays: boolean): ScheduleFrequency {
+  if (draft.scheduleMode === "once" || draft.scheduleMode === "interval") return draft.scheduleMode;
+
+  if (specificDays) return "specific_days";
+
+  if (sameDays(draft.weekdays, ALL_DAYS)) return "daily";
+
+  return sameDays(draft.weekdays, WORKDAYS) ? "weekdays" : "specific_days";
+}
+
+const RUNTIME_MODE_TASK_DESCRIPTIONS: Record<RuntimeMode, string> = {
+  "approval-required": msg(
+    "For this task, the agent asks before every command and file change, so each run waits until someone approves.",
+  ),
+  "auto-accept-edits": msg(
+    "For this task, the agent changes files without asking but pauses for approval before running commands.",
+  ),
+  auto: msg(
+    "For this task, supported providers approve routine actions on their own; anything else pauses the run for approval.",
+  ),
+  "full-access": msg(
+    "For this task, the agent works without pausing for approval, though a tool that always needs approval can still pause the run.",
+  ),
+};
 
 // Thread ids are trimmed, so the leading space keeps this from matching one.
 const NEW_THREAD_DESTINATION = " new-thread";
@@ -573,8 +621,9 @@ export const scheduledTaskCreatePermissionsAtom = environmentAtomList(
   serverEnvironment.upsertScheduledTask.permissionAtom,
 );
 
-export const scheduledTasksListAtom = environmentAtomList("web-scheduled-tasks-list", (environmentId) =>
-  serverEnvironment.scheduledTasksLive({ environmentId, input: {} }),
+export const scheduledTasksListAtom = environmentAtomList(
+  "web-scheduled-tasks-list",
+  (environmentId) => serverEnvironment.scheduledTasksLive({ environmentId, input: {} }),
 );
 
 function ScheduledTaskEnvironmentList({
@@ -1666,11 +1715,12 @@ function ScheduledTaskEditorForm({
     label: "scheduled task upsert",
   });
 
-  const webhookDenial = managedCapabilityDenial(
-    useManagedPolicy(environmentId),
-    "webhookTasks",
-    messages,
-  );
+  const managedPolicy = useManagedPolicy(environmentId);
+  const webhookDenial = managedCapabilityDenial(managedPolicy, "webhookTasks", messages);
+  // A bound thread locks the model picker; show the destination that explains why.
+  const [advancedOpen, setAdvancedOpen] = useState(() => task !== null && task.threadId !== null);
+  // Daily and Weekdays are day sets too; this keeps the day toggles open once picked.
+  const [specificDays, setSpecificDays] = useState(false);
 
   const [draft, setDraft] = useState<DraftState>(() =>
     task
@@ -1928,16 +1978,56 @@ function ScheduledTaskEditorForm({
     onClose();
   };
 
+  const changeScheduleMode = (mode: ScheduleMode) =>
+    setDraft((current) => {
+      const suggested =
+        mode === "once" && !current.runAt
+          ? new Date(Math.ceil(Date.now() / 3_600_000) * 3_600_000)
+          : null;
+
+      const next: DraftState = {
+        ...current,
+        scheduleMode: mode,
+        prompt:
+          mode === "webhook" && !current.prompt.trim() ? DEFAULT_WEBHOOK_PROMPT : current.prompt,
+      };
+
+      // Keep the instant too, so an hour that repeats when clocks go back stays exact.
+      return suggested === null
+        ? next
+        : {
+            ...next,
+            runAt: toDateTimeLocalValue(suggested),
+            savedRunAt: suggested.toISOString(),
+          };
+    });
+
+  const frequency = scheduleFrequency(draft, specificDays);
+
+  const changeFrequency = (next: ScheduleFrequency) => {
+    setSpecificDays(next === "specific_days");
+
+    if (next === "once" || next === "interval") {
+      changeScheduleMode(next);
+
+      return;
+    }
+
+    changeScheduleMode("fixed");
+
+    if (next === "daily") setDraft((current) => ({ ...current, weekdays: new Set(ALL_DAYS) }));
+
+    if (next === "weekdays") setDraft((current) => ({ ...current, weekdays: new Set(WORKDAYS) }));
+  };
+
+  const RuntimeModeIcon = runtimeModeConfig[draft.runtimeMode].icon;
+
   return (
     <>
       <DialogHeader>
-        <DialogTitle>{draft.editingId ? gt("Edit task") : gt("New task")}</DialogTitle>
-        <DialogDescription>
-          <T>
-            Run a prompt automatically on an interval, at a fixed time, once at a set date, or when
-            a webhook is called.
-          </T>
-        </DialogDescription>
+        <DialogTitle>
+          {draft.editingId ? gt("Edit scheduled task") : gt("New scheduled task")}
+        </DialogTitle>
       </DialogHeader>
 
       <DialogPanel>
@@ -1948,69 +2038,6 @@ function ScheduledTaskEditorForm({
               <T>Reconnect this environment before saving.</T>
             </p>
           ) : null}
-          <Field label={gt("Runs on")} htmlFor="scheduled-task-environment">
-            <Select
-              value={environmentId}
-              disabled={task !== null || saving}
-              onValueChange={(id) => {
-                const next = connectedEnvironments.find((entry) => entry.environmentId === id);
-
-                if (!next) return;
-                setEnvironmentId(next.environmentId);
-                setDraft((current) => ({
-                  ...unbindDraftFromThread(current),
-                  projectId: defaultScheduledTaskProjectId(projectsOn(next.environmentId), scope),
-                  modelSelection: null,
-                  baseRef: "",
-                  startFromOrigin: true,
-                  existingWorktreePath: "",
-                }));
-              }}
-            >
-              <SelectTrigger id="scheduled-task-environment" size="sm">
-                <SelectValue>
-                  <span className="flex items-center gap-2">
-                    <EnvironmentMachineIcon
-                      kind={resolveEnvironmentMachineKind(environment?.serverConfig ?? null)}
-                      className="size-4"
-                    />
-                    {environment?.label ?? gt("Unavailable environment")}
-                  </span>
-                </SelectValue>
-              </SelectTrigger>
-              <SelectPopup>
-                {connectedEnvironments.map((entry) => {
-                  const { secondary } = settingsScopeEnvironmentLabels(
-                    entry,
-                    connectedEnvironments,
-                  );
-
-                  return (
-                    <SelectItem
-                      key={entry.environmentId}
-                      value={entry.environmentId}
-                      label={entry.label}
-                    >
-                      <span className="flex min-w-0 items-center gap-2">
-                        <EnvironmentMachineIcon
-                          kind={resolveEnvironmentMachineKind(entry.serverConfig)}
-                          className="size-4"
-                        />
-                        <span className="min-w-0">
-                          <span className="block truncate">{entry.label}</span>
-                          {secondary ? (
-                            <span className="block max-w-72 truncate text-xs text-muted-foreground">
-                              {secondary}
-                            </span>
-                          ) : null}
-                        </span>
-                      </span>
-                    </SelectItem>
-                  );
-                })}
-              </SelectPopup>
-            </Select>
-          </Field>
           {tasksQuery.error ? (
             <p className="text-sm text-destructive" role="status">
               {tasksQuery.error}
@@ -2024,7 +2051,7 @@ function ScheduledTaskEditorForm({
           <Field label={gt("Name")} htmlFor="scheduled-task-title">
             <Input
               id="scheduled-task-title"
-              placeholder={gt("e.g. Check for Sentry issues")}
+              placeholder={gt("Daily briefing")}
               value={draft.title}
               onChange={(event) =>
                 setDraft((current) => ({ ...current, title: event.target.value }))
@@ -2032,252 +2059,253 @@ function ScheduledTaskEditorForm({
             />
           </Field>
 
-          <ScheduledTaskDestination
-            environmentId={environmentId}
-            projectId={selectedProjectId}
-            threadId={draftThreadId}
-            threadMode={draft.threadMode}
-            disabled={saving || !connected}
-            onSelect={(thread) =>
-              setDraft((current) =>
-                thread === null
-                  ? { ...unbindDraftFromThread(current), threadMode: "new_thread" }
-                  : moveDraftToThread(current, thread),
-              )
-            }
-            onThreadModeChange={
-              offersThreadModes
-                ? (threadMode) =>
-                    setDraft((current) => ({
-                      ...(threadMode === "new_thread" ? unbindDraftFromThread(current) : current),
-                      threadMode,
-                    }))
-                : undefined
-            }
-          />
-
-          <div className="grid gap-3 sm:grid-cols-2">
-            <Field label={gt("Project")} htmlFor="scheduled-task-project">
-              <Select
-                value={selectedProjectId}
-                onValueChange={(projectId) =>
-                  setDraft((current) => changeDraftProject(current, projectId ?? ""))
-                }
-              >
-                <SelectTrigger size="sm" id="scheduled-task-project">
-                  <SelectValue placeholder={gt("Select a project")}>
-                    {selectedProject?.title}
-                  </SelectValue>
-                </SelectTrigger>
-                <SelectPopup>
-                  {projects.map((project) => (
-                    <SelectItem key={project.id} value={project.id} label={project.title}>
-                      <span className="block truncate">{project.title}</span>
-                      {allProjects.some(
-                        (other) =>
-                          other.title === project.title &&
-                          (other.environmentId !== project.environmentId ||
-                            other.id !== project.id),
-                      ) ? (
-                        <span className="block max-w-72 truncate text-xs text-muted-foreground">
-                          {project.workspaceRoot}
-                        </span>
-                      ) : null}
-                    </SelectItem>
-                  ))}
-                </SelectPopup>
-              </Select>
-            </Field>
-
-            <Field label={gt("Workspace")} htmlFor="scheduled-task-workspace">
-              <Select
-                value={draft.workspaceMode}
-                onValueChange={(value) =>
-                  // SAFETY: the select only offers WorkspaceMode item values.
-                  setDraft((current) => ({ ...current, workspaceMode: value as WorkspaceMode }))
-                }
-              >
-                <SelectTrigger size="sm" id="scheduled-task-workspace">
-                  <SelectValue>{messages(WORKSPACE_MODE_LABELS[draft.workspaceMode])}</SelectValue>
-                </SelectTrigger>
-                <SelectPopup>
-                  <SelectItem value="worktree">
-                    <T>Create a new worktree</T>
-                  </SelectItem>
-                  <SelectItem value="root">
-                    <T>Use the project checkout</T>
-                  </SelectItem>
-                  <SelectItem value="existing_worktree">
-                    <T>Use a specific checkout</T>
-                  </SelectItem>
-                </SelectPopup>
-              </Select>
-            </Field>
-          </div>
-
-          {draft.workspaceMode === "worktree" ? (
-            <Field label={gt("Base branch")} htmlFor="scheduled-task-base-ref">
-              <WorktreeBaseBranchPicker
-                key={`${environmentId}:${selectedProjectId}`}
-                id="scheduled-task-base-ref"
-                environmentId={environmentId}
-                cwd={selectedProject?.workspaceRoot ?? null}
-                value={automaticBaseRefLoading ? "" : worktreeBaseRef}
-                onValueChange={(baseRef) => setDraft((current) => ({ ...current, baseRef }))}
-                startFromOrigin={draft.startFromOrigin}
-                onStartFromOriginChange={(startFromOrigin) =>
-                  setDraft((current) => ({ ...current, startFromOrigin }))
-                }
-                disabled={saving || !connected}
-              />
-            </Field>
-          ) : null}
-          {draft.workspaceMode === "existing_worktree" ? (
-            <Field label={gt("Checkout path")} htmlFor="scheduled-task-checkout">
-              <Input
-                id="scheduled-task-checkout"
-                value={draft.existingWorktreePath}
-                placeholder="/path/to/checkout"
+          <div className="space-y-2">
+            <Field label={gt("Instructions")} htmlFor="scheduled-task-prompt">
+              <Textarea
+                id="scheduled-task-prompt"
+                className="min-h-36 max-h-64 overflow-y-auto"
+                placeholder={gt("Give instructions for how you want this task to go")}
+                value={draft.prompt}
                 onChange={(event) =>
-                  setDraft((current) => ({
-                    ...current,
-                    existingWorktreePath: resolvePastedPath(
-                      current.existingWorktreePath,
-                      event.target.value,
-                    ),
-                  }))
+                  setDraft((current) => ({ ...current, prompt: event.target.value }))
                 }
               />
             </Field>
-          ) : null}
 
-          <Field label={gt("Prompt")} htmlFor="scheduled-task-prompt">
-            <Textarea
-              id="scheduled-task-prompt"
-              className="max-h-64 overflow-y-auto"
-              placeholder={gt("What should the agent do each time this runs?")}
-              value={draft.prompt}
-              onChange={(event) =>
-                setDraft((current) => ({ ...current, prompt: event.target.value }))
-              }
-            />
-          </Field>
-
-          <Field label={gt("Model")}>
-            <div className="flex flex-wrap items-center gap-1.5">
-              <ProviderModelPicker
-                environmentId={environmentId}
-                // The saved selection only seeds new threads; bound runs ignore it.
-                disabled={saving || !connected || draft.threadId !== ""}
-                activeInstanceId={shownInstanceId}
-                model={shownModel}
-                lockedProvider={null}
-                instanceEntries={instanceEntries}
-                modelOptionsByInstance={modelOptionsByInstance}
-                isComposerOwned={false}
-                triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
-                onInstanceModelChange={(instanceId, model) => {
-                  if (instanceId === activeSelection?.instanceId && model === activeSelection.model)
-                    return;
-                  setDraft((current) => ({
-                    ...current,
-                    modelSelection: createModelSelection(instanceId, model),
-                  }));
+            <div className="flex flex-wrap items-center justify-between gap-1.5">
+              <Select
+                value={draft.runtimeMode}
+                onValueChange={(value) => {
+                  if (value) setDraft((current) => ({ ...current, runtimeMode: value }));
                 }}
-              />
-              {!draft.threadId && activeSelection && activeEntry ? (
-                <TraitsPicker
-                  provider={activeEntry.driverKind}
-                  models={activeEntry.models}
-                  model={activeModel}
-                  modelOptions={activeSelection.options ?? []}
-                  allowPromptInjectedEffort={false}
-                  includePlanAgent={selectsPlanAgent(activeSelection.options)}
-                  disabled={saving || !connected}
-                  triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
-                  onModelOptionsChange={(options) =>
+              >
+                <SelectTrigger variant="ghost" size="sm" aria-label={gt("Permissions")}>
+                  <RuntimeModeIcon className="size-3.5 shrink-0" />
+                  <SelectValue>{messages(runtimeModeConfig[draft.runtimeMode].label)}</SelectValue>
+                </SelectTrigger>
+                <SelectPopup align="start" alignItemWithTrigger={false}>
+                  {runtimeModeOptions.map((mode) => {
+                    const option = runtimeModeConfig[mode];
+                    const Icon = option.icon;
+                    const managedReason = managedRuntimeModeDenial(managedPolicy, mode, messages);
+
+                    return (
+                      <SelectItem
+                        key={mode}
+                        value={mode}
+                        disabled={managedReason !== undefined}
+                        className="min-w-64"
+                      >
+                        <div className="grid gap-0.5">
+                          <span className="inline-flex items-center gap-1.5 font-medium">
+                            <Icon className="size-3.5 shrink-0 text-muted-foreground" />
+                            {messages(option.label)}
+                          </span>
+                          <span className="text-xs leading-4 text-muted-foreground">
+                            {managedReason ?? messages(option.description)}
+                          </span>
+                        </div>
+                      </SelectItem>
+                    );
+                  })}
+                </SelectPopup>
+              </Select>
+              <div className="flex min-w-0 flex-wrap items-center justify-end gap-1">
+                <ProviderModelPicker
+                  environmentId={environmentId}
+                  // The saved selection only seeds new threads; bound runs ignore it.
+                  disabled={saving || !connected || draft.threadId !== ""}
+                  activeInstanceId={shownInstanceId}
+                  model={shownModel}
+                  lockedProvider={null}
+                  instanceEntries={instanceEntries}
+                  modelOptionsByInstance={modelOptionsByInstance}
+                  isComposerOwned={false}
+                  onInstanceModelChange={(instanceId, model) => {
+                    if (
+                      instanceId === activeSelection?.instanceId &&
+                      model === activeSelection.model
+                    )
+                      return;
                     setDraft((current) => ({
                       ...current,
-                      modelSelection: createModelSelection(activeInstanceId, activeModel, options),
-                    }))
+                      modelSelection: createModelSelection(instanceId, model),
+                    }));
+                  }}
+                />
+                {!draft.threadId && activeSelection && activeEntry ? (
+                  <TraitsPicker
+                    provider={activeEntry.driverKind}
+                    models={activeEntry.models}
+                    model={activeModel}
+                    modelOptions={activeSelection.options ?? []}
+                    allowPromptInjectedEffort={false}
+                    includePlanAgent={selectsPlanAgent(activeSelection.options)}
+                    disabled={saving || !connected}
+                    onModelOptionsChange={(options) =>
+                      setDraft((current) => ({
+                        ...current,
+                        modelSelection: createModelSelection(
+                          activeInstanceId,
+                          activeModel,
+                          options,
+                        ),
+                      }))
+                    }
+                  />
+                ) : null}
+              </div>
+            </div>
+          </div>
+
+          <p className="rounded-xl border px-4 py-3 text-sm">
+            {messages(RUNTIME_MODE_TASK_DESCRIPTIONS[draft.runtimeMode])}
+          </p>
+
+          <div className="space-y-3">
+            {/* Wraps the controls below the label when they don't fit, as on phones. */}
+            <div className="flex flex-wrap items-center gap-2">
+              <Label className="me-3" id="scheduled-task-trigger-label">
+                <T>Trigger</T>
+              </Label>
+              <div>
+                <Select
+                  value={draft.scheduleMode === "webhook" ? "webhook" : "schedule"}
+                  onValueChange={(kind) => {
+                    if (kind === "webhook") changeScheduleMode("webhook");
+                    else if (draft.scheduleMode === "webhook") changeScheduleMode("fixed");
+                  }}
+                >
+                  <SelectTrigger
+                    size="sm"
+                    aria-labelledby="scheduled-task-trigger-label"
+                    id="scheduled-task-trigger"
+                  >
+                    <Clock3Icon className="size-3.5 shrink-0" />
+                    <SelectValue>
+                      {draft.scheduleMode === "webhook" ? gt("Webhook") : gt("Schedule")}
+                    </SelectValue>
+                  </SelectTrigger>
+                  <SelectPopup>
+                    <SelectItem value="schedule">
+                      <T>Schedule</T>
+                    </SelectItem>
+                    <SelectItem
+                      value="webhook"
+                      disabled={webhookDenial !== undefined && draft.scheduleMode !== "webhook"}
+                    >
+                      <T>Webhook</T>
+                    </SelectItem>
+                  </SelectPopup>
+                </Select>
+              </div>
+              {draft.scheduleMode === "webhook" ? null : (
+                <div>
+                  <Select
+                    value={frequency}
+                    onValueChange={(value) => {
+                      if (value) changeFrequency(value);
+                    }}
+                  >
+                    <SelectTrigger size="sm" aria-label={gt("How often")}>
+                      <SelectValue>{messages(SCHEDULE_FREQUENCY_LABELS[frequency])}</SelectValue>
+                    </SelectTrigger>
+                    <SelectPopup>
+                      {SCHEDULE_FREQUENCIES.flatMap((option) =>
+                        option !== "once" || offersOnce || draft.scheduleMode === "once"
+                          ? [
+                              <SelectItem key={option} value={option}>
+                                {messages(SCHEDULE_FREQUENCY_LABELS[option])}
+                              </SelectItem>,
+                            ]
+                          : [],
+                      )}
+                    </SelectPopup>
+                  </Select>
+                </div>
+              )}
+              {draft.scheduleMode === "fixed" ? (
+                <>
+                  <Input
+                    type="time"
+                    id="scheduled-task-time"
+                    aria-label={gt("Run at")}
+                    aria-describedby={
+                      runAtZone === undefined ? undefined : "scheduled-task-time-zone"
+                    }
+                    nativeInput
+                    className="w-32"
+                    value={draft.timeOfDay}
+                    onChange={(event) =>
+                      setDraft((current) => ({ ...current, timeOfDay: event.target.value }))
+                    }
+                  />
+                  {runAtZone === undefined ? null : (
+                    <span id="scheduled-task-time-zone" className="text-xs text-muted-foreground">
+                      {runAtZone}
+                    </span>
+                  )}
+                </>
+              ) : null}
+              {draft.scheduleMode === "once" ? (
+                <Input
+                  type="datetime-local"
+                  id="scheduled-task-run-at"
+                  aria-label={gt("Run on")}
+                  nativeInput
+                  className="w-56"
+                  value={draft.runAt}
+                  onChange={(event) =>
+                    setDraft((current) => ({ ...current, runAt: event.target.value }))
                   }
                 />
               ) : null}
+              {draft.scheduleMode === "interval" ? (
+                <div className="flex items-center gap-2">
+                  <Input
+                    type="number"
+                    id="scheduled-task-interval"
+                    aria-label={gt("Run every")}
+                    nativeInput
+                    min={1}
+                    step="any"
+                    className="w-24"
+                    value={draft.intervalMinutes}
+                    onChange={(event) =>
+                      setDraft((current) => ({ ...current, intervalMinutes: event.target.value }))
+                    }
+                  />
+                  <span className="text-xs text-muted-foreground">
+                    {gt("{count, plural, one {minute} other {minutes}}", {
+                      count: Number(draft.intervalMinutes),
+                    })}
+                  </span>
+                </div>
+              ) : null}
             </div>
-          </Field>
 
-          <div className="space-y-3">
-            {task?.schedule.type === "interval" &&
-            task.schedule.everyMs < MIN_SCHEDULED_TASK_INTERVAL_MS ? (
-              <p className="text-sm text-muted-foreground" role="status">
-                <T>
-                  This task uses a legacy interval below one minute. Saving updates it to at least
-                  one minute.
-                </T>
-              </p>
-            ) : null}
-            {/* Wraps the toggle below the label when both don't fit, as on phones. */}
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <Label>
-                <T>Schedule</T>
-              </Label>
+            {draft.scheduleMode === "fixed" && frequency === "specific_days" ? (
               <ToggleGroup
-                aria-label={gt("Schedule type")}
-                value={[draft.scheduleMode]}
+                multiple
+                variant="outline"
+                size="sm"
+                aria-label={gt("Days to run")}
+                value={[...draft.weekdays].map(String)}
                 onValueChange={(values) => {
-                  const mode = values[0];
-
-                  if (
-                    mode === "fixed" ||
-                    mode === "once" ||
-                    mode === "interval" ||
-                    mode === "webhook"
-                  )
-                    setDraft((current) => {
-                      const suggested =
-                        mode === "once" && !current.runAt
-                          ? new Date(Math.ceil(Date.now() / 3_600_000) * 3_600_000)
-                          : null;
-
-                      const next: DraftState = {
-                        ...current,
-                        scheduleMode: mode,
-                        prompt:
-                          mode === "webhook" && !current.prompt.trim()
-                            ? DEFAULT_WEBHOOK_PROMPT
-                            : current.prompt,
-                      };
-
-                      // Keep the instant too, so an hour that repeats when clocks go back stays exact.
-                      return suggested === null
-                        ? next
-                        : {
-                            ...next,
-                            runAt: toDateTimeLocalValue(suggested),
-                            savedRunAt: suggested.toISOString(),
-                          };
-                    });
+                  if (values.length === 0) return;
+                  setDraft((current) => ({
+                    ...current,
+                    weekdays: new Set(values.map(Number)),
+                  }));
                 }}
               >
-                <Toggle value="fixed">
-                  <T>At a time</T>
-                </Toggle>
-                {offersOnce || draft.scheduleMode === "once" ? (
-                  <Toggle value="once">
-                    <T>Once</T>
+                {WEEKDAY_ORDER.map((day) => (
+                  <Toggle key={day} value={String(day)} aria-label={weekdayShortLabel(day, locale)}>
+                    {messages(WEEKDAY_SHORT[day])}
                   </Toggle>
-                ) : null}
-                <Toggle value="interval">
-                  <T>Every interval</T>
-                </Toggle>
-                <Toggle
-                  value="webhook"
-                  disabled={webhookDenial !== undefined && draft.scheduleMode !== "webhook"}
-                >
-                  <T>On webhook</T>
-                </Toggle>
+                ))}
               </ToggleGroup>
-            </div>
+            ) : null}
 
             {webhookDenial !== undefined ? (
               <ManagedNotice>
@@ -2290,9 +2318,7 @@ function ScheduledTaskEditorForm({
               </ManagedNotice>
             ) : null}
             {/* A disabled task still saves, so keep its fields reachable for fixing. */}
-            {draft.scheduleMode === "webhook" &&
-            webhookDenial !== undefined &&
-            draft.enabled ? null : draft.scheduleMode === "webhook" ? (
+            {draft.scheduleMode === "webhook" && !(webhookDenial !== undefined && draft.enabled) ? (
               <div className="space-y-4">
                 <WebhookEndpointField environmentId={environmentId} task={liveTask} />
                 <p className="text-xs text-muted-foreground">
@@ -2475,119 +2501,260 @@ function ScheduledTaskEditorForm({
                   </div>
                 ) : null}
               </div>
-            ) : draft.scheduleMode === "once" ? (
-              <div className="flex items-center gap-2">
-                <Label htmlFor="scheduled-task-run-at">
-                  <T>Run on</T>
-                </Label>
-                <Input
-                  type="datetime-local"
-                  id="scheduled-task-run-at"
-                  nativeInput
-                  className="w-56"
-                  value={draft.runAt}
-                  onChange={(event) =>
-                    setDraft((current) => ({ ...current, runAt: event.target.value }))
-                  }
-                />
-              </div>
-            ) : draft.scheduleMode === "fixed" ? (
-              <div className="flex flex-wrap items-center gap-3">
-                <div className="flex items-center gap-2">
-                  <Label htmlFor="scheduled-task-time">
-                    <T>Run at</T>
-                  </Label>
-                  <Input
-                    type="time"
-                    id="scheduled-task-time"
-                    aria-describedby={
-                      runAtZone === undefined ? undefined : "scheduled-task-time-zone"
-                    }
-                    nativeInput
-                    className="w-32"
-                    value={draft.timeOfDay}
-                    onChange={(event) =>
-                      setDraft((current) => ({ ...current, timeOfDay: event.target.value }))
-                    }
-                  />
-                  {runAtZone === undefined ? null : (
-                    <span id="scheduled-task-time-zone" className="text-xs text-muted-foreground">
-                      {runAtZone}
-                    </span>
-                  )}
-                  <span className="text-xs text-muted-foreground">
-                    <T context="between the run time and the weekday buttons, as in Run at 9:00 on Mon Wed">
-                      on
-                    </T>
-                  </span>
-                </div>
-                <ToggleGroup
-                  multiple
-                  variant="outline"
-                  size="sm"
-                  aria-label={gt("Days to run")}
-                  value={[...draft.weekdays].map(String)}
-                  onValueChange={(values) => {
-                    if (values.length === 0) return;
-                    setDraft((current) => ({
-                      ...current,
-                      weekdays: new Set(values.map(Number)),
-                    }));
-                  }}
-                >
-                  {WEEKDAY_ORDER.map((day) => (
-                    <Toggle
-                      key={day}
-                      value={String(day)}
-                      aria-label={weekdayShortLabel(day, locale)}
-                    >
-                      {messages(WEEKDAY_SHORT[day])}
-                    </Toggle>
-                  ))}
-                </ToggleGroup>
-              </div>
-            ) : (
-              <div className="flex items-center gap-2">
-                <Label htmlFor="scheduled-task-interval">
-                  <T>Run every</T>
-                </Label>
-                <Input
-                  type="number"
-                  id="scheduled-task-interval"
-                  nativeInput
-                  min={1}
-                  step="any"
-                  className="w-24"
-                  value={draft.intervalMinutes}
-                  onChange={(event) =>
-                    setDraft((current) => ({ ...current, intervalMinutes: event.target.value }))
-                  }
-                />
-                <span className="text-xs text-muted-foreground">
-                  {gt("{count, plural, one {minute} other {minutes}}", {
-                    count: Number(draft.intervalMinutes),
-                  })}
-                </span>
-              </div>
-            )}
+            ) : null}
           </div>
 
-          <div className="flex items-center justify-between gap-4">
-            <div className="min-w-0 space-y-1">
-              <Label htmlFor="scheduled-task-enabled">
-                <T>Enabled</T>
-              </Label>
-              <p id="scheduled-task-enabled-description" className="text-sm text-muted-foreground">
-                <T>Disabled tasks stay saved but do not run.</T>
-              </p>
-            </div>
-            <Switch
-              id="scheduled-task-enabled"
-              aria-describedby="scheduled-task-enabled-description"
-              checked={draft.enabled}
-              onCheckedChange={(enabled) => setDraft((current) => ({ ...current, enabled }))}
+          <Collapsible open={advancedOpen} onOpenChange={setAdvancedOpen}>
+            <CollapsibleTrigger className="flex w-full items-center justify-between gap-2 rounded-md py-1 text-left text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
+              <T>Advanced settings</T>
+              <ChevronRightIcon
+                aria-hidden
+                className={cn(
+                  "size-4 shrink-0 text-muted-foreground transition-transform",
+                  advancedOpen && "rotate-90",
+                )}
+              />
+            </CollapsibleTrigger>
+            <CollapsiblePanel>
+              <div className="space-y-5 pt-4">
+                <Field label={gt("Runs on")} htmlFor="scheduled-task-environment">
+                  <Select
+                    value={environmentId}
+                    disabled={task !== null || saving}
+                    onValueChange={(id) => {
+                      const next = connectedEnvironments.find(
+                        (entry) => entry.environmentId === id,
+                      );
+
+                      if (!next) return;
+                      setEnvironmentId(next.environmentId);
+                      setDraft((current) => ({
+                        ...unbindDraftFromThread(current),
+                        projectId: defaultScheduledTaskProjectId(
+                          projectsOn(next.environmentId),
+                          scope,
+                        ),
+                        modelSelection: null,
+                        baseRef: "",
+                        startFromOrigin: true,
+                        existingWorktreePath: "",
+                      }));
+                    }}
+                  >
+                    <SelectTrigger id="scheduled-task-environment" size="sm">
+                      <SelectValue>
+                        <span className="flex items-center gap-2">
+                          <EnvironmentMachineIcon
+                            kind={resolveEnvironmentMachineKind(environment?.serverConfig ?? null)}
+                            className="size-4"
+                          />
+                          {environment?.label ?? gt("Unavailable environment")}
+                        </span>
+                      </SelectValue>
+                    </SelectTrigger>
+                    <SelectPopup>
+                      {connectedEnvironments.map((entry) => {
+                        const { secondary } = settingsScopeEnvironmentLabels(
+                          entry,
+                          connectedEnvironments,
+                        );
+
+                        return (
+                          <SelectItem
+                            key={entry.environmentId}
+                            value={entry.environmentId}
+                            label={entry.label}
+                          >
+                            <span className="flex min-w-0 items-center gap-2">
+                              <EnvironmentMachineIcon
+                                kind={resolveEnvironmentMachineKind(entry.serverConfig)}
+                                className="size-4"
+                              />
+                              <span className="min-w-0">
+                                <span className="block truncate">{entry.label}</span>
+                                {secondary ? (
+                                  <span className="block max-w-72 truncate text-xs text-muted-foreground">
+                                    {secondary}
+                                  </span>
+                                ) : null}
+                              </span>
+                            </span>
+                          </SelectItem>
+                        );
+                      })}
+                    </SelectPopup>
+                  </Select>
+                </Field>
+                <ScheduledTaskDestination
+                  environmentId={environmentId}
+                  projectId={selectedProjectId}
+                  threadId={draftThreadId}
+                  threadMode={draft.threadMode}
+                  disabled={saving || !connected}
+                  onSelect={(thread) =>
+                    setDraft((current) =>
+                      thread === null
+                        ? { ...unbindDraftFromThread(current), threadMode: "new_thread" }
+                        : moveDraftToThread(current, thread),
+                    )
+                  }
+                  onThreadModeChange={
+                    offersThreadModes
+                      ? (threadMode) =>
+                          setDraft((current) => ({
+                            ...(threadMode === "new_thread"
+                              ? unbindDraftFromThread(current)
+                              : current),
+                            threadMode,
+                          }))
+                      : undefined
+                  }
+                />
+
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <Field label={gt("Project")} htmlFor="scheduled-task-project">
+                    <Select
+                      value={selectedProjectId}
+                      onValueChange={(projectId) =>
+                        setDraft((current) => changeDraftProject(current, projectId ?? ""))
+                      }
+                    >
+                      <SelectTrigger size="sm" id="scheduled-task-project">
+                        <SelectValue placeholder={gt("Select a project")}>
+                          {selectedProject?.title}
+                        </SelectValue>
+                      </SelectTrigger>
+                      <SelectPopup>
+                        {projects.map((project) => (
+                          <SelectItem key={project.id} value={project.id} label={project.title}>
+                            <span className="block truncate">{project.title}</span>
+                            {allProjects.some(
+                              (other) =>
+                                other.title === project.title &&
+                                (other.environmentId !== project.environmentId ||
+                                  other.id !== project.id),
+                            ) ? (
+                              <span className="block max-w-72 truncate text-xs text-muted-foreground">
+                                {project.workspaceRoot}
+                              </span>
+                            ) : null}
+                          </SelectItem>
+                        ))}
+                      </SelectPopup>
+                    </Select>
+                  </Field>
+
+                  <Field label={gt("Workspace")} htmlFor="scheduled-task-workspace">
+                    <Select
+                      value={draft.workspaceMode}
+                      onValueChange={(value) =>
+                        // SAFETY: the select only offers WorkspaceMode item values.
+                        setDraft((current) => ({
+                          ...current,
+                          workspaceMode: value as WorkspaceMode,
+                        }))
+                      }
+                    >
+                      <SelectTrigger size="sm" id="scheduled-task-workspace">
+                        <SelectValue>
+                          {messages(WORKSPACE_MODE_LABELS[draft.workspaceMode])}
+                        </SelectValue>
+                      </SelectTrigger>
+                      <SelectPopup>
+                        <SelectItem value="worktree">
+                          <T>Create a new worktree</T>
+                        </SelectItem>
+                        <SelectItem value="root">
+                          <T>Use the project checkout</T>
+                        </SelectItem>
+                        <SelectItem value="existing_worktree">
+                          <T>Use a specific checkout</T>
+                        </SelectItem>
+                      </SelectPopup>
+                    </Select>
+                  </Field>
+                </div>
+
+                {draft.workspaceMode === "worktree" ? (
+                  <Field label={gt("Base branch")} htmlFor="scheduled-task-base-ref">
+                    <WorktreeBaseBranchPicker
+                      key={`${environmentId}:${selectedProjectId}`}
+                      id="scheduled-task-base-ref"
+                      environmentId={environmentId}
+                      cwd={selectedProject?.workspaceRoot ?? null}
+                      value={automaticBaseRefLoading ? "" : worktreeBaseRef}
+                      onValueChange={(baseRef) => setDraft((current) => ({ ...current, baseRef }))}
+                      startFromOrigin={draft.startFromOrigin}
+                      onStartFromOriginChange={(startFromOrigin) =>
+                        setDraft((current) => ({ ...current, startFromOrigin }))
+                      }
+                      disabled={saving || !connected}
+                    />
+                  </Field>
+                ) : null}
+                {draft.workspaceMode === "existing_worktree" ? (
+                  <Field label={gt("Checkout path")} htmlFor="scheduled-task-checkout">
+                    <Input
+                      id="scheduled-task-checkout"
+                      value={draft.existingWorktreePath}
+                      placeholder="/path/to/checkout"
+                      onChange={(event) =>
+                        setDraft((current) => ({
+                          ...current,
+                          existingWorktreePath: resolvePastedPath(
+                            current.existingWorktreePath,
+                            event.target.value,
+                          ),
+                        }))
+                      }
+                    />
+                  </Field>
+                ) : null}
+
+                {task?.schedule.type === "interval" &&
+                task.schedule.everyMs < MIN_SCHEDULED_TASK_INTERVAL_MS ? (
+                  <p className="text-sm text-muted-foreground" role="status">
+                    <T>
+                      This task uses a legacy interval below one minute. Saving updates it to at
+                      least one minute.
+                    </T>
+                  </p>
+                ) : null}
+
+                <div className="flex items-center justify-between gap-4">
+                  <div className="min-w-0 space-y-1">
+                    <Label htmlFor="scheduled-task-enabled">
+                      <T>Enabled</T>
+                    </Label>
+                    <p
+                      id="scheduled-task-enabled-description"
+                      className="text-sm text-muted-foreground"
+                    >
+                      <T>Disabled tasks stay saved but do not run.</T>
+                    </p>
+                  </div>
+                  <Switch
+                    id="scheduled-task-enabled"
+                    aria-describedby="scheduled-task-enabled-description"
+                    checked={draft.enabled}
+                    onCheckedChange={(enabled) => setDraft((current) => ({ ...current, enabled }))}
+                  />
+                </div>
+              </div>
+            </CollapsiblePanel>
+          </Collapsible>
+
+          <p className="flex items-start gap-2 text-sm text-muted-foreground">
+            <EnvironmentMachineIcon
+              kind={resolveEnvironmentMachineKind(environment?.serverConfig ?? null)}
+              className="mt-0.5 size-4 shrink-0"
             />
-          </div>
+            <span>
+              {gt("Runs on {environment}. Change that in Advanced settings.", {
+                environment: environment?.label ?? gt("Unavailable environment"),
+              })}
+            </span>
+          </p>
         </fieldset>
       </DialogPanel>
 
@@ -2608,7 +2775,9 @@ function ScheduledTaskEditorForm({
           }
           onClick={() => void submit()}
         >
-          {draft.editingId ? gt("Save task") : gt("Create task")}
+          {draft.editingId
+            ? gt("Save", { $context: "button, saves the scheduled task" })
+            : gt("Create", { $context: "button, creates the scheduled task" })}
         </Button>
       </DialogFooter>
     </>

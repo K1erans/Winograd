@@ -125,7 +125,10 @@ import * as PortScanner from "../../preview/PortScanner.ts";
 import { getCodexServiceTierOptionValue } from "../../codexModelOptions.ts";
 import { ServerConfig } from "../../config.ts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
-import { buildCodexAdditionalContext } from "../../provider/CodexDeveloperInstructions.ts";
+import {
+  buildCodexAdditionalContext,
+  codexProjectContextEntries,
+} from "../../provider/CodexDeveloperInstructions.ts";
 import {
   describeMcpElicitation,
   toMcpElicitationResponse,
@@ -175,7 +178,10 @@ import {
 } from "@t3tools/provider-core/server/subagentProjection";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
-import { buildWorkspaceInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
+import {
+  buildProjectInstructions,
+  buildWorkspaceInstructions,
+} from "@t3tools/provider-core/server/runtimeInstructions";
 import { Predicate, Match } from "effect";
 import type * as Types from "effect/Types";
 
@@ -603,10 +609,12 @@ function codexItemStatus(
 
 /**
  * The composers let a skill be typed with any currency sigil (`€review`), but
- * Codex only parses `$name` as a skill mention.
+ * Codex only parses `$name` as a skill mention. A skill turned off in Settings stays plain text.
  */
-function codexSkillMentionText(text: string): string {
-  return text.replace(SKILL_MENTION_PATTERN, "$1$$$2");
+function codexSkillMentionText(text: string, disabledSkills?: ReadonlyArray<string>): string {
+  return text.replace(SKILL_MENTION_PATTERN, (mention, lead: string, name: string) =>
+    disabledSkills?.includes(name) ? mention : `${lead}$${name}`,
+  );
 }
 
 const BACKGROUND_COMMAND_DETAIL_COMMAND_MAX_LENGTH = 200;
@@ -1101,12 +1109,17 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapterV2.buildCodexTur
         ? undefined
         : { t3_code_workspace: { kind: "application" as const, value: workspaceInstructions } };
 
+    const projectContext = codexProjectContextEntries(
+      buildProjectInstructions(input.runtimePolicy),
+    );
+
     const additionalContext =
       t3Context === undefined &&
       workspaceContext === undefined &&
+      projectContext === undefined &&
       Object.keys(appContext).length === 0
         ? undefined
-        : { ...t3Context, ...workspaceContext, ...appContext };
+        : { ...t3Context, ...workspaceContext, ...projectContext, ...appContext };
 
     const params: Types.Mutable<typeof CodexClient.V2TurnStartParams.Type> = {
       threadId: input.nativeThreadId,
@@ -1873,6 +1886,8 @@ function codexThreadRuntimeParams(input: {
   readonly stdioMcpServers?: ReadonlyArray<string>;
   readonly modelSelection?: { readonly model: string } | undefined;
   readonly runtimePolicy?: ProviderAdapter.ProviderAdapterV2RuntimePolicy | undefined;
+  /** Replaces the policy's set for resumes that carry no policy. */
+  readonly disabledSkills?: ReadonlyArray<string> | undefined;
 }): CodexThreadRuntimeParams {
   const { mcpSession } = input;
 
@@ -1912,6 +1927,14 @@ function codexThreadRuntimeParams(input: {
       enabled_tools: CODEX_DIRECT_ONLY_T3_TOOLS,
       omit_tools_from: ["code_mode", "deferred"],
     };
+  }
+
+  const disabledSkills = input.disabledSkills ?? input.runtimePolicy?.disabledSkills ?? [];
+
+  if (disabledSkills.length > 0) {
+    // The override lands in Codex's session layer, which it reads beside the user's own
+    // `skills.config` entries, so the user's entries stay in force.
+    config["skills.config"] = disabledSkills.map((name) => ({ name, enabled: false }));
   }
 
   const params: Types.Mutable<CodexThreadRuntimeParams> = { config };
@@ -2687,6 +2710,20 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
         // Codex keeps a loaded thread's config overrides across an in-place thread/resume, and
         // fails every turn once one names a stdio MCP server the config no longer defines.
         const pinnedStdioMcpServers = new Map<string, ReadonlySet<string>>();
+
+        // A thread Codex unloads and resumes without a policy must keep the skills it started with.
+        const disabledSkillsByNativeThread = new Map<string, ReadonlyArray<string>>();
+
+        const rememberDisabledSkills = (
+          nativeThreadId: string,
+          policy: ProviderAdapter.ProviderAdapterV2RuntimePolicy | undefined,
+        ) => {
+          if (policy?.disabledSkills?.length) {
+            disabledSkillsByNativeThread.set(nativeThreadId, policy.disabledSkills);
+          } else {
+            disabledSkillsByNativeThread.delete(nativeThreadId);
+          }
+        };
 
         const pinStdioMcpServers = (nativeThreadId: string, names: ReadonlyArray<string>) => {
           pinnedStdioMcpServers.set(
@@ -4627,12 +4664,15 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             | ProviderAdapter.ProviderAdapterV2TurnInput
             | ProviderAdapter.ProviderAdapterV2SteerInput,
             "message"
-          >,
+          > & { readonly runtimePolicy?: ProviderAdapter.ProviderAdapterV2RuntimePolicy },
         ) {
           const inputItems: Array<CodexSchema.V2TurnStartParams__UserInput> = [];
 
           const text = yield* providerMessageTextWithAttachmentPaths({
-            text: codexSkillMentionText(turnInput.message.text),
+            text: codexSkillMentionText(
+              turnInput.message.text,
+              turnInput.runtimePolicy?.disabledSkills,
+            ),
             attachments: turnInput.message.attachments,
             resolveExtractedTextPath: (path) =>
               DocumentText.resolveExtractedTextPath(path).pipe(
@@ -9238,6 +9278,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   threadId: turnInput.threadId,
                   mcpSession,
                   stdioMcpServers,
+                  disabledSkills: disabledSkillsByNativeThread.get(threadId),
                 }),
               }).pipe(withAppServerDeadline("thread/resume"));
             }
@@ -9514,6 +9555,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                       threadId: providerThread.appThreadId,
                       mcpSession,
                       stdioMcpServers,
+                      disabledSkills: disabledSkillsByNativeThread.get(threadId),
                     }),
                   }),
                 ),
@@ -9738,7 +9780,10 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   )
                   .pipe(
                     Effect.tap((response) =>
-                      Effect.sync(() => pinStdioMcpServers(response.thread.id, stdioMcpServers)),
+                      Effect.sync(() => {
+                        pinStdioMcpServers(response.thread.id, stdioMcpServers);
+                        rememberDisabledSkills(response.thread.id, threadInput.runtimePolicy);
+                      }),
                     ),
                   );
               }),
@@ -9775,6 +9820,8 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
 
               if (appThreadId != null) appThreadByNativeThread.set(nativeThreadId, appThreadId);
               const stdioMcpServers = yield* readStdioMcpServers(threadInput.runtimePolicy?.cwd);
+
+              rememberDisabledSkills(nativeThreadId, threadInput.runtimePolicy);
 
               const resume = resumeNativeThread(nativeThreadId, stdioMcpServers, {
                 excludeTurns: true,
@@ -10943,6 +10990,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                     threadId: threadInput.providerThread.appThreadId,
                     mcpSession: yield* readMcpSession(threadInput.providerThread.appThreadId),
                     stdioMcpServers,
+                    disabledSkills: disabledSkillsByNativeThread.get(threadId),
                   }),
                 });
               }
@@ -11035,6 +11083,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               );
 
               pinStdioMcpServers(response.thread.id, stdioMcpServers);
+              rememberDisabledSkills(response.thread.id, threadInput.runtimePolicy);
               let forkedThread = response.thread;
 
               if (boundary.rollbackTurnCount > 0) {

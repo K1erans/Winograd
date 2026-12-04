@@ -54,6 +54,7 @@ import {
   ProviderInstanceId,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   PRIMARY_LOCAL_ENVIRONMENT_ID,
+  resolveDisabledSkills,
 } from "@t3tools/contracts";
 import type { EnvironmentConnectionPresentation } from "@t3tools/client-runtime/connection";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
@@ -280,6 +281,7 @@ import {
 } from "@t3tools/client-runtime/state/composer-dispatch";
 import { parseCodexFeedbackCommand } from "@t3tools/client-runtime/state/threads";
 import {
+  omitDisabledProviderSkillNames,
   resolveProviderSkillsForCwd,
   resolveProviderSlashCommandsForCwd,
 } from "@t3tools/client-runtime/providerSkills";
@@ -1157,12 +1159,22 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const isSendDisabled = sendDisabledReason !== null;
   const selectedProviderStatus = selectedProviderEntry?.snapshot ?? null;
 
+  const disabledSkillNames = selectedProviderEntry
+    ? resolveDisabledSkills(settings, activeProjectId, selectedProviderEntry.instanceId)
+    : [];
+
   const selectedProviderSkills = selectedProviderStatus
-    ? resolveProviderSkillsForCwd(selectedProviderStatus, gitCwd)
+    ? omitDisabledProviderSkillNames(
+        resolveProviderSkillsForCwd(selectedProviderStatus, gitCwd),
+        disabledSkillNames,
+      )
     : NO_PROVIDER_SKILLS;
 
   const selectedProviderSlashCommands = selectedProviderStatus
-    ? resolveProviderSlashCommandsForCwd(selectedProviderStatus, gitCwd)
+    ? omitDisabledProviderSkillNames(
+        resolveProviderSlashCommandsForCwd(selectedProviderStatus, gitCwd),
+        disabledSkillNames,
+      )
     : NO_PROVIDER_SLASH_COMMANDS;
 
   const { refresh: refreshWorkspaceSnapshotOnTyping, scanning: workspaceSkillsScanning } =

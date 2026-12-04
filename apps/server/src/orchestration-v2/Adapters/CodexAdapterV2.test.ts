@@ -1888,6 +1888,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     promptSuggestions: Effect.Effect<boolean> = Effect.succeed(false),
     onNotification: (method: string) => Effect.Effect<void> = () => Effect.void,
     models?: CodexAdapterV2.CodexAdapterV2Options["models"],
+    startPolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy = CODEX_TEST_RUNTIME_POLICY,
   ) =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
@@ -1992,7 +1993,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       const providerThread = yield* runtime.ensureThread({
         threadId,
         modelSelection: CODEX_TEST_MODEL_SELECTION,
-        runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
+        runtimePolicy: startPolicy,
       });
 
       const events: Array<ProviderAdapter.ProviderAdapterV2Event> = [];
@@ -6025,6 +6026,174 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       ),
     ),
   );
+
+  describe("skills turned off in Settings", () => {
+    type SkillsConfig = ReadonlyArray<{ readonly name: string; readonly enabled: boolean }>;
+
+    const skillsConfig = (...names: ReadonlyArray<string>): SkillsConfig =>
+      names.map((name) => ({ name, enabled: false }));
+
+    const withThreadConfig = (
+      entries: ReadonlyArray<CodexReplay.CodexAppServerReplayEntry>,
+      extra: { readonly "skills.config": SkillsConfig },
+    ): Array<CodexReplay.CodexAppServerReplayEntry> =>
+      entries.map((entry) =>
+        entry.type === "expect_outbound" && entry.label === "thread/start"
+          ? {
+              ...entry,
+              frame: {
+                id: 2,
+                method: "thread/start",
+                params: { config: { ...CodexAdapterV2.CODEX_THREAD_CONFIG, ...extra } },
+              },
+            }
+          : entry,
+      );
+
+    it.effect("starts a thread with them off and leaves their mentions as plain text", () =>
+      Effect.gen(function* () {
+        const scenario = "codex-disabled-skills-start";
+        const nativeThreadId = `native-${scenario}`;
+        const nativeTurnId = `turn-${scenario}`;
+
+        const transcript = makeCodexReplayTranscript({
+          scenario,
+          entries: [
+            ...withThreadConfig(
+              codexReplayPreamble({
+                nativeThreadId,
+                nativeTurnId,
+                prompt: "€pdf then €review",
+                sentPrompt: "€pdf then $review",
+              }),
+              { "skills.config": skillsConfig("pdf", "pstack:poteto-mode") },
+            ),
+            {
+              type: "emit_inbound",
+              label: "turn/completed",
+              frame: {
+                method: "turn/completed",
+                params: {
+                  threadId: nativeThreadId,
+                  turn: makeCodexReplayTurn({ id: nativeTurnId, status: "completed" }),
+                },
+              },
+            },
+          ],
+        });
+
+        const policy = {
+          ...CODEX_TEST_RUNTIME_POLICY,
+          disabledSkills: ["pdf", "pstack:poteto-mode"],
+        };
+
+        const harness = yield* makeCodexReplayHarness(
+          transcript,
+          () => Effect.void,
+          () => Effect.void,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          policy,
+        );
+
+        yield* harness.runtime.startTurn({
+          ...makeCodexTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now: yield* DateTime.now,
+            attemptId: RunAttemptId.make(`attempt-${scenario}`),
+            text: "€pdf then €review",
+          }),
+          runtimePolicy: policy,
+        });
+        yield* harness.firstTerminal;
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
+      ),
+    );
+
+    it.effect("keeps them off on a resume and sends nothing extra when none are off", () =>
+      Effect.gen(function* () {
+        const scenario = "codex-disabled-skills-resume";
+        const nativeThreadId = `native-${scenario}-thread`;
+
+        const preamble = codexReplayPreamble({
+          nativeThreadId,
+          nativeTurnId: "unused-turn",
+          prompt: "unused-prompt",
+        }).slice(0, 5);
+
+        const resume = (
+          id: number,
+          config: typeof CodexAdapterV2.CODEX_THREAD_CONFIG & {
+            readonly "skills.config"?: SkillsConfig;
+          },
+        ) =>
+          [
+            {
+              type: "expect_outbound",
+              label: "thread/resume",
+              frame: {
+                id,
+                method: "thread/resume",
+                params: { threadId: nativeThreadId, excludeTurns: true, config },
+              },
+            },
+            {
+              type: "emit_inbound",
+              label: "thread/resume",
+              frame: { id, result: { thread: { id: nativeThreadId, updatedAt: 1782622450 } } },
+            },
+          ] satisfies Array<CodexReplay.CodexAppServerReplayEntry>;
+
+        const transcript = makeCodexReplayTranscript({
+          scenario,
+          entries: [
+            ...preamble,
+            ...resume(3, {
+              ...CodexAdapterV2.CODEX_THREAD_CONFIG,
+              "skills.config": skillsConfig("pdf"),
+            }),
+            ...resume(4, CodexAdapterV2.CODEX_THREAD_CONFIG),
+          ],
+        });
+
+        const harness = yield* makeCodexReplayHarness(transcript);
+
+        yield* harness.runtime.resumeThread({
+          providerThread: harness.providerThread,
+          modelSelection: CODEX_TEST_MODEL_SELECTION,
+          runtimePolicy: { ...CODEX_TEST_RUNTIME_POLICY, disabledSkills: ["pdf"] },
+        });
+
+        yield* harness.runtime.resumeThread({
+          providerThread: harness.providerThread,
+          modelSelection: CODEX_TEST_MODEL_SELECTION,
+          runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
+        });
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
+      ),
+    );
+  });
 
   // regression: #15389 archived native Codex sessions resume via thread/unarchive
   it.effect.each(

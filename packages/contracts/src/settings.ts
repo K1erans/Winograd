@@ -1342,6 +1342,7 @@ export const PROJECT_SCOPED_SERVER_SETTING_KEYS = [
   "enableAgentDeviceAccess",
   "textGenerationModelSelection",
   "threadTitleInstructions",
+  "projectInstructions",
   "sourceControlWriterModelSelection",
   "reviewGuideModelSelection",
   "reviewGuideInstructions",
@@ -1367,6 +1368,15 @@ export const ProjectProviderInstanceOverride = Schema.Struct({
 
 export type ProjectProviderInstanceOverride = typeof ProjectProviderInstanceOverride.Type;
 
+/** Skill choices for one provider instance, by skill name. An absent name inherits. */
+export const SkillToggles = Schema.Record(Schema.String, Schema.Boolean);
+
+export type SkillToggles = typeof SkillToggles.Type;
+
+export const ProviderSkillToggles = Schema.Record(ProviderInstanceId, SkillToggles);
+
+export type ProviderSkillToggles = typeof ProviderSkillToggles.Type;
+
 /** Absent keys inherit; null is a value for nullable settings.
  * providerInstances overrides fields per instance; other keys replace the whole setting. */
 export const ProjectSettingsOverrides = Schema.Struct({
@@ -1382,6 +1392,7 @@ export const ProjectSettingsOverrides = Schema.Struct({
   enableAgentDeviceAccess: Schema.optionalKey(Schema.Boolean),
   textGenerationModelSelection: Schema.optionalKey(ModelSelection),
   threadTitleInstructions: Schema.optionalKey(TrimmedString),
+  projectInstructions: Schema.optionalKey(TrimmedString),
   sourceControlWriterModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
   reviewGuideModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
   reviewGuideInstructions: Schema.optionalKey(TrimmedString),
@@ -1400,7 +1411,11 @@ export const ProjectSettingsOverrides = Schema.Struct({
   providerInstances: Schema.optionalKey(
     Schema.Record(ProviderInstanceId, ProjectProviderInstanceOverride),
   ),
-} satisfies Record<ProjectScopedServerSettingKey | "providerInstances", Schema.Top>);
+  skillToggles: Schema.optionalKey(ProviderSkillToggles),
+} satisfies Record<
+  ProjectScopedServerSettingKey | "providerInstances" | "skillToggles",
+  Schema.Top
+>);
 
 export type ProjectSettingsOverrides = typeof ProjectSettingsOverrides.Type;
 
@@ -1744,6 +1759,8 @@ export const ServerSettings = Schema.Struct({
     ),
   ),
   threadTitleInstructions: TrimmedString.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
+  // Added to every agent's system prompt; set per project from its project page.
+  projectInstructions: TrimmedString.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
   branchNamingMode: BranchNamingMode.pipe(
     Schema.withDecodingDefault(Effect.succeed("static" as const)),
   ),
@@ -1770,6 +1787,7 @@ export const ServerSettings = Schema.Struct({
   providerInstances: Schema.Record(ProviderInstanceId, ProviderInstanceConfig).pipe(
     Schema.withDecodingDefault(Effect.succeed({})),
   ),
+  skillToggles: ProviderSkillToggles.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
   observability: ObservabilitySettings.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
   sourceControlHosts: Schema.Record(Schema.String, SourceControlHostSettings).pipe(
     Schema.withDecodingDefault(Effect.succeed({})),
@@ -1865,6 +1883,53 @@ export const resolveProjectProviderInstanceEnabled = (
   return instanceConfig !== undefined
     ? resolveProviderInstanceEnabled(instanceConfig)
     : isUnconfiguredDefaultInstanceEnabled(instanceId);
+};
+
+/** Whether a skill is on for this instance, in this project when one is given. */
+export const resolveSkillEnabled = (
+  settings: Pick<ServerSettings, "skillToggles" | "projectSettingsOverrides">,
+  projectId: ProjectId | null,
+  instanceId: ProviderInstanceId,
+  skillName: string,
+): boolean => {
+  const projectToggles =
+    projectId === null
+      ? undefined
+      : settings.projectSettingsOverrides[projectId]?.skillToggles?.[instanceId];
+
+  if (projectToggles !== undefined && Object.hasOwn(projectToggles, skillName)) {
+    return projectToggles[skillName] !== false;
+  }
+
+  const machineToggles = settings.skillToggles[instanceId];
+
+  if (machineToggles !== undefined && Object.hasOwn(machineToggles, skillName)) {
+    return machineToggles[skillName] !== false;
+  }
+
+  return true;
+};
+
+/** Names of the skills turned off for this instance and project, sorted, unique. */
+export const resolveDisabledSkills = (
+  settings: Pick<ServerSettings, "skillToggles" | "projectSettingsOverrides">,
+  projectId: ProjectId | null,
+  instanceId: ProviderInstanceId,
+): ReadonlyArray<string> => {
+  const names = new Set<string>();
+
+  const projectToggles =
+    projectId === null
+      ? undefined
+      : settings.projectSettingsOverrides[projectId]?.skillToggles?.[instanceId];
+
+  for (const toggles of [settings.skillToggles[instanceId], projectToggles]) {
+    for (const name of Object.keys(toggles ?? {})) names.add(name);
+  }
+
+  return [...names]
+    .filter((name) => !resolveSkillEnabled(settings, projectId, instanceId, name))
+    .sort();
 };
 
 /** The text generator a selection names, if any; it takes precedence over a provider instance. */
@@ -2115,6 +2180,13 @@ export const ServerSettingsPatch = Schema.Struct({
           Schema.Struct({
             ...ProjectSettingsOverrides.fields,
             sourceControlWritingStyle: Schema.optionalKey(SourceControlWritingStyleSettings),
+            // Merges per instance, then per skill; null removes a choice. Omitted keeps the stored choices.
+            skillToggles: Schema.optionalKey(
+              Schema.Record(
+                ProviderInstanceId,
+                Schema.Record(Schema.String, Schema.NullOr(Schema.Boolean)),
+              ),
+            ),
           }),
         ),
       ),
@@ -2165,6 +2237,7 @@ export const ServerSettingsPatch = Schema.Struct({
   ghqCloneLayout: Schema.optionalKey(Schema.Boolean),
   textGenerationModelSelection: Schema.optionalKey(ModelSelectionPatch),
   threadTitleInstructions: Schema.optionalKey(TrimmedString),
+  projectInstructions: Schema.optionalKey(TrimmedString),
   branchNamingMode: Schema.optionalKey(BranchNamingMode),
   branchNamePrefix: Schema.optionalKey(TrimmedString),
   branchNameInstructions: Schema.optionalKey(TrimmedString),
@@ -2196,6 +2269,10 @@ export const ServerSettingsPatch = Schema.Struct({
   // Merge per source to avoid racing other edits; null removes an entry.
   usageLimitSources: Schema.optionalKey(
     Schema.Record(UsageLimitSourceId, Schema.NullOr(UsageLimitSourceConfig)),
+  ),
+  // Merge per instance, then per skill; null removes a choice and an emptied instance is dropped.
+  skillToggles: Schema.optionalKey(
+    Schema.Record(ProviderInstanceId, Schema.Record(Schema.String, Schema.NullOr(Schema.Boolean))),
   ),
   // Merge per entry like usageLimitSources; null removes an entry.
   textGenerators: Schema.optionalKey(

@@ -124,6 +124,22 @@ export function parsePiDiscoveredCommands(data: PiRpcValue): PiDiscoveredCommand
   return { slashCommands, skills };
 }
 
+const ABSOLUTE_PATH = /^(?:\/|[A-Za-z]:[\\/]|\\\\)/;
+
+/** Where to load every listed skill that is not turned off; a skill without a real file path cannot be loaded by path. */
+export function piSkillPathsExcluding(
+  skills: ReadonlyArray<ServerProviderSkill>,
+  disabledSkills: ReadonlyArray<string>,
+): ReadonlyArray<string> {
+  return [
+    ...new Set(
+      skills.flatMap((skill) =>
+        !disabledSkills.includes(skill.name) && ABSOLUTE_PATH.test(skill.path) ? [skill.path] : [],
+      ),
+    ),
+  ];
+}
+
 function trimmedRecordString(input: PiRpcValue, key: string): string | undefined {
   const value = piRecordField(input, key);
 

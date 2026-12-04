@@ -5,6 +5,7 @@ import {
   OrchestrationV2AppThread,
   ProjectId,
   ProviderInstanceId,
+  resolveDisabledSkills,
   RuntimeMode,
   ThreadId,
 } from "@t3tools/contracts";
@@ -15,6 +16,10 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type * as Types from "effect/Types";
 
+import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
+
+import * as ServerConfig from "../config.ts";
+import * as ProjectContext from "../project/ProjectContext.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
@@ -140,16 +145,38 @@ export const layerFromProjectStore: Layer.Layer<
   | ProjectStore.ProjectStoreV2
   | ProviderInstanceRegistry.ProviderInstanceRegistry
   | ServerSettings.ServerSettingsService
+  | ServerConfig.ServerConfig
   | WorkspaceFolders.WorkspaceFolders
 > = Layer.effect(
   RuntimePolicyV2,
   Effect.gen(function* () {
     const projects = yield* ProjectStore.ProjectStoreV2;
+    const serverSettings = yield* ServerSettings.ServerSettingsService;
+    const serverConfig = yield* ServerConfig.ServerConfig;
     const workspaceFolders = yield* WorkspaceFolders.WorkspaceFolders;
     const providerInstances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
     // The same ceiling the orchestrator enforces, fixed for the server's life.
-    const { managedPolicy } = yield* ServerSettings.ServerSettingsService;
+    const { managedPolicy } = serverSettings;
     const maxRuntimeMode = managedPolicy?.limits?.maxRuntimeMode;
+
+    const projectContextFor = Effect.fn("RuntimePolicyV2.projectContext")(function* (
+      projectId: ProjectId,
+    ) {
+      const instructions = resolveProjectSettings(yield* serverSettings.getSettings, projectId)
+        .settings.projectInstructions;
+
+      const context = yield* ProjectContext.readForAgents(projectId);
+
+      if (instructions === "" && context.entries.length === 0) return undefined;
+
+      return {
+        instructions,
+        contextDirectory: context.entries.length === 0 ? null : context.directory,
+        contextEntries: context.entries.map(({ name, kind, target }) =>
+          target === undefined ? { name, kind } : { name, kind, target },
+        ),
+      } satisfies ProviderAdapter.ProviderAdapterV2ProjectContext;
+    });
 
     return RuntimePolicyV2.of({
       resolve: Effect.fn("RuntimePolicyV2.resolve")(function* (input) {
@@ -201,6 +228,23 @@ export const layerFromProjectStore: Layer.Layer<
             ),
           );
 
+        const settings = yield* serverSettings.getSettings.pipe(
+          Effect.mapError(
+            (cause) =>
+              new RuntimePolicyResolveError({
+                projectId: input.thread.projectId,
+                providerInstanceId: input.modelSelection.instanceId,
+                cause,
+              }),
+          ),
+        );
+
+        const disabledSkills = resolveDisabledSkills(
+          settings,
+          input.thread.projectId,
+          input.modelSelection.instanceId,
+        );
+
         const policy: Types.Mutable<ProviderAdapter.ProviderAdapterV2RuntimePolicy> = {
           runtimeMode: providerRuntimeMode(input.thread.runtimeMode, supportedRuntimeModes),
           interactionMode: input.thread.interactionMode,
@@ -209,7 +253,41 @@ export const layerFromProjectStore: Layer.Layer<
 
         if (maxRuntimeMode !== undefined) policy.maxRuntimeMode = maxRuntimeMode;
 
-        if (workspace !== undefined && workspace.folders.length > 0) policy.workspace = workspace;
+        if (disabledSkills.length > 0) policy.disabledSkills = disabledSkills;
+
+        const project = yield* projectContextFor(input.thread.projectId).pipe(
+          Effect.provideService(ServerConfig.ServerConfig, serverConfig),
+          Effect.catch((cause) =>
+            Effect.logWarning("Could not read the project's instructions and context.", cause).pipe(
+              Effect.as(undefined),
+            ),
+          ),
+        );
+
+        const contextRoots =
+          project?.contextDirectory == null
+            ? []
+            : [
+                project.contextDirectory,
+                ...project.contextEntries.flatMap((entry) =>
+                  entry.target === undefined ? [] : [entry.target],
+                ),
+              ];
+
+        if (workspace !== undefined && workspace.folders.length > 0) {
+          policy.workspace =
+            contextRoots.length === 0
+              ? workspace
+              : {
+                  ...workspace,
+                  extraRoots: [...new Set([...workspace.extraRoots, ...contextRoots])],
+                };
+        } else if (contextRoots.length > 0) {
+          // No folder list to show; the roots only grant sandboxed providers access to the context.
+          policy.workspace = { folders: [], extraRoots: contextRoots };
+        }
+
+        if (project !== undefined) policy.project = project;
 
         return ProviderAdapter.ProviderAdapterV2RuntimePolicy.make(policy);
       }),

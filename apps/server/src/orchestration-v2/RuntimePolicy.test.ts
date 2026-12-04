@@ -17,6 +17,7 @@ import * as Stream from "effect/Stream";
 
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import { acpPermissionDisposition } from "@t3tools/provider-acp/server/clientPolicy";
+import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ProjectStore from "./ProjectStore.ts";
@@ -102,12 +103,18 @@ const layerWorkspaceFoldersTest = Layer.mock(WorkspaceFolders.WorkspaceFolders)(
     Effect.succeed(input.worktreePath === null ? trackedWorkspace : noWorkspace),
 });
 
+const layerServerConfigTest = ServerConfig.layerTest(process.cwd(), {
+  prefix: "runtime-policy-test",
+}).pipe(Layer.provide(NodeServices.layer));
+
 const layerWithPolicy = (
   policy?: ManagedPolicySummary,
   layerWorkspaceFolders: Layer.Layer<WorkspaceFolders.WorkspaceFolders> = layerWorkspaceFoldersTest,
+  settings: Parameters<typeof ServerSettings.layerTest>[0] = {},
 ) =>
   RuntimePolicy.layerFromProjectStore.pipe(
-    Layer.provide(ServerSettings.layerTest({}, policy)),
+    Layer.provide(ServerSettings.layerTest(settings, policy)),
+    Layer.provide(layerServerConfigTest),
     Layer.provide(layerWorkspaceFolders),
     Layer.provide(
       Layer.succeed(ProviderInstanceRegistry.ProviderInstanceRegistry, {
@@ -233,6 +240,55 @@ it.layer(layerTest)("RuntimePolicyV2", (it) => {
   );
 });
 
+const skillInstanceId = ProviderInstanceId.make("claude");
+
+const layerWithSkillToggles = (
+  skillToggles: Record<string, Record<string, boolean>>,
+  projectSkillToggles?: Record<string, Record<string, boolean>>,
+) =>
+  layerWithPolicy(undefined, layerWorkspaceFoldersTest, {
+    skillToggles,
+    projectSettingsOverrides:
+      projectSkillToggles === undefined
+        ? {}
+        : { [projectId]: { skillToggles: projectSkillToggles } },
+  });
+
+it.layer(
+  layerWithSkillToggles(
+    { claude: { pdf: false, docx: false }, codex: { xlsx: false } },
+    { claude: { docx: true } },
+  ),
+)("RuntimePolicyV2 with skills turned off", (it) => {
+  it.effect("lists the skills off for the thread's project and instance", () =>
+    Effect.gen(function* () {
+      const policy = yield* RuntimePolicy.RuntimePolicyV2;
+      const now = yield* DateTime.now;
+
+      const resolved = yield* policy.resolve({
+        thread: makeThread({ now, worktreePath: null }),
+        modelSelection: { instanceId: skillInstanceId, model: "test-model" },
+      });
+
+      assert.deepEqual(resolved.disabledSkills, ["pdf"]);
+    }),
+  );
+
+  it.effect("omits disabledSkills for an instance with none off", () =>
+    Effect.gen(function* () {
+      const policy = yield* RuntimePolicy.RuntimePolicyV2;
+      const now = yield* DateTime.now;
+
+      const resolved = yield* policy.resolve({
+        thread: makeThread({ now, worktreePath: null }),
+        modelSelection: { instanceId: grokInstanceId, model: "test-model" },
+      });
+
+      assert.notProperty(resolved, "disabledSkills");
+    }),
+  );
+});
+
 it.layer(layerTaskFolderPolicy)("RuntimePolicyV2 in a task folder", (it) => {
   it.effect("reaches the task folder's worktrees, never the checkouts they were made from", () =>
     Effect.gen(function* () {
@@ -295,6 +351,32 @@ it.layer(
       const allowed = yield* resolve("auto-accept-edits");
       assert.equal(allowed.runtimeMode, "auto-accept-edits");
       assert.equal(allowed.maxRuntimeMode, "auto-accept-edits");
+    }),
+  );
+});
+
+it.layer(
+  layerWithPolicy(undefined, layerWorkspaceFoldersTest, {
+    projectSettingsOverrides: {
+      [projectId]: { projectInstructions: "Answer in British English." },
+    },
+  }),
+)("RuntimePolicyV2 with project instructions", (it) => {
+  it.effect("carries the project's instructions to the provider", () =>
+    Effect.gen(function* () {
+      const policy = yield* RuntimePolicy.RuntimePolicyV2;
+      const now = yield* DateTime.now;
+
+      const resolved = yield* policy.resolve({
+        thread: makeThread({ now, worktreePath: null }),
+        modelSelection,
+      });
+
+      assert.deepEqual(resolved.project, {
+        instructions: "Answer in British English.",
+        contextDirectory: null,
+        contextEntries: [],
+      });
     }),
   );
 });
