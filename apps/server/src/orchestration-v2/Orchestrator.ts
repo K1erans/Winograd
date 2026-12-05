@@ -687,6 +687,8 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "thread.pin.reorder":
     case "thread.active.reorder":
     case "thread.tag.set":
+    case "thread.topic.set":
+    case "thread.topic.exclude":
     case "thread.visit":
     case "thread.mark-unread":
     case "thread.metadata.update":
@@ -773,6 +775,18 @@ function pendingThreadTitleGenerationEffect(
     commandId,
     threadId,
     request: { type: "thread-title.generate", kind },
+  };
+}
+
+function pendingThreadTopicAssignEffect(
+  commandId: CommandId,
+  threadId: ThreadId,
+): PendingOrchestrationEffectV2 {
+  return {
+    id: `effect:${commandId}:thread-topic.assign`,
+    commandId,
+    threadId,
+    request: { type: "thread-topic.assign" },
   };
 }
 
@@ -5075,6 +5089,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           | "thread.unpin"
           | "thread.pin.reorder"
           | "thread.tag.set"
+          | "thread.topic.set"
+          | "thread.topic.exclude"
           | "thread.active.reorder"
           | "thread.mark-unread"
           | "thread.metadata.update"
@@ -5750,6 +5766,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             archivedAt: now,
             titleRegeneration: null,
             guestShare: null,
+            topic: null,
             pullRequests: thread.pullRequests?.map((link) => withPullRequestWatch(link, undefined)),
             updatedAt: now,
           };
@@ -5898,6 +5915,27 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               : current.filter((tag) => tag !== command.tag),
           };
         }
+
+        case "thread.topic.set": {
+          const incoming = command.topic;
+
+          if (incoming === null) return { ...thread, topic: null };
+
+          if (thread.topicExcludedAt != null || thread.archivedAt !== null) return thread;
+
+          const current = thread.topic;
+
+          return {
+            ...thread,
+            topic:
+              current?.id === incoming.id && current.renamed === true && incoming.renamed !== true
+                ? { ...incoming, name: current.name, renamed: true }
+                : incoming,
+          };
+        }
+
+        case "thread.topic.exclude":
+          return { ...thread, topic: null, topicExcludedAt: thread.topicExcludedAt ?? now };
 
         case "thread.mark-unread": {
           // Retire the wake before rewinding the visit, preserving its settlement timer.
@@ -6426,6 +6464,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           return "thread.active-reordered" as const;
         case "thread.tag.set":
           return "thread.tags-updated" as const;
+        case "thread.topic.set":
+        case "thread.topic.exclude":
+          return "thread.topic-updated" as const;
         case "thread.mark-unread":
           return "thread.marked-unread" as const;
         case "thread.metadata.update":
@@ -6522,6 +6563,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           threadId: command.threadId,
           request: { type: "provider-session.apply-thread-title", title: updatedThread.title },
         } satisfies PendingOrchestrationEffectV2,
+      ]);
+    }
+
+    if (
+      command.type === "thread.title.regeneration.complete" &&
+      updatedThread.title !== thread.title
+    ) {
+      yield* Ref.update(effects, (existing) => [
+        ...existing,
+        pendingThreadTopicAssignEffect(command.commandId, command.threadId),
       ]);
     }
 
@@ -18312,7 +18363,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           effects: plans.flatMap((plan) => plan.effects),
           // A continuation would hold off the purge, and a late title would bring text back.
           cancelUnsettledEffects: {
-            effectTypes: ["provider-runtime.continue", "thread-title.generate"],
+            effectTypes: [
+              "provider-runtime.continue",
+              "thread-title.generate",
+              "thread-topic.assign",
+            ],
             reason: "Thread deleted.",
           },
         };
@@ -18370,6 +18425,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "thread.pin.reorder":
       case "thread.active.reorder":
       case "thread.tag.set":
+      case "thread.topic.set":
+      case "thread.topic.exclude":
       case "thread.mark-unread":
       case "thread.pull-request.link":
       case "thread.pull-request.unlink":

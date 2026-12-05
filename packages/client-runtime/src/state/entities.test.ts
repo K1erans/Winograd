@@ -7,6 +7,7 @@ import {
   ProviderThreadId,
   RunId,
   RuntimeRequestId,
+  TopicId,
   TurnItemId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
@@ -159,6 +160,13 @@ describe("V2 client presentation", () => {
       expect(shell.pendingBackgroundTasks).toEqual([{ taskId: "dev-server", kind: "command" }]);
     },
   );
+
+  it("carries a topic onto the shell only when set", () => {
+    const topic = { id: TopicId.make("topic-shell"), name: "Auth rework", summary: "Passkeys" };
+
+    expect(presentThreadShell(environmentId, v2ThreadShell)).not.toHaveProperty("topic");
+    expect(presentThreadShell(environmentId, { ...v2ThreadShell, topic }).topic).toEqual(topic);
+  });
 
   it("keeps a failed latest run failed while background tasks are still pending", () => {
     const shell = presentThreadShell(environmentId, {

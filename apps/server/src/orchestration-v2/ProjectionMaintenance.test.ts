@@ -673,6 +673,33 @@ it.effect("a deleted thread's leftover settled request is purged", () =>
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect.each(["thread-title.generate", "thread-topic.assign"] as const)(
+  "a pending %s does not hold back a deleted thread's purge",
+  (effectType) =>
+    Effect.gen(function* () {
+      const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+      const sql = yield* SqlClient.SqlClient;
+      const now = yield* DateTime.now;
+      const deleted = makeThread(ThreadId.make(`thread:purge-pending:${effectType}`), now);
+      yield* writeThread(deleted, now);
+      yield* deleteThread(deleted, now);
+      const payload = JSON.stringify({ type: effectType });
+      yield* sql`
+        INSERT INTO orchestration_v2_effect_outbox (
+          effect_id, command_id, thread_id, effect_type, payload_json, status,
+          available_at, created_at, updated_at
+        ) VALUES (
+          'effect:purge-pending', 'command:purge-pending', ${deleted.id}, ${effectType},
+          ${payload}, 'pending', '2026-11-01T00:00:00.000Z',
+          '2026-11-01T00:00:00.000Z', '2026-11-01T00:00:00.000Z'
+        )
+      `;
+
+      yield* maintenance.pruneEventStore();
+      assert.equal(yield* contentRowCount(deleted.id), 0);
+    }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("an interrupted purge leaves a stream that still decodes", () =>
   Effect.gen(function* () {
     const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;

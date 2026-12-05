@@ -12,6 +12,7 @@ import {
   buildPrContentPrompt,
   buildReviewGuidePrompt,
   buildThreadTitlePrompt,
+  buildThreadTopicsPrompt,
 } from "./textGenerationPrompts.ts";
 import {
   sanitizeCommitSubject,
@@ -184,6 +185,17 @@ export function fromRunner(name: string, run: Runner): ProviderTextGeneration {
       : { title: yield* generatedThreadTitle(generated.title) };
   });
 
+  const generateThreadTopics: ProviderTextGeneration["generateThreadTopics"] = Effect.fn(
+    `${name}.generateThreadTopics`,
+  )(function* (input) {
+    return yield* run({
+      operation: "generateThreadTopics",
+      cwd: input.cwd,
+      modelSelection: input.modelSelection,
+      ...buildThreadTopicsPrompt({ topics: input.topics, threads: input.threads }),
+    });
+  });
+
   const generateTranscriptionPostProcessing: ProviderTextGeneration["generateTranscriptionPostProcessing"] =
     Effect.fn(`${name}.generateTranscriptionPostProcessing`)(function* (input) {
       return yield* run({
@@ -212,6 +224,7 @@ export function fromRunner(name: string, run: Runner): ProviderTextGeneration {
     generatePrContent,
     generateBranchName,
     generateThreadTitle,
+    generateThreadTopics,
     generateReviewGuide,
     generateTranscriptionPostProcessing,
   } satisfies ProviderTextGeneration;

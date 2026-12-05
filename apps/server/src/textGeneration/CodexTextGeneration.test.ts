@@ -673,6 +673,34 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
         }),
     ),
   );
+
+  it.effect("groups threads through codex", () =>
+    withFakeCodexEnv(
+      {
+        output: JSON.stringify({
+          groups: [
+            { topicId: null, name: "Export", summary: "Ship export", threadIds: ["a", "b"] },
+          ],
+        }),
+      },
+      (textGeneration) =>
+        Effect.gen(function* () {
+          const generated = yield* textGeneration.generateThreadTopics({
+            cwd: process.cwd(),
+            topics: [],
+            threads: [
+              { id: "a", title: "Export button copy" },
+              { id: "b", title: "Export CSV columns" },
+            ],
+            modelSelection: DEFAULT_TEST_MODEL_SELECTION,
+          });
+
+          expect(generated.groups).toEqual([
+            { topicId: null, name: "Export", summary: "Ship export", threadIds: ["a", "b"] },
+          ]);
+        }),
+    ),
+  );
 });
 
 const PREFLIGHT_PRIMARY_STATES = [
@@ -809,6 +837,7 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
           generatePrContent: () => Effect.die("unused"),
           generateBranchName: () => Effect.die("unused"),
           generateReviewGuide: () => Effect.die("unused"),
+          generateThreadTopics: () => Effect.die("unused"),
           generateTranscriptionPostProcessing: () => Effect.die("unused"),
           generateThreadTitle: (input) =>
             Effect.sync(() => {
@@ -937,6 +966,7 @@ it.effect(
           generatePrContent: () => Effect.die("unused"),
           generateBranchName: () => Effect.die("unused"),
           generateThreadTitle: () => Effect.die("unused"),
+          generateThreadTopics: () => Effect.die("unused"),
           generateTranscriptionPostProcessing: () => Effect.die("unused"),
           generateReviewGuide: (input) =>
             Effect.sync(() => {

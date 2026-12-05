@@ -14,6 +14,7 @@ import {
   ProviderTurnId,
   RunId,
   ThreadId,
+  TopicId,
   TurnItemId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
@@ -185,6 +186,26 @@ describe("applyOrchestrationV2ProjectionEvent", () => {
 
     expect(next?.providerTurns[0]?.status).toBe("completed");
     expect(next?.providerTurns[0]?.tokenUsage).toEqual(running.tokenUsage);
+  });
+
+  it("applies a topic update without moving the thread", () => {
+    const topic = { id: TopicId.make("topic-reducer"), name: "Auth rework", summary: "Passkeys" };
+    const laterNow = DateTime.makeUnsafe("2026-06-20T02:00:00.000Z");
+
+    // SAFETY: hand-built event; plain strings stand in for its branded and literal fields.
+    const event = {
+      id: "event-topic",
+      type: "thread.topic-updated",
+      threadId,
+      occurredAt: laterNow,
+      payload: { ...emptyProjection.thread, topic },
+    } as OrchestrationV2DomainEvent;
+
+    const next = applyOrchestrationV2ProjectionEvent(emptyProjection, event);
+
+    expect(next?.thread.topic).toEqual(topic);
+    expect(next?.updatedAt).toEqual(emptyProjection.updatedAt);
+    expect(next?.thread.updatedAt).toEqual(emptyProjection.thread.updatedAt);
   });
 
   it("applies thread lifecycle payloads instead of leaving stale metadata", () => {
