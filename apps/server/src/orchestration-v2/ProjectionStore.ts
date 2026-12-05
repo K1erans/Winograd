@@ -1328,6 +1328,7 @@ type ShellThreadRow = {
   readonly latest_user_message_at: string | null;
   readonly latest_user_authored_message_at: string | null;
   readonly has_actionable_proposed_plan: number;
+  readonly has_changed_files: number;
 };
 
 type ShellRunRow = {
@@ -2188,6 +2189,7 @@ export function threadShellFromProjection(
     hasActionableProposedPlan: projection.plans.some(
       (plan) => plan.kind === "proposed_plan" && plan.status === "active",
     ),
+    ...changedFilesField(projectionHasChangedFiles(projection)),
     pendingBackgroundTasks: [...pendingBackgroundTasks],
     providerInstanceHistory: providerInstanceHistoryForShell({
       threadId: projection.thread.id,
@@ -2320,6 +2322,7 @@ type ShellThreadState = {
   readonly latestUserMessageAt: DateTime.Utc | null;
   readonly latestUserAuthoredMessageAt: DateTime.Utc | null;
   readonly hasActionableProposedPlan: boolean;
+  readonly hasChangedFiles: boolean;
   readonly pendingBackgroundTasks: OrchestrationV2ThreadShell["pendingBackgroundTasks"];
   readonly providerInstanceHistory: OrchestrationV2ThreadShell["providerInstanceHistory"];
   readonly goal: OrchestrationV2ThreadShell["goal"];
@@ -2446,6 +2449,37 @@ function visibleItemCountForShell(input: {
   );
 }
 
+function changedFilesField(
+  hasChangedFiles: boolean,
+): Pick<OrchestrationV2ThreadShell, "hasChangedFiles"> {
+  return hasChangedFiles ? { hasChangedFiles: true } : {};
+}
+
+// Mirrors has_changed_files in selectShellThreadRows.
+function projectionHasChangedFiles(
+  projection: Pick<
+    OrchestrationV2ThreadProjection,
+    "thread" | "turnItems" | "checkpoints" | "checkpointScopes"
+  >,
+): boolean {
+  const threadId = projection.thread.id;
+
+  const repositoryScopeIds = new Set(
+    projection.checkpointScopes.flatMap((scope) =>
+      scope.threadId === threadId && scope.kind === "manual" ? [scope.id] : [],
+    ),
+  );
+
+  return (
+    projection.turnItems.some(
+      (item) => item.type === "checkpoint" && item.threadId === threadId && item.files.length > 0,
+    ) ||
+    projection.checkpoints.some(
+      (checkpoint) => repositoryScopeIds.has(checkpoint.scopeId) && checkpoint.files.length > 0,
+    )
+  );
+}
+
 function shellFromState(input: {
   readonly state: ShellThreadState;
   readonly visibleItemCount: number;
@@ -2488,6 +2522,7 @@ function shellFromState(input: {
     latestUserMessageAt: input.state.latestUserMessageAt,
     latestUserAuthoredMessageAt: input.state.latestUserAuthoredMessageAt,
     hasActionableProposedPlan: input.state.hasActionableProposedPlan,
+    ...changedFilesField(input.state.hasChangedFiles),
     pendingBackgroundTasks: input.state.pendingBackgroundTasks,
     providerInstanceHistory: input.state.providerInstanceHistory,
     goal: input.state.goal,
@@ -9343,7 +9378,28 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 WHERE plan.thread_id = t.thread_id
                   AND plan.kind = 'proposed_plan'
                   AND plan.status = 'active'
-              ) AS has_actionable_proposed_plan
+              ) AS has_actionable_proposed_plan,
+              -- A rewind lets the next turn rebaseline a checkpoint row to no files; the turn's
+              -- checkpoint item keeps them. Repository scopes record no item, so their rows count.
+              (
+                EXISTS (
+                  SELECT 1
+                  FROM orchestration_v2_projection_turn_items changed
+                    INDEXED BY orchestration_v2_projection_turn_items_thread_type_idx
+                  WHERE changed.thread_id = t.thread_id
+                    AND changed.type = 'checkpoint'
+                    AND json_extract(changed.payload_json, '$.files[0]') IS NOT NULL
+                )
+                OR EXISTS (
+                  SELECT 1
+                  FROM orchestration_v2_projection_checkpoint_scopes repository
+                  JOIN orchestration_v2_projection_checkpoints changed
+                    ON changed.scope_id = repository.scope_id
+                  WHERE repository.thread_id = t.thread_id
+                    AND repository.kind = 'manual'
+                    AND json_extract(changed.payload_json, '$.files[0]') IS NOT NULL
+                )
+              ) AS has_changed_files
             FROM orchestration_v2_projection_threads t
             LEFT JOIN orchestration_v2_projection_runs active ON active.run_id = (
               SELECT r.run_id
@@ -10150,6 +10206,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               : DateTime.makeUnsafe(row.latest_user_message_at),
           latestUserAuthoredMessageAt,
           hasActionableProposedPlan: row.has_actionable_proposed_plan === 1,
+          hasChangedFiles: row.has_changed_files === 1,
           pendingBackgroundTasks,
           providerInstanceHistory: providerInstanceHistoryForShell({
             threadId: thread.id,

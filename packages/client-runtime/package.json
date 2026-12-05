@@ -443,6 +443,10 @@
       "types": "./src/state/threadInbox.ts",
       "default": "./src/state/threadInbox.ts"
     },
+    "./state/thread-kind": {
+      "types": "./src/state/threadKind.ts",
+      "default": "./src/state/threadKind.ts"
+    },
     "./state/thread-list-filter": {
       "types": "./src/state/threadListFilter.ts",
       "default": "./src/state/threadListFilter.ts"

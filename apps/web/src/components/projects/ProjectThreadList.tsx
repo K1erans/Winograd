@@ -1,0 +1,112 @@
+import { Link } from "@tanstack/react-router";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import {
+  DEFAULT_PROJECT_THREAD_KIND_FILTER,
+  ProjectThreadKindFilter,
+  threadKind,
+  threadMatchesKindFilter,
+} from "@t3tools/client-runtime/state/thread-kind";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import { Schema } from "effect";
+import { T, useGT, useMessages } from "gt-react";
+import { MessageSquareIcon } from "lucide-react";
+
+import { buildThreadRouteParams } from "../../threadRoutes";
+import { formatRelativeTimeLabel } from "../../timestampFormat";
+import { Button } from "../ui/button";
+import { Toggle, ToggleGroup } from "../ui/toggle-group";
+import { useProjectThreadKindFilter } from "./projectThreadKindFilter";
+import { ThreadKindIcon } from "./ThreadKindIcon";
+
+const isKindFilter = Schema.is(ProjectThreadKindFilter);
+
+export function ProjectThreadList(props: {
+  readonly environmentId: EnvironmentId;
+  readonly projectId: ProjectId;
+  readonly threads: ReadonlyArray<EnvironmentThreadShell>;
+  readonly isChat: boolean;
+  readonly nowMs: number;
+}) {
+  const gt = useGT();
+  const messages = useMessages();
+  const [filter, setFilter] = useProjectThreadKindFilter(props.environmentId, props.projectId);
+
+  const activeFilter = props.isChat ? DEFAULT_PROJECT_THREAD_KIND_FILTER : filter;
+
+  const rows = props.threads.flatMap((thread) => {
+    const kind = threadKind({ hasChangedFiles: thread.hasChangedFiles, isChat: props.isChat });
+
+    return threadMatchesKindFilter(kind, activeFilter) ? [{ thread, kind }] : [];
+  });
+
+  return (
+    <section aria-labelledby="project-threads-heading" className="flex flex-col gap-1">
+      <div className="flex items-center justify-between gap-2 pb-1">
+        <h2 id="project-threads-heading" className="px-1 text-sm font-medium text-muted-foreground">
+          <T>Threads</T>
+        </h2>
+        {props.threads.length > 0 && !props.isChat ? (
+          <ToggleGroup
+            aria-label={gt("Filter threads by kind")}
+            className="shrink-0"
+            value={[filter]}
+            onValueChange={(value) => {
+              const next = value[0];
+
+              if (isKindFilter(next)) setFilter(next);
+            }}
+          >
+            <Toggle value="all">
+              {gt("All", { $context: "project threads filter, every kind" })}
+            </Toggle>
+            <Toggle value="work">
+              {gt("Work", { $context: "project threads filter, threads that changed files" })}
+            </Toggle>
+            <Toggle value="discussion">
+              {gt("Discussion", { $context: "project threads filter, threads without changes" })}
+            </Toggle>
+          </ToggleGroup>
+        ) : null}
+      </div>
+      {props.threads.length === 0 ? (
+        <p className="px-1 text-sm text-muted-foreground">
+          <T>No threads in this project yet.</T>
+        </p>
+      ) : rows.length === 0 ? (
+        <div className="flex items-center gap-2 px-1 text-sm text-muted-foreground">
+          <span>
+            <T>No threads match this filter.</T>
+          </span>
+          <Button size="sm" variant="link" onClick={() => setFilter("all")}>
+            <T>Show all</T>
+          </Button>
+        </div>
+      ) : (
+        <ul className="flex flex-col divide-y rounded-xl border">
+          {rows.map(({ thread, kind }) => (
+            <li key={thread.id}>
+              <Link
+                to="/$environmentId/$threadId"
+                params={buildThreadRouteParams(scopeThreadRef(thread.environmentId, thread.id))}
+                className="flex items-center gap-3 px-4 py-3 hover:bg-accent/50"
+              >
+                {kind === null ? (
+                  <MessageSquareIcon className="size-4 shrink-0 text-muted-foreground" />
+                ) : (
+                  <ThreadKindIcon kind={kind} />
+                )}
+                <span className="min-w-0 flex-1 truncate text-sm">
+                  {thread.title || gt("Untitled thread")}
+                </span>
+                <span className="shrink-0 text-xs text-muted-foreground">
+                  {formatRelativeTimeLabel(thread.updatedAt, props.nowMs, messages)}
+                </span>
+              </Link>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}

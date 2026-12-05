@@ -71,6 +71,9 @@ describe("subagent shell events", () => {
     expect(shouldPublishShellApplicationEvent(stored("child", "run.updated"), subagents)).toBe(
       true,
     );
+    expect(
+      shouldPublishShellApplicationEvent(stored("child", "checkpoint.captured"), subagents),
+    ).toBe(true);
   });
 
   it("tracks subagents created after the subscription starts", () => {
@@ -749,6 +752,18 @@ describe("skipUnchangedThreadShells", () => {
         updated(1, shell("a")),
         updated(2, shell("a", { topic })),
         updated(3, shell("a", { topic })),
+      ]);
+
+      expect(sent).toEqual([1, 2]);
+    }),
+  );
+
+  it.effect("sends an update that only flags changed files", () =>
+    Effect.gen(function* () {
+      const sent = yield* run([
+        updated(1, shell("a")),
+        updated(2, shell("a", { hasChangedFiles: true })),
+        updated(3, shell("a", { hasChangedFiles: true })),
       ]);
 
       expect(sent).toEqual([1, 2]);

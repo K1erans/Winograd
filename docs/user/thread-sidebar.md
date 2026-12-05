@@ -69,6 +69,10 @@ Chats and project threads share one list. The filter button next to **Search** n
 
 Filters are remembered on this device. A dot on the button means one is on, and a line at the end of the list counts the threads it hides, with **Reset**. The thread you have open is never hidden, and **Needs a look** and search ignore these filters. The command palette also has **Reset sidebar filters**.
 
+### Work threads and Discussions
+
+A project thread is a **Work thread** once it has changed files, and a **Discussion** until then. A Work thread stays one even if you revert its changes. A thread that delegated work to a thread in its own worktree stays a Discussion. Files changed in a shared checkout while a thread's turn runs count toward that thread. Chats have no kind and show no icon. The project page has an **All / Work / Discussion** filter, remembered per project on this device.
+
 ## Settle, snooze, and archive
 
 | Action      | When to use          | Effect                                                                                                                                         |

@@ -1,12 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
 import { Link } from "@tanstack/react-router";
-import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
-import { T, useGT, useMessages } from "gt-react";
+import { T, useGT } from "gt-react";
 import {
   ArrowLeftIcon,
   ArrowUpIcon,
-  MessageSquareIcon,
   NotebookPenIcon,
   PencilIcon,
   PinIcon,
@@ -22,8 +21,6 @@ import { useProjectPin } from "../../hooks/useProjectGroupUpdate";
 import { useSidebarProjectGroups } from "../../hooks/useSidebarProjectGroups";
 import { useProject, useThreadShells } from "../../state/entities";
 import { serverEnvironment } from "../../state/server";
-import { buildThreadRouteParams } from "../../threadRoutes";
-import { formatRelativeTimeLabel } from "../../timestampFormat";
 import { Button } from "../ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "../ui/empty";
 import { ScrollArea } from "../ui/scroll-area";
@@ -33,6 +30,7 @@ import { WorkspacePageContainer } from "../WorkspacePageContainer";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
 import { ProjectContextCard } from "./ProjectContextCard";
 import { ProjectInstructionsDialog, projectInstructionsOf } from "./ProjectInstructionsDialog";
+import { ProjectThreadList } from "./ProjectThreadList";
 
 export function ProjectPage(props: {
   readonly environmentId: EnvironmentId;
@@ -70,6 +68,7 @@ export function ProjectPage(props: {
                   environmentId={props.environmentId}
                   projectId={props.projectId}
                   title={project.title}
+                  isChat={project.isScratch === true}
                   workspaceRoot={project.workspaceRoot}
                 />
               )}
@@ -85,10 +84,10 @@ function ProjectPageContent(props: {
   readonly environmentId: EnvironmentId;
   readonly projectId: ProjectId;
   readonly title: string;
+  readonly isChat: boolean;
   readonly workspaceRoot: string;
 }) {
   const gt = useGT();
-  const messages = useMessages();
   const nowMs = Date.parse(`${useNowMinute()}:00Z`);
   const handleNewThread = useNewThreadHandler();
   const settings = useAtomValue(serverEnvironment.settingsValueAtom(props.environmentId));
@@ -164,41 +163,13 @@ function ProjectPageContent(props: {
             </div>
           </form>
 
-          <section aria-labelledby="project-threads-heading" className="flex flex-col gap-1">
-            <h2
-              id="project-threads-heading"
-              className="px-1 pb-1 text-sm font-medium text-muted-foreground"
-            >
-              <T>Threads</T>
-            </h2>
-            {threads.length === 0 ? (
-              <p className="px-1 text-sm text-muted-foreground">
-                <T>No threads in this project yet.</T>
-              </p>
-            ) : (
-              <ul className="flex flex-col divide-y rounded-xl border">
-                {threads.map((thread) => (
-                  <li key={thread.id}>
-                    <Link
-                      to="/$environmentId/$threadId"
-                      params={buildThreadRouteParams(
-                        scopeThreadRef(thread.environmentId, thread.id),
-                      )}
-                      className="flex items-center gap-3 px-4 py-3 hover:bg-accent/50"
-                    >
-                      <MessageSquareIcon className="size-4 shrink-0 text-muted-foreground" />
-                      <span className="min-w-0 flex-1 truncate text-sm">
-                        {thread.title || gt("Untitled thread")}
-                      </span>
-                      <span className="shrink-0 text-xs text-muted-foreground">
-                        {formatRelativeTimeLabel(thread.updatedAt, nowMs, messages)}
-                      </span>
-                    </Link>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
+          <ProjectThreadList
+            environmentId={props.environmentId}
+            projectId={props.projectId}
+            threads={threads}
+            isChat={props.isChat}
+            nowMs={nowMs}
+          />
         </div>
 
         <aside className="flex min-w-0 flex-col gap-4">
