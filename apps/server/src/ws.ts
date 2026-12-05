@@ -247,6 +247,7 @@ import * as ManagedProjectFolders from "./project/ManagedProjectFolders.ts";
 import * as ProjectRouter from "./project/ProjectRouter.ts";
 import * as ProjectContext from "./project/ProjectContext.ts";
 import * as ScratchThreadPromotion from "./project/ScratchThreadPromotion.ts";
+import * as ThreadTopicService from "./orchestration-v2/ThreadTopicService.ts";
 import { mutateProjectWithClone } from "./project/ProjectMutation.ts";
 import * as ProjectCloneTracker from "./project/ProjectCloneTracker.ts";
 import * as RepositoryIdentityResolver from "./project/RepositoryIdentityResolver.ts";
@@ -1563,6 +1564,7 @@ export const layerWsRpc = (
       const managedFolders = yield* ManagedProjectFolders.ManagedProjectFolders;
       const projectRouter = yield* ProjectRouter.ProjectRouter;
       const scratchThreadPromotion = yield* ScratchThreadPromotion.ScratchThreadPromotion;
+      const threadTopics = yield* ThreadTopicService.ThreadTopicService;
       const eventLoopMonitor = yield* EventLoopMonitor.EventLoopMonitor;
       const threadSearch = yield* ThreadSearch.ThreadSearch;
 
@@ -3243,6 +3245,26 @@ export const layerWsRpc = (
                 (cause) => new OrchestrationDispatchCommandError({ message: cause.message, cause }),
               ),
             ),
+        [WS_METHODS.threadTopicsRename]: (input) =>
+          threadTopics.rename(input).pipe(
+            Effect.mapError(
+              (cause) =>
+                new OrchestrationDispatchCommandError({
+                  message: userFacingDispatchErrorMessage(cause) ?? cause.message,
+                  cause,
+                }),
+            ),
+          ),
+        [WS_METHODS.threadTopicsRemoveThread]: (input) =>
+          threadTopics.removeThread(input).pipe(
+            Effect.mapError(
+              (cause) =>
+                new OrchestrationDispatchCommandError({
+                  message: userFacingDispatchErrorMessage(cause) ?? cause.message,
+                  cause,
+                }),
+            ),
+          ),
         [WS_METHODS.projectCloneCancel]: (input) =>
           projectCloneTracker.cancel(input.projectId).pipe(Effect.map((applied) => ({ applied }))),
         [WS_METHODS.projectCloneRetry]: (input) =>

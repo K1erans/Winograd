@@ -41,7 +41,9 @@ import {
   ProviderTurnId,
   RunId,
   ScheduledTaskId,
+  type ThreadTopic,
   ThreadId,
+  TopicId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as DateTime from "effect/DateTime";
@@ -4234,6 +4236,209 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       assert.equal(projection.thread.modelSelection.model, "gpt-5.5");
       assert.isNotNull(projection.thread.archivedAt);
       assert.isNotNull(projection.thread.deletedAt);
+    }),
+  );
+
+  it.effect("keeps topics out of activity and honours exclusion and user renames", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadId = ThreadId.make("runtime-layer-topic-thread");
+      const projectId = ProjectId.make("runtime-layer-topic-project");
+
+      yield* seedProject({
+        projectId,
+        title: "Topic project",
+        workspaceRoot: "/workspace/project",
+        defaultModelSelection: null,
+        createdAt: "2026-09-07T00:00:00.000Z",
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("runtime-layer-topic-create"),
+        threadId,
+        projectId,
+        title: "Topic thread",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+      });
+
+      const shellOf = () =>
+        orchestrator
+          .getShellSnapshot()
+          .pipe(Effect.map((shell) => shell.threads.find((thread) => thread.id === threadId)!));
+
+      let step = 0;
+
+      const dispatch = (
+        command:
+          | { readonly type: "thread.topic.set"; readonly topic: ThreadTopic | null }
+          | { readonly type: "thread.topic.exclude" },
+      ) =>
+        orchestrator.dispatch({
+          ...command,
+          commandId: CommandId.make(`runtime-layer-topic-${++step}`),
+          threadId,
+        });
+
+      const topicId = TopicId.make("topic-1");
+      const topic = { id: topicId, name: "Auth rework", summary: "Move login to passkeys" };
+
+      const before = yield* shellOf();
+      assert.notProperty(before, "topic");
+      assert.notProperty(before, "topicExcludedAt");
+      yield* TestClock.adjust("1 minute");
+
+      yield* dispatch({ type: "thread.topic.set", topic });
+      const grouped = yield* shellOf();
+      assert.deepEqual(grouped.topic, topic);
+      assert.equal(
+        DateTime.toEpochMillis(grouped.updatedAt),
+        DateTime.toEpochMillis(before.updatedAt),
+      );
+
+      yield* dispatch({
+        type: "thread.topic.set",
+        topic: { ...topic, renamed: true, name: "SSO" },
+      });
+      yield* dispatch({
+        type: "thread.topic.set",
+        topic: { ...topic, summary: "Passkeys for every login" },
+      });
+      assert.deepEqual((yield* shellOf()).topic, {
+        id: topicId,
+        name: "SSO",
+        summary: "Passkeys for every login",
+        renamed: true,
+      });
+
+      yield* dispatch({ type: "thread.topic.set", topic: null });
+      assert.notProperty(yield* shellOf(), "topic");
+
+      yield* dispatch({ type: "thread.topic.set", topic });
+      yield* dispatch({ type: "thread.topic.exclude" });
+      const excluded = yield* shellOf();
+      assert.notProperty(excluded, "topic");
+      assert.isDefined(excluded.topicExcludedAt);
+
+      yield* TestClock.adjust("1 minute");
+      yield* dispatch({ type: "thread.topic.set", topic });
+      yield* dispatch({ type: "thread.topic.exclude" });
+      const stillExcluded = yield* shellOf();
+      assert.notProperty(stillExcluded, "topic");
+      assert.equal(
+        DateTime.toEpochMillis(stillExcluded.topicExcludedAt!),
+        DateTime.toEpochMillis(excluded.topicExcludedAt!),
+      );
+      assert.equal(
+        DateTime.toEpochMillis(stillExcluded.updatedAt),
+        DateTime.toEpochMillis(before.updatedAt),
+      );
+    }),
+  );
+
+  it.effect("archiving a thread takes it out of its topic without excluding it", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadId = ThreadId.make("runtime-layer-topic-archive-thread");
+      const projectId = ProjectId.make("runtime-layer-topic-archive-project");
+
+      yield* seedProject({
+        projectId,
+        title: "Topic archive project",
+        workspaceRoot: "/workspace/project",
+        defaultModelSelection: null,
+        createdAt: "2026-09-07T00:00:00.000Z",
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("runtime-layer-topic-archive-create"),
+        threadId,
+        projectId,
+        title: "Topic thread",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.topic.set",
+        commandId: CommandId.make("runtime-layer-topic-archive-set"),
+        threadId,
+        topic: { id: TopicId.make("topic-archive"), name: "Auth", summary: "Passkeys" },
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.archive",
+        commandId: CommandId.make("runtime-layer-topic-archive"),
+        threadId,
+      });
+
+      const shell = yield* orchestrator.getThreadShell(threadId);
+      assert.isNotNull(shell?.archivedAt);
+      assert.isNull(shell?.topic ?? null);
+      assert.isNull(shell?.topicExcludedAt ?? null);
+
+      yield* orchestrator.dispatch({
+        type: "thread.unarchive",
+        commandId: CommandId.make("runtime-layer-topic-unarchive"),
+        threadId,
+      });
+      assert.isNull((yield* orchestrator.getThreadShell(threadId))?.topic ?? null);
+    }),
+  );
+
+  it.effect("refuses a topic on an archived thread", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadId = ThreadId.make("runtime-layer-topic-refuse-thread");
+      const projectId = ProjectId.make("runtime-layer-topic-refuse-project");
+
+      yield* seedProject({
+        projectId,
+        title: "Topic refuse project",
+        workspaceRoot: "/workspace/project",
+        defaultModelSelection: null,
+        createdAt: "2026-09-07T00:00:00.000Z",
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("runtime-layer-topic-refuse-create"),
+        threadId,
+        projectId,
+        title: "Topic thread",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.archive",
+        commandId: CommandId.make("runtime-layer-topic-refuse-archive"),
+        threadId,
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.topic.set",
+        commandId: CommandId.make("runtime-layer-topic-refuse-set"),
+        threadId,
+        topic: { id: TopicId.make("topic-refuse"), name: "Auth", summary: "Passkeys" },
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.unarchive",
+        commandId: CommandId.make("runtime-layer-topic-refuse-unarchive"),
+        threadId,
+      });
+
+      assert.isNull((yield* orchestrator.getThreadShell(threadId))?.topic ?? null);
     }),
   );
 

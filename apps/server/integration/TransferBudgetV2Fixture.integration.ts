@@ -13,11 +13,13 @@ import {
   ProviderTurnId,
   RunId,
   ThreadId,
+  TopicId,
   TurnItemId,
   type ApplicationProjectEvent,
   type ProviderDriverKind,
   type OrchestrationV2DomainEvent,
   type RepositoryIdentity,
+  type ThreadTopic,
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
@@ -941,6 +943,59 @@ export const fleetProjectCreated: ApplicationProjectEvent = {
 export const SHELL_SETTLED_THREADS = 100;
 export const SHELL_IDLE_SUBAGENTS = 40;
 
+const FLEET_TOPICS = [
+  {
+    name: "Sidebar topics for related threads",
+    summary:
+      "Group threads that work toward the same goal into one collapsible block in the sidebar list.",
+    threads: [99, 98, 96],
+  },
+  {
+    name: "Windows WSL runtime packaging and release builds",
+    summary:
+      "Fix the desktop build so the Windows WSL runtime archive and executable carry the renamed product name.",
+    threads: [97, 93],
+  },
+  {
+    name: "Thread transfer budget and wire size regressions",
+    summary:
+      "Keep shell snapshots, resumes and measured turns inside their byte budgets as thread state grows new fields.",
+    threads: [95, 94, 90],
+  },
+  {
+    name: "Text generation model per project",
+    summary: "Send titles and topic grouping only to the model each project resolves to.",
+    threads: [92, 91],
+  },
+  {
+    name: "Mobile device panel and Metro dev lifecycle",
+    summary:
+      "Run the native client against isolated development state without touching the live install.",
+    threads: [89, 87, 85],
+  },
+  {
+    name: "Server updates and crash recovery after a failed restart",
+    summary:
+      "Recover the server cleanly when an update restarts it mid-turn, then replay the pending effects.",
+    threads: [60, 59],
+  },
+  {
+    name: "Provider adapter capability audit",
+    summary:
+      "Decide for every provider adapter whether the new capability is supported, unsupported or deferred.",
+    threads: [40, 38, 37],
+  },
+] as const;
+
+const fleetTopicByThread = new Map<number, ThreadTopic>(
+  FLEET_TOPICS.flatMap(({ name, summary, threads }, index) =>
+    threads.map((thread) => [
+      thread,
+      { id: TopicId.make(`transfer-topic-${index}`), name, summary },
+    ]),
+  ),
+);
+
 /**
  * A busy sidebar: settled top-level threads, settled a minute apart, with idle subagent children
  * under the newest ones. Opted-in cold connects skip the children and all but 25 settled threads.
@@ -958,6 +1013,7 @@ export function shellFleetEvents(
       settledOverride: "settled",
       settledAt,
       updatedAt: settledAt,
+      topic: fleetTopicByThread.get(index) ?? null,
     });
 
     if (index < SHELL_SETTLED_THREADS - SHELL_IDLE_SUBAGENTS) return [settled];

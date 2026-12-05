@@ -26,6 +26,7 @@ import {
   threadActionRequiresOperate,
   type ThreadActionMenuId,
 } from "../components/threadActionMenu.logic";
+import { useRemoveThreadFromTopic } from "../components/sidebar/useRemoveThreadFromTopic";
 import { titleRegenerationToast } from "../components/threadTitleRegenerationToast";
 import { stackedThreadToast, toastManager } from "../components/ui/toast";
 import { copyThreadReference } from "../lib/copyThreadReference";
@@ -104,6 +105,7 @@ export function useThreadActionMenu(input: {
     reportFailure: false,
   });
 
+  const removeThreadFromTopic = useRemoveThreadFromTopic();
   const handleNewThread = useNewThreadHandler();
   const confirmThreadDelete = useClientSettings((s) => s.confirmThreadDelete);
   const confirmThreadArchive = useClientSettings((s) => s.confirmThreadArchive);
@@ -165,6 +167,11 @@ export function useThreadActionMenu(input: {
       snoozePresets,
       canShareWithGuest,
       canTurnIntoProject: canTurnThreadIntoProject(threadRef),
+      hasTopic: thread.topic != null,
+      canRemoveFromTopic: readEnvironmentScope(
+        threadRef.environmentId,
+        AuthOrchestrationOperateScope,
+      ),
     });
 
     const run = async (action: ThreadActionMenuId) => {
@@ -312,6 +319,10 @@ export function useThreadActionMenu(input: {
           return;
         }
 
+        case "remove-from-topic":
+          await removeThreadFromTopic(threadRef);
+
+          return;
         case "mark-unread":
           markThreadUnread(threadRef);
 

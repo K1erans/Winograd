@@ -64,6 +64,7 @@ import * as PreviewAgentActivity from "../../preview/PreviewAgentActivity.ts";
 import * as RunExecutionService from "../RunExecutionService.ts";
 import * as RunFinalizationService from "../RunFinalizationService.ts";
 import * as ThreadTitleRegenerationService from "../ThreadTitleRegenerationService.ts";
+import * as ThreadTopicService from "../ThreadTopicService.ts";
 import * as RuntimePolicy from "../RuntimePolicy.ts";
 import * as WorkspaceFolders from "../../workspace/WorkspaceFolders.ts";
 import * as TaskFolderStore from "../../workspace/TaskFolderStore.ts";
@@ -588,6 +589,10 @@ export function layerWithRegistry<Error>(
     }),
   );
 
+  const layerThreadTopicTest = Layer.mock(ThreadTopicService.ThreadTopicService)({
+    assign: () => Effect.void,
+  });
+
   const layerOrchestratorProvided = Orchestrator.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
@@ -647,6 +652,7 @@ export function layerWithRegistry<Error>(
         layerProviderTurnStartServiceProvided,
         layerRuntimeRequestServiceProvided,
         layerThreadTitleRegenerationTest,
+        layerThreadTopicTest,
         layerServerSettings,
         layerThreadManagementProvided,
         layerStores,

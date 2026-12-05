@@ -33,6 +33,7 @@ import * as ProviderTurnControlService from "./ProviderTurnControlService.ts";
 import * as ProviderTurnStartService from "./ProviderTurnStartService.ts";
 import * as RuntimeRequestService from "./RuntimeRequestService.ts";
 import * as ThreadTitleRegenerationService from "./ThreadTitleRegenerationService.ts";
+import * as ThreadTopicService from "./ThreadTopicService.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { continueRestartedRun } from "./RestartContinuation.ts";
@@ -104,6 +105,7 @@ export const layerExecutor: Layer.Layer<
   | ProviderTurnStartService.ProviderTurnStartServiceV2
   | RuntimeRequestService.RuntimeRequestServiceV2
   | ThreadTitleRegenerationService.ThreadTitleRegenerationService
+  | ThreadTopicService.ThreadTopicService
   | ThreadManagementService.ThreadManagementService
   | ProjectionStore.ProjectionStoreV2
   | ProjectionMaintenance.ProjectionMaintenanceV2
@@ -121,6 +123,8 @@ export const layerExecutor: Layer.Layer<
 
     const threadTitleRegeneration =
       yield* ThreadTitleRegenerationService.ThreadTitleRegenerationService;
+
+    const threadTopics = yield* ThreadTopicService.ThreadTopicService;
 
     const threads = yield* ThreadManagementService.ThreadManagementService;
     const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
@@ -816,6 +820,8 @@ export const layerExecutor: Layer.Layer<
                     }),
                 ),
               );
+          case "thread-topic.assign":
+            return threadTopics.assign({ threadId: effect.threadId });
           case "delegated-tasks.stop":
             return threads
               .stopDelegatedTasks({

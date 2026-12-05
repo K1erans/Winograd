@@ -42,6 +42,7 @@ import * as ProviderTurnControlService from "./ProviderTurnControlService.ts";
 import * as ProviderTurnStartService from "./ProviderTurnStartService.ts";
 import * as RuntimeRequestService from "./RuntimeRequestService.ts";
 import * as ThreadTitleRegenerationService from "./ThreadTitleRegenerationService.ts";
+import * as ThreadTopicService from "./ThreadTopicService.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 
@@ -95,6 +96,7 @@ function layerExecutorFor(input: {
   readonly interrupt?: ProviderTurnControlService.ProviderTurnControlServiceV2["Service"]["interrupt"];
   readonly rollback?: CheckpointRollbackService.CheckpointRollbackServiceV2["Service"]["execute"];
   readonly respond?: RuntimeRequestService.RuntimeRequestServiceV2["Service"]["respond"];
+  readonly assignTopic?: ThreadTopicService.ThreadTopicService["Service"]["assign"];
 }) {
   const record = (event: string) => Ref.update(input.events, (events) => [...events, event]);
 
@@ -173,6 +175,9 @@ function layerExecutorFor(input: {
         execute: () => Effect.void,
       }),
     ),
+    Layer.mock(ThreadTopicService.ThreadTopicService)(
+      input.assignTopic === undefined ? {} : { assign: input.assignTopic },
+    ),
   );
 
   return EffectWorker.layerExecutor.pipe(
@@ -246,6 +251,28 @@ it.effect.each([
       });
     }).pipe(Effect.provide(layer));
     assert.deepEqual(yield* Ref.get(events), dispatched);
+  }),
+);
+
+it.effect("routes a thread-topic.assign effect to the topic service with its thread id", () =>
+  Effect.gen(function* () {
+    const now = yield* DateTime.now;
+    const assigned = yield* Ref.make<ReadonlyArray<string>>([]);
+
+    const layer = layerExecutorFor({
+      events: yield* Ref.make<ReadonlyArray<string>>([]),
+      assignTopic: (input) => Ref.update(assigned, (current) => [...current, input.threadId]),
+    });
+
+    yield* Effect.gen(function* () {
+      const executor = yield* EffectWorker.OrchestrationEffectExecutorV2;
+
+      yield* executor.execute({
+        ...restartEffect(now, { type: "detach" }),
+        request: { type: "thread-topic.assign" },
+      });
+    }).pipe(Effect.provide(layer));
+    assert.deepEqual(yield* Ref.get(assigned), [threadId]);
   }),
 );
 

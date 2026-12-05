@@ -34,6 +34,7 @@ import {
   buildCommitMessagePrompt,
   buildPrContentPrompt,
   buildThreadTitlePrompt,
+  buildThreadTopicsPrompt,
 } from "@t3tools/provider-core/server/textGenerationPrompts";
 import {
   sanitizeCommitSubject,
@@ -450,6 +451,16 @@ export const createMuseTextGeneration = Effect.fn("createMuseTextGeneration")(fu
     return { title: yield* generatedThreadTitle(generated.title) };
   });
 
+  const generateThreadTopics: ProviderTextGeneration["generateThreadTopics"] = Effect.fn(
+    "MuseTextGeneration.generateThreadTopics",
+  )(function* (input) {
+    return yield* runMuseJson({
+      operation: "generateThreadTopics",
+      ...buildThreadTopicsPrompt(input),
+      modelSelection: input.modelSelection,
+    });
+  });
+
   const generateTranscriptionPostProcessing: ProviderTextGeneration["generateTranscriptionPostProcessing"] =
     Effect.fn("MuseTextGeneration.generateTranscriptionPostProcessing")(function* (input) {
       return yield* runMuseJson({
@@ -468,6 +479,7 @@ export const createMuseTextGeneration = Effect.fn("createMuseTextGeneration")(fu
     generatePrContent,
     generateBranchName,
     generateThreadTitle,
+    generateThreadTopics,
     generateReviewGuide,
     generateTranscriptionPostProcessing,
   } satisfies ProviderTextGeneration;

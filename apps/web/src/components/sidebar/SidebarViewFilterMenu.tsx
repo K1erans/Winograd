@@ -21,6 +21,7 @@ import {
   MenuTrigger,
 } from "../ui/menu";
 import { SidebarHeaderIconButton } from "./SidebarThreadHeader";
+import type { SidebarGroupBy } from "./sidebarViewFilter";
 
 const SHOW_OPTIONS = [
   { value: "everything", label: msg("Everything") },
@@ -62,6 +63,17 @@ const SCHEDULED_RUNS_OPTIONS = [
     label: msg("Hidden", { $context: "sidebar filter, scheduled runs are not listed" }),
   },
 ] as const satisfies ReadonlyArray<{ value: ThreadListFilter["scheduledRuns"]; label: unknown }>;
+
+const GROUP_BY_OPTIONS = [
+  {
+    value: "topic",
+    label: msg("Topic", { $context: "sidebar group by, threads with a shared goal" }),
+  },
+  {
+    value: "project",
+    label: msg("Project", { $context: "sidebar group by, one folder per project" }),
+  },
+] as const satisfies ReadonlyArray<{ value: SidebarGroupBy; label: unknown }>;
 
 const ALL_ENVIRONMENTS_VALUE = "";
 
@@ -125,9 +137,10 @@ export interface SidebarViewFilterMenuProps {
   filter: ThreadListFilter;
   onFilterChange: (next: ThreadListFilter) => void;
   environments: ReadonlyArray<{ readonly environmentId: EnvironmentId; readonly label: string }>;
-  /** Any row differs from its default. */
   active: boolean;
   onReset: () => void;
+  groupBy: SidebarGroupBy;
+  onGroupByChange: (next: SidebarGroupBy) => void;
 }
 
 export function SidebarViewFilterMenu({
@@ -136,6 +149,8 @@ export function SidebarViewFilterMenu({
   environments,
   active,
   onReset,
+  groupBy,
+  onGroupByChange,
 }: SidebarViewFilterMenuProps): ReactElement {
   const gt = useGT();
   const resolve = useMessages();
@@ -144,6 +159,7 @@ export function SidebarViewFilterMenu({
   const statusOptions = resolveOptions(STATUS_OPTIONS, resolve);
   const lastActivityOptions = resolveOptions(LAST_ACTIVITY_OPTIONS, resolve);
   const scheduledRunsOptions = resolveOptions(SCHEDULED_RUNS_OPTIONS, resolve);
+  const groupByOptions = resolveOptions(GROUP_BY_OPTIONS, resolve);
 
   const environmentOptions = [
     {
@@ -212,6 +228,13 @@ export function SidebarViewFilterMenu({
           value={filter.scheduledRuns}
           options={scheduledRunsOptions}
           onChange={(scheduledRuns) => onFilterChange({ ...filter, scheduledRuns })}
+        />
+        <MenuSeparator />
+        <FilterRadioSubmenu
+          label={gt("Group by")}
+          value={groupBy}
+          options={groupByOptions}
+          onChange={onGroupByChange}
         />
         <MenuSeparator />
         <MenuItem disabled={!active} onClick={onReset}>

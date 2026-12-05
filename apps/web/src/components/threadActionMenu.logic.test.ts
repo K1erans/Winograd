@@ -91,4 +91,20 @@ describe("buildThreadActionMenuItems", () => {
     const items = buildThreadActionMenuItems({ ...baseState, canRename: false });
     expect(items.filter((item) => item.disabled).map((item) => item.id)).toEqual(["rename"]);
   });
+
+  it.each([
+    ["a thread in a topic the connection may leave", true, true, true],
+    ["a thread outside any topic", false, true, false],
+    ["a connection without the scope", true, false, false],
+  ])("lists remove from topic for %s", (_, hasTopic, canRemoveFromTopic, listed) => {
+    const items = buildThreadActionMenuItems({ ...baseState, hasTopic, canRemoveFromTopic });
+
+    expect(items.some((item) => item.id === "remove-from-topic")).toBe(listed);
+  });
+
+  it("leaves remove from topic out by default", () => {
+    const items = buildThreadActionMenuItems(baseState);
+
+    expect(items.map((item) => item.id)).not.toContain("remove-from-topic");
+  });
 });

@@ -26,6 +26,7 @@ import * as RunFinalization from "./RunFinalizationService.ts";
 import * as RuntimeRequests from "./RuntimeRequestService.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 import * as ThreadTitles from "./ThreadTitleRegenerationService.ts";
+import * as ThreadTopic from "./ThreadTopicService.ts";
 
 const threadId = ThreadId.make("thread:finalization-queue");
 const runId = RunId.make("run:finalization-queue");
@@ -105,6 +106,7 @@ const makeWorker = (
         Layer.mock(CheckpointRollback.CheckpointRollbackServiceV2)({}),
         Layer.mock(RuntimeRequests.RuntimeRequestServiceV2)({}),
         Layer.mock(ThreadTitles.ThreadTitleRegenerationService)({}),
+        Layer.mock(ThreadTopic.ThreadTopicService)({}),
         Layer.mock(ThreadManagement.ThreadManagementService)({
           recoverDelegatedTask: () => Effect.void,
         }),

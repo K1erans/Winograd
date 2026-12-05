@@ -35,21 +35,35 @@ Threads don't require a project. Press `mod+alt+n` on web/desktop, or set the ch
 
 Every thread you open gets a tab at the top of the conversation, like a browser; opening a thread that already has a tab switches to it. Click the open tab's title for the thread menu, or double-click it to rename. Close a tab with its **×** or a middle-click, and use **+** to start a thread in the current project. Tabs are remembered on this device.
 
-### Projects and branches (web/desktop)
+### Topics, projects, and branches (web/desktop)
 
-Active threads are listed under their project, newest first. Projects stay open; to hide one, deselect it in the **Projects** picker at the top of the sidebar. Threads on a Git branch nest under that branch's line, which you can fold. Pinned threads stay above the projects, and Working, Snoozed, and Settled below. Drag-reordering is off here (dragging a thread onto the composer still works).
+By default the sidebar groups active threads by topic. To list them under their project instead, choose **Group by → Project** from the filter button next to **Search**. The choice is remembered on this device.
 
-While a thread runs, or waits on subagents, watched PRs, or monitors, it leaves its project for the **Working** section. When it finishes, fails, or needs input, it returns to the top of its project marked **Done** until you open it. Settle it once you're finished with it.
+**Group by Topic.** Threads working toward the same goal share a topic. A topic needs at least two threads. Its header shows the topic's name, how many threads it holds, and a one-line summary, with the threads below it, newest first. Click a header to fold the topic. Folded topics are remembered on this device.
 
-**Needs a look**, above the list, shows the projects whose threads are waiting on you, have failed, or finished unread; click one to open its most urgent thread. A folded section or branch shows a colored dot for the most urgent thread it hides.
+- **Placement**: T3 Code places a thread in a topic once its title is generated. The first time you run a version with topics, it also groups threads from the last 30 days.
+- **Rename**: Choose **Rename topic** from the header's menu. T3 Code keeps your name.
+- **Remove**: Choose **Remove from topic** in a thread's menu to take it out for good.
+- **Limits**: Topics never span machines. Subagents, scheduled runs, and archived threads are never grouped. A thread that belongs to no topic is an ordinary row in the same list.
+
+A topic holds whatever the **Show** filter lets in. With **Show → Everything**, one topic can hold both chats and project threads. With **Chats** or **Projects**, it holds only that kind, and a topic with one remaining thread shows as a plain row.
+
+**Group by Project.** Active threads are listed under their project, newest first. Projects stay open. To hide one, deselect it in the **Projects** picker at the top of the sidebar. Threads on a Git branch nest under that branch's line, which you can fold.
+
+In both groupings, Pinned threads stay above the list, and Working, Snoozed, and Settled sections sit below it. Drag-reordering is off here (dragging a thread onto the composer still works).
+
+While a thread runs, or waits on subagents, watched PRs, or monitors, it leaves its topic or project for the **Working** section. When it finishes, fails, or needs input, it returns to the top of its topic or project marked **Done** until you open it. Settle it once you're finished with it.
+
+**Needs a look**, above the list, shows the projects whose threads are waiting on you, have failed, or finished unread; click one to open its most urgent thread. A folded section, branch, or topic shows a colored dot for the most urgent thread it hides.
 
 **Scheduled** at the top of the sidebar swaps the thread list for your scheduled tasks and webhooks; click it again to go back. It lists them with failures marked and the time until each next run. Click one to open it in **Settings → Scheduled tasks**.
 
 ### Filter the thread list (web/desktop)
 
-Chats and project threads share one list. The filter button next to **Search** narrows it without changing how it is grouped:
+Chats and project threads share one list. The filter button next to **Search** narrows it and sets how it is grouped. Group by is a setting, not a filter, so the filter dot ignores it and **Reset** leaves it as it is.
 
 - **Show**: **Everything** is the usual list. **Chats** shows only threads started without a project, and **Projects** only threads that belong to a project. The command palette has **Show chats in sidebar**, **Show projects in sidebar**, and **Show everything in sidebar**.
+- **Group by**: **Topic** (the default) or **Project**.
 - **Status**: **Active** is the usual list. **Needs you**, **Working**, and **Settled** show only those threads, and **All** opens the Snoozed and Settled sections too.
 - **Last activity**, **Machine** (with more than one connected), and **Scheduled runs** hide older threads, other machines' threads, or threads your scheduled tasks started. Scheduled runs from before this version of T3 Code stay listed.
 

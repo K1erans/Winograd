@@ -1,3 +1,5 @@
+import { Schema } from "effect";
+
 import {
   DEFAULT_THREAD_LIST_FILTER,
   ThreadListFilter,
@@ -7,6 +9,18 @@ import { useLocalStorage, writeLocalStorageValue } from "../../hooks/useLocalSto
 
 // Per device, like the sidebar lens.
 const SIDEBAR_VIEW_FILTER_KEY = "t3code:sidebar:view-filter";
+const SIDEBAR_GROUP_BY_KEY = "t3code:sidebar:group-by";
+const COLLAPSED_TOPICS_KEY = "t3code:sidebar:collapsed-topics";
+
+export const SidebarGroupBy = Schema.Literals(["topic", "project"]);
+
+export type SidebarGroupBy = typeof SidebarGroupBy.Type;
+
+const DEFAULT_SIDEBAR_GROUP_BY: SidebarGroupBy = "topic";
+
+const CollapsedTopicKeys = Schema.Array(Schema.String);
+
+const NO_COLLAPSED_TOPIC_KEYS: readonly string[] = [];
 
 export function useSidebarViewFilter() {
   return useLocalStorage(SIDEBAR_VIEW_FILTER_KEY, DEFAULT_THREAD_LIST_FILTER, ThreadListFilter);
@@ -29,4 +43,30 @@ export function setSidebarShow(show: ThreadListFilter["show"]): void {
 
 export function resetSidebarFilters(): void {
   setSidebarViewFilter(DEFAULT_THREAD_LIST_FILTER);
+}
+
+export function useSidebarGroupBy() {
+  return useLocalStorage(SIDEBAR_GROUP_BY_KEY, DEFAULT_SIDEBAR_GROUP_BY, SidebarGroupBy);
+}
+
+export function setSidebarGroupBy(groupBy: SidebarGroupBy): void {
+  writeLocalStorageValue(SIDEBAR_GROUP_BY_KEY, groupBy, DEFAULT_SIDEBAR_GROUP_BY, SidebarGroupBy);
+}
+
+export function useCollapsedTopicKeys() {
+  const [keys, setKeys] = useLocalStorage(
+    COLLAPSED_TOPICS_KEY,
+    NO_COLLAPSED_TOPIC_KEYS,
+    CollapsedTopicKeys,
+  );
+
+  return {
+    collapsedTopicKeys: new Set(keys),
+    toggleTopic: (topicKey: string) =>
+      setKeys((current) =>
+        current.includes(topicKey)
+          ? current.filter((key) => key !== topicKey)
+          : [...current, topicKey],
+      ),
+  };
 }
