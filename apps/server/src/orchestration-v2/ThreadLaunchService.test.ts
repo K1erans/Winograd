@@ -3080,6 +3080,7 @@ it.effect("shared intake preserves durable attachment bytes after a lost launch 
         isNonGitProject: launches.isNonGitProject,
         retryPreparation: launches.retryPreparation,
         prepareRun: launches.prepareRun,
+        answerCodingConfirmation: launches.answerCodingConfirmation,
       }),
       Effect.flip,
     );
@@ -4764,4 +4765,412 @@ it.effect("replays an accepted send after the project disables the instance", ()
       assert.fail(`expected ThreadManagementProviderInstanceDisabledError, got ${fresh._tag}`);
     }
   }).pipe(Effect.provide(Layer.mergeAll(harness.layer, layerFiles)));
+});
+
+const heldLaunch = (
+  name: string,
+  workspace: ThreadLaunch.ThreadLaunchWorkspaceStrategy = { type: "root" },
+) => ({
+  ...launchInput({
+    command: `command:${name}`,
+    thread: `thread:${name}`,
+    message: "Fix the parser",
+    workspace,
+  }),
+  codingConfirmation: { route: { kind: "jev" as const, score: 0.82 } },
+});
+
+const answerCommand = (
+  name: string,
+  launched: ThreadLaunch.ThreadLaunchResult,
+  answer: "start" | "chat",
+) => ({
+  type: "thread.coding-confirmation.answer" as const,
+  commandId: CommandId.make(`command:${name}:answer`),
+  threadId: launched.threadId,
+  requestId: launched.projection.runtimeRequests[0]!.id,
+  answer,
+});
+
+const shellSummaryOf = (
+  threads: ThreadManagement.ThreadManagementService["Service"],
+  threadId: ThreadId,
+) =>
+  Effect.gen(function* () {
+    const fromProjection = (yield* threads.getThreadShell(threadId))?.pendingRuntimeRequest ?? null;
+
+    const fromSnapshot =
+      (yield* threads.getShellSnapshot()).threads.find((thread) => thread.id === threadId)
+        ?.pendingRuntimeRequest ?? null;
+
+    return { fromProjection, fromSnapshot };
+  });
+
+const releaseEffectsOf = (commandId: string, runId: RunId) =>
+  Effect.gen(function* () {
+    const outbox = yield* EffectOutbox.EffectOutboxV2;
+
+    return (yield* outbox.listByCommandId(CommandId.make(`${commandId}:release`))).filter(
+      (effect) => effect.request.type === "provider-turn.start" && effect.request.runId === runId,
+    );
+  });
+
+it.effect("holds a launch's first run behind a pending coding confirmation", () => {
+  const harness = makeHarness();
+
+  return Effect.gen(function* () {
+    const launches = yield* ThreadLaunch.ThreadLaunchService;
+    const threads = yield* ThreadManagement.ThreadManagementService;
+    const launched = yield* launches.launch(heldLaunch("held-launch"));
+    const { projection } = launched;
+    const run = projection.runs[0]!;
+
+    assert.equal(projection.thread.projectId, projectId);
+    assert.deepEqual(
+      projection.messages.map((message) => message.text),
+      ["Fix the parser"],
+    );
+    assert.equal(run.status, "preparing");
+    assert.isFalse(
+      projection.turnItems.some(
+        (item) => item.type === "command_execution" && item.input === "Preparing workspace",
+      ),
+    );
+
+    const [request, ...others] = projection.runtimeRequests;
+    assert.isEmpty(others);
+    assert.equal(request?.id, `coding-confirmation:${run.id}`);
+    assert.equal(request?.nodeId, run.rootNodeId);
+    assert.equal(request?.kind, "coding_confirmation");
+    assert.equal(request?.status, "pending");
+    assert.deepEqual(request?.responseCapability, { type: "message" });
+    assert.deepEqual(request?.codingConfirmation, { route: { kind: "jev", score: 0.82 } });
+
+    // Preparation is what releases a run, and it waits for the answer.
+    assert.isEmpty(yield* releaseEffectsOf("command:held-launch", run.id));
+    assert.isEmpty(
+      (yield* threads.getThreadProjection(launched.threadId)).runs.filter(
+        (candidate) => candidate.status !== "preparing",
+      ),
+    );
+  }).pipe(Effect.provide(harness.layer));
+});
+
+it.effect("shows a held thread as waiting on the user in both shell paths until answered", () => {
+  const harness = makeHarness();
+
+  return Effect.gen(function* () {
+    const launches = yield* ThreadLaunch.ThreadLaunchService;
+    const threads = yield* ThreadManagement.ThreadManagementService;
+    const launched = yield* launches.launch(heldLaunch("held-shell"));
+    const request = launched.projection.runtimeRequests[0]!;
+
+    const waiting = {
+      id: request.id,
+      kind: "user_input" as const,
+      createdAt: request.createdAt,
+      blocking: true,
+      userOnly: true,
+    };
+
+    assert.deepEqual(yield* shellSummaryOf(threads, launched.threadId), {
+      fromProjection: waiting,
+      fromSnapshot: waiting,
+    });
+
+    yield* launches.answerCodingConfirmation(answerCommand("held-shell", launched, "start"));
+    yield* preparationSettled(launched.threadId);
+
+    assert.deepEqual(yield* shellSummaryOf(threads, launched.threadId), {
+      fromProjection: null,
+      fromSnapshot: null,
+    });
+  }).pipe(Effect.provide(harness.layer));
+});
+
+it.effect("runs the held turn in the project when the user answers start", () => {
+  const harness = makeHarness();
+
+  return Effect.gen(function* () {
+    const launches = yield* ThreadLaunch.ThreadLaunchService;
+    const threads = yield* ThreadManagement.ThreadManagementService;
+
+    const launched = yield* launches.launch(
+      heldLaunch("held-start", { type: "worktree", baseRef: "main" }),
+    );
+
+    assert.equal(harness.createWorktree.mock.calls.length, 0);
+    const run = launched.projection.runs[0]!;
+    yield* launches.answerCodingConfirmation(answerCommand("held-start", launched, "start"));
+    const projection = yield* preparationSettled(launched.threadId);
+
+    assert.deepEqual(
+      projection.runtimeRequests.map((request) => [request.status, request.decision]),
+      [["resolved", "accept"]],
+    );
+    assert.equal(projection.thread.projectId, projectId);
+    assert.isTrue(
+      projection.turnItems.some(
+        (item) => item.type === "command_execution" && item.input === "Preparing workspace",
+      ),
+    );
+    assert.equal(harness.createWorktree.mock.calls.length, 1);
+    assert.equal(projection.runs[0]?.status, "starting");
+    assert.lengthOf(yield* releaseEffectsOf(`coding-confirmation:${run.id}:prepare`, run.id), 1);
+    assert.equal((yield* threads.getThreadProjection(launched.threadId)).runs.length, 1);
+  }).pipe(Effect.provide(harness.layer));
+});
+
+it.effect.each([
+  { name: "scratch folder", folder: Option.some("/scratch/fix-parser"), expected: "existing" },
+  { name: "no folder", folder: Option.none<string>(), expected: "root" },
+] as const)(
+  "moves the same thread to No project when the user answers chat ($name)",
+  (scenario) => {
+    const harness = makeHarness({
+      managedFolders: Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+        namedProjectsRoot: "/projects",
+        isScratchProject: () => Effect.succeed(false),
+        ensureScratchProject: Effect.succeed({ projectId: otherProjectId }),
+        folderForThread: () => Effect.succeed(scenario.folder),
+      }),
+    });
+
+    return Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+
+      const input = heldLaunch(`held-chat-${scenario.expected}`, {
+        type: "worktree",
+        baseRef: "main",
+      });
+
+      const launched = yield* launches.launch(input);
+      const run = launched.projection.runs[0]!;
+
+      yield* launches.answerCodingConfirmation(
+        answerCommand(`held-chat-${scenario.expected}`, launched, "chat"),
+      );
+      const projection = yield* preparationSettled(launched.threadId);
+
+      assert.equal(projection.thread.id, launched.threadId);
+      assert.equal(projection.thread.projectId, otherProjectId);
+      assert.equal(projection.thread.worktreePath, Option.getOrNull(scenario.folder));
+      assert.isNull(projection.thread.branch);
+      assert.deepEqual(
+        projection.runs[0]?.workspacePreparation,
+        scenario.expected === "existing"
+          ? { type: "existing_worktree", worktreePath: "/scratch/fix-parser" }
+          : { type: "root" },
+      );
+      assert.deepEqual(
+        projection.runtimeRequests.map((request) => [request.status, request.decision]),
+        [["resolved", "decline"]],
+      );
+      assert.equal(harness.createWorktree.mock.calls.length, 0);
+      assert.deepEqual(
+        projection.messages.map((message) => message.id),
+        launched.projection.messages.map((message) => message.id),
+      );
+      assert.lengthOf(yield* releaseEffectsOf(`coding-confirmation:${run.id}:prepare`, run.id), 1);
+    }).pipe(Effect.provide(harness.layer));
+  },
+);
+
+it.effect("refuses to resolve a coding confirmation any way but the user's answer", () => {
+  const harness = makeHarness();
+
+  return Effect.gen(function* () {
+    const launches = yield* ThreadLaunch.ThreadLaunchService;
+    const threads = yield* ThreadManagement.ThreadManagementService;
+    const launched = yield* launches.launch(heldLaunch("held-guard"));
+    const answer = answerCommand("held-guard", launched, "start");
+
+    const responded = yield* threads
+      .dispatch({
+        type: "runtime-request.respond",
+        commandId: CommandId.make("command:held-guard:respond"),
+        threadId: launched.threadId,
+        requestId: answer.requestId,
+        decision: "accept",
+      })
+      .pipe(Effect.flip);
+
+    const direct = yield* threads
+      .dispatch({ ...answer, commandId: CommandId.make("command:held-guard:direct") })
+      .pipe(Effect.flip);
+
+    const afterAnswered = yield* launches.answerCodingConfirmation(answer);
+    yield* preparationSettled(launched.threadId);
+
+    const again = yield* launches
+      .answerCodingConfirmation({
+        ...answer,
+        commandId: CommandId.make("command:held-guard:answer-again"),
+        answer: "chat",
+      })
+      .pipe(Effect.flip);
+
+    assert.equal(responded._tag, "OrchestratorDispatchError");
+    assert.equal(direct._tag, "OrchestratorDispatchError");
+    assert.isAbove(afterAnswered.sequence, 0);
+    assert.equal(again._tag, "OrchestratorDispatchError");
+    const projection = yield* threads.getThreadProjection(launched.threadId);
+    assert.deepEqual(
+      projection.runtimeRequests.map((request) => request.decision),
+      ["accept"],
+    );
+  }).pipe(Effect.provide(harness.layer));
+});
+
+it.effect("refuses the other answer while the first is still preparing", () => {
+  const harness = makeHarness();
+
+  return Effect.gen(function* () {
+    const launches = yield* ThreadLaunch.ThreadLaunchService;
+    const launched = yield* launches.launch(heldLaunch("held-race"));
+    yield* launches.answerCodingConfirmation(answerCommand("held-race", launched, "start"));
+
+    const chat = yield* launches
+      .answerCodingConfirmation({
+        ...answerCommand("held-race", launched, "chat"),
+        commandId: CommandId.make("command:held-race:answer-chat"),
+      })
+      .pipe(Effect.flip);
+
+    const projection = yield* preparationSettled(launched.threadId);
+
+    assert.equal(chat._tag, "OrchestratorDispatchError");
+    assert.include(String(chat.cause), "already has an answer");
+    assert.equal(projection.thread.projectId, projectId);
+    assert.deepEqual(
+      projection.runtimeRequests.map((request) => request.decision),
+      ["accept"],
+    );
+  }).pipe(Effect.provide(harness.layer));
+});
+
+it.effect("returns the receipt when an answer is replayed after the run started", () => {
+  const harness = makeHarness();
+
+  return Effect.gen(function* () {
+    const launches = yield* ThreadLaunch.ThreadLaunchService;
+    const launched = yield* launches.launch(heldLaunch("held-replay"));
+    const run = launched.projection.runs[0]!;
+    const answer = answerCommand("held-replay", launched, "start");
+
+    yield* launches.answerCodingConfirmation(answer);
+    yield* preparationSettled(launched.threadId);
+
+    const replayed = yield* launches.answerCodingConfirmation(answer);
+
+    assert.isAbove(replayed.sequence, 0);
+    assert.lengthOf(yield* releaseEffectsOf(`coding-confirmation:${run.id}:prepare`, run.id), 1);
+  }).pipe(Effect.provide(harness.layer));
+});
+
+it.effect("rejects a coding confirmation that does not open a thread's first deferred run", () => {
+  const harness = makeHarness();
+
+  return Effect.gen(function* () {
+    const launches = yield* ThreadLaunch.ThreadLaunchService;
+    const threads = yield* ThreadManagement.ThreadManagementService;
+
+    const launched = yield* launches.launch(
+      launchInput({ command: "held-late", thread: "thread:held-late", message: "First" }),
+    );
+
+    yield* preparationSettled(launched.threadId);
+
+    const held = (mode: "start_immediately" | "defer_start", suffix: string) =>
+      threads
+        .dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(`command:held-late:${suffix}`),
+          threadId: launched.threadId,
+          messageId: MessageId.make(`message:held-late:${suffix}`),
+          createdBy: "user",
+          creationSource: "web",
+          text: "Second",
+          attachments: [],
+          dispatchMode: { type: mode },
+          codingConfirmation: { route: { kind: "picked" } },
+        })
+        .pipe(Effect.flip);
+
+    assert.equal((yield* held("defer_start", "later"))._tag, "OrchestratorDispatchError");
+    assert.equal((yield* held("start_immediately", "immediate"))._tag, "OrchestratorDispatchError");
+  }).pipe(Effect.provide(harness.layer));
+});
+
+it.effect.each(["thread.archive", "thread.stop"] as const)(
+  "%s leaves no pending coding confirmation behind",
+  (type) => {
+    const harness = makeHarness();
+
+    return Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      const launched = yield* launches.launch(heldLaunch(`held-${type}`));
+
+      yield* threads.dispatch({
+        type,
+        commandId: CommandId.make(`command:held-${type}:end`),
+        threadId: launched.threadId,
+      });
+
+      const projection = yield* threads.getThreadProjection(launched.threadId);
+      assert.deepEqual(
+        projection.runs.map((run) => run.status),
+        [type === "thread.archive" ? "cancelled" : "interrupted"],
+      );
+      assert.deepEqual(
+        projection.runtimeRequests.map((request) => request.status),
+        ["cancelled"],
+      );
+      assert.deepEqual(yield* shellSummaryOf(threads, launched.threadId), {
+        fromProjection: null,
+        fromSnapshot: null,
+      });
+
+      const answered = yield* launches
+        .answerCodingConfirmation(answerCommand(`held-${type}`, launched, "start"))
+        .pipe(Effect.flip);
+
+      assert.equal(answered._tag, "OrchestratorDispatchError");
+      assert.include(String(answered.cause), "was cancelled");
+    }).pipe(Effect.provide(harness.layer));
+  },
+);
+
+it.effect("queues a follow-up behind a held first run without starting it", () => {
+  const harness = makeHarness();
+
+  return Effect.gen(function* () {
+    const launches = yield* ThreadLaunch.ThreadLaunchService;
+    const threads = yield* ThreadManagement.ThreadManagementService;
+    const launched = yield* launches.launch(heldLaunch("held-follow-up"));
+
+    yield* threads.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make("command:held-follow-up:message"),
+      threadId: launched.threadId,
+      messageId: MessageId.make("message:held-follow-up"),
+      createdBy: "user",
+      creationSource: "web",
+      text: "Also add tests",
+      attachments: [],
+      dispatchMode: { type: "start_immediately" },
+    });
+
+    const projection = yield* threads.getThreadProjection(launched.threadId);
+
+    assert.deepEqual(
+      projection.runs.map((run) => run.status),
+      ["preparing", "queued"],
+    );
+    assert.equal(projection.runtimeRequests[0]?.status, "pending");
+    assert.isEmpty(
+      yield* releaseEffectsOf("command:held-follow-up:message", projection.runs[1]!.id),
+    );
+  }).pipe(Effect.provide(harness.layer));
 });

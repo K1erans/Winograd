@@ -8,6 +8,8 @@ import {
   type MessageId,
   type ModelSelection,
   type OrchestrationV2Actor,
+  type OrchestrationV2CodingConfirmation,
+  type OrchestrationV2Command,
   type OrchestrationV2CreationSource,
   type OrchestrationV2DelegatedFrom,
   type OrchestrationV2WorkflowOrigin,
@@ -66,7 +68,7 @@ import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import type * as Orchestrator from "./Orchestrator.ts";
+import * as Orchestrator from "./Orchestrator.ts";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import { randomUuidV4 } from "@t3tools/provider-core/server/randomUuid";
 import { DispatchModeLimit } from "./DispatchModeLimit.ts";
@@ -137,6 +139,8 @@ export interface ThreadLaunchInput {
   readonly delegatedFrom?: OrchestrationV2DelegatedFrom;
   /** The workflow run this thread is an agent step of. */
   readonly workflowRun?: OrchestrationV2WorkflowOrigin;
+  /** Holds the first run until the user answers; its preparation waits for that answer. */
+  readonly codingConfirmation?: OrchestrationV2CodingConfirmation;
 }
 
 type PreparationInput = Pick<
@@ -276,6 +280,17 @@ export class ThreadLaunchService extends Context.Service<
       | ThreadManagement.ThreadManagementProviderInstanceDisabledError
     >;
     readonly prepareRun: (input: ThreadLaunchPreparationInput) => Effect.Effect<void>;
+    /** Resolves a held first run with the user's answer, then prepares it. */
+    readonly answerCodingConfirmation: (
+      command: Extract<
+        OrchestrationV2Command,
+        { readonly type: "thread.coding-confirmation.answer" }
+      >,
+    ) => Effect.Effect<
+      Orchestrator.OrchestratorV2DispatchResult,
+      | Orchestrator.OrchestratorV2Error
+      | ThreadManagement.ThreadManagementProviderInstanceDisabledError
+    >;
   }
 >()("wino/orchestration-v2/ThreadLaunchService") {}
 
@@ -1700,6 +1715,10 @@ const make = Effect.gen(function* () {
             message.outputSchema = input.initialMessage.outputSchema;
           }
 
+          if (input.codingConfirmation !== undefined) {
+            message.codingConfirmation = input.codingConfirmation;
+          }
+
           if (input.generateTitle === true) message.titleSeed = input.title;
           initialMessage = message;
         }
@@ -1826,7 +1845,10 @@ const make = Effect.gen(function* () {
         }
 
         // Fork preparation before the full projection read; it is only part of the reply.
-        const shouldSchedule = runId === null ? Option.isNone(launchReceipt) : true;
+        // A held run is prepared when the user answers.
+        const shouldSchedule =
+          input.codingConfirmation === undefined &&
+          (runId === null ? Option.isNone(launchReceipt) : true);
 
         if (shouldSchedule && (yield* reservePreparation(input.commandId))) {
           yield* Effect.gen(function* () {
@@ -1973,6 +1995,99 @@ const make = Effect.gen(function* () {
     return dispatched;
   });
 
+  const answerCodingConfirmation: ThreadLaunchService["Service"]["answerCodingConfirmation"] =
+    Effect.fn("ThreadLaunchService.answerCodingConfirmation")(function* (command) {
+      const reject = (cause: unknown) =>
+        new Orchestrator.OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause,
+        });
+
+      const context = yield* projections
+        .getRuntimeResponseContext(command.threadId, command.requestId)
+        .pipe(
+          Effect.mapError(
+            (cause) =>
+              new Orchestrator.OrchestratorProjectionError({ threadId: command.threadId, cause }),
+          ),
+        );
+
+      const runId = context.node?.runId;
+
+      if (context.request?.kind !== "coding_confirmation" || runId == null) {
+        return yield* reject(`Request ${command.requestId} is not a coding confirmation.`);
+      }
+
+      const { runs, messages } = yield* threads
+        .getThreadRecords(command.threadId, ["runs", "messages"], { runIds: [runId] })
+        .pipe(Effect.mapError(reject));
+
+      const run = runs.find((candidate) => candidate.id === runId);
+
+      // Keyed by the request, so answers from two clients prepare the run once.
+      const prepare = {
+        commandId: CommandId.make(`${command.requestId}:prepare`),
+        threadId: command.threadId,
+        runId,
+      };
+
+      // The request's state decides first: a retry of the recorded answer succeeds
+      // whatever the run has done since, and any other answer is refused.
+      if (context.request.status === "cancelled" || context.request.status === "expired") {
+        return yield* reject("This coding task was cancelled.");
+      }
+
+      if (context.request.status === "resolved") {
+        if (context.request.decision !== (command.answer === "start" ? "accept" : "decline")) {
+          return yield* reject("This coding task already has an answer.");
+        }
+
+        const sequence = yield* threads
+          .getThreadEventSequence(command.threadId)
+          .pipe(Effect.mapError(reject));
+
+        // An answer whose preparation did not start (a lost reply) prepares the run again.
+        if (run?.status === "preparing") yield* prepareRun(prepare);
+
+        return { sequence, storedEvents: [] };
+      }
+
+      if (run?.status !== "preparing") {
+        return yield* reject(`Run ${runId} is not waiting for a coding confirmation.`);
+      }
+
+      const resolution = yield* command.answer === "start"
+        ? Effect.succeed({ answer: "start" } as const)
+        : Effect.gen(function* () {
+            const { projectId } = yield* managedFolders.ensureScratchProject;
+
+            const folder = yield* managedFolders.folderForThread({
+              projectId,
+              threadId: command.threadId,
+              text: messages.find((message) => message.id === run.userMessageId)?.text ?? "",
+            });
+
+            return {
+              answer: "chat",
+              projectId,
+              worktreePath: Option.getOrNull(folder),
+            } as const;
+          }).pipe(Effect.mapError(reject));
+
+      const dispatched = yield* threads.dispatch({
+        type: "thread.coding-confirmation.resolve",
+        commandId: command.commandId,
+        threadId: command.threadId,
+        requestId: command.requestId,
+        resolution,
+      });
+
+      yield* prepareRun(prepare);
+
+      return dispatched;
+    });
+
   const scheduleRunPreparation = Effect.fn("ThreadLaunchService.scheduleRunPreparation")(function* (
     input: ThreadLaunchPreparationInput,
     thread: OrchestrationV2ThreadProjection["thread"],
@@ -2033,6 +2148,7 @@ const make = Effect.gen(function* () {
     isNonGitProject,
     retryPreparation,
     prepareRun,
+    answerCodingConfirmation,
   });
 });
 

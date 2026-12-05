@@ -79,6 +79,7 @@ import {
   type ProviderSessionId,
   RunId,
   RuntimeMode,
+  RuntimeRequestId,
   ThreadLinkedPullRequest,
   ThreadId,
   TurnItemId,
@@ -711,6 +712,8 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "prepared-run.progress":
     case "prepared-run.fail":
     case "prepared-run.retry":
+    case "thread.coding-confirmation.answer":
+    case "thread.coding-confirmation.resolve":
     case "subagent.stop":
     case "run.interrupt":
     case "run.output.submit":
@@ -813,6 +816,9 @@ function delegatedTasksStopEffect(command: {
 }
 
 const WORKSPACE_PREPARATION_INPUT = "Preparing workspace";
+
+const codingConfirmationRequestId = (runId: RunId) =>
+  RuntimeRequestId.make(`coding-confirmation:${runId}`);
 
 /** How long automatic settlement waits for a queued turn to start. */
 export const QUEUED_TURN_START_GRACE_MS = 2 * 60 * 1_000;
@@ -6571,6 +6577,27 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
 
       for (const run of preparingRuns) {
+        const held = (yield* projectionStore
+          .getRuntimeResponseContext(command.threadId, codingConfirmationRequestId(run.id))
+          .pipe(mapDispatchError(command))).request;
+
+        if (held?.status === "pending") {
+          yield* emitEvent({
+            type: "runtime-request.updated",
+            threadId: command.threadId,
+            runId: run.id,
+            nodeId: held.nodeId,
+            providerInstanceId: run.providerInstanceId,
+            occurredAt: now,
+            payload: {
+              ...held,
+              status: "cancelled",
+              resolvedAt: now,
+              responseCapability: { type: "not_resumable", reason: "The thread was archived." },
+            },
+          });
+        }
+
         const preparationItem = preparationItems.find(
           (item) =>
             item.runId === run.id &&
@@ -8235,6 +8262,37 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     return thread;
   });
 
+  // The run's workspace preparation card. Release, failure and progress find it by this id.
+  const workspacePreparationTurnItem = (input: {
+    readonly driver: OrchestrationV2ProviderThread["driver"];
+    readonly threadId: ThreadId;
+    readonly runId: RunId;
+    readonly nodeId: NodeId;
+    readonly providerThreadId: OrchestrationV2ProviderThread["id"];
+    readonly ordinal: number;
+    readonly now: DateTime.Utc;
+  }): OrchestrationV2TurnItem => ({
+    id: idAllocator.derive.turnItemFromProviderItem({
+      driver: input.driver,
+      nativeItemId: `workspace-preparation:${input.runId}`,
+    }),
+    threadId: input.threadId,
+    runId: input.runId,
+    nodeId: input.nodeId,
+    providerThreadId: input.providerThreadId,
+    providerTurnId: null,
+    nativeItemRef: null,
+    parentItemId: null,
+    ordinal: input.ordinal,
+    status: "running",
+    title: WORKSPACE_PREPARATION_INPUT,
+    startedAt: input.now,
+    completedAt: null,
+    updatedAt: input.now,
+    type: "command_execution",
+    input: WORKSPACE_PREPARATION_INPUT,
+  });
+
   const dispatchMessage = Effect.fn("Orchestrator.dispatchMessage")(function* (
     command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
@@ -9175,6 +9233,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       dispatchMode.type === "start_immediately" ||
       dispatchMode.type === "queue_after_active";
 
+    // A hold exists only on a thread's first run, which waits in preparation for the answer.
+    if (
+      command.codingConfirmation !== undefined &&
+      (dispatchMode.type !== "defer_start" || projection.runs.length > 0)
+    ) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "A coding confirmation holds only a thread's first deferred run.",
+      });
+    }
+
     const shouldQueue = queueBehindRun !== undefined && startsOrQueuesRun;
     // An explicit pick queued ahead reaches the thread only when its run starts. A goal or
     // restart command that stops the active run goes first, so nothing queued applies before it.
@@ -10052,29 +10122,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ? { ...userTurnItem, ...modelSwitchSince(projection, modelSelection) }
           : userTurnItem;
 
+      // A held run gets its preparation card when the user answers.
       const preparationTurnItem: OrchestrationV2TurnItem | null =
-        dispatchMode.type === "defer_start"
-          ? {
-              id: idAllocator.derive.turnItemFromProviderItem({
-                driver: adapter.driver,
-                nativeItemId: `workspace-preparation:${runId}`,
-              }),
+        dispatchMode.type === "defer_start" && command.codingConfirmation === undefined
+          ? workspacePreparationTurnItem({
+              driver: adapter.driver,
               threadId: command.threadId,
               runId,
               nodeId: rootNodeId,
               providerThreadId,
-              providerTurnId: null,
-              nativeItemRef: null,
-              parentItemId: null,
               ordinal: turnItem.ordinal + 1,
-              status: "running",
-              title: WORKSPACE_PREPARATION_INPUT,
-              startedAt: now,
-              completedAt: null,
-              updatedAt: now,
-              type: "command_execution",
-              input: WORKSPACE_PREPARATION_INPUT,
-            }
+              now,
+            })
           : null;
 
       const emitEvent = emit(events, command);
@@ -10187,6 +10246,29 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           providerInstanceId: modelSelection.instanceId,
           occurredAt: now,
           payload: preparationTurnItem,
+        });
+      }
+
+      if (command.codingConfirmation !== undefined) {
+        yield* emitEvent({
+          type: "runtime-request.updated",
+          threadId: command.threadId,
+          runId,
+          nodeId: rootNodeId,
+          providerInstanceId: modelSelection.instanceId,
+          occurredAt: now,
+          payload: {
+            id: codingConfirmationRequestId(runId),
+            nodeId: rootNodeId,
+            providerTurnId: null,
+            nativeRequestRef: null,
+            kind: "coding_confirmation",
+            status: "pending",
+            responseCapability: { type: "message" },
+            createdAt: now,
+            resolvedAt: null,
+            codingConfirmation: command.codingConfirmation,
+          },
         });
       }
 
@@ -13180,6 +13262,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         });
       }
 
+      // Only the user's answer command resolves it; a runtime response would run the held turn unprepared.
+      if (runtimeRequest.kind === "coding_confirmation") {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: "A coding confirmation is answered with its own command.",
+        });
+      }
+
       if (runtimeRequest.responseCapability.type === "not_resumable") {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
@@ -14533,6 +14624,128 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
     return { run, attempt, rootNode, providerThread, preparationItem } as const;
   };
+
+  const dispatchCodingConfirmationResolve = Effect.fn(
+    "Orchestrator.dispatchCodingConfirmationResolve",
+  )(function* (
+    command: Extract<
+      OrchestrationV2ServerCommand,
+      { readonly type: "thread.coding-confirmation.resolve" }
+    >,
+    events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+  ) {
+    const context = yield* projectionStore
+      .getRuntimeResponseContext(command.threadId, command.requestId)
+      .pipe(
+        Effect.mapError(
+          (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
+        ),
+      );
+
+    const request = context.request;
+    const runId = context.node?.runId;
+
+    const projection = yield* projectionStore
+      .getThreadRecords(command.threadId, ["runs", "providerThreads"], {
+        turnItemTypes: [],
+        runIds: runId == null ? [] : [runId],
+      })
+      .pipe(
+        Effect.mapError(
+          (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
+        ),
+      );
+
+    const run = projection.runs.find((candidate) => candidate.id === runId);
+
+    const providerThread = projection.providerThreads.find(
+      (candidate) => candidate.id === run?.providerThreadId,
+    );
+
+    if (
+      request?.kind !== "coding_confirmation" ||
+      request.status !== "pending" ||
+      run?.status !== "preparing" ||
+      run.workspacePreparation === undefined ||
+      providerThread === undefined ||
+      projection.thread.archivedAt !== null ||
+      projection.thread.deletedAt !== null
+    ) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: `Request ${command.requestId} is not a pending coding confirmation.`,
+      });
+    }
+
+    const now = yield* DateTime.now;
+    const emitEvent = emit(events, command);
+    const chat = command.resolution.answer === "chat" ? command.resolution : null;
+
+    yield* emitEvent({
+      type: "runtime-request.updated",
+      threadId: command.threadId,
+      runId: run.id,
+      nodeId: request.nodeId,
+      providerInstanceId: run.providerInstanceId,
+      occurredAt: now,
+      payload: {
+        ...request,
+        status: "resolved",
+        resolvedAt: now,
+        decision: chat === null ? "accept" : "decline",
+      },
+    });
+
+    if (chat !== null) {
+      yield* emitEvent({
+        type: "thread.metadata-updated",
+        threadId: command.threadId,
+        providerInstanceId: projection.thread.providerInstanceId,
+        occurredAt: now,
+        payload: {
+          ...projection.thread,
+          projectId: chat.projectId,
+          worktreePath: chat.worktreePath,
+          branch: null,
+          updatedAt: now,
+        },
+      });
+      yield* emitEvent({
+        type: "run.updated",
+        threadId: command.threadId,
+        runId: run.id,
+        nodeId: run.rootNodeId ?? undefined,
+        providerInstanceId: run.providerInstanceId,
+        occurredAt: now,
+        payload: {
+          ...run,
+          workspacePreparation:
+            chat.worktreePath === null
+              ? { type: "root" }
+              : { type: "existing_worktree", worktreePath: chat.worktreePath },
+        },
+      });
+    }
+
+    yield* emitEvent({
+      type: "turn-item.updated",
+      threadId: command.threadId,
+      runId: run.id,
+      nodeId: request.nodeId,
+      providerInstanceId: run.providerInstanceId,
+      occurredAt: now,
+      payload: workspacePreparationTurnItem({
+        driver: providerThread.driver,
+        threadId: command.threadId,
+        runId: run.id,
+        nodeId: request.nodeId,
+        providerThreadId: providerThread.id,
+        ordinal: yield* nextTurnItemOrdinal(projection),
+        now,
+      }),
+    });
+  });
 
   const dispatchPreparedRunProgress = Effect.fn("Orchestrator.dispatchPreparedRunProgress")(
     function* (
@@ -16201,6 +16414,30 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             output: command.reason ?? "Interrupted before provider start",
             completedAt: now,
             updatedAt: now,
+          },
+        });
+      }
+
+      // Other pending questions (async ones) outlive an interrupted run; the hold dies with it.
+      for (const request of projection.runtimeRequests) {
+        if (
+          request.status !== "pending" ||
+          request.kind !== "coding_confirmation" ||
+          request.nodeId !== rootNode.id
+        )
+          continue;
+        yield* emitEvent({
+          type: "runtime-request.updated",
+          threadId: command.threadId,
+          runId: run.id,
+          nodeId: request.nodeId,
+          providerInstanceId: run.providerInstanceId,
+          occurredAt: now,
+          payload: {
+            ...request,
+            status: "cancelled",
+            resolvedAt: now,
+            responseCapability: { type: "not_resumable", reason: "The run was interrupted." },
           },
         });
       }
@@ -18455,6 +18692,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "prepared-run.retry":
         yield* dispatchPreparedRunRetry(command, events);
         break;
+      case "thread.coding-confirmation.resolve":
+        yield* dispatchCodingConfirmationResolve(command, events);
+        break;
+      case "thread.coding-confirmation.answer":
+        // The server resolves the hold after preparing the answer's folder; a direct answer skips that.
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: "A coding confirmation is answered through the thread launch service.",
+        });
       case "runtime-request.respond":
         yield* dispatchRuntimeRequestRespond(command, events, effects);
         break;
