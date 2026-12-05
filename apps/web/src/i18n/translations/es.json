@@ -3552,12 +3552,14 @@
     }
   ],
   "1b1131295f62c44c": "El proceso del proveedor ya no existe. Interrumpe o reinicia el hilo secundario para responder.",
-  "7e4e755607b0295b": "¿Tarea de programación en {projects}? Los agentes usarán {level}.",
-  "01bc2491b0c50e16": "¿Tarea de programación en {projects}?",
-  "5fc56928a73eca6e": "En {project}, los agentes usarán {level}.",
-  "bf5ea714f3111bae": "Se pregunta una vez por proyecto.",
+  "3e1a80fe5245958e": "Dirigido por Jev · {match} de coincidencia · Se pregunta una vez por proyecto",
+  "d23d000f71c56f1f": "Último proyecto usado · Se pregunta una vez por proyecto",
+  "eec10b5b54ae4486": "Elegido por ti · Se pregunta una vez por proyecto",
+  "10b5ae9e00846961": "¿Tarea de programación en {project}? Los agentes usarán {level}.",
+  "e1d164532ba00cf6": "este proyecto",
   "ea293a6ec9db9cb1": "Mantener como chat",
   "bcc9a4b1c42d2680": "Iniciar",
+  "d58dc1c1ffa60125": "Esperando tu respuesta para que el agente empiece",
   "da66023072c473d1": [
     "No se pudo cargar la salida: ",
     {
@@ -5027,7 +5029,6 @@
   "afd7fcc36ec8ad4c": "Este borrador ya no apunta a un proyecto disponible.",
   "6089053212c74376": "Selecciona una rama base antes de enviar en el modo Nuevo worktree.",
   "371daaa4878aa8c9": "El borrador cambió mientras se preparaba este mensaje. Revísalo y vuelve a enviarlo.",
-  "e1d164532ba00cf6": "este proyecto",
   "e328eb3ee46ef008": "Reintenta o quita las subidas fallidas antes de enviar.",
   "0830bd81f19bb753": "Envía los comentarios de aprobación sin adjuntos ni contexto añadido.",
   "02934daf8913625f": "Vuelve a enviar cuando esté listo.",

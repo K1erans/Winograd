@@ -3552,12 +3552,14 @@
     }
   ],
   "1b1131295f62c44c": "Le processus du fournisseur n’existe plus. Interrompez ou redémarrez le fil enfant pour répondre.",
-  "7e4e755607b0295b": "Tâche de code dans {projects} ? Les agents utiliseront {level}.",
-  "01bc2491b0c50e16": "Tâche de code dans {projects} ?",
-  "5fc56928a73eca6e": "Dans {project}, les agents utiliseront {level}.",
-  "bf5ea714f3111bae": "Question posée une seule fois par projet.",
+  "3e1a80fe5245958e": "Orienté par Jev · {match} de correspondance · Question posée une seule fois par projet",
+  "d23d000f71c56f1f": "Dernier projet utilisé · Question posée une seule fois par projet",
+  "eec10b5b54ae4486": "Choisi par vous · Question posée une seule fois par projet",
+  "10b5ae9e00846961": "Tâche de code dans {project} ? Les agents utiliseront {level}.",
+  "e1d164532ba00cf6": "ce projet",
   "ea293a6ec9db9cb1": "Garder comme discussion",
   "bcc9a4b1c42d2680": "Démarrer",
+  "d58dc1c1ffa60125": "En attente de votre réponse avant le démarrage de l’agent",
   "da66023072c473d1": [
     "Impossible de charger la sortie : ",
     {
@@ -5028,7 +5030,6 @@
   "afd7fcc36ec8ad4c": "Ce brouillon ne renvoie plus à un projet disponible.",
   "6089053212c74376": "Sélectionnez une branche de base avant d’envoyer en mode Nouveau worktree.",
   "371daaa4878aa8c9": "Le brouillon a changé pendant la préparation de ce message. Relisez-le et renvoyez-le.",
-  "e1d164532ba00cf6": "ce projet",
   "e328eb3ee46ef008": "Relancez ou retirez les envois en échec avant d’envoyer.",
   "0830bd81f19bb753": "Envoyez votre réponse à l’approbation sans pièces jointes ni contexte ajouté.",
   "02934daf8913625f": "Renvoyez quand ce sera prêt.",

@@ -3554,12 +3554,14 @@
     }
   ],
   "1b1131295f62c44c": "Der Anbieterprozess ist beendet. Unterbrich den untergeordneten Thread oder starte ihn neu, um zu antworten.",
-  "7e4e755607b0295b": "Coding-Aufgabe in {projects}? Agenten verwenden {level}.",
-  "01bc2491b0c50e16": "Coding-Aufgabe in {projects}?",
-  "5fc56928a73eca6e": "In {project} verwenden Agenten {level}.",
-  "bf5ea714f3111bae": "Wird einmal pro Projekt gefragt.",
+  "3e1a80fe5245958e": "Von Jev zugewiesen · {match} Übereinstimmung · Wird einmal pro Projekt gefragt",
+  "d23d000f71c56f1f": "Zuletzt verwendetes Projekt · Wird einmal pro Projekt gefragt",
+  "eec10b5b54ae4486": "Von dir gewählt · Wird einmal pro Projekt gefragt",
+  "10b5ae9e00846961": "Coding-Aufgabe in {project}? Agenten verwenden {level}.",
+  "e1d164532ba00cf6": "dieses Projekt",
   "ea293a6ec9db9cb1": "Als Chat behalten",
   "bcc9a4b1c42d2680": "Starten",
+  "d58dc1c1ffa60125": "Wartet auf dich, bevor der Agent startet",
   "da66023072c473d1": [
     "Ausgabe konnte nicht geladen werden: ",
     {
@@ -5031,7 +5033,6 @@
   "afd7fcc36ec8ad4c": "Dieser Entwurf verweist nicht mehr auf ein verfügbares Projekt.",
   "6089053212c74376": "Wähle einen Basis-Branch, bevor du im Modus „Neuer Worktree“ sendest.",
   "371daaa4878aa8c9": "Der Entwurf hat sich während der Vorbereitung dieser Nachricht geändert. Prüfe ihn und sende erneut.",
-  "e1d164532ba00cf6": "dieses Projekt",
   "e328eb3ee46ef008": "Wiederhole oder entferne fehlgeschlagene Uploads vor dem Senden.",
   "0830bd81f19bb753": "Sende Feedback zur Genehmigung ohne Anhänge oder zusätzlichen Kontext.",
   "02934daf8913625f": "Sende erneut, wenn es bereit ist.",

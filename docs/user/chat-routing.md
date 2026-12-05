@@ -37,12 +37,12 @@ A chip you set skips Jev, so nothing is sent to TypeSafe. `Shift`-click **New** 
 
 ## The first coding task in a project
 
-The first time a message from New would start a coding task in a project, a card asks **Coding task in <project>?** It names the permission level threads will use there: the project's default [permission mode](./permission-modes.md), limited by what the provider supports and any [managed policy](./managed-policy.md).
+Your message is sent as soon as you press send, and opens in its new thread right away. If you haven't yet confirmed coding in that project, the thread shows a card, **Coding task in <project>?**, under your message, and the agent waits for your answer. The card names the permission level the thread will use: the project's default [permission mode](./permission-modes.md), limited by what the provider supports and any [managed policy](./managed-policy.md). A thread that's waiting shows as needing you.
 
-- **Start** starts the thread.
-- **Keep as chat** sends the message as a chat instead.
+- **Start** runs the thread in the project at that level.
+- **Keep as chat** turns the same thread into a **No project** chat and runs it there.
 
-It's asked once for each project. Reset it with **Reset** on **Coding confirmation** in [Project settings](./project-settings.md#ask-before-new-starts-a-coding-task).
+It's asked once for each project. If a message starts threads in several projects, each project that isn't confirmed has its own card, and the others start at once. You can type a follow-up while a thread waits; it's sent after your first message. Reset the question with **Reset** on **Coding confirmation** in [Project settings](./project-settings.md#ask-before-new-starts-a-coding-task).
 
 ## If it starts in the wrong place
 

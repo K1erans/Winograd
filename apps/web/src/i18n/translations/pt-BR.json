@@ -3552,12 +3552,14 @@
     }
   ],
   "1b1131295f62c44c": "O processo do provedor não existe mais. Interrompa ou reinicie a thread filha para responder.",
-  "7e4e755607b0295b": "Tarefa de programação em {projects}? Os agentes usarão {level}.",
-  "01bc2491b0c50e16": "Tarefa de programação em {projects}?",
-  "5fc56928a73eca6e": "Em {project}, os agentes usarão {level}.",
-  "bf5ea714f3111bae": "Perguntamos uma vez por projeto.",
+  "3e1a80fe5245958e": "Direcionado pelo Jev · {match} de correspondência · Perguntamos uma vez por projeto",
+  "d23d000f71c56f1f": "Último projeto usado · Perguntamos uma vez por projeto",
+  "eec10b5b54ae4486": "Escolhido por você · Perguntamos uma vez por projeto",
+  "10b5ae9e00846961": "Tarefa de programação em {project}? Os agentes usarão {level}.",
+  "e1d164532ba00cf6": "este projeto",
   "ea293a6ec9db9cb1": "Manter como chat",
   "bcc9a4b1c42d2680": "Iniciar",
+  "d58dc1c1ffa60125": "Aguardando você antes de o agente começar",
   "da66023072c473d1": [
     "Não foi possível carregar a saída: ",
     {
@@ -5027,7 +5029,6 @@
   "afd7fcc36ec8ad4c": "Este rascunho não aponta mais para um projeto disponível.",
   "6089053212c74376": "Selecione um branch base antes de enviar no modo Novo worktree.",
   "371daaa4878aa8c9": "O rascunho mudou enquanto esta mensagem era preparada. Revise e envie novamente.",
-  "e1d164532ba00cf6": "este projeto",
   "e328eb3ee46ef008": "Tente novamente ou remova os uploads com falha antes de enviar.",
   "0830bd81f19bb753": "Envie o feedback da aprovação sem anexos nem contexto adicional.",
   "02934daf8913625f": "Envie novamente quando estiver pronto.",
