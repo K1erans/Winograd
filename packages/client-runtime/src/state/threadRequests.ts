@@ -1,5 +1,7 @@
 import type {
   EnvironmentId,
+  OrchestrationV2CodingConfirmationRoute,
+  OrchestrationV2PendingRuntimeRequestSummary,
   ScopedThreadRef,
   ThreadId,
   OrchestrationV2ThreadProjection,
@@ -542,6 +544,48 @@ export function makeThreadRequestsResolvedAnnouncer(
   };
 }
 
+export interface ThreadPendingCodingConfirmation {
+  readonly requestId: RuntimeRequestId;
+  readonly route: OrchestrationV2CodingConfirmationRoute;
+}
+
+/** The hold on a thread's first run, until the user answers Start or Keep as chat. */
+export function derivePendingCodingConfirmation(
+  projection: Pick<OrchestrationV2ThreadProjection, "runtimeRequests"> | null | undefined,
+): ThreadPendingCodingConfirmation | null {
+  const request = projection?.runtimeRequests.find(
+    (candidate) => candidate.kind === "coding_confirmation" && candidate.status === "pending",
+  );
+
+  return request?.codingConfirmation === undefined
+    ? null
+    : { requestId: request.id, route: request.codingConfirmation.route };
+}
+
+/** Mirrors the server's shell summary; the held thread reads as the user's own question. */
+export function summarizePendingRuntimeRequest(
+  request: OrchestrationV2RuntimeRequest | null | undefined,
+): OrchestrationV2PendingRuntimeRequestSummary | null {
+  if (request === null || request === undefined) return null;
+
+  if (request.kind === "coding_confirmation") {
+    return {
+      id: request.id,
+      kind: "user_input",
+      createdAt: request.createdAt,
+      blocking: true,
+      userOnly: true,
+    };
+  }
+
+  return {
+    id: request.id,
+    kind: request.kind,
+    createdAt: request.createdAt,
+    blocking: request.responseCapability.type !== "message",
+  };
+}
+
 export function derivePendingThreadRequests(
   projection: Pick<ThreadStructure, "runtimeRequests" | "turnItems">,
 ): PendingThreadRequests {
@@ -577,7 +621,12 @@ export function derivePendingThreadRequests(
       continue;
     }
 
-    if (request.kind === "auth_refresh" || request.kind === "dynamic_tool_call") continue;
+    if (
+      request.kind === "auth_refresh" ||
+      request.kind === "dynamic_tool_call" ||
+      request.kind === "coding_confirmation"
+    )
+      continue;
 
     const item = projection.turnItems.findLast(
       (candidate) => candidate.type === "approval_request" && candidate.requestId === request.id,

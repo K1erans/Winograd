@@ -43,6 +43,7 @@ import {
   retryWorkspacePreparation,
   linkThreadPullRequest,
   linkThreadIssue,
+  answerCodingConfirmation,
   respondToThreadApproval,
   respondToThreadUserInput,
   dismissThreadUserInput,
@@ -427,6 +428,12 @@ export function createThreadEnvironmentAtoms<R, E>(
     respondToApproval: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:respond-to-approval",
       execute: respondToThreadApproval,
+      scheduler,
+      concurrency,
+    }),
+    answerCodingConfirmation: createEnvironmentCommand(runtime, {
+      label: "environment-data:commands:thread:answer-coding-confirmation",
+      execute: answerCodingConfirmation,
       scheduler,
       concurrency,
     }),

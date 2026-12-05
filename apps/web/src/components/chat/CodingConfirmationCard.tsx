@@ -1,85 +1,99 @@
-import { useAtomValue } from "@effect/atom-react";
+import type {
+  EnvironmentId,
+  OrchestrationV2CodingConfirmationRoute,
+  ProjectId,
+  RuntimeMode,
+  RuntimeRequestId,
+  ThreadId,
+} from "@t3tools/contracts";
+import { Match, Predicate } from "effect";
 import { useGT, useLocale, useMessages } from "gt-react";
-import { memo } from "react";
+import { memo, useState } from "react";
 
+import { threadEnvironment } from "../../state/threads";
+import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { Button } from "../ui/button";
-import {
-  answerCodingConfirmation,
-  codingConfirmationRequestAtom,
-  type CodingConfirmationRequest,
-} from "./codingConfirmation";
+import { saveCodingConfirmation } from "./codingConfirmation";
 import { runtimeModeConfig } from "./runtimeModeConfig";
 
-function CodingConfirmationBody(props: {
-  readonly routeKey: string;
-  readonly request: CodingConfirmationRequest;
+/** Holds a New chat's first turn in its project until someone confirms the coding task. */
+export const CodingConfirmationCard = memo(function CodingConfirmationCard(props: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly requestId: RuntimeRequestId;
+  readonly projectId: ProjectId;
+  readonly projectTitle: string | null;
+  readonly runtimeMode: RuntimeMode;
+  readonly route: OrchestrationV2CodingConfirmationRoute;
 }) {
   const gt = useGT();
   const m = useMessages();
   const locale = useLocale();
-  const { routeKey, request } = props;
+  const [answering, setAnswering] = useState(false);
 
-  const levelOf = (mode: CodingConfirmationRequest["projects"][number]["runtimeMode"]) =>
-    m(runtimeModeConfig[mode].label);
-
-  const projects = new Intl.ListFormat(locale, { type: "conjunction" }).format(
-    request.projects.map((project) => project.title),
+  const answerCodingConfirmation = useOrchestrationCommand(
+    threadEnvironment.answerCodingConfirmation,
   );
 
-  const [first] = request.projects;
-  const sameLevel = request.projects.every((project) => project.runtimeMode === first?.runtimeMode);
+  const answer = async (choice: "start" | "chat") => {
+    setAnswering(true);
+
+    // Not awaited: the server runs the held turn on the answer, not on the settings write.
+    if (choice === "start") saveCodingConfirmation(props.environmentId, props.projectId);
+
+    const result = await answerCodingConfirmation({
+      environmentId: props.environmentId,
+      input: { threadId: props.threadId, requestId: props.requestId, answer: choice },
+    });
+
+    if (!Predicate.isTagged(result, "Success")) setAnswering(false);
+  };
+
+  const { route } = props;
+
+  const reason = Match.value(route).pipe(
+    Match.when({ kind: "jev" }, ({ score }) =>
+      gt("Routed by Jev · {match} match · Asked once for each project", {
+        match: new Intl.NumberFormat(locale, { style: "percent" }).format(score),
+      }),
+    ),
+    Match.when({ kind: "last_used" }, () => gt("Last-used project · Asked once for each project")),
+    Match.when({ kind: "picked" }, () => gt("Picked by you · Asked once for each project")),
+    Match.exhaustive,
+  );
 
   return (
-    <div
-      role="status"
-      className="mb-2 flex flex-col gap-2 rounded-xl border border-border bg-card px-3 py-2.5 text-sm sm:flex-row sm:items-center sm:justify-between"
-    >
-      <div className="min-w-0 break-words">
-        {first === undefined ? null : sameLevel ? (
+    <div className="chat-content-lane flex flex-col gap-2 py-2">
+      <div
+        role="group"
+        className="flex flex-col gap-2 rounded-xl border border-border bg-card px-3 py-2.5 text-sm sm:flex-row sm:items-center sm:justify-between"
+      >
+        <div className="min-w-0 break-words">
           <p className="text-foreground">
-            {gt("Coding task in {projects}? Agents will use {level}.", {
-              projects,
-              level: levelOf(first.runtimeMode),
+            {gt("Coding task in {project}? Agents will use {level}.", {
+              project: props.projectTitle ?? gt("this project"),
+              level: m(runtimeModeConfig[props.runtimeMode].label),
             })}
           </p>
-        ) : (
-          <>
-            <p className="text-foreground">{gt("Coding task in {projects}?", { projects })}</p>
-            {request.projects.map((project) => (
-              <p key={project.projectId} className="text-muted-foreground">
-                {gt("Agents will use {level} in {project}.", {
-                  level: levelOf(project.runtimeMode),
-                  project: project.title,
-                })}
-              </p>
-            ))}
-          </>
-        )}
-        <p className="text-xs text-muted-foreground">{gt("Asked once for each project.")}</p>
+          <p className="text-xs text-muted-foreground">{reason}</p>
+        </div>
+        <div className="flex shrink-0 items-center gap-2">
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={answering}
+            onClick={() => void answer("chat")}
+          >
+            {gt("Keep as chat")}
+          </Button>
+          <Button size="sm" disabled={answering} onClick={() => void answer("start")}>
+            {gt("Start")}
+          </Button>
+        </div>
       </div>
-      <div className="flex shrink-0 items-center gap-2">
-        <Button
-          size="sm"
-          variant="outline"
-          onClick={() => answerCodingConfirmation(routeKey, request.id, "chat")}
-        >
-          {gt("Keep as chat")}
-        </Button>
-        <Button size="sm" onClick={() => answerCodingConfirmation(routeKey, request.id, "start")}>
-          {gt("Start")}
-        </Button>
-      </div>
+      <p role="status" className="text-xs text-muted-foreground">
+        {gt("Waiting for you before the agent starts")}
+      </p>
     </div>
-  );
-}
-
-/** Holds a New draft's first send until someone confirms the coding task. */
-export const CodingConfirmationCard = memo(function CodingConfirmationCard(props: {
-  routeKey: string;
-}) {
-  const request = useAtomValue(codingConfirmationRequestAtom(props.routeKey));
-
-  return request === null ? null : (
-    <CodingConfirmationBody routeKey={props.routeKey} request={request} />
   );
 });

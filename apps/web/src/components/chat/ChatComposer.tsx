@@ -232,7 +232,6 @@ import {
 } from "./ComposerAttachmentStrip";
 import { CollapsedComposerStopAction, ComposerPrimaryActions } from "./ComposerPrimaryActions";
 import { ComposerFooterPrimaryActions } from "./ComposerFooterControls";
-import { CodingConfirmationCard } from "./CodingConfirmationCard";
 import { ComposerProjectChip } from "./ComposerProjectChip";
 import { ComposerPendingUserInputPanel } from "./ComposerPendingUserInputPanel";
 import { resolveComposerMenuActiveItemId } from "./composerMenuHighlight";
@@ -4482,10 +4481,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               {composerAttachmentMediaRow}
 
               {composerAttachmentFileList}
-
-              {props.projectRouteKey !== null ? (
-                <CodingConfirmationCard routeKey={props.projectRouteKey} />
-              ) : null}
 
               <div
                 className={cn(

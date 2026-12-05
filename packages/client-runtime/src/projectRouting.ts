@@ -1,5 +1,6 @@
 import {
   type OrchestrationMessageContext,
+  type OrchestrationV2CodingConfirmationRoute,
   PROJECT_ROUTE_MESSAGE_MAX_LENGTH,
   type ProjectId,
   type ProjectRouteResult,
@@ -18,8 +19,8 @@ export type DraftProjectChoice =
 
 export interface ProjectRouteTarget {
   readonly projectId: ProjectId;
-  /** Jev's score when Jev picked it; null for the fallback or a chosen project. */
-  readonly score: number | null;
+  /** Why the message goes to this project: a chosen project, Jev's score, or the last-used fallback. */
+  readonly route: OrchestrationV2CodingConfirmationRoute;
 }
 
 export type ProjectRoutePlan =
@@ -104,7 +105,7 @@ export function planFirstSend(input: {
   if (choice.kind === "project") {
     return {
       kind: "projects",
-      targets: [{ projectId: choice.projectId, score: null }],
+      targets: [{ projectId: choice.projectId, route: { kind: "picked" } }],
       notice: null,
     };
   }
@@ -118,7 +119,12 @@ export function planFirstSend(input: {
     return true;
   });
 
-  const [primary, ...others] = matches.slice(0, MAX_ROUTED_PROJECTS);
+  const [primary, ...others] = matches
+    .slice(0, MAX_ROUTED_PROJECTS)
+    .map((match): ProjectRouteTarget => ({
+      projectId: match.projectId,
+      route: { kind: "jev", score: match.score },
+    }));
 
   if (primary) {
     return {
@@ -141,7 +147,11 @@ export function planFirstSend(input: {
 
   return fallback === null
     ? { kind: "chat", notice }
-    : { kind: "projects", targets: [{ projectId: fallback, score: null }], notice };
+    : {
+        kind: "projects",
+        targets: [{ projectId: fallback, route: { kind: "last_used" } }],
+        notice,
+      };
 }
 
 /** The first message of a routed thread carries Jev's score, whether or not it had other context. */

@@ -3552,12 +3552,14 @@
     }
   ],
   "1b1131295f62c44c": "Provider process is gone. Interrupt or restart the child thread to respond.",
-  "7e4e755607b0295b": "Coding task in {projects}? Agents will use {level}.",
-  "01bc2491b0c50e16": "Coding task in {projects}?",
-  "5fc56928a73eca6e": "Agents will use {level} in {project}.",
-  "bf5ea714f3111bae": "Asked once for each project.",
+  "3e1a80fe5245958e": "Routed by Jev · {match} match · Asked once for each project",
+  "d23d000f71c56f1f": "Last-used project · Asked once for each project",
+  "eec10b5b54ae4486": "Picked by you · Asked once for each project",
+  "10b5ae9e00846961": "Coding task in {project}? Agents will use {level}.",
+  "e1d164532ba00cf6": "this project",
   "ea293a6ec9db9cb1": "Keep as chat",
   "bcc9a4b1c42d2680": "Start",
+  "d58dc1c1ffa60125": "Waiting for you before the agent starts",
   "da66023072c473d1": [
     "Couldn't load output: ",
     {
@@ -5029,7 +5031,6 @@
   "afd7fcc36ec8ad4c": "This draft no longer points to an available project.",
   "6089053212c74376": "Select a base branch before sending in New worktree mode.",
   "371daaa4878aa8c9": "Draft changed while preparing this message. Review it and send again.",
-  "e1d164532ba00cf6": "this project",
   "e328eb3ee46ef008": "Retry or remove failed uploads before sending.",
   "0830bd81f19bb753": "Send approval feedback without attachments or added context.",
   "02934daf8913625f": "Send again when it's ready.",

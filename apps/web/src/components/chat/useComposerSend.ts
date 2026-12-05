@@ -127,9 +127,8 @@ import {
   projectRouteMessage,
   shouldAskJev,
 } from "@t3tools/client-runtime/project-routing";
-import { ensureCodingConfirmed } from "./codingConfirmation";
+import { withCodingConfirmation } from "./codingConfirmation";
 import { projectThreadRuntimeMode } from "./runtimeModeConfig";
-import { readProject } from "../../state/entities";
 import { projectEnvironment } from "../../state/projects";
 import type { SideChatMessage } from "./useSideChat";
 import { type ComposerDispatchMode } from "@t3tools/client-runtime/state/composer-dispatch";
@@ -1415,44 +1414,20 @@ export function useComposerSend(input: ComposerSendInput) {
             (entry) => entry.instanceId === ctxSelectedModelSelection.instanceId,
           )?.snapshot.supportedRuntimeModes;
 
-          const [firstTarget, ...otherTargets] = routePlan.targets.map((target) => ({
-            ...target,
-            runtimeMode: projectThreadRuntimeMode({
-              settings,
-              projectId: target.projectId,
-              supportedRuntimeModes,
-              managedPolicy,
+          const [firstTarget, ...otherTargets] = routePlan.targets.map((target) =>
+            withCodingConfirmation(settings, {
+              ...target,
+              runtimeMode: projectThreadRuntimeMode({
+                settings,
+                projectId: target.projectId,
+                supportedRuntimeModes,
+                managedPolicy,
+              }),
             }),
-          }));
+          );
 
-          const targets: readonly [ProjectSendTarget, ...ProjectSendTarget[]] = [
-            firstTarget!,
-            ...otherTargets,
-          ];
-
-          // The send stays in flight while the card waits, so a second send cannot start.
-          const answer = await ensureCodingConfirmed({
-            environmentId,
-            routeKey: routeThreadKey,
-            projects: targets.map((target) => ({
-              projectId: target.projectId,
-              title:
-                readProject(scopeProjectRef(environmentId, target.projectId))?.title ??
-                m(msg("this project")),
-              runtimeMode: target.runtimeMode,
-            })),
-          });
-
-          if (answer === "cancel") {
-            sendInFlightRef.current = false;
-
-            return;
-          }
-
-          if (answer === "start") {
-            projectSendTargets = targets;
-            projectSendNotice = routePlan.notice;
-          }
+          projectSendTargets = [firstTarget!, ...otherTargets];
+          projectSendNotice = routePlan.notice;
         } else {
           projectRouteNotice = routePlan.notice;
         }

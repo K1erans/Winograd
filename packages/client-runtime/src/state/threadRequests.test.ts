@@ -21,7 +21,9 @@ import {
   createQuestionHistoryProjector,
   createChildThreadApprovalsAtom,
   type PendingThreadRequests,
+  derivePendingCodingConfirmation,
   derivePendingThreadRequests,
+  summarizePendingRuntimeRequest,
   APPROVAL_TEXT_LIMIT,
   approvalTextParts,
   declinePendingApprovals,
@@ -142,6 +144,58 @@ describe("declining approvals before sending", () => {
     expect(
       await sendApprovalFeedback({ ...approval, supportsFeedback: true }, "Safer please.", respond),
     ).toBe(false);
+  });
+});
+
+describe("a held first run's coding confirmation", () => {
+  const holdId = RuntimeRequestId.make("coding-confirmation:run-1");
+
+  const hold = {
+    ...projection.runtimeRequests[0]!,
+    id: holdId,
+    kind: "coding_confirmation",
+    codingConfirmation: { route: { kind: "jev", score: 0.8 } },
+  } as const;
+
+  it("reports the pending request and its route", () => {
+    expect(derivePendingCodingConfirmation({ runtimeRequests: [hold] })).toEqual({
+      requestId: holdId,
+      route: { kind: "jev", score: 0.8 },
+    });
+  });
+
+  it("reports nothing once answered, or when there is no hold", () => {
+    expect(
+      derivePendingCodingConfirmation({
+        runtimeRequests: [{ ...hold, status: "resolved", resolvedAt: v2Now }],
+      }),
+    ).toBeNull();
+    expect(derivePendingCodingConfirmation({ runtimeRequests: [] })).toBeNull();
+    expect(derivePendingCodingConfirmation(null)).toBeNull();
+  });
+
+  it("stays out of the approval and question lists", () => {
+    expect(derivePendingThreadRequests({ runtimeRequests: [hold], turnItems: [] })).toEqual({
+      approvals: [],
+      userInputs: [],
+    });
+  });
+
+  it("summarizes as the user's own blocking question, like the server's shell", () => {
+    expect(summarizePendingRuntimeRequest(hold)).toEqual({
+      id: holdId,
+      kind: "user_input",
+      createdAt: hold.createdAt,
+      blocking: true,
+      userOnly: true,
+    });
+  });
+
+  it("keeps other kinds and handles no request", () => {
+    expect(summarizePendingRuntimeRequest({ ...hold, kind: "dynamic_tool_call" })?.kind).toBe(
+      "dynamic_tool_call",
+    );
+    expect(summarizePendingRuntimeRequest(null)).toBeNull();
   });
 });
 

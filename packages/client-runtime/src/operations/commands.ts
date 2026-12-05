@@ -14,6 +14,7 @@ import {
   type ModelSelection,
   type NodeId,
   type OrchestrationV2ThreadLaunchWorkspaceStrategy,
+  type OrchestrationV2CodingConfirmation,
   type OrchestrationV2Command,
   type OrchestrationV2CreationSource,
   type PlanId,
@@ -212,6 +213,8 @@ export interface StartThreadTurnInput extends ThreadCommandInput {
   readonly runtimeMode: RuntimeMode;
   readonly interactionMode: ProviderInteractionMode;
   readonly bootstrap?: StartThreadBootstrap;
+  /** Holds the launched thread's first run until the user answers its coding confirmation. */
+  readonly codingConfirmation?: OrchestrationV2CodingConfirmation | undefined;
   readonly sourceProposedPlan?: { readonly threadId: ThreadId; readonly planId: PlanId };
   readonly dispatchMode?: "auto" | "queue" | "steer" | "restart" | "start";
   /** Start a new provider session; needs the server's `freshContext` capability. */
@@ -230,6 +233,11 @@ export interface RespondToThreadApprovalInput extends ThreadCommandInput {
   readonly requestId: RuntimeRequestId;
   readonly decision: ProviderApprovalDecision;
   readonly feedback?: string;
+}
+
+export interface AnswerCodingConfirmationInput extends ThreadCommandInput {
+  readonly requestId: RuntimeRequestId;
+  readonly answer: "start" | "chat";
 }
 
 export interface RespondToThreadUserInputInput extends ThreadCommandInput {
@@ -938,6 +946,11 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
             ? { type: "root" as const }
             : { type: "root" as const, branch: bootstrap.branch };
 
+    const codingConfirmation =
+      input.codingConfirmation === undefined
+        ? {}
+        : { codingConfirmation: input.codingConfirmation };
+
     const launch = request(
       ORCHESTRATION_V2_WS_METHODS.launchThread,
       bootstrap === undefined
@@ -961,6 +974,7 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
                   attachments,
                 }
               : { messageId: input.message.messageId, text: input.message.text, attachments },
+            ...codingConfirmation,
           }
         : {
             commandId,
@@ -981,6 +995,7 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
                   attachments,
                 }
               : { messageId: input.message.messageId, text: input.message.text, attachments },
+            ...codingConfirmation,
           },
     );
 
@@ -1166,6 +1181,18 @@ export const respondToThreadApproval = Effect.fn("EnvironmentCommands.respondToT
             feedback: input.feedback,
           },
     );
+  },
+);
+
+export const answerCodingConfirmation = Effect.fn("EnvironmentCommands.answerCodingConfirmation")(
+  function* (input: AnswerCodingConfirmationInput) {
+    return yield* dispatch({
+      type: "thread.coding-confirmation.answer",
+      commandId: yield* allocateCommandId(input),
+      threadId: input.threadId,
+      requestId: input.requestId,
+      answer: input.answer,
+    });
   },
 );
 

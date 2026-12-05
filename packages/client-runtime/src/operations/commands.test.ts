@@ -50,6 +50,7 @@ import {
   revertThreadCheckpoint,
   resumeThreadQueue,
   startThreadTurn,
+  type StartThreadTurnInput,
 } from "./commands.ts";
 
 type FakeRpcMethods = {
@@ -320,6 +321,46 @@ describe("V2 environment commands", () => {
           branch: "feature",
         },
       });
+    }).pipe(Effect.provide(layerTestRandom)),
+  );
+
+  it.effect("forwards the coding confirmation into the launch input", () =>
+    Effect.gen(function* () {
+      const launches: OrchestrationV2ThreadLaunchInput[] = [];
+      const supervisor = yield* makeSupervisor({ commands: [], projects: [], launches });
+
+      const start = (name: string, hold: Pick<StartThreadTurnInput, "codingConfirmation">) =>
+        startThreadTurn({
+          commandId: CommandId.make(`launch-${name}`),
+          threadId: v2ThreadId,
+          message: {
+            messageId: MessageId.make(`message-${name}`),
+            role: "user",
+            text: "Fix it",
+            attachments: [],
+          },
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          ...hold,
+          bootstrap: {
+            createThread: {
+              projectId: ProjectId.make("project-1"),
+              title: "Thread",
+              modelSelection: v2Projection.thread.modelSelection,
+              runtimeMode: "full-access",
+              interactionMode: "default",
+              branch: null,
+              worktreePath: null,
+              createdAt: "2026-06-20T00:00:00.000Z",
+            },
+          },
+        }).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor));
+
+      yield* start("held", { codingConfirmation: { route: { kind: "picked" } } });
+      yield* start("plain", {});
+
+      expect(launches[0]?.codingConfirmation).toEqual({ route: { kind: "picked" } });
+      expect(launches[1]).not.toHaveProperty("codingConfirmation");
     }).pipe(Effect.provide(layerTestRandom)),
   );
 

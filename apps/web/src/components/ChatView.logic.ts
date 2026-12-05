@@ -65,6 +65,7 @@ import {
   type CodexArtifactTemplate,
 } from "@t3tools/shared/codexArtifactTemplates";
 import { presentThreadShell } from "@t3tools/client-runtime/state/shell";
+import { summarizePendingRuntimeRequest } from "@t3tools/client-runtime/state/thread-requests";
 import {
   type ChatMessage,
   isImageAttachment,
@@ -1804,7 +1805,7 @@ export function presentThreadShellFromProjection(
       latestRunId: latestRun?.runId ?? null,
       activeRunId: runtime?.activeRunId ?? null,
       status: runtime?.status ?? "idle",
-      pendingRuntimeRequest,
+      pendingRuntimeRequest: summarizePendingRuntimeRequest(pendingRuntimeRequest),
       latestVisibleMessage: null,
       latestUserMessageAt:
         projection.messages.findLast((message) => message.role === "user")?.updatedAt ?? null,

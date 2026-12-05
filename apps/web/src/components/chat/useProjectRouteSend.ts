@@ -4,6 +4,7 @@ import { m } from "~/i18n/messages";
 import {
   type EnvironmentId,
   type ModelSelection,
+  type OrchestrationV2CodingConfirmation,
   type ProjectId,
   type ProjectRouteResult,
   type RuntimeMode,
@@ -112,6 +113,8 @@ export function notifyProjectRouteNotice(notice: ProjectRouteNotice, startedIn: 
 
 export interface ProjectSendTarget extends ProjectRouteTarget {
   readonly runtimeMode: RuntimeMode;
+  /** Set while the project is unconfirmed: the thread's first turn waits for the user's answer. */
+  readonly codingConfirmation?: OrchestrationV2CodingConfirmation;
 }
 
 interface ProjectRouteSendInput {
@@ -291,13 +294,16 @@ export function useProjectRouteSend(input: ProjectRouteSendInput) {
                     ...withMessageContext({
                       text: messageText,
                       context:
-                        target.score === null ? context : withProjectRoute(context, target.score),
+                        target.route.kind === "jev"
+                          ? withProjectRoute(context, target.route.score)
+                          : context,
                     }),
                   },
                   modelSelection,
                   titleSeed: title,
                   runtimeMode: target.runtimeMode,
                   interactionMode: DEFAULT_INTERACTION_MODE,
+                  codingConfirmation: target.codingConfirmation,
                   bootstrap: {
                     createThread: {
                       projectId: target.projectId,
@@ -335,7 +341,7 @@ export function useProjectRouteSend(input: ProjectRouteSendInput) {
       }
 
       const alsoStarted =
-        primary.score === null
+        primary.route.kind !== "jev"
           ? 0
           : startedThreadIds.size - (startedThreadIds.has(primary.projectId) ? 1 : 0);
 

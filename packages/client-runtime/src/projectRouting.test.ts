@@ -97,7 +97,14 @@ describe("shouldAskJev", () => {
 describe("planFirstSend", () => {
   const auto = { kind: "auto" } as const;
   const base = { choice: auto, routeResult: null, knownProjectIds: known, fallbackProjectId: null };
-  const target = (projectId: ProjectId, score: number | null = null) => ({ projectId, score });
+
+  const picked = (projectId: ProjectId) => ({ projectId, route: { kind: "picked" } });
+  const lastUsed = (projectId: ProjectId) => ({ projectId, route: { kind: "last_used" } });
+
+  const jev = (projectId: ProjectId, score: number) => ({
+    projectId,
+    route: { kind: "jev", score },
+  });
 
   it("sends a chat choice as a chat whatever Jev said", () => {
     const routeResult = { matches: [{ projectId: alpha, score: 0.9 }] };
@@ -106,18 +113,18 @@ describe("planFirstSend", () => {
     ).toEqual({ kind: "chat", notice: null });
   });
 
-  it("starts a chosen project without a score or a notice", () => {
+  it("starts a chosen project as picked, without a notice", () => {
     const routeResult = { matches: [{ projectId: beta, score: 0.9 }] };
     expect(
       planFirstSend({ ...base, choice: { kind: "project", projectId: alpha }, routeResult }),
-    ).toEqual({ kind: "projects", targets: [target(alpha)], notice: null });
+    ).toEqual({ kind: "projects", targets: [picked(alpha)], notice: null });
   });
 
   it("treats a chosen project the client does not know as Auto", () => {
     const choice = { kind: "project", projectId: gamma } as const;
     expect(planFirstSend({ ...base, choice, fallbackProjectId: beta })).toEqual({
       kind: "projects",
-      targets: [target(beta)],
+      targets: [lastUsed(beta)],
       notice: null,
     });
     expect(planFirstSend({ ...base, choice })).toEqual({ kind: "chat", notice: null });
@@ -127,7 +134,7 @@ describe("planFirstSend", () => {
     const match = { projectId: alpha, score: 0.9 };
     expect(planFirstSend({ ...base, routeResult: { matches: [match] } })).toEqual({
       kind: "projects",
-      targets: [match],
+      targets: [jev(alpha, 0.9)],
       notice: null,
     });
   });
@@ -137,7 +144,7 @@ describe("planFirstSend", () => {
     const second = { projectId: alpha, score: 0.6 };
     expect(planFirstSend({ ...base, routeResult: { matches: [first, second] } })).toEqual({
       kind: "projects",
-      targets: [first, second],
+      targets: [jev(beta, 0.8), jev(alpha, 0.6)],
       notice: null,
     });
   });
@@ -152,7 +159,11 @@ describe("planFirstSend", () => {
       knownProjectIds: new Set(ids),
     });
 
-    expect(plan).toEqual({ kind: "projects", targets: matches.slice(0, 3), notice: null });
+    expect(plan).toEqual({
+      kind: "projects",
+      targets: matches.slice(0, 3).map((match) => jev(match.projectId, match.score)),
+      notice: null,
+    });
   });
 
   it("drops projects the client does not know and repeated matches", () => {
@@ -160,7 +171,7 @@ describe("planFirstSend", () => {
     const match = { projectId: alpha, score: 0.5 };
     expect(planFirstSend({ ...base, routeResult: { matches: [unknown, match, match] } })).toEqual({
       kind: "projects",
-      targets: [match],
+      targets: [jev(alpha, 0.5)],
       notice: null,
     });
   });
@@ -180,7 +191,7 @@ describe("planFirstSend", () => {
     (skipped) => {
       expect(
         planFirstSend({ ...base, routeResult: { matches: [], skipped }, fallbackProjectId: alpha }),
-      ).toEqual({ kind: "projects", targets: [target(alpha)], notice: skipped });
+      ).toEqual({ kind: "projects", targets: [lastUsed(alpha)], notice: skipped });
     },
   );
 
@@ -200,7 +211,7 @@ describe("planFirstSend", () => {
   ] as const)("falls back quietly when %s", (_name, routeResult) => {
     expect(planFirstSend({ ...base, routeResult, fallbackProjectId: alpha })).toEqual({
       kind: "projects",
-      targets: [target(alpha)],
+      targets: [lastUsed(alpha)],
       notice: null,
     });
     expect(planFirstSend({ ...base, routeResult })).toEqual({ kind: "chat", notice: null });

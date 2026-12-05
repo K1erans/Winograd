@@ -1,60 +1,92 @@
-import { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  type OrchestrationV2CodingConfirmationRoute,
+  ProjectId,
+  RuntimeRequestId,
+  ThreadId,
+} from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
+import { AsyncResult } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
-
-vi.mock(import("../../state/session"), async (importOriginal) => ({
-  ...(await importOriginal()),
-  readEnvironmentScope: () => false,
-}));
 
 import { render } from "../../../test/render";
-import { AppAtomRegistryProvider } from "../../rpc/atomRegistry";
+
+const state = vi.hoisted(() => ({ answer: vi.fn(), save: vi.fn() }));
+
+vi.mock("../../state/threads", () => ({ threadEnvironment: { answerCodingConfirmation: {} } }));
+
+vi.mock("../../state/use-orchestration-command", () => ({
+  useOrchestrationCommand: () => state.answer,
+}));
+
+vi.mock("./codingConfirmation", () => ({ saveCodingConfirmation: state.save }));
+
 import { CodingConfirmationCard } from "./CodingConfirmationCard";
-import { ensureCodingConfirmed } from "./codingConfirmation";
 
-const ENV = EnvironmentId.make("environment-card");
+const environmentId = EnvironmentId.make("environment-card");
+const projectId = ProjectId.make("project-api");
+const threadId = ThreadId.make("thread-held");
+const requestId = RuntimeRequestId.make("coding-confirmation:run-1");
 
-const project = (id: string, title: string, runtimeMode: "approval-required" | "full-access") => ({
-  projectId: ProjectId.make(id),
-  title,
-  runtimeMode,
-});
+const card = (route: OrchestrationV2CodingConfirmationRoute) => (
+  <CodingConfirmationCard
+    environmentId={environmentId}
+    threadId={threadId}
+    requestId={requestId}
+    projectId={projectId}
+    projectTitle="api"
+    runtimeMode="approval-required"
+    route={route}
+  />
+);
 
-it("names the projects and the level, and the buttons answer the held send", async () => {
-  const routeKey = "route-card";
+function resetStubs() {
+  state.answer.mockReset();
+  state.save.mockReset();
+}
 
-  await using screen = await render(
-    <AppAtomRegistryProvider>
-      <CodingConfirmationCard routeKey={routeKey} />
-    </AppAtomRegistryProvider>,
-  );
-
-  expect(screen.container.textContent).toBe("");
-
-  const first = ensureCodingConfirmed({
-    environmentId: ENV,
-    routeKey,
-    projects: [project("p-api", "api", "approval-required")],
-  });
+it.each([
+  [{ kind: "jev", score: 0.97 }, "Routed by Jev · 97% match · Asked once for each project"],
+  [{ kind: "last_used" }, "Last-used project · Asked once for each project"],
+  [{ kind: "picked" }, "Picked by you · Asked once for each project"],
+] as const)("names the project and level and says why for the %j route", async (route, reason) => {
+  resetStubs();
+  await using screen = await render(card(route));
 
   await expect
     .element(screen.getByText("Coding task in api? Agents will use Supervised."))
     .toBeVisible();
-  await userEvent.click(screen.getByRole("button", { name: "Keep as chat" }));
-  await expect(first).resolves.toBe("chat");
-  await expect.element(screen.getByRole("button", { name: "Start" })).not.toBeInTheDocument();
+  await expect.element(screen.getByText(reason)).toBeVisible();
+  await expect.element(screen.getByText("Waiting for you before the agent starts")).toBeVisible();
+});
 
-  const second = ensureCodingConfirmed({
-    environmentId: ENV,
-    routeKey,
-    projects: [
-      project("p-api", "api", "approval-required"),
-      project("p-web", "web", "full-access"),
-    ],
+it("Start saves the confirmation and answers start, locking both buttons meanwhile", async () => {
+  resetStubs();
+  state.answer.mockReturnValue(new Promise(() => {}));
+  await using screen = await render(card({ kind: "picked" }));
+
+  await screen.getByRole("button", { name: "Start" }).click();
+
+  expect(state.save).toHaveBeenCalledWith(environmentId, projectId);
+  expect(state.answer).toHaveBeenCalledWith({
+    environmentId,
+    input: { threadId, requestId, answer: "start" },
   });
+  await expect.element(screen.getByRole("button", { name: "Start" })).toBeDisabled();
+  await expect.element(screen.getByRole("button", { name: "Keep as chat" })).toBeDisabled();
+});
 
-  await expect.element(screen.getByText("Coding task in api and web?")).toBeVisible();
-  await expect.element(screen.getByText("Agents will use Full access in web.")).toBeVisible();
-  await userEvent.click(screen.getByRole("button", { name: "Start" }));
-  await expect(second).resolves.toBe("start");
+it("Keep as chat answers chat without saving, and a failed answer can be retried", async () => {
+  resetStubs();
+  state.answer.mockResolvedValueOnce(AsyncResult.failure(Cause.fail(new Error("offline"))));
+  await using screen = await render(card({ kind: "last_used" }));
+
+  await screen.getByRole("button", { name: "Keep as chat" }).click();
+
+  expect(state.answer).toHaveBeenCalledWith({
+    environmentId,
+    input: { threadId, requestId, answer: "chat" },
+  });
+  expect(state.save).not.toHaveBeenCalled();
+  await expect.element(screen.getByRole("button", { name: "Keep as chat" })).toBeEnabled();
 });
