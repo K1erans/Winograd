@@ -141,6 +141,9 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
     ]),
   }),
   Schema.Struct({
+    type: Schema.Literal("thread-topic.assign"),
+  }),
+  Schema.Struct({
     type: Schema.Literal("delegated-tasks.stop"),
     reason: Schema.optional(Schema.String),
   }),
@@ -159,8 +162,12 @@ export const REPLAY_SAFE_EFFECT_TYPES_AFTER_PROCESS_LOSS = [
   "attachment.cleanup",
   "thread-content.purge",
   "thread-title.generate",
+  "thread-topic.assign",
   "delegated-tasks.stop",
 ] as const satisfies ReadonlyArray<OrchestrationEffectRequestV2["type"]>;
+
+/** Model-bound work with its own lane: it neither blocks nor waits behind a thread's turn effects. */
+const BACKGROUND_LANE_EFFECT_TYPES = ["thread-title.generate", "thread-topic.assign"] as const;
 
 export const PROCESS_BOUND_EFFECT_TYPES = [
   "provider-session.apply-model-selection",
@@ -385,13 +392,13 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
             )
             AND (
               (
-                candidate.effect_type = 'thread-title.generate'
-                AND active.effect_type = 'thread-title.generate'
+                candidate.effect_type IN ${sql.in(BACKGROUND_LANE_EFFECT_TYPES)}
+                AND active.effect_type IN ${sql.in(BACKGROUND_LANE_EFFECT_TYPES)}
               )
               OR
               (
-                candidate.effect_type != 'thread-title.generate'
-                AND active.effect_type != 'thread-title.generate'
+                candidate.effect_type NOT IN ${sql.in(BACKGROUND_LANE_EFFECT_TYPES)}
+                AND active.effect_type NOT IN ${sql.in(BACKGROUND_LANE_EFFECT_TYPES)}
               )
             )
         )
@@ -399,12 +406,12 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
           maxRunningTitleGenerations === undefined
             ? sql`1 = 1`
             : sql`(
-                candidate.effect_type != 'thread-title.generate'
+                candidate.effect_type NOT IN ${sql.in(BACKGROUND_LANE_EFFECT_TYPES)}
                 OR (
                   SELECT COUNT(*)
                   FROM orchestration_v2_effect_outbox AS running_title
                   WHERE running_title.status = 'running'
-                    AND running_title.effect_type = 'thread-title.generate'
+                    AND running_title.effect_type IN ${sql.in(BACKGROUND_LANE_EFFECT_TYPES)}
                 ) < ${maxRunningTitleGenerations}
               )`
         }

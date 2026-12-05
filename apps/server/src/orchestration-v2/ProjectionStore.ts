@@ -1116,6 +1116,7 @@ export function applyToProjection(
     // Reordering and PR refreshes preserve the orchestrator's activity timestamp.
     case "thread.active-reordered":
     case "thread.tags-updated":
+    case "thread.topic-updated":
     case "thread.pull-request-synced":
     case "thread.issue-synced":
       return {
@@ -1995,6 +1996,8 @@ function optionalThreadShellFields(
   | "workflowRun"
   | "scheduledTaskId"
   | "tags"
+  | "topic"
+  | "topicExcludedAt"
 > {
   const fields: Types.Mutable<ReturnType<typeof optionalThreadShellFields>> = {};
 
@@ -2017,6 +2020,10 @@ function optionalThreadShellFields(
   if (thread.scheduledTaskId !== undefined) fields.scheduledTaskId = thread.scheduledTaskId;
 
   if (thread.tags?.length) fields.tags = thread.tags;
+
+  if (thread.topic) fields.topic = thread.topic;
+
+  if (thread.topicExcludedAt != null) fields.topicExcludedAt = thread.topicExcludedAt;
 
   return fields;
 }
@@ -2728,6 +2735,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             case "thread.pin-reordered":
             case "thread.active-reordered":
             case "thread.tags-updated":
+            case "thread.topic-updated":
             case "thread.visited":
             case "thread.marked-unread":
             case "thread.metadata-updated":
@@ -3637,6 +3645,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             event.type !== "thread.pin-reordered" &&
             event.type !== "thread.active-reordered" &&
             event.type !== "thread.tags-updated" &&
+            event.type !== "thread.topic-updated" &&
             event.type !== "thread.visited" &&
             event.type !== "thread.visit-recorded" &&
             event.type !== "thread.marked-unread" &&

@@ -5,7 +5,7 @@ import type {
   OrchestrationV2ShellStreamItem,
   OrchestrationV2ThreadShell,
 } from "@t3tools/contracts";
-import { ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import { ProjectId, ProviderInstanceId, ThreadId, TopicId } from "@t3tools/contracts";
 import type * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -740,6 +740,20 @@ describe("skipUnchangedThreadShells", () => {
       Stream.runCollect,
       Effect.map((items) => Array.from(items, (item) => ("sequence" in item ? item.sequence : -1))),
     );
+
+  it.effect("sends an update that only changes the topic", () =>
+    Effect.gen(function* () {
+      const topic = { id: TopicId.make("topic-1"), name: "Auth rework", summary: "Passkeys" };
+
+      const sent = yield* run([
+        updated(1, shell("a")),
+        updated(2, shell("a", { topic })),
+        updated(3, shell("a", { topic })),
+      ]);
+
+      expect(sent).toEqual([1, 2]);
+    }),
+  );
 
   it.effect("sends the next update after a removal", () =>
     Effect.gen(function* () {

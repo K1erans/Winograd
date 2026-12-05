@@ -34,9 +34,11 @@ Threads don't require a project. Switch the sidebar to **Chat** and click **New*
 
 Every thread you open gets a tab at the top of the conversation, like a browser; opening a thread that already has a tab switches to it. Click the open tab's title for the thread menu, or double-click it to rename. Close a tab with its **×** or a middle-click, and use **+** to start a thread in the current project. Tabs are remembered on this device.
 
-### Projects and branches (web/desktop)
+### Topics, projects, and branches (web/desktop)
 
-Active threads are listed under their project, newest first. Projects stay open; to hide one, deselect it in the **Projects** picker at the top of the sidebar. Threads on a Git branch nest under that branch's line, which you can fold. Pinned threads stay above the projects, and Snoozed and Settled below. Drag-reordering is off here (dragging a thread onto the composer still works).
+Active threads are listed newest first. Threads working toward the same goal share a **topic**: a header with its name, thread count, and a one-line summary, with its threads below. Click a header to fold it. T3 Code places a new thread in a topic once its title is generated, and groups threads from the last 30 days once when you first run this version. Rename a topic from its header's menu and your name is kept; **Remove from topic** in a thread's menu takes it out for good. Topics never span machines, and subagents, scheduled runs, and archived threads are never grouped.
+
+To list threads under their project instead, choose **Group by → Project** from the filter button next to **Search**. Projects stay open; to hide one, deselect it in the **Projects** picker at the top of the sidebar. Threads on a Git branch nest under that branch's line, which you can fold. Drag-reordering is off in project folders (dragging a thread onto the composer still works). Group by and folded topics are remembered on this device. Either way, Pinned threads stay above the list, and Snoozed and Settled below.
 
 **Needs a look**, above the list, shows the projects whose threads are waiting on you, have failed, or finished unread; click one to open its most urgent thread. A folded section or branch shows a colored dot for the most urgent thread it hides.
 

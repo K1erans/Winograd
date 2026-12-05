@@ -344,6 +344,7 @@ function createTextGeneration(
       Effect.succeed({
         title: "Update workflow",
       }),
+    generateThreadTopics: () => Effect.succeed({ groups: [] }),
     generateReviewGuide: () => Effect.succeed({ stops: [] }),
     generateTranscriptionPostProcessing: () =>
       Effect.succeed({ transcription: "processed transcript" }),
@@ -409,6 +410,7 @@ function createTextGeneration(
             ),
         ),
       ),
+    generateThreadTopics: (input) => implementation.generateThreadTopics(input),
     generateReviewGuide: (input) => implementation.generateReviewGuide(input),
     generateTranscriptionPostProcessing: (input) =>
       implementation.generateTranscriptionPostProcessing(input),

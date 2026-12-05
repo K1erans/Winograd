@@ -22,6 +22,7 @@ export type ThreadActionMenuId =
   | "unsnooze"
   | "rename"
   | "regenerate-title"
+  | "remove-from-topic"
   | "mark-unread"
   | "share-guest"
   | "copy"
@@ -127,6 +128,9 @@ export interface ThreadActionMenuState {
   readonly canShareWithGuest?: boolean;
   /** A No project thread with its own folder, on a server that can promote it. */
   readonly canTurnIntoProject?: boolean;
+  readonly hasTopic?: boolean;
+  /** The connection may take threads out of topics; the item is hidden, not disabled, without it. */
+  readonly canRemoveFromTopic?: boolean;
 }
 
 /** Local navigation, read markers, and copying remain available to read-only clients. */
@@ -240,6 +244,15 @@ export function buildThreadActionMenuItems(
               : resolve(msg("Regenerate title")),
             icon: "refresh-cw",
             disabled: state.isRegeneratingTitle,
+          },
+        ]
+      : []),
+    ...(state.hasTopic && state.canRemoveFromTopic
+      ? [
+          {
+            id: "remove-from-topic" as const,
+            label: resolve(msg("Remove from topic")),
+            icon: "folder-tree",
           },
         ]
       : []),

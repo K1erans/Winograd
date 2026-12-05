@@ -300,6 +300,41 @@ it.layer(layerClaudeTextGenerationTest)("ClaudeTextGeneration", (it) => {
       ),
   );
 
+  it.effect("groups threads into topics outside the project", () =>
+    withFakeClaudeEnv(
+      {
+        output: JSON.stringify({
+          structured_output: {
+            groups: [
+              { topicId: null, name: "Export", summary: "Ship export", threadIds: ["a", "b"] },
+            ],
+          },
+        }),
+        cwdMustNotBe: process.cwd(),
+        stdinMustContain: "Export button copy",
+      },
+      (textGeneration) =>
+        Effect.gen(function* () {
+          const generated = yield* textGeneration.generateThreadTopics({
+            cwd: process.cwd(),
+            topics: [],
+            threads: [
+              { id: "a", title: "Export button copy" },
+              { id: "b", title: "Export CSV columns" },
+            ],
+            modelSelection: {
+              instanceId: ProviderInstanceId.make("claudeAgent"),
+              model: SYNTHETIC_CLAUDE_STANDARD_MODEL,
+            },
+          });
+
+          expect(generated.groups).toEqual([
+            { topicId: null, name: "Export", summary: "Ship export", threadIds: ["a", "b"] },
+          ]);
+        }),
+    ),
+  );
+
   it.effect("sends thread title instructions to the provider prompt", () =>
     withFakeClaudeEnv(
       {

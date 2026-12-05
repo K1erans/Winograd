@@ -809,6 +809,7 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
           generatePrContent: () => Effect.die("unused"),
           generateBranchName: () => Effect.die("unused"),
           generateReviewGuide: () => Effect.die("unused"),
+          generateThreadTopics: () => Effect.die("unused"),
           generateTranscriptionPostProcessing: () => Effect.die("unused"),
           generateThreadTitle: (input) =>
             Effect.sync(() => {
@@ -937,6 +938,7 @@ it.effect(
           generatePrContent: () => Effect.die("unused"),
           generateBranchName: () => Effect.die("unused"),
           generateThreadTitle: () => Effect.die("unused"),
+          generateThreadTopics: () => Effect.die("unused"),
           generateTranscriptionPostProcessing: () => Effect.die("unused"),
           generateReviewGuide: (input) =>
             Effect.sync(() => {
@@ -994,5 +996,98 @@ it.effect(
       expect(failure.detail).toMatch(
         /^Review guides need a coding agent that can read the checkout/,
       );
+    }),
+);
+
+it.effect.each(["ready", "not installed"] as const)(
+  "thread topic grouping applies the model-selection fallback: %s",
+  (primaryState) =>
+    Effect.gen(function* () {
+      const primary = ProviderInstanceId.make("codex");
+      const fallback = ProviderInstanceId.make("claude_work");
+      const selection = { instanceId: primary, model: "chat-model" };
+      const threadDefault = { instanceId: fallback, model: "z-ai/glm-5.3-flash" };
+      const calls: ModelSelection[] = [];
+
+      const instances: ProviderInstance[] = [primary, fallback].map((instanceId) => {
+        const driver = ProviderDriverKind.make(instanceId === primary ? "codex" : "claudeAgent");
+        const unavailable = primaryState === "not installed" && instanceId === primary;
+
+        return {
+          instanceId,
+          driverKind: driver,
+          continuationIdentity: { driverKind: driver, continuationKey: instanceId },
+          displayName: undefined,
+          enabled: true,
+          // SAFETY: the text generator selection reads only `getSnapshot` from the instance snapshot.
+          snapshot: {
+            getSnapshot: Effect.succeed<ServerProvider>({
+              instanceId,
+              driver,
+              enabled: true,
+              installed: !unavailable,
+              status: unavailable ? "error" : "ready",
+              auth: { status: unavailable ? "unknown" : "authenticated" },
+              version: null,
+              checkedAt: "1970-01-01T00:00:00Z",
+              models: [],
+              slashCommands: [],
+              skills: [],
+            }),
+          } as ProviderInstance["snapshot"],
+          // SAFETY: text generation never touches the orchestration adapter.
+          orchestrationAdapter: {} as ProviderInstance["orchestrationAdapter"],
+          textGeneration: TextGeneration.TextGeneration.of({
+            generateCommitMessage: () => Effect.die("unused"),
+            generatePrContent: () => Effect.die("unused"),
+            generateBranchName: () => Effect.die("unused"),
+            generateThreadTitle: () => Effect.die("unused"),
+            generateReviewGuide: () => Effect.die("unused"),
+            generateTranscriptionPostProcessing: () => Effect.die("unused"),
+            generateThreadTopics: (input) =>
+              Effect.sync(() => {
+                calls.push(input.modelSelection);
+
+                return { groups: [] };
+              }),
+          }),
+        };
+      });
+
+      const service = yield* TextGeneration.make.pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({
+              listInstances: Effect.succeed(instances),
+              getInstance: (id) =>
+                Effect.succeed(instances.find((instance) => instance.instanceId === id)),
+            }),
+            ServerSettings.layerTest({
+              providerInstances: {
+                [fallback]: {
+                  driver: ProviderDriverKind.make("claudeAgent"),
+                  config: { customModels: [threadDefault.model] },
+                },
+              },
+              defaultModelSelection: threadDefault,
+            }),
+            Layer.mock(TextGenerators.TextGenerators)({ runner: () => Effect.undefined }),
+            Layer.mock(SourceControlProviderRegistry.SourceControlProviderRegistry)({
+              resolveLink: () => Effect.die("unused"),
+            }),
+            ProviderInstallationGate.layer,
+          ),
+        ),
+      );
+
+      const result = yield* service.generateThreadTopics({
+        cwd: "/tmp",
+        topics: [],
+        threads: [],
+        modelSelection: selection,
+      });
+
+      expect(result).toEqual({ groups: [] });
+      expect(calls).toEqual([primaryState === "ready" ? selection : threadDefault]);
     }),
 );

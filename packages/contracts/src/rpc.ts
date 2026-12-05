@@ -320,6 +320,7 @@ import {
   ProjectWriteFileInput,
   ProjectWriteFileResult,
 } from "./project.ts";
+import { ThreadTopicRemoveThreadInput, ThreadTopicRenameInput } from "./threadTopics.ts";
 import {
   TerminalAttachInput,
   TerminalObserveInput,
@@ -521,6 +522,8 @@ export const WS_METHODS = {
   projectsCreateNew: "projects.createNew",
   projectsRoute: "projects.route",
   projectsCreateFromThread: "projects.createFromThread",
+  threadTopicsRename: "threadTopics.rename",
+  threadTopicsRemoveThread: "threadTopics.removeThread",
 
   shellOpenInEditor: "shell.openInEditor",
 
@@ -1772,6 +1775,16 @@ const WsProjectsCreateFromThreadRpc = Rpc.make(WS_METHODS.projectsCreateFromThre
   error: Schema.Union([OrchestrationDispatchCommandError, EnvironmentAuthorizationError]),
 });
 
+const WsThreadTopicsRenameRpc = Rpc.make(WS_METHODS.threadTopicsRename, {
+  payload: ThreadTopicRenameInput,
+  error: Schema.Union([OrchestrationDispatchCommandError, EnvironmentAuthorizationError]),
+});
+
+const WsThreadTopicsRemoveThreadRpc = Rpc.make(WS_METHODS.threadTopicsRemoveThread, {
+  payload: ThreadTopicRemoveThreadInput,
+  error: Schema.Union([OrchestrationDispatchCommandError, EnvironmentAuthorizationError]),
+});
+
 const WsShellOpenInEditorRpc = Rpc.make(WS_METHODS.shellOpenInEditor, {
   payload: LaunchEditorInput,
   error: Schema.Union([ExternalLauncherError, EnvironmentAuthorizationError]),
@@ -2734,6 +2747,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsProjectsCreateNewRpc,
   WsProjectsRouteRpc,
   WsProjectsCreateFromThreadRpc,
+  WsThreadTopicsRenameRpc,
+  WsThreadTopicsRemoveThreadRpc,
   WsProjectsWriteFileRpc,
   WsProjectContextListRpc,
   WsProjectContextAddUploadsRpc,

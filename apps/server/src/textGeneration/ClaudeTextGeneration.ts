@@ -251,7 +251,7 @@ export const createClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(
     S["DecodingServices"] | Scope.Scope
   > {
     const workingDirectory =
-      operation === "generateThreadTitle"
+      operation === "generateThreadTitle" || operation === "generateThreadTopics"
         ? yield* fileSystem
             .makeTempDirectoryScoped({ prefix: "t3code-claude-title-" })
             .pipe(

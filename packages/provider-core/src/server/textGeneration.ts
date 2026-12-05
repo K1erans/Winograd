@@ -79,6 +79,24 @@ export interface ThreadTitleGenerationResult {
   needsRefinement?: boolean | undefined;
 }
 
+export interface ThreadTopicGroupingInput {
+  /** Topic grouping spans projects, so any existing directory works. */
+  cwd: string;
+  topics: ReadonlyArray<{ id: string; name: string; summary: string }>;
+  threads: ReadonlyArray<{ id: string; title: string; excerpt?: string | undefined }>;
+  modelSelection: ModelSelection;
+}
+
+export interface ThreadTopicGroupingResult {
+  groups: ReadonlyArray<{
+    /** An input topic's id to add threads to, or null for a new topic. */
+    topicId: string | null;
+    name: string;
+    summary: string;
+    threadIds: ReadonlyArray<string>;
+  }>;
+}
+
 export interface ReviewGuideStackLayer {
   readonly number: number;
   readonly title: string | null;
@@ -138,6 +156,10 @@ export interface ProviderTextGeneration {
   readonly generateThreadTitle: (
     input: ThreadTitleGenerationInput,
   ) => Effect.Effect<ThreadTitleGenerationResult, TextGenerationError>;
+
+  readonly generateThreadTopics: (
+    input: ThreadTopicGroupingInput,
+  ) => Effect.Effect<ThreadTopicGroupingResult, TextGenerationError>;
 
   readonly generateReviewGuide: (
     input: ReviewGuideGenerationInput,

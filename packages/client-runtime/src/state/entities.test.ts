@@ -7,6 +7,7 @@ import {
   ProviderThreadId,
   RunId,
   RuntimeRequestId,
+  TopicId,
   TurnItemId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
@@ -159,6 +160,26 @@ describe("V2 client presentation", () => {
       expect(shell.pendingBackgroundTasks).toEqual([{ taskId: "dev-server", kind: "command" }]);
     },
   );
+
+  it("carries a topic and its exclusion onto the shell only when set", () => {
+    const topic = { id: TopicId.make("topic-shell"), name: "Auth rework", summary: "Passkeys" };
+
+    const plain = presentThreadShell(environmentId, v2ThreadShell);
+    expect(plain).not.toHaveProperty("topic");
+    expect(plain).not.toHaveProperty("topicExcludedAt");
+
+    const grouped = presentThreadShell(environmentId, { ...v2ThreadShell, topic });
+    expect(grouped.topic).toEqual(topic);
+
+    const excludedAt = DateTime.makeUnsafe("2026-06-20T01:00:00.000Z");
+
+    const excluded = presentThreadShell(environmentId, {
+      ...v2ThreadShell,
+      topicExcludedAt: excludedAt,
+    });
+
+    expect(excluded.topicExcludedAt).toBe(DateTime.formatIso(excludedAt));
+  });
 
   it("keeps a failed latest run failed while background tasks are still pending", () => {
     const shell = presentThreadShell(environmentId, {

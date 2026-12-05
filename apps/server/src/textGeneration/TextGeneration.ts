@@ -33,6 +33,8 @@ export type {
   ReviewGuideGenerationResult,
   ThreadTitleGenerationInput,
   ThreadTitleGenerationResult,
+  ThreadTopicGroupingInput,
+  ThreadTopicGroupingResult,
   TranscriptionPostProcessingInput,
   TranscriptionPostProcessingResult,
 } from "@t3tools/provider-core/server/textGeneration";
@@ -46,6 +48,7 @@ type TextGenerationOp =
   | "generatePrContent"
   | "generateBranchName"
   | "generateThreadTitle"
+  | "generateThreadTopics"
   | "generateReviewGuide"
   | "generateTranscriptionPostProcessing";
 
@@ -230,6 +233,14 @@ export const make = Effect.gen(function* () {
         null,
         (service, modelSelection) =>
           service.generateTranscriptionPostProcessing({ ...input, modelSelection }),
+      );
+    }),
+    generateThreadTopics: Effect.fn("TextGeneration.generateThreadTopics")(function (input) {
+      return generate(
+        "generateThreadTopics",
+        input.modelSelection,
+        null,
+        (service, modelSelection) => service.generateThreadTopics({ ...input, modelSelection }),
       );
     }),
     generateThreadTitle: Effect.fn("TextGeneration.generateThreadTitle")(function (input) {

@@ -344,6 +344,10 @@ export const ThreadId = makeEntityId("ThreadId");
 
 export type ThreadId = typeof ThreadId.Type;
 
+export const TopicId = makeEntityId("TopicId");
+
+export type TopicId = typeof TopicId.Type;
+
 export const ProjectId = makeEntityId("ProjectId");
 
 export type ProjectId = typeof ProjectId.Type;

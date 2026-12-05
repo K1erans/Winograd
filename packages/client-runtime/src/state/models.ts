@@ -217,6 +217,10 @@ export interface EnvironmentThreadShell {
    * local visited state they keep.
    */
   readonly lastVisitedAt?: string | null;
+  /** Present only on threads that belong to a topic. */
+  readonly topic?: OrchestrationV2ThreadShell["topic"];
+  /** Present only on threads the user removed from a topic. */
+  readonly topicExcludedAt?: string;
   /** Server-tracked open history for search ranking. */
   readonly opens?: import("@t3tools/contracts").OrchestrationV2ThreadOpens | null;
   readonly titleRegeneration?: { readonly requestId: string; readonly startedAt: string } | null;
@@ -385,6 +389,10 @@ export function presentThreadShell(
   }
 
   if (thread.lastVisitedAt !== undefined) shell.lastVisitedAt = nullableIso(thread.lastVisitedAt);
+
+  if (thread.topic != null) shell.topic = thread.topic;
+
+  if (thread.topicExcludedAt != null) shell.topicExcludedAt = iso(thread.topicExcludedAt);
 
   return shell;
 }
