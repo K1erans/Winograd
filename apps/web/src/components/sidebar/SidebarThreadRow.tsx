@@ -18,6 +18,7 @@ import {
   QUEUED_TURN_START_GRACE_MS,
 } from "@t3tools/client-runtime/state/thread-settled";
 import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
+import { threadKind } from "@t3tools/client-runtime/state/thread-kind";
 import {
   resolveSettledThreadTimestamp,
   resolveThreadActivityTimestamp,
@@ -125,6 +126,7 @@ import {
 import { pickSnoozePreset, resolveSnoozePresets, type SnoozePreset } from "../Sidebar.snooze";
 import { useThreadShell } from "../../state/entities";
 import { ProjectFavicon, type ProjectFaviconProject } from "../ProjectFavicon";
+import { ThreadKindIcon, useThreadKindLabel } from "../projects/ThreadKindIcon";
 import { ThreadSearchMatchExcerpt } from "../ThreadSearchMatch";
 import { createWorkspaceFileDropHandlers } from "../chat/workspaceFileDrop";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
@@ -1208,10 +1210,22 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
       </span>
     ) : null;
 
+  // A Chat has no kind, and neither does a row whose project has not loaded.
+  const kind =
+    props.project === null
+      ? null
+      : threadKind({
+          hasChangedFiles: thread.hasChangedFiles,
+          isChat: props.project.isScratch === true,
+        });
+
+  const kindLabel = useThreadKindLabel(kind);
+
   const accessibility = resolveSidebarRowAccessibility({
     title: thread.title,
     statusLabel: pendingSync ? gt("Pending") : (topStatus?.label ?? null),
     projectDisplayName: props.projectDisplayName,
+    kindLabel,
     isActive: props.isActive,
   });
 
@@ -1518,6 +1532,9 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
           )}
           {draftIndicator}
           {title}
+          {kind === null || inFolder ? null : (
+            <ThreadKindIcon kind={kind} className="size-3.5 text-icon-muted" />
+          )}
           {pinIndicator}
           {terminalStatusIcon}
           {issueBadge}
@@ -1727,6 +1744,9 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
               </span>
             ) : (
               <span className="flex-1" />
+            )}
+            {kind === null ? null : (
+              <ThreadKindIcon kind={kind} className="size-3.5 text-icon-muted" />
             )}
             {sortable?.isDragging ? (
               dragDestination

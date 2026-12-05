@@ -130,6 +130,7 @@ export function makeThreadFixture(overrides: ThreadFixtureOverrides = {}): Threa
         ? null
         : DateTime.makeUnsafe(overrides.latestUserMessageAt),
     hasActionableProposedPlan: overrides.hasActionableProposedPlan ?? false,
+    hasChangedFiles: overrides.hasChangedFiles ?? false,
     itemCount: overrides.itemCount ?? 0,
     visibleItemCount: overrides.visibleItemCount ?? 0,
     createdAt,

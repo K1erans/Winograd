@@ -1,5 +1,10 @@
+import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import {
+  DEFAULT_THREAD_LIST_FILTER,
+  ThreadListFilter,
+} from "@t3tools/client-runtime/state/thread-list-filter";
 import {
   EnvironmentId,
   type LocalApi,
@@ -13,11 +18,12 @@ import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
+import { writeLocalStorageValue } from "../../hooks/useLocalStorage";
 import { useHandleNewThread } from "../../hooks/useHandleNewThread";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { useThreadRouteTarget } from "../../hooks/useThreadRouteTarget";
 import { readLocalApi } from "../../localApi";
-import { useProjects, useQuietThreadShells } from "../../state/entities";
+import { useProjects, useQuietThreadShells, useServerConfigs } from "../../state/entities";
 import { useConnectedEnvironmentIds, usePrimaryEnvironmentId } from "../../state/environments";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
 import { makeThreadFixture } from "../../test-fixtures";
@@ -138,11 +144,21 @@ async function renderSidebar(options: {
   readonly groupBy: "topic" | "project";
   readonly threads?: readonly EnvironmentThreadShell[];
   readonly show?: "chats" | "projects";
+  readonly status?: ThreadListFilter["status"];
 }) {
   setSidebarGroupBy(options.groupBy);
   onTestFinished(resetSidebarFilters);
 
   if (options.show !== undefined) setSidebarShow(options.show);
+
+  if (options.status !== undefined) {
+    writeLocalStorageValue(
+      "t3code:sidebar:view-filter",
+      { ...DEFAULT_THREAD_LIST_FILTER, status: options.status },
+      DEFAULT_THREAD_LIST_FILTER,
+      ThreadListFilter,
+    );
+  }
 
   onTestFinished(() => window.localStorage.removeItem("t3code:sidebar:group-by"));
   onTestFinished(() => window.localStorage.removeItem("t3code:sidebar:collapsed-topics"));
@@ -400,5 +416,75 @@ describe("sidebar topics", () => {
       await expect.element(screen.getByText("Chat two")).not.toBeInTheDocument();
       expect(document.querySelectorAll('[data-testid="sidebar-topic-header"]')).toHaveLength(1);
     });
+  });
+});
+
+describe("sidebar thread kind icon", () => {
+  it("marks project threads as Work or Discussion and leaves a Chat unmarked", async () => {
+    await using screen = await renderSidebar({
+      groupBy: "project",
+      threads: [
+        { ...thread("Fix the build", "web"), hasChangedFiles: true },
+        thread("Ask about the build", "web"),
+        { ...thread("Plain chat", "scratch"), hasChangedFiles: true },
+      ],
+    });
+
+    const row = (title: string) =>
+      screen.getByTestId("sidebar-row-card").filter({ hasText: title });
+
+    await expect
+      .element(row("Fix the build").getByRole("img", { name: "Work thread" }))
+      .toBeVisible();
+
+    await expect
+      .element(row("Ask about the build").getByRole("img", { name: "Discussion" }))
+      .toBeVisible();
+
+    await expect.element(row("Plain chat")).toBeVisible();
+    expect(document.querySelectorAll('[data-testid^="thread-kind-"]')).toHaveLength(2);
+  });
+
+  it("marks settled project threads on their slim rows and leaves a settled Chat unmarked", async () => {
+    onTestFinished(() => void vi.mocked(useServerConfigs).mockReset());
+    // SAFETY: the sidebar reads only the config map's keys here.
+    vi.mocked(useServerConfigs).mockReturnValue(
+      new Map([[environmentId, {} as EnvironmentServerConfig]]),
+    );
+
+    await using screen = await renderSidebar({
+      groupBy: "project",
+      status: "settled",
+      threads: [
+        { ...thread("Fix the build", "web"), hasChangedFiles: true, settledOverride: "settled" },
+        { ...thread("Ask about the build", "web"), settledOverride: "settled" },
+        { ...thread("Plain chat", "scratch"), hasChangedFiles: true, settledOverride: "settled" },
+      ],
+    });
+
+    const row = (title: string) =>
+      screen.getByTestId("sidebar-row-slim").filter({ hasText: title });
+
+    await expect
+      .element(row("Fix the build").getByRole("img", { name: "Work thread" }))
+      .toBeVisible();
+
+    await expect
+      .element(row("Ask about the build").getByRole("img", { name: "Discussion" }))
+      .toBeVisible();
+
+    await expect.element(row("Plain chat")).toBeVisible();
+    expect(document.querySelectorAll('[data-testid^="thread-kind-"]')).toHaveLength(2);
+  });
+
+  it("names the kind in the row's accessible label", async () => {
+    await using screen = await renderSidebar({
+      groupBy: "project",
+      threads: [{ ...thread("Fix the build", "web"), hasChangedFiles: true }],
+    });
+
+    await expect
+      .element(screen.getByRole("button", { name: "Fix the build, web, Work thread" }))
+      .toBeVisible();
   });
 });
