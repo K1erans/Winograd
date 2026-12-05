@@ -42,7 +42,7 @@ Your message is sent as soon as you press send, and opens in its new thread righ
 - **Start** runs the thread in the project at that level.
 - **Keep as chat** turns the same thread into a **No project** chat and runs it there.
 
-It's asked once for each project. If a message starts threads in several projects, each project that isn't confirmed has its own card, and the others start at once. You can type a follow-up while a thread waits; it's sent after your first message. Reset the question with **Reset** on **Coding confirmation** in [Project settings](./project-settings.md#ask-before-new-starts-a-coding-task).
+It's asked once for each project. If a message starts threads in several projects, each project that isn't confirmed has its own card, and the others start at once. You can type a follow-up while a thread waits; it's sent after your first message. If a waiting thread is stopped before you answer, the card comes back the next time it would run. Reset the question with **Reset** on **Coding confirmation** in [Project settings](./project-settings.md#ask-before-new-starts-a-coding-task).
 
 ## If it starts in the wrong place
 

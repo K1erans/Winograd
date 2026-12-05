@@ -19,6 +19,7 @@ import {
   CommandId,
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
+  EventId,
   GitCommandError,
   MessageId,
   RunId,
@@ -26,6 +27,7 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   OrchestrationV2ThreadProjectionJson,
+  type OrchestrationV2ThreadProjection,
   ScheduledTaskId,
   type ServerProvider,
   ThreadId,
@@ -159,6 +161,8 @@ interface HarnessOptions {
   readonly generateTitle?: TextGeneration.TextGeneration["Service"]["generateThreadTitle"];
   readonly generateBranchName?: TextGeneration.TextGeneration["Service"]["generateBranchName"];
   readonly serverSettings?: Parameters<typeof ServerSettings.layerTest>[0];
+  /** What the orchestrator reads; `serverSettings` reaches only the thread management service. */
+  readonly orchestratorSettings?: Parameters<typeof ServerSettings.layerTest>[0];
   readonly getLaunchSettings?: ServerSettings.ServerSettingsService["Service"]["getSettings"];
   readonly providers?: ReadonlyArray<ServerProvider>;
   readonly git?: Partial<GitWorkflow.GitWorkflowService["Service"]>;
@@ -176,7 +180,11 @@ function makeHarness(options: HarnessOptions = {}) {
   const layerOrchestrator = ProviderReplayHarness.layerWithRegistry(
     { name: "thread-launch" },
     layerRegistry,
-    { databaseLayer: layerDatabase, runEffectWorker: false },
+    {
+      databaseLayer: layerDatabase,
+      runEffectWorker: false,
+      serverSettings: options.orchestratorSettings,
+    },
   );
 
   const layerServerSettings = ServerSettings.layerTest(options.serverSettings);
@@ -309,6 +317,11 @@ function makeHarness(options: HarnessOptions = {}) {
           }),
         ).pipe(Layer.provide(layerThreadManagement));
 
+  const layerProjections = ProjectionStore.layer.pipe(
+    Layer.provide(NodeCrypto.layer),
+    Layer.provide(layerDatabase),
+  );
+
   const layerLaunch = ThreadLaunch.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
@@ -316,7 +329,7 @@ function makeHarness(options: HarnessOptions = {}) {
         layerLaunchThreads,
         layerReceipts,
         layerOrchestrator,
-        ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layer), Layer.provide(layerDatabase)),
+        layerProjections,
         NodeServices.layer,
         IdAllocator.layer,
         options.getLaunchSettings === undefined
@@ -373,6 +386,7 @@ function makeHarness(options: HarnessOptions = {}) {
       layerTitleRegeneration,
       layerOutbox,
       layerDatabase,
+      layerProjections,
       layerExternalServices,
     ),
     createWorktree,
@@ -5172,5 +5186,391 @@ it.effect("queues a follow-up behind a held first run without starting it", () =
     assert.isEmpty(
       yield* releaseEffectsOf("command:held-follow-up:message", projection.runs[1]!.id),
     );
+  }).pipe(Effect.provide(harness.layer));
+});
+
+const chatFolders = Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+  namedProjectsRoot: "/projects",
+  isScratchProject: () => Effect.succeed(false),
+  ensureScratchProject: Effect.succeed({ projectId: otherProjectId }),
+  folderForThread: () => Effect.succeedNone,
+});
+
+const sendCommand = (name: string, threadId: ThreadId) => ({
+  type: "message.dispatch" as const,
+  commandId: CommandId.make(`command:${name}`),
+  threadId,
+  messageId: MessageId.make(`message:${name}`),
+  createdBy: "user" as const,
+  creationSource: "web" as const,
+  text: `Message ${name}`,
+  attachments: [],
+  dispatchMode: { type: "start_immediately" as const },
+});
+
+const startEffectsOf = (commandId: string, runId: RunId) =>
+  Effect.gen(function* () {
+    const outbox = yield* EffectOutbox.EffectOutboxV2;
+
+    return (yield* outbox.listByCommandId(CommandId.make(commandId))).filter(
+      (effect) => effect.request.type === "provider-turn.start" && effect.request.runId === runId,
+    );
+  });
+
+/** A held first run that Stop cancelled, with a follow-up queued behind it. */
+const stoppedHeldThread = (name: string) =>
+  Effect.gen(function* () {
+    const launches = yield* ThreadLaunch.ThreadLaunchService;
+    const threads = yield* ThreadManagement.ThreadManagementService;
+    const launched = yield* launches.launch(heldLaunch(name));
+    yield* threads.dispatch(sendCommand(`${name}:queued`, launched.threadId));
+
+    yield* threads.dispatch({
+      type: "thread.stop",
+      commandId: CommandId.make(`command:${name}:stop`),
+      threadId: launched.threadId,
+    });
+
+    const projection = yield* threads.getThreadProjection(launched.threadId);
+
+    return {
+      launched,
+      queuedRun: projection.runs.find((run) => run.status === "queued")!,
+    };
+  });
+
+/** The one pending request of a run held again. */
+const freshHold = (projection: OrchestrationV2ThreadProjection, runId: RunId) => {
+  const run = projection.runs.find((candidate) => candidate.id === runId)!;
+  assert.equal(run.status, "preparing");
+
+  const pending = projection.runtimeRequests.filter((request) => request.status === "pending");
+  assert.lengthOf(pending, 1);
+  const [request] = pending;
+  assert.equal(request!.id, `coding-confirmation:${runId}`);
+  assert.equal(request!.nodeId, run.rootNodeId);
+  assert.deepEqual(request!.codingConfirmation, { route: { kind: "jev", score: 0.82 } });
+  assert.isFalse(projection.checkpointScopes.some((scope) => scope.runId === runId));
+
+  return request!;
+};
+
+it.effect("holds a send after Stop again, and Start runs it in the project", () => {
+  const harness = makeHarness();
+
+  return Effect.gen(function* () {
+    const launches = yield* ThreadLaunch.ThreadLaunchService;
+    const threads = yield* ThreadManagement.ThreadManagementService;
+    const { launched } = yield* stoppedHeldThread("reheld-send");
+    const send = sendCommand("reheld-send:again", launched.threadId);
+    yield* threads.dispatch(send);
+
+    const held = yield* threads.getThreadProjection(launched.threadId);
+    const run = held.runs.find((candidate) => candidate.userMessageId === send.messageId)!;
+    const request = freshHold(held, run.id);
+    assert.deepEqual(held.runs.map((candidate) => candidate.status).toSorted(), [
+      "interrupted",
+      "preparing",
+      "queued",
+    ]);
+    assert.isEmpty(yield* startEffectsOf(send.commandId, run.id));
+
+    yield* launches.answerCodingConfirmation({
+      ...answerCommand("reheld-send", launched, "start"),
+      requestId: request.id,
+    });
+    const started = yield* preparationSettled(launched.threadId);
+
+    assert.equal(started.runs.find((candidate) => candidate.id === run.id)?.status, "starting");
+    assert.equal(started.thread.projectId, projectId);
+    assert.lengthOf(yield* releaseEffectsOf(`${request.id}:prepare`, run.id), 1);
+    assert.deepEqual(
+      started.runtimeRequests.map((candidate) => candidate.status),
+      ["cancelled", "resolved"],
+    );
+  }).pipe(Effect.provide(harness.layer));
+});
+
+it.effect.each(["queued-run.start", "queue.resume"] as const)(
+  "holds the queued follow-up again when %s follows Stop",
+  (type) => {
+    const harness = makeHarness();
+
+    return Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      const { launched, queuedRun } = yield* stoppedHeldThread(`reheld-${type}`);
+      const commandId = CommandId.make(`command:reheld-${type}:start`);
+
+      yield* threads.dispatch(
+        type === "queued-run.start"
+          ? { type, commandId, threadId: launched.threadId, runId: queuedRun.id }
+          : { type, commandId, threadId: launched.threadId },
+      );
+
+      const held = yield* threads.getThreadProjection(launched.threadId);
+      const request = freshHold(held, queuedRun.id);
+      assert.isTrue(
+        held.turnItems.some((item) => item.type === "user_message" && item.runId === queuedRun.id),
+      );
+      assert.isEmpty(
+        yield* startEffectsOf(`command:system:start-queued:${queuedRun.id}`, queuedRun.id),
+      );
+
+      yield* launches.answerCodingConfirmation({
+        ...answerCommand(`reheld-${type}`, launched, "start"),
+        requestId: request.id,
+      });
+      const started = yield* preparationSettled(launched.threadId);
+
+      assert.equal(
+        started.runs.find((candidate) => candidate.id === queuedRun.id)?.status,
+        "starting",
+      );
+      assert.lengthOf(yield* releaseEffectsOf(`${request.id}:prepare`, queuedRun.id), 1);
+    }).pipe(Effect.provide(harness.layer));
+  },
+);
+
+it.effect("holds a send after archive and unarchive again", () => {
+  const harness = makeHarness();
+
+  return Effect.gen(function* () {
+    const launches = yield* ThreadLaunch.ThreadLaunchService;
+    const threads = yield* ThreadManagement.ThreadManagementService;
+    const launched = yield* launches.launch(heldLaunch("reheld-archive"));
+
+    for (const type of ["thread.archive", "thread.unarchive"] as const) {
+      yield* threads.dispatch({
+        type,
+        commandId: CommandId.make(`command:reheld-archive:${type}`),
+        threadId: launched.threadId,
+      });
+    }
+
+    const send = sendCommand("reheld-archive:again", launched.threadId);
+    yield* threads.dispatch(send);
+
+    const held = yield* threads.getThreadProjection(launched.threadId);
+    const run = held.runs.find((candidate) => candidate.userMessageId === send.messageId)!;
+    freshHold(held, run.id);
+    assert.isEmpty(yield* startEffectsOf(send.commandId, run.id));
+  }).pipe(Effect.provide(harness.layer));
+});
+
+it.effect("moves a thread held again to No project when the user keeps it as chat", () => {
+  const harness = makeHarness({ managedFolders: chatFolders });
+
+  return Effect.gen(function* () {
+    const launches = yield* ThreadLaunch.ThreadLaunchService;
+    const threads = yield* ThreadManagement.ThreadManagementService;
+    const { launched } = yield* stoppedHeldThread("reheld-chat");
+    const send = sendCommand("reheld-chat:again", launched.threadId);
+    yield* threads.dispatch(send);
+
+    const held = yield* threads.getThreadProjection(launched.threadId);
+    const run = held.runs.find((candidate) => candidate.userMessageId === send.messageId)!;
+    const request = freshHold(held, run.id);
+
+    yield* launches.answerCodingConfirmation({
+      ...answerCommand("reheld-chat", launched, "chat"),
+      requestId: request.id,
+    });
+    const settled = yield* preparationSettled(launched.threadId);
+
+    assert.equal(settled.thread.projectId, otherProjectId);
+    assert.equal(settled.runs.find((candidate) => candidate.id === run.id)?.status, "starting");
+    assert.deepEqual(
+      settled.runtimeRequests.map((candidate) => [candidate.status, candidate.decision]),
+      [
+        ["cancelled", undefined],
+        ["resolved", "decline"],
+      ],
+    );
+    assert.lengthOf(yield* releaseEffectsOf(`${request.id}:prepare`, run.id), 1);
+  }).pipe(Effect.provide(harness.layer));
+});
+
+it.effect.each(["message.dispatch", "queued-run.start"] as const)(
+  "starts a %s with no card once the project is confirmed meanwhile",
+  (type) => {
+    const harness = makeHarness({
+      orchestratorSettings: {
+        projectSettingsOverrides: { [projectId]: { codingConfirmed: true } },
+      },
+    });
+
+    return Effect.gen(function* () {
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      const { launched, queuedRun } = yield* stoppedHeldThread(`confirmed-${type}`);
+
+      const send = sendCommand(`confirmed-${type}:again`, launched.threadId);
+      const commandId = CommandId.make(`command:confirmed-${type}:start`);
+
+      yield* threads.dispatch(
+        type === "message.dispatch"
+          ? send
+          : { type, commandId, threadId: launched.threadId, runId: queuedRun.id },
+      );
+
+      const started = yield* threads.getThreadProjection(launched.threadId);
+
+      const run =
+        type === "message.dispatch"
+          ? started.runs.find((candidate) => candidate.userMessageId === send.messageId)!
+          : queuedRun;
+
+      assert.equal(started.runs.find((candidate) => candidate.id === run.id)?.status, "starting");
+      assert.deepEqual(
+        started.runtimeRequests.map((request) => request.status),
+        ["cancelled"],
+      );
+
+      assert.lengthOf(
+        yield* startEffectsOf(
+          type === "message.dispatch"
+            ? send.commandId
+            : `command:system:start-queued:${queuedRun.id}`,
+          run.id,
+        ),
+        1,
+      );
+    }).pipe(Effect.provide(harness.layer));
+  },
+);
+
+it.effect.each(["start", "chat"] as const)(
+  "does not hold a send after Stop once the user answered %s",
+  (answer) => {
+    const harness = makeHarness({ managedFolders: chatFolders });
+
+    return Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      const launched = yield* launches.launch(heldLaunch(`answered-${answer}`));
+
+      yield* launches.answerCodingConfirmation(
+        answerCommand(`answered-${answer}`, launched, answer),
+      );
+      yield* preparationSettled(launched.threadId);
+
+      yield* threads.dispatch({
+        type: "thread.stop",
+        commandId: CommandId.make(`command:answered-${answer}:stop`),
+        threadId: launched.threadId,
+      });
+
+      const send = sendCommand(`answered-${answer}:again`, launched.threadId);
+      yield* threads.dispatch(send);
+
+      const projection = yield* threads.getThreadProjection(launched.threadId);
+      const run = projection.runs.find((candidate) => candidate.userMessageId === send.messageId)!;
+
+      assert.equal(run.status, "starting");
+      assert.deepEqual(
+        projection.runtimeRequests.map((request) => request.status),
+        ["resolved"],
+      );
+      assert.lengthOf(yield* startEffectsOf(send.commandId, run.id), 1);
+    }).pipe(Effect.provide(harness.layer));
+  },
+);
+
+it.effect("holds a send that switches provider after Stop again", () => {
+  const harness = makeHarness({ adapters: [adapter, claudeAdapter] });
+
+  return Effect.gen(function* () {
+    const threads = yield* ThreadManagement.ThreadManagementService;
+    const { launched } = yield* stoppedHeldThread("reheld-switch");
+
+    const send = {
+      ...sendCommand("reheld-switch:again", launched.threadId),
+      modelSelection: claudeModelSelection,
+    };
+
+    yield* threads.dispatch(send);
+
+    const held = yield* threads.getThreadProjection(launched.threadId);
+    const run = held.runs.find((candidate) => candidate.userMessageId === send.messageId)!;
+    freshHold(held, run.id);
+    assert.equal(run.providerInstanceId, claudeModelSelection.instanceId);
+    assert.isEmpty(yield* startEffectsOf(send.commandId, run.id));
+  }).pipe(Effect.provide(harness.layer));
+});
+
+it.effect.each([
+  { type: "root", branch: "main" },
+  { type: "existing_worktree", worktreePath: "/wt/x", branch: "feat/x" },
+] as const)(
+  "keeps the thread's branch when Start runs a send held again in a $type workspace",
+  (workspace) => {
+    const harness = makeHarness();
+
+    return Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const threads = yield* ThreadManagement.ThreadManagementService;
+
+      const launched = yield* launches.launch(heldLaunch("reheld-branch", workspace));
+
+      yield* threads.dispatch({
+        type: "thread.stop",
+        commandId: CommandId.make("command:reheld-branch:stop"),
+        threadId: launched.threadId,
+      });
+
+      const send = sendCommand("reheld-branch:again", launched.threadId);
+      yield* threads.dispatch(send);
+
+      const held = yield* threads.getThreadProjection(launched.threadId);
+      const run = held.runs.find((candidate) => candidate.userMessageId === send.messageId)!;
+      const request = freshHold(held, run.id);
+
+      yield* launches.answerCodingConfirmation({
+        ...answerCommand("reheld-branch", launched, "start"),
+        requestId: request.id,
+      });
+      const started = yield* preparationSettled(launched.threadId);
+
+      assert.equal(started.thread.branch, workspace.branch);
+      assert.equal(
+        started.thread.worktreePath,
+        "worktreePath" in workspace ? workspace.worktreePath : null,
+      );
+    }).pipe(Effect.provide(harness.layer));
+  },
+);
+
+it.effect("starts a send with no card once an agent has run in the thread", () => {
+  const harness = makeHarness();
+
+  return Effect.gen(function* () {
+    const threads = yield* ThreadManagement.ThreadManagementService;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const { launched } = yield* stoppedHeldThread("reheld-ran");
+    const [first] = (yield* threads.getThreadProjection(launched.threadId)).runs;
+    const now = yield* DateTime.now;
+
+    // The launch harness runs no provider, so this stands in for a turn that started.
+    yield* projections.apply({
+      id: EventId.make("event:reheld-ran:started"),
+      type: "run.updated",
+      threadId: launched.threadId,
+      runId: first!.id,
+      occurredAt: now,
+      payload: { ...first!, startedAt: now },
+    });
+
+    const send = sendCommand("reheld-ran:again", launched.threadId);
+    yield* threads.dispatch(send);
+
+    const projection = yield* threads.getThreadProjection(launched.threadId);
+    const run = projection.runs.find((candidate) => candidate.userMessageId === send.messageId)!;
+
+    assert.equal(run.status, "starting");
+    assert.deepEqual(
+      projection.runtimeRequests.map((request) => request.status),
+      ["cancelled"],
+    );
+    assert.lengthOf(yield* startEffectsOf(send.commandId, run.id), 1);
   }).pipe(Effect.provide(harness.layer));
 });

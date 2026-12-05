@@ -47,6 +47,7 @@ import {
   type OrchestrationV2ContextSourcePoint,
   type OrchestrationV2ContextTransfer,
   type OrchestrationV2ContextTransferResolution,
+  type OrchestrationV2CodingConfirmation,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2DelegatedCompletionCohort,
   type OrchestrationV2DelegatedCompletionDelivery,
@@ -819,6 +820,54 @@ const WORKSPACE_PREPARATION_INPUT = "Preparing workspace";
 
 const codingConfirmationRequestId = (runId: RunId) =>
   RuntimeRequestId.make(`coding-confirmation:${runId}`);
+
+const pendingCodingConfirmationRequest = (input: {
+  readonly runId: RunId;
+  readonly nodeId: NodeId;
+  readonly codingConfirmation: OrchestrationV2CodingConfirmation;
+  readonly now: DateTime.Utc;
+}): OrchestrationV2RuntimeRequest => ({
+  id: codingConfirmationRequestId(input.runId),
+  nodeId: input.nodeId,
+  providerTurnId: null,
+  nativeRequestRef: null,
+  kind: "coding_confirmation",
+  status: "pending",
+  responseCapability: { type: "message" },
+  createdAt: input.now,
+  resolvedAt: null,
+  codingConfirmation: input.codingConfirmation,
+});
+
+/**
+ * The route to ask again for a thread whose confirmation was cancelled unanswered. An answer ends
+ * the question for the thread, a pending request means a held run exists, and a started run means
+ * the thread already has history.
+ */
+const unansweredCodingConfirmation = (
+  requests: ReadonlyArray<OrchestrationV2RuntimeRequest>,
+  runs: ReadonlyArray<OrchestrationV2Run>,
+): OrchestrationV2CodingConfirmation | null => {
+  if (runs.some((run) => run.startedAt !== null)) return null;
+  let cancelled: OrchestrationV2CodingConfirmation | null = null;
+
+  for (const request of requests) {
+    if (request.kind !== "coding_confirmation") continue;
+
+    if (request.status === "pending" || request.status === "resolved") return null;
+    cancelled = request.codingConfirmation ?? cancelled;
+  }
+
+  return cancelled;
+};
+
+const currentWorkspacePreparation = (thread: OrchestrationV2AppThread) => {
+  const branch = thread.branch === null ? {} : { branch: thread.branch };
+
+  return thread.worktreePath === null
+    ? ({ type: "root", ...branch } as const)
+    : ({ type: "existing_worktree", worktreePath: thread.worktreePath, ...branch } as const);
+};
 
 /** How long automatic settlement waits for a queued turn to start. */
 export const QUEUED_TURN_START_GRACE_MS = 2 * 60 * 1_000;
@@ -3409,18 +3458,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const reusableCheckpointScope =
         storedCheckpointScope?.cwd === executionCwd ? storedCheckpointScope : undefined;
 
+      const heldConfirmation = yield* codingReconfirmation(projection);
+
       const checkpointScope =
-        reusableCheckpointScope ??
-        (yield* checkpointService
-          .prepareRootRunScope({
-            threadId,
-            runId: queuedRun.id,
-            rootNodeId: rootNode.id,
-            providerThreadId: queuedProviderThread.id,
-            cwd: executionCwd,
-            createdAt: now,
-          })
-          .pipe(mapQueuedStartError));
+        heldConfirmation !== null
+          ? undefined
+          : (reusableCheckpointScope ??
+            (yield* checkpointService
+              .prepareRootRunScope({
+                threadId,
+                runId: queuedRun.id,
+                rootNodeId: rootNode.id,
+                providerThreadId: queuedProviderThread.id,
+                cwd: executionCwd,
+                createdAt: now,
+              })
+              .pipe(mapQueuedStartError)));
 
       const providerSessionId =
         (!canResumeAcrossInstances &&
@@ -3474,11 +3527,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ? "explicit-queue"
           : "automatic-queue";
 
-      const startingRun: OrchestrationV2Run = {
+      const startingRun: Types.Mutable<OrchestrationV2Run> = {
         ...queuedRun,
         providerThreadId: queuedProviderThread.id,
         ordinal,
-        status: "starting",
+        status: heldConfirmation === null ? "starting" : "preparing",
         queuePosition: null,
         startedAt: null,
         contextHandoffId: activeHandoff?.id ?? null,
@@ -3495,6 +3548,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           queueDelivery,
         ),
       };
+
+      if (heldConfirmation !== null) {
+        startingRun.workspacePreparation = currentWorkspacePreparation(projection.thread);
+      }
 
       const userTurnItem: Types.Mutable<
         Extract<OrchestrationV2TurnItem, { readonly type: "user_message" }>
@@ -3598,19 +3655,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             };
 
       const executionIdentityEvents: ReadonlyArray<Omit<OrchestrationV2DomainEvent, "id">> =
-        reusableCheckpointScope === undefined ||
+        (checkpointScope !== undefined && reusableCheckpointScope === undefined) ||
         storedProviderThread.id !== queuedProviderThread.id ||
         attempt.providerInstanceId !== queuedRun.providerInstanceId
           ? [
-              {
-                type: "checkpoint-scope.created",
-                threadId,
-                runId: queuedRun.id,
-                nodeId: rootNodeId,
-                providerInstanceId: queuedRun.providerInstanceId,
-                occurredAt: now,
-                payload: { ...checkpointScope, providerThreadId: queuedProviderThread.id },
-              },
+              ...(checkpointScope === undefined
+                ? []
+                : [
+                    {
+                      type: "checkpoint-scope.created" as const,
+                      threadId,
+                      runId: queuedRun.id,
+                      nodeId: rootNodeId,
+                      providerInstanceId: queuedRun.providerInstanceId,
+                      occurredAt: now,
+                      payload: { ...checkpointScope, providerThreadId: queuedProviderThread.id },
+                    },
+                  ]),
               {
                 type: "node.updated",
                 threadId,
@@ -3621,7 +3682,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 payload: {
                   ...rootNode,
                   providerThreadId: queuedProviderThread.id,
-                  checkpointScopeId: checkpointScope.id,
+                  checkpointScopeId: checkpointScope?.id ?? rootNode.checkpointScopeId,
                 },
               },
               {
@@ -3787,6 +3848,24 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             occurredAt: now,
             payload: startingRun,
           },
+          ...(heldConfirmation === null
+            ? []
+            : [
+                {
+                  type: "runtime-request.updated" as const,
+                  threadId,
+                  runId: queuedRun.id,
+                  nodeId: rootNodeId,
+                  providerInstanceId: queuedRun.providerInstanceId,
+                  occurredAt: now,
+                  payload: pendingCodingConfirmationRequest({
+                    runId: queuedRun.id,
+                    nodeId: rootNodeId,
+                    codingConfirmation: heldConfirmation,
+                    now,
+                  }),
+                },
+              ]),
         ],
         [
           ...sessionsToDetach.map((session) => ({
@@ -3808,13 +3887,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                     detail: detachReason,
                   },
           })),
-          {
-            // A restart can return this run to the queue after its previous start effect was cancelled.
-            id: `effect:${commandId}:provider-turn.start:${queuedRun.id}:${yield* idAllocator.allocate.event({ threadId, commandId })}`,
-            commandId,
-            threadId,
-            request: { type: "provider-turn.start", runId: queuedRun.id },
-          },
+          ...(heldConfirmation === null
+            ? [
+                {
+                  // A restart can return this run to the queue after its previous start effect was cancelled.
+                  id: `effect:${commandId}:provider-turn.start:${queuedRun.id}:${yield* idAllocator.allocate.event({ threadId, commandId })}`,
+                  commandId,
+                  threadId,
+                  request: { type: "provider-turn.start" as const, runId: queuedRun.id },
+                },
+              ]
+            : []),
         ],
       );
     },
@@ -8293,6 +8376,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     input: WORKSPACE_PREPARATION_INPUT,
   });
 
+  const codingReconfirmation = Effect.fnUntraced(function* (
+    projection: Pick<OrchestrationV2ThreadProjection, "runtimeRequests" | "runs" | "thread">,
+  ) {
+    const route = unansweredCodingConfirmation(projection.runtimeRequests, projection.runs);
+
+    if (route === null) return null;
+    const settings = yield* serverSettings.getSettings.pipe(Effect.orDie);
+
+    return settings.projectSettingsOverrides[projection.thread.projectId]?.codingConfirmed === true
+      ? null
+      : route;
+  });
+
   const dispatchMessage = Effect.fn("Orchestrator.dispatchMessage")(function* (
     command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
@@ -9246,6 +9342,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
 
     const shouldQueue = queueBehindRun !== undefined && startsOrQueuesRun;
+
+    const heldConfirmation =
+      command.codingConfirmation ??
+      (shouldQueue || !startsOrQueuesRun ? null : yield* codingReconfirmation(projection));
+
     // An explicit pick queued ahead reaches the thread only when its run starts. A goal or
     // restart command that stops the active run goes first, so nothing queued applies before it.
     // Buffered provider wakes drain output their own provider already produced.
@@ -9940,29 +10041,29 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const attemptId = idAllocator.derive.runAttempt({ runId, attemptOrdinal: 1 });
       const rootNodeId = idAllocator.derive.rootNode({ runId });
 
-      const checkpointScope =
-        dispatchMode.type === "defer_start"
-          ? null
-          : yield* runtimePolicy
-              .resolve({
-                thread: projection.thread,
-                modelSelection,
-              })
-              .pipe(
-                mapDispatchError(command),
-                Effect.flatMap((resolvedRuntimePolicy) =>
-                  checkpointService.prepareRootRunScope({
-                    threadId: command.threadId,
-                    runId,
-                    rootNodeId,
-                    providerThreadId,
-                    cwd:
-                      resolvedRuntimePolicy.cwd ?? projection.thread.worktreePath ?? process.cwd(),
-                    createdAt: now,
-                  }),
-                ),
-                mapDispatchError(command),
-              );
+      const runWaits = dispatchMode.type === "defer_start" || heldConfirmation !== null;
+
+      const checkpointScope = runWaits
+        ? null
+        : yield* runtimePolicy
+            .resolve({
+              thread: projection.thread,
+              modelSelection,
+            })
+            .pipe(
+              mapDispatchError(command),
+              Effect.flatMap((resolvedRuntimePolicy) =>
+                checkpointService.prepareRootRunScope({
+                  threadId: command.threadId,
+                  runId,
+                  rootNodeId,
+                  providerThreadId,
+                  cwd: resolvedRuntimePolicy.cwd ?? projection.thread.worktreePath ?? process.cwd(),
+                  createdAt: now,
+                }),
+              ),
+              mapDispatchError(command),
+            );
 
       const startingRun: Types.Mutable<OrchestrationV2Run> = {
         id: runId,
@@ -9974,7 +10075,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         userMessageId: command.messageId,
         rootNodeId,
         activeAttemptId: attemptId,
-        status: dispatchMode.type === "defer_start" ? "preparing" : "starting",
+        status: runWaits ? "preparing" : "starting",
         queuePosition: null,
         requestedAt: now,
         startedAt: null,
@@ -9999,6 +10100,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
       if (dispatchMode.type === "defer_start" && dispatchMode.workspaceStrategy !== undefined) {
         startingRun.workspacePreparation = dispatchMode.workspaceStrategy;
+      } else if (heldConfirmation !== null) {
+        startingRun.workspacePreparation = currentWorkspacePreparation(projection.thread);
       }
 
       if (continuedTaskId !== undefined) startingRun.delegatedTaskId = continuedTaskId;
@@ -10124,7 +10227,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
       // A held run gets its preparation card when the user answers.
       const preparationTurnItem: OrchestrationV2TurnItem | null =
-        dispatchMode.type === "defer_start" && command.codingConfirmation === undefined
+        dispatchMode.type === "defer_start" && heldConfirmation === null
           ? workspacePreparationTurnItem({
               driver: adapter.driver,
               threadId: command.threadId,
@@ -10249,7 +10352,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         });
       }
 
-      if (command.codingConfirmation !== undefined) {
+      if (heldConfirmation !== null) {
         yield* emitEvent({
           type: "runtime-request.updated",
           threadId: command.threadId,
@@ -10257,18 +10360,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           nodeId: rootNodeId,
           providerInstanceId: modelSelection.instanceId,
           occurredAt: now,
-          payload: {
-            id: codingConfirmationRequestId(runId),
+          payload: pendingCodingConfirmationRequest({
+            runId,
             nodeId: rootNodeId,
-            providerTurnId: null,
-            nativeRequestRef: null,
-            kind: "coding_confirmation",
-            status: "pending",
-            responseCapability: { type: "message" },
-            createdAt: now,
-            resolvedAt: null,
-            codingConfirmation: command.codingConfirmation,
-          },
+            codingConfirmation: heldConfirmation,
+            now,
+          }),
         });
       }
 
@@ -10308,7 +10405,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         request: { type: "provider-turn.start", runId },
       } satisfies PendingOrchestrationEffectV2;
 
-      if (dispatchMode.type !== "defer_start") {
+      if (!runWaits) {
         yield* Ref.update(effects, (existing) => [...existing, pendingEffect]);
       }
 
@@ -10865,29 +10962,32 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               ),
             );
 
-    const checkpointScope = yield* checkpointService
-      .prepareRootRunScope({
-        threadId: command.threadId,
-        runId,
-        rootNodeId,
-        providerThreadId: providerThread.id,
-        cwd:
-          resolvedRuntimePolicy.cwd ??
-          existingProviderSession?.cwd ??
-          projection.thread.worktreePath ??
-          process.cwd(),
-        createdAt: now,
-      })
-      .pipe(
-        Effect.mapError(
-          (cause) =>
-            new OrchestratorDispatchError({
-              commandId: command.commandId,
-              commandType: command.type,
-              cause,
-            }),
-        ),
-      );
+    const checkpointScope =
+      heldConfirmation !== null
+        ? null
+        : yield* checkpointService
+            .prepareRootRunScope({
+              threadId: command.threadId,
+              runId,
+              rootNodeId,
+              providerThreadId: providerThread.id,
+              cwd:
+                resolvedRuntimePolicy.cwd ??
+                existingProviderSession?.cwd ??
+                projection.thread.worktreePath ??
+                process.cwd(),
+              createdAt: now,
+            })
+            .pipe(
+              Effect.mapError(
+                (cause) =>
+                  new OrchestratorDispatchError({
+                    commandId: command.commandId,
+                    commandType: command.type,
+                    cause,
+                  }),
+              ),
+            );
 
     const startingRun: Types.Mutable<OrchestrationV2Run> = {
       id: runId,
@@ -10899,7 +10999,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       userMessageId: command.messageId,
       rootNodeId,
       activeAttemptId: attemptId,
-      status: "starting",
+      status: heldConfirmation === null ? "starting" : "preparing",
       queuePosition: null,
       requestedAt: now,
       startedAt: null,
@@ -10925,6 +11025,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
     if (command.usageLimitContinuationOfRunId !== undefined) {
       startingRun.usageLimitContinuationOfRunId = command.usageLimitContinuationOfRunId;
+    }
+
+    if (heldConfirmation !== null) {
+      startingRun.workspacePreparation = currentWorkspacePreparation(projection.thread);
     }
 
     if (continuedTaskId !== undefined) startingRun.delegatedTaskId = continuedTaskId;
@@ -10962,7 +11066,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       providerTurnId: null,
       nativeItemRef: null,
       runtimeRequestId: null,
-      checkpointScopeId: checkpointScope.id,
+      checkpointScopeId: checkpointScope?.id ?? null,
       startedAt: null,
       completedAt: null,
     };
@@ -11351,15 +11455,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       occurredAt: now,
       payload: rootNode,
     });
-    yield* emitEvent({
-      type: "checkpoint-scope.created",
-      threadId: command.threadId,
-      runId,
-      nodeId: rootNodeId,
-      providerInstanceId: modelSelection.instanceId,
-      occurredAt: now,
-      payload: checkpointScope,
-    });
+
+    if (checkpointScope !== null) {
+      yield* emitEvent({
+        type: "checkpoint-scope.created",
+        threadId: command.threadId,
+        runId,
+        nodeId: rootNodeId,
+        providerInstanceId: modelSelection.instanceId,
+        occurredAt: now,
+        payload: checkpointScope,
+      });
+    }
 
     if (handoffTurnItem !== null) {
       yield* emitEvent({
@@ -11395,6 +11502,24 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         yield* notificationTasks(command.threadId, message, projection.subagents),
       ),
     });
+
+    if (heldConfirmation !== null) {
+      yield* emitEvent({
+        type: "runtime-request.updated",
+        threadId: command.threadId,
+        runId,
+        nodeId: rootNodeId,
+        providerInstanceId: modelSelection.instanceId,
+        occurredAt: now,
+        payload: pendingCodingConfirmationRequest({
+          runId,
+          nodeId: rootNodeId,
+          codingConfirmation: heldConfirmation,
+          now,
+        }),
+      });
+    }
+
     const forkResolution = nativeForkResolution ?? portableForkResolution;
 
     if (pendingForkTransfer !== undefined && forkResolution !== null) {
@@ -11465,7 +11590,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       request: { type: "provider-turn.start", runId },
     } satisfies PendingOrchestrationEffectV2;
 
-    yield* Ref.update(effects, (existing) => [...existing, pendingEffect]);
+    if (heldConfirmation === null) {
+      yield* Ref.update(effects, (existing) => [...existing, pendingEffect]);
+    }
   });
 
   // A native background subagent keeps working, and delegating, after the latest run settles.
