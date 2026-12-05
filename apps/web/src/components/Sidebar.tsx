@@ -119,10 +119,16 @@ import {
 import {
   resetSidebarFilters,
   setSidebarMode,
+  useCollapsedTopicKeys,
+  useSidebarGroupBy,
   useSidebarMode,
   useSidebarViewFilter,
+  type SidebarGroupBy,
   type SidebarMode,
 } from "./sidebar/sidebarViewFilter";
+import { renderSidebarTopicRows } from "./sidebar/renderSidebarTopicRows";
+import { buildTopicModeList, NO_TOPIC_MODE_LIST } from "./sidebar/sidebarTopicMode.logic";
+import { useRemoveThreadFromTopic } from "./sidebar/useRemoveThreadFromTopic";
 import { SidebarHiddenByFiltersRow, SidebarViewFilterMenu } from "./sidebar/SidebarViewFilterMenu";
 import {
   pickableProjectGroups,
@@ -503,6 +509,8 @@ function useSidebarThreads(input: {
   readonly mode: SidebarMode;
   // `${environmentId}:${projectId}` of the scratch (No project) projects, whose threads are chats.
   readonly scratchProjectKeys: ReadonlySet<string>;
+  readonly groupBy: SidebarGroupBy;
+  readonly collapsedTopicKeys: ReadonlySet<string>;
 }) {
   const {
     projectScopeKey,
@@ -520,6 +528,8 @@ function useSidebarThreads(input: {
     viewFilterActive,
     mode,
     scratchProjectKeys,
+    groupBy,
+    collapsedTopicKeys,
   } = input;
 
   const shelfRouteThreadKey = routeRowThreadKey === departingThreadKey ? null : routeRowThreadKey;
@@ -733,9 +743,21 @@ function useSidebarThreads(input: {
   // Pinned folders lead and sit under the Pinned header, which hides them when collapsed.
   const collapsedPinnedThreadKeys = new Set<string>();
 
+  const unpinnedFolders = grouped.filter((folder) => !isPinnedFolder(folder.group));
+  const topicMode = groupBy === "topic";
+
+  const topicList = topicMode
+    ? buildTopicModeList({
+        activeThreads,
+        unpinnedFolderThreads: unpinnedFolders.flatMap((folder) => folder.threads),
+        collapsedTopicKeys,
+        openThreadKey: routeRowThreadKey,
+      })
+    : NO_TOPIC_MODE_LIST;
+
   const folders = [
     ...grouped.filter((folder) => isPinnedFolder(folder.group)),
-    ...grouped.filter((folder) => !isPinnedFolder(folder.group)),
+    ...(topicMode ? [] : unpinnedFolders),
   ]
     .flatMap((folder) => {
       if (pinnedSectionExpanded || !isPinnedFolder(folder.group)) return [folder];
@@ -772,6 +794,7 @@ function useSidebarThreads(input: {
   const orderedThreads = [
     ...visiblePinnedThreads,
     ...folders.flatMap((folder) => folder.threads),
+    ...topicList.renderedThreads,
     ...visibleWorkingThreads,
     ...visibleSnoozedThreads,
     ...renderedSettledThreads,
@@ -837,11 +860,20 @@ function useSidebarThreads(input: {
     pinnedSectionExpanded,
     togglePinnedSection: () => setPinnedSectionExpanded((value) => !value),
     visiblePinnedThreads,
-    listedActiveThreads:
-      collapsedPinnedThreadKeys.size === 0
+    listedActiveThreads: topicMode
+      ? [
+          ...activeThreads.filter(
+            (thread) =>
+              !collapsedPinnedThreadKeys.has(threadShellKey(thread)) &&
+              !topicList.sourceKeys.has(threadShellKey(thread)),
+          ),
+          ...topicList.renderedThreads,
+        ]
+      : collapsedPinnedThreadKeys.size === 0
         ? activeThreads
         : activeThreads.filter((thread) => !collapsedPinnedThreadKeys.has(threadShellKey(thread))),
     folders,
+    topicItems: topicList.items,
     isBranchExpanded: (key: string) => resolveProjectExpanded(projectExpandedById, [key]),
     toggleBranch: (key: string) =>
       setProjectExpanded([key], !resolveProjectExpanded(projectExpandedById, [key])),
@@ -1271,6 +1303,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     reportFailure: false,
   });
 
+  const removeThreadFromTopic = useRemoveThreadFromTopic();
+
   const { copyToClipboard: copyPathToClipboard } = useCopyToClipboard<{ path: string }>({
     onError: (error) => {
       toastManager.add(
@@ -1323,6 +1357,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   );
 
   const [sidebarMode] = useSidebarMode();
+  const [groupBy, setGroupBy] = useSidebarGroupBy();
+  const { collapsedTopicKeys, toggleTopic } = useCollapsedTopicKeys();
   // Chats are not in a project, so the project scope has nothing to say; it stays stored for later.
   const chatsOnly = sidebarMode === "chat";
   const viewFilterActive = !isDefaultThreadListFilter(viewFilter);
@@ -1841,6 +1877,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     visiblePinnedThreads,
     listedActiveThreads,
     folders,
+    topicItems,
     isBranchExpanded,
     toggleBranch,
     toggleFolderShowAll,
@@ -1880,6 +1917,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     viewFilterActive,
     mode: sidebarMode,
     scratchProjectKeys,
+    groupBy,
+    collapsedTopicKeys,
   });
 
   const hasPinnedSection =
@@ -2610,7 +2649,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     });
   };
 
-  const hasProjectFolders = folders.length > 0;
+  const hasFoldersOrTopics = folders.length > 0 || topicItems.length > 0;
 
   const sidebarListItemsFresh = ((): readonly SidebarListItem[] => {
     const rowsOf = (
@@ -2625,7 +2664,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
 
     // Boring mode keeps a pinned open project or one the user filtered to, so it can start a thread.
     if (
-      !hasProjectFolders &&
+      !hasFoldersOrTopics &&
       pinnedThreads.length +
         activeThreads.length +
         workingThreads.length +
@@ -2700,6 +2739,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           `${folder.key}:${folder.canShowLess}:${folder.threads.map(threadShellKey).join(",")}`,
       )
       .join("\n"),
+    topicItems
+      .map((item) =>
+        item.kind === "topic" ? `${item.key}:${item.collapsed}:${item.count}` : "thread",
+      )
+      .join(","),
     visibleDraftSessionCount,
     routeDraftIdForRows ?? "",
   ].join("\0");
@@ -3552,6 +3596,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 canShareWithGuestAtom(threadRef.environmentId),
               ),
               canTurnIntoProject: canTurnThreadIntoProject(threadRef),
+              hasTopic: thread.topic != null,
+              canRemoveFromTopic: readEnvironmentScope(
+                threadRef.environmentId,
+                AuthOrchestrationOperateScope,
+              ),
               canRename: !fromSearch,
               supports: {
                 settlement: configLoaded,
@@ -3723,6 +3772,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             return;
           }
 
+          case "remove-from-topic":
+            await removeThreadFromTopic(threadRef);
+
+            return;
           case "mark-unread":
             markThreadUnread(threadRef);
 
@@ -4055,6 +4108,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     environments={environments}
                     active={viewFilterActive}
                     onReset={resetViewFilters}
+                    groupBy={groupBy}
+                    onGroupByChange={setGroupBy}
                   />
                 ) : null
               }
@@ -4413,7 +4468,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           {/* A scope can hide every active thread; say so even when its project still has settled ones. */}
           {sidebarLens === "threads" &&
           !isSearchingThreads &&
-          !hasProjectFolders &&
+          !hasFoldersOrTopics &&
           visibleDraftSessionCount === 0 &&
           pinnedThreads.length +
             activeThreads.length +
@@ -4747,6 +4802,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             );
                           }
                         }
+
+                        items.push(
+                          ...renderSidebarTopicRows({
+                            topicItems,
+                            recentsLabel: hasPinnedSection
+                              ? gt("Recents", { $context: "sidebar section" })
+                              : null,
+                            renderThreadRow,
+                            toggleTopic,
+                          }),
+                        );
 
                         continue;
                       }

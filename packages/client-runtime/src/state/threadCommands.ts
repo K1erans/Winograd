@@ -522,6 +522,21 @@ export function createThreadEnvironmentAtoms<R, E>(
           `history:${JSON.stringify([environmentId, input.threadId])}`,
       },
     }),
+    renameTopic: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:commands:thread:rename-topic",
+      tag: WS_METHODS.threadTopicsRename,
+      scheduler,
+      concurrency: {
+        mode: "serial",
+        key: ({ environmentId, input }) => JSON.stringify([environmentId, "topic", input.topicId]),
+      },
+    }),
+    removeThreadFromTopic: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:commands:thread:remove-from-topic",
+      tag: WS_METHODS.threadTopicsRemoveThread,
+      scheduler,
+      concurrency,
+    }),
     uploadFeedback: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:commands:thread:upload-feedback",
       tag: WS_METHODS.providerUploadFeedback,

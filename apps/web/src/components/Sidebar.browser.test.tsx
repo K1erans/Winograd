@@ -40,7 +40,7 @@ import type { Project } from "../types";
 import Sidebar from "./Sidebar";
 import { THREAD_JUMP_HINT_SHOW_DELAY_MS } from "./Sidebar.logic";
 import { SortableThreadRow } from "./sidebar/SidebarThreadRow";
-import { setSidebarMode } from "./sidebar/sidebarViewFilter";
+import { setSidebarGroupBy, setSidebarMode } from "./sidebar/sidebarViewFilter";
 import { SidebarProvider, useSidebar } from "./ui/sidebar";
 import { AsyncResult } from "effect/reactivity";
 
@@ -50,6 +50,11 @@ function contextMenuApi(show: LocalApi["contextMenu"]["show"]): LocalApi {
 
   // SAFETY: these sidebar tests only reach the local API's context menu.
   return api as LocalApi;
+}
+
+function groupByProject() {
+  setSidebarGroupBy("project");
+  onTestFinished(() => window.localStorage.removeItem("t3code:sidebar:group-by"));
 }
 
 vi.mock(import("../state/olderSettledShelf"), async (original) => {
@@ -260,6 +265,7 @@ describe("sidebar mode", () => {
 // regression: #41549 a grouped project's folder New thread went to the primary copy
 describe("sidebar project folder new thread", () => {
   it("starts in the copy of the viewed thread, as the new-thread shortcut does", async () => {
+    groupByProject();
     using stack = new DisposableStack();
     const previousSettings = getClientSettings();
     stack.defer(() => __setClientSettingsForTests(previousSettings));
@@ -882,6 +888,7 @@ describe("sidebar settled pagination", () => {
 
 describe("sidebar view", () => {
   async function renderSidebarView(threads: readonly ReturnType<typeof makeThreadFixture>[]) {
+    groupByProject();
     const previousSettings = getClientSettings();
     onTestFinished(() => __setClientSettingsForTests(previousSettings));
     __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
