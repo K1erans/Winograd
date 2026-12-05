@@ -15,6 +15,9 @@ Shared vocabulary across T3 Code. Architecture and lifecycle constraints belong 
 | Thread         | The durable conversation and work history for a project. Survives provider process exits.         |
 | Turn           | One user-to-agent cycle (a run). Provider work can end before checkpoint and diff work settles.   |
 | Topic          | Two or more threads in one environment working toward the same goal, regardless of project.       |
+| Chat           | A thread with no project. Not a project thread that happens to only talk.                         |
+| Work thread    | A project thread that has changed files at least once. It stays one even if the changes revert.   |
+| Discussion     | A project thread that has never changed files, such as planning, questions, or orchestration.     |
 | T3 home        | The base data directory. Runtime state normally lives under its `userdata` directory.             |
 
 ## Orchestration
