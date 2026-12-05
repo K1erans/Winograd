@@ -1741,6 +1741,14 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     );
   });
 
+  it("signs without passkey entitlements when Clerk is configured but passkeys are not", () => {
+    assert.isUndefined(
+      resolveMacPasskeySigningConfiguration({
+        T3CODE_CLERK_PUBLISHABLE_KEY: "pk_test_ZXhhbXBsZS5jbGVyay5hY2NvdW50cy5kZXYk",
+      }),
+    );
+  });
+
   it("normalizes explicit macOS passkey RP domains and renders required entitlements", () => {
     const configuration = requirePasskeyConfiguration({
       T3CODE_APPLE_TEAM_ID: "ABC1234567",

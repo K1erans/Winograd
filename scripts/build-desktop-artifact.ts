@@ -1353,12 +1353,16 @@ export function resolveMacPasskeySigningConfiguration(
   if (!configuredRpDomains && !publishableKey) return undefined;
 
   const teamId = env.T3CODE_APPLE_TEAM_ID?.trim().toUpperCase() ?? "";
+  const provisioningProfilePath = env.T3CODE_MACOS_PROVISIONING_PROFILE?.trim() ?? "";
+
+  // A Clerk key alone enables sign-in, not passkeys: the team ID and profile opt in.
+  if (!configuredRpDomains && teamId.length === 0 && provisioningProfilePath.length === 0) {
+    return undefined;
+  }
 
   if (!APPLE_TEAM_ID_PATTERN.test(teamId)) {
     throw new InvalidAppleTeamIdError({ teamId });
   }
-
-  const provisioningProfilePath = env.T3CODE_MACOS_PROVISIONING_PROFILE?.trim() ?? "";
 
   if (provisioningProfilePath.length === 0) {
     throw new MissingMacPasskeyProvisioningProfileError();

@@ -662,7 +662,9 @@ jobs:
               export APPLE_API_KEY="$key_path"
 
               # The team ID and profile only sign passkey entitlements, which need Clerk.
-              if [[ -n "$T3CODE_CLERK_PUBLISHABLE_KEY$T3CODE_CLERK_PASSKEY_RP_DOMAINS" ]]; then
+              # Clerk alone still signs in without passkeys; setting either one opts in.
+              if [[ -n "$T3CODE_CLERK_PUBLISHABLE_KEY$T3CODE_CLERK_PASSKEY_RP_DOMAINS" ]] \
+                && [[ -n "$APPLE_TEAM_ID$MACOS_PROVISIONING_PROFILE$T3CODE_CLERK_PASSKEY_RP_DOMAINS" ]]; then
                 if ! has_all "$APPLE_TEAM_ID" "$MACOS_PROVISIONING_PROFILE"; then
                   echo "macOS passkeys are configured, but APPLE_TEAM_ID or MACOS_PROVISIONING_PROFILE is missing." >&2
                   exit 1
