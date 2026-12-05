@@ -2234,30 +2234,24 @@ export function deriveMessagesTimelineRows(
     timelineEntries.findLastIndex((entry) => timelineEntryRunId(entry) === endedRunId) >=
       activeTurnHeaderIndex;
 
-  const appendWorkingRow = () => {
-    if (compactionOnlyRunFinished || zenAnswerLanded) return;
+  const buildWorkingRow = (): Extract<MessagesTimelineRow, { kind: "working" }> | null => {
+    if (
+      !input.isWorking ||
+      compactionOnlyRunFinished ||
+      zenAnswerLanded ||
+      (runningCompactionRunId !== null && activeCompactionRunId === null)
+    ) {
+      return null;
+    }
 
-    if (runningCompactionRunId !== null && activeCompactionRunId === null) return;
-    nextRows.push(
-      activeCompactionRunId !== null
-        ? {
-            kind: "working",
-            id: "working-indicator-row",
-            createdAt:
-              (compactsOnReturn ? undefined : resumeCompactionEntry?.entry.createdAt) ??
-              input.activeTurnStartedAt ??
-              null,
-            compacting: true as const,
-          }
-        : {
-            kind: "working",
-            id: "working-indicator-row",
-            createdAt:
-              (compactsOnReturn ? undefined : resumeCompactionEntry?.entry.createdAt) ??
-              input.activeTurnStartedAt ??
-              null,
-          },
-    );
+    const createdAt =
+      (compactsOnReturn ? undefined : resumeCompactionEntry?.entry.createdAt) ??
+      input.activeTurnStartedAt ??
+      null;
+
+    return activeCompactionRunId !== null
+      ? { kind: "working", id: "working-indicator-row", createdAt, compacting: true }
+      : { kind: "working", id: "working-indicator-row", createdAt };
   };
 
   let hasActivityRow = false;
@@ -2294,10 +2288,6 @@ export function deriveMessagesTimelineRows(
 
     if (!timelineEntry) {
       continue;
-    }
-
-    if (input.isWorking && index === activeTurnHeaderIndex) {
-      appendWorkingRow();
     }
 
     if (timelineEntry.id === activeWorkPlacementEntryId) {
@@ -2785,29 +2775,21 @@ export function deriveMessagesTimelineRows(
       (row) => row.kind === "message" && row.message.role === "user",
     );
 
-    const workingRowIndex = setupOwnsWorkingSlot
-      ? nextRows.findIndex((row) => row.kind === "working")
-      : -1;
-
-    if (workingRowIndex >= 0) {
-      nextRows.splice(workingRowIndex + 1, 0, setupRow);
-    } else {
-      const insertAt = firstUserRowIndex >= 0 ? firstUserRowIndex + 1 : nextRows.length;
-      nextRows.splice(
-        insertAt,
-        0,
-        ...(setupOwnsWorkingSlot
-          ? [
-              {
-                kind: "working",
-                id: "working-indicator-row",
-                createdAt: input.worktreeSetup.startedAt,
-              } as const,
-              setupRow,
-            ]
-          : [setupRow]),
-      );
-    }
+    const insertAt = firstUserRowIndex >= 0 ? firstUserRowIndex + 1 : nextRows.length;
+    nextRows.splice(
+      insertAt,
+      0,
+      ...(setupOwnsWorkingSlot
+        ? [
+            setupRow,
+            {
+              kind: "working",
+              id: "working-indicator-row",
+              createdAt: input.worktreeSetup.startedAt,
+            } as const,
+          ]
+        : [setupRow]),
+    );
   }
 
   const latestTimelineEntry = timelineEntries.at(-1);
@@ -2817,11 +2799,8 @@ export function deriveMessagesTimelineRows(
     latestTimelineEntry.message.role === "assistant" &&
     latestTimelineEntry.message.streaming;
 
-  const hasWorkingRow = nextRows.some((row) => row.kind === "working");
-
-  if (input.isWorking && !hasWorkingRow && activeTurnHeaderIndex === timelineEntries.length) {
-    appendWorkingRow();
-  }
+  // The working row trails the timeline so the latest activity always sits under it.
+  const tailWorkingRow = nextRows.some((row) => row.kind === "working") ? null : buildWorkingRow();
 
   if (
     input.isWorking &&
@@ -2864,7 +2843,7 @@ export function deriveMessagesTimelineRows(
           createdAt: input.activeTurnStartedAt ?? null,
           label: waitingOnSubagentsLabel(waitingOn, resolve),
         });
-      } else if (!nextRows.some((row) => row.kind === "working")) {
+      } else if (tailWorkingRow === null && !nextRows.some((row) => row.kind === "working")) {
         nextRows.push({
           kind: "thinking",
           id: LIVE_ACTIVITY_ROW_ID,
@@ -2873,6 +2852,8 @@ export function deriveMessagesTimelineRows(
       }
     }
   }
+
+  if (tailWorkingRow !== null) nextRows.push(tailWorkingRow);
 
   const result = attachTrailingToolGroupsToAssistant(
     attachCreatedThreadSummaries(nextRows, timelineEntries, collapsedFoldMemberIds),
