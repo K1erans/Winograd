@@ -84,6 +84,21 @@ const modelSelection = {
   model: "gpt-5.4",
 } as const;
 
+/** The flag on the shell list, the single-thread shell and the full projection. */
+const changedFilesOnShellPaths = Effect.fn("changedFilesOnShellPaths")(function* (
+  threadId: ThreadId,
+) {
+  const store = yield* ProjectionStore.ProjectionStoreV2;
+
+  return [
+    (yield* store.getShellSnapshot()).threads.find((thread) => thread.id === threadId)
+      ?.hasChangedFiles,
+    (yield* store.getThreadShell(threadId))?.hasChangedFiles,
+    ProjectionStore.threadShellFromProjection(yield* store.getThreadProjection(threadId))
+      .hasChangedFiles,
+  ];
+});
+
 it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
   it.effect.each([false, true])(
     "captures without decoding history or losing newer delegated completion, ref lookup fails=%s",
@@ -2116,6 +2131,89 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
             { label: "root", files: ["vendor/lib"] },
           ],
         );
+      }),
+    ),
+  );
+
+  it.effect("keeps a thread that changed files flagged after a rewind and another turn", () =>
+    withTrackedRepositories("capture-rewound-work", (thread) =>
+      Effect.gen(function* () {
+        const store = yield* ProjectionStore.ProjectionStoreV2;
+        const { root } = thread;
+        yield* thread.initRepository(root);
+        yield* thread.turn(1, thread.write(`${root}/README.md`, "# one\n"));
+        assert.deepEqual(yield* changedFilesOnShellPaths(thread.threadId), [true, true, true]);
+
+        // The rewind to before turn 1, as CheckpointRollbackService commits it.
+        const rewoundAt = yield* DateTime.now;
+
+        const { checkpoints, runs } = yield* store.getThreadRecords(thread.threadId, [
+          "checkpoints",
+          "runs",
+        ]);
+
+        yield* Effect.forEach(
+          checkpoints.filter((checkpoint) => checkpoint.ordinalWithinScope > 0),
+          (checkpoint) =>
+            store.apply({
+              id: EventId.make(`event:capture-rewound-work:stale:${checkpoint.id}`),
+              type: "checkpoint.captured",
+              threadId: thread.threadId,
+              nodeId: checkpoint.nodeId,
+              providerInstanceId,
+              occurredAt: rewoundAt,
+              payload: { ...checkpoint, status: "stale" },
+            }),
+        );
+        yield* Effect.forEach(runs, (run) =>
+          store.apply({
+            id: EventId.make(`event:capture-rewound-work:rolled-back:${run.id}`),
+            type: "run.updated",
+            threadId: thread.threadId,
+            runId: run.id,
+            providerInstanceId,
+            occurredAt: rewoundAt,
+            payload: { ...run, status: "rolled_back", completedAt: rewoundAt },
+          }),
+        );
+        yield* Effect.forEach(
+          checkpoints.filter((checkpoint) => checkpoint.ordinalWithinScope > 0),
+          (checkpoint) => thread.git(root, "update-ref", "-d", checkpoint.ref),
+        );
+        yield* thread.write(`${root}/README.md`, "# start\n");
+
+        // Turn 2 rebaselines the stale checkpoint turn 1 recorded, which drops its files.
+        assert.deepInclude(yield* thread.turn(2, Effect.void), {
+          type: "checkpoint",
+          label: "root",
+          ordinal: 1,
+          run: false,
+          status: "ready",
+          files: [],
+        });
+        assert.deepEqual(yield* changedFilesOnShellPaths(thread.threadId), [true, true, true]);
+      }),
+    ),
+  );
+
+  it.effect("flags a thread whose only changed files are in a tracked repository", () =>
+    withTrackedRepositories("capture-repository-work", (thread) =>
+      Effect.gen(function* () {
+        const { root } = thread;
+        yield* thread.initRepository(`${root}/api`);
+        yield* Ref.set(thread.folders, [
+          { name: "api", path: `${root}/api`, isGitRepository: true },
+        ]);
+
+        yield* thread.turn(1, Effect.void);
+        assert.deepEqual(yield* changedFilesOnShellPaths(thread.threadId), [
+          undefined,
+          undefined,
+          undefined,
+        ]);
+
+        yield* thread.turn(2, thread.write(`${root}/api/README.md`, "# api\n"));
+        assert.deepEqual(yield* changedFilesOnShellPaths(thread.threadId), [true, true, true]);
       }),
     ),
   );
