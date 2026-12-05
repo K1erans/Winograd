@@ -1434,8 +1434,10 @@ export const ProjectSettingsOverrides = Schema.Struct({
     Schema.Record(ProviderInstanceId, ProjectProviderInstanceOverride),
   ),
   skillToggles: Schema.optionalKey(ProviderSkillToggles),
+  /** True once someone confirmed that a message from New may start coding tasks here. */
+  codingConfirmed: Schema.optionalKey(Schema.Boolean),
 } satisfies Record<
-  ProjectScopedServerSettingKey | "providerInstances" | "skillToggles",
+  ProjectScopedServerSettingKey | "providerInstances" | "skillToggles" | "codingConfirmed",
   Schema.Top
 >);
 

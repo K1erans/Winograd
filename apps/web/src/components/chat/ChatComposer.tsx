@@ -232,7 +232,7 @@ import {
 } from "./ComposerAttachmentStrip";
 import { CollapsedComposerStopAction, ComposerPrimaryActions } from "./ComposerPrimaryActions";
 import { ComposerFooterPrimaryActions } from "./ComposerFooterControls";
-import { ComposerProjectRouteToggle } from "./ComposerProjectRouteToggle";
+import { ComposerProjectChip } from "./ComposerProjectChip";
 import { ComposerPendingUserInputPanel } from "./ComposerPendingUserInputPanel";
 import { resolveComposerMenuActiveItemId } from "./composerMenuHighlight";
 import { buildPullRequestReferenceContext } from "../pullRequest/pullRequestDetail.logic";
@@ -4704,7 +4704,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     onToggleKeepFullHistory={props.onToggleKeepFullHistory}
                   >
                     {props.projectRouteKey !== null && multipleModelSelections === null ? (
-                      <ComposerProjectRouteToggle
+                      <ComposerProjectChip
                         environmentId={environmentId}
                         routeKey={props.projectRouteKey}
                       />

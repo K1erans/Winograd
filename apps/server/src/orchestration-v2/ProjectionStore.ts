@@ -1937,6 +1937,17 @@ function pendingRuntimeRequestSummary(
 ): OrchestrationV2PendingRuntimeRequestSummary | null {
   if (request === null) return null;
 
+  // Older clients decode shells strictly, so the new kind reads as the user's own question.
+  if (request.kind === "coding_confirmation") {
+    return {
+      id: request.id,
+      kind: "user_input",
+      createdAt: request.createdAt,
+      blocking: true,
+      userOnly: true,
+    };
+  }
+
   return {
     id: request.id,
     kind: request.kind,

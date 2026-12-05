@@ -4,15 +4,15 @@ Use a separate thread for each task. Choose **New worktree** when a task needs i
 
 ## Start a thread
 
-- **Web and desktop**: **New** at the top of the sidebar opens the project picker when you have multiple open projects; each project in the sidebar also has its own new-thread button. `Shift`-click to start in the current project. To reuse an existing worktree, choose **New thread in this worktree** from the branch toolbar.
+- **Web and desktop**: **New** at the top of the sidebar (`mod+n`) opens a draft, and your first message decides where it starts: a project or a chat. See [Where New starts](./chat-routing.md). Each project in the sidebar also has its own new-thread button, and `Shift`-click on **New** starts in the current project. To reuse an existing worktree, choose **New thread in this worktree** from the branch toolbar.
 - **Mobile**: **New thread** uses the current, filtered, or last-opened project. Disable **Settings → General → Use last project** to pick every time.
 - **Defaults**: New threads inherit your last model and mode unless the project sets its own model default.
 
 ### Start without a project
 
-Threads don't require a project. Switch the sidebar to **Chat** and click **New**, pick **No project**, or press `mod+alt+n` on web/desktop to start a scratch thread in `~/.t3/scratch/<date>-<slug>-<id>`.
+Threads don't require a project. Press `mod+alt+n` on web/desktop, or set the chip beside the composer to **No project**, to start a chat in a scratch folder at `~/.t3/scratch/<date>-<slug>-<id>`.
 
-- [Chat routing](./chat-routing.md) can pick the project for a New chat for you, if you turn it on.
+- [Where New starts](./chat-routing.md) explains how a plain **New** picks between a chat and a project.
 - Deleting a scratch thread leaves its folder on disk.
 - Coding controls are hidden: Git branch, worktree, diff, terminal, open-in-editor, and project scripts. **Files** stays available. Scratch threads are unavailable if your T3 data directory itself is inside a Git repo.
 - Choose **Turn into project** from the thread menu to promote the folder into a real project in place, then **Initialize Git** if needed.
@@ -45,18 +45,15 @@ While a thread runs, or waits on subagents, watched PRs, or monitors, it leaves 
 
 **Scheduled** at the top of the sidebar swaps the thread list for your scheduled tasks and webhooks; click it again to go back. It lists them with failures marked and the time until each next run. Click one to open it in **Settings → Scheduled tasks**.
 
-### Chat and Work (web/desktop)
-
-The toggle next to the app name switches the sidebar between **Chat**, your threads started with **No project**, and **Work**, your project threads. **New** starts a thread of the kind you're looking at; `mod+alt+n` always starts a chat. Opening a thread of the other kind, from **Needs a look**, search, or anywhere else, switches the sidebar to match. The choice is remembered on this device, and the command palette has **Switch to Chat** and **Switch to Work**.
-
 ### Filter the thread list (web/desktop)
 
-The filter button next to **Search** narrows the list without changing how it is grouped, in both Chat and Work:
+Chats and project threads share one list. The filter button next to **Search** narrows it without changing how it is grouped:
 
+- **Show**: **Everything** is the usual list. **Chats** shows only threads started without a project, and **Projects** only threads that belong to a project. The command palette has **Show chats in sidebar**, **Show projects in sidebar**, and **Show everything in sidebar**.
 - **Status**: **Active** is the usual list. **Needs you**, **Working**, and **Settled** show only those threads, and **All** opens the Snoozed and Settled sections too.
 - **Last activity**, **Machine** (with more than one connected), and **Scheduled runs** hide older threads, other machines' threads, or threads your scheduled tasks started. Scheduled runs from before this version of T3 Code stay listed.
 
-Filters are remembered on this device. A dot on the button means one is on, and a line at the end of the list counts the threads it hides, with **Reset**. The thread you have open is never hidden, and **Needs a look** and search ignore these filters. Resetting filters leaves Chat or Work as it is. The command palette also has **Reset sidebar filters**.
+Filters are remembered on this device. A dot on the button means one is on, and a line at the end of the list counts the threads it hides, with **Reset**. The thread you have open is never hidden, and **Needs a look** and search ignore these filters. The command palette also has **Reset sidebar filters**.
 
 ## Settle, snooze, and archive
 

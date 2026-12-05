@@ -22,6 +22,18 @@ import {
 } from "../ui/menu";
 import { SidebarHeaderIconButton } from "./SidebarThreadHeader";
 
+const SHOW_OPTIONS = [
+  { value: "everything", label: msg("Everything") },
+  {
+    value: "chats",
+    label: msg("Chats", { $context: "sidebar filter, threads without a project" }),
+  },
+  {
+    value: "projects",
+    label: msg("Projects", { $context: "sidebar filter, threads that belong to a project" }),
+  },
+] as const satisfies ReadonlyArray<{ value: ThreadListFilter["show"]; label: unknown }>;
+
 const STATUS_OPTIONS = [
   { value: "active", label: msg("Active", { $context: "sidebar filter, threads still in play" }) },
   { value: "needs-you", label: msg("Needs you") },
@@ -96,8 +108,10 @@ function FilterRadioSubmenu<Value extends string>({
         >
           {options.map((option) => (
             <MenuRadioItem key={option.value} value={option.value}>
-              <span className="min-w-0 flex-1 truncate">{option.label}</span>
-              <MenuRadioItemIndicator />
+              <span className="flex min-w-0 items-center gap-2">
+                <span className="min-w-0 flex-1 truncate">{option.label}</span>
+                <MenuRadioItemIndicator />
+              </span>
             </MenuRadioItem>
           ))}
         </MenuRadioGroup>
@@ -126,6 +140,7 @@ export function SidebarViewFilterMenu({
   const gt = useGT();
   const resolve = useMessages();
 
+  const showOptions = resolveOptions(SHOW_OPTIONS, resolve);
   const statusOptions = resolveOptions(STATUS_OPTIONS, resolve);
   const lastActivityOptions = resolveOptions(LAST_ACTIVITY_OPTIONS, resolve);
   const scheduledRunsOptions = resolveOptions(SCHEDULED_RUNS_OPTIONS, resolve);
@@ -161,6 +176,12 @@ export function SidebarViewFilterMenu({
         </span>
       </MenuTrigger>
       <MenuPopup align="start" side="bottom" className="w-[min(18rem,var(--available-width))]">
+        <FilterRadioSubmenu
+          label={gt("Show", { $context: "sidebar filter, what the thread list includes" })}
+          value={filter.show}
+          options={showOptions}
+          onChange={(show) => onFilterChange({ ...filter, show })}
+        />
         <FilterRadioSubmenu
           label={gt("Status", { $context: "sidebar filter, thread status" })}
           value={filter.status}

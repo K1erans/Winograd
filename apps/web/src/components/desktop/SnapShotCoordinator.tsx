@@ -27,7 +27,9 @@ import { scopedProjectKey } from "@t3tools/client-runtime/environment";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { getClientSettings, useClientSettings } from "../../hooks/useSettings";
-import { readThreadShell } from "../../state/entities";
+import { readThreadShell, useProject } from "../../state/entities";
+import { isScratchProject } from "@t3tools/client-runtime/state/projects";
+import { useScratchProject } from "../../hooks/useScratchProject";
 import { resolveThreadActionProjectRef } from "../../lib/chatThreadActions";
 import {
   beginSnapShotAnimation,
@@ -285,14 +287,33 @@ export function SnapShotCoordinator() {
       })
     : null;
 
+  const currentProjectRecord = useProject(
+    currentProject
+      ? { environmentId: currentProject.environmentId, projectId: currentProject.projectId }
+      : null,
+  );
+
+  const { scratchWorkspaceRootFor } = useScratchProject();
+
+  // A chat's scratch project is not a place to come back to; New would start there instead of in the user's last project.
+  const rememberableProjectKey =
+    currentProjectKey !== null &&
+    currentProjectRecord !== null &&
+    !isScratchProject(
+      currentProjectRecord,
+      scratchWorkspaceRootFor(currentProjectRecord.environmentId),
+    )
+      ? currentProjectKey
+      : null;
+
   const rememberProject = useEffectEvent((projectKey: string) => {
     if (projectKey !== lastUsedProjectKey) setLastUsedProjectKey(projectKey);
   });
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Persist route changes without overwriting project choices from other tabs.
   useEffect(() => {
-    if (currentProjectKey) rememberProject(currentProjectKey);
-  }, [currentProjectKey]);
+    if (rememberableProjectKey) rememberProject(rememberableProjectKey);
+  }, [rememberableProjectKey]);
 
   const captureSound = useClientSettings((settings) =>
     settings.snapShotPlaySound ? settings.snapShotSound : null,

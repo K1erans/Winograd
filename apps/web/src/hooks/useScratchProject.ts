@@ -1,6 +1,10 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { RegistryContext } from "@effect/atom-react";
-import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import {
+  scopedThreadKey,
+  scopeProjectRef,
+  scopeThreadRef,
+} from "@t3tools/client-runtime/environment";
 import { availableScratchWorkspaceRoot } from "@t3tools/client-runtime/operations/projects";
 import {
   isAtomCommandInterrupted,
@@ -8,6 +12,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
+import type { DraftProjectChoice } from "@t3tools/client-runtime/project-routing";
 import type { EnvironmentId } from "@t3tools/contracts";
 import type { AtomRegistry } from "effect/reactivity";
 import { msg } from "gt-react";
@@ -21,6 +26,7 @@ import {
   usePrimaryEnvironmentId,
 } from "~/state/environments";
 import { projectEnvironment } from "~/state/projects";
+import { draftProjectChoiceAtom } from "~/components/chat/chatViewSend";
 import { type NewThreadHandler, useNewThreadHandler } from "./useHandleNewThread";
 import { Predicate } from "effect";
 
@@ -91,12 +97,25 @@ export function createScratchProjectActions(input: {
     return null;
   };
 
-  const startScratchThread = async (environmentId: EnvironmentId) => {
+  const startScratchThread = async (
+    environmentId: EnvironmentId,
+    choice: DraftProjectChoice = { kind: "chat" },
+  ) => {
     const project = await openScratchProject(environmentId);
 
     if (project) {
       await input
         .handleNewThread(scopeProjectRef(project.environmentId, project.id))
+        .then((draft) => {
+          if (draft === null) return;
+
+          input.registry.set(
+            draftProjectChoiceAtom(
+              scopedThreadKey(scopeThreadRef(project.environmentId, draft.threadId)),
+            ),
+            choice,
+          );
+        })
         .catch((cause: unknown) =>
           reportScratchFailure(m(msg("Could not start without a project")), cause),
         );

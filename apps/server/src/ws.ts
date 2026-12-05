@@ -819,6 +819,8 @@ function threadLaunchInputFromRequest(
     launch.initialMessage = initialMessage;
   }
 
+  if (input.codingConfirmation !== undefined) launch.codingConfirmation = input.codingConfirmation;
+
   return launch;
 }
 
@@ -2209,20 +2211,26 @@ export const layerWsRpc = (
             Effect.andThen(
               startup
                 .enqueueCommand(
-                  (command.type === "prepared-run.retry"
-                    ? threadLaunch.retryPreparation(command)
-                    : ThreadMessageIntake.dispatchCommand(
-                        ThreadManagementService.withCreationProvenance(command, {
+                  Match.value(command).pipe(
+                    Match.when({ type: "prepared-run.retry" }, threadLaunch.retryPreparation),
+                    Match.when(
+                      { type: "thread.coding-confirmation.answer" },
+                      threadLaunch.answerCodingConfirmation,
+                    ),
+                    Match.orElse((other) =>
+                      ThreadMessageIntake.dispatchCommand(
+                        ThreadManagementService.withCreationProvenance(other, {
                           createdBy: "user",
-                          creationSource:
-                            "creationSource" in command ? command.creationSource : "web",
+                          creationSource: "creationSource" in other ? other.creationSource : "web",
                         }),
                         {
                           managesProviders:
                             currentSession.scopes.includes(AuthProvidersManageScope),
                         },
-                      )
-                  ).pipe(Effect.provide(intakeContext)),
+                      ),
+                    ),
+                    Effect.provide(intakeContext),
+                  ),
                 )
                 .pipe(
                   Effect.map((result) => ({ sequence: result.sequence })),

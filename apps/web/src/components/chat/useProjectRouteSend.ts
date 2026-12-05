@@ -4,19 +4,21 @@ import { m } from "~/i18n/messages";
 import {
   type EnvironmentId,
   type ModelSelection,
+  type OrchestrationV2CodingConfirmation,
   type ProjectId,
   type ProjectRouteResult,
   type RuntimeMode,
   type ThreadId,
 } from "@t3tools/contracts";
+import { selectProjectGroupingSettings } from "@t3tools/client-runtime/state/project-grouping";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   type ProjectRouteNotice,
-  type ProjectRoutePlan,
-  projectRouteMessage,
+  type ProjectRouteTarget,
   withProjectRoute,
 } from "@t3tools/client-runtime/project-routing";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { useNavigate } from "@tanstack/react-router";
 import { Predicate } from "effect";
 import { newMessageId } from "~/lib/utils";
@@ -31,6 +33,9 @@ import type { ComposerHandleRef } from "../../composerHandleContext";
 import { releaseDraftAttachments } from "../../lib/attachmentUploadQueue";
 import type { buildMessageContext } from "../../lib/composerContextRecords";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
+import { getClientSettings } from "../../hooks/useSettings";
+import { readLastUsedProjectKey, resolveDefaultProjectRef } from "../../hooks/useHandleNewThread";
+import { useUiStateStore } from "../../uiStateStore";
 import { readProject, readProjects } from "../../state/entities";
 import { projectEnvironment } from "../../state/projects";
 import { threadEnvironment } from "../../state/threads";
@@ -58,16 +63,31 @@ import type { useLocalDispatchState } from "./useLocalDispatchState";
 // A transport guard: the server bounds Jev itself, this only keeps a lost connection from holding a send.
 const ROUTE_REQUEST_TIMEOUT_MS = 6_000;
 
-export type ProjectsRoutePlan = Extract<ProjectRoutePlan, { readonly kind: "projects" }>;
+/** A project the app may start a New chat in: in this environment, real, not archived. */
+export function isRoutableProject(project: EnvironmentProject, environmentId: EnvironmentId) {
+  return (
+    project.environmentId === environmentId && project.isScratch !== true && !project.archivedAt
+  );
+}
 
-/** The client's usable projects in an environment: real, not archived. */
+function routableProjects(environmentId: EnvironmentId) {
+  return readProjects().filter((project) => isRoutableProject(project, environmentId));
+}
+
 export function knownRoutableProjectIds(environmentId: EnvironmentId): Set<ProjectId> {
-  return new Set(
-    readProjects().flatMap((project) =>
-      project.environmentId === environmentId && project.isScratch !== true && !project.archivedAt
-        ? [project.id]
-        : [],
-    ),
+  return new Set(routableProjects(environmentId).map((project) => project.id));
+}
+
+/** The project a New click would have chosen in this environment: the last used, else the first in sidebar order. */
+export function readFallbackProjectId(environmentId: EnvironmentId): ProjectId | null {
+  return (
+    resolveDefaultProjectRef(
+      routableProjects(environmentId),
+      useUiStateStore.getState().projectOrder,
+      readLastUsedProjectKey(),
+      true,
+      selectProjectGroupingSettings(getClientSettings()),
+    )?.projectId ?? null
   );
 }
 
@@ -77,14 +97,24 @@ const NOTICE_DESCRIPTIONS = {
   unavailable: msg("Jev couldn't pick a project in time."),
 } satisfies Record<ProjectRouteNotice, ReturnType<typeof msg>>;
 
-export function notifyProjectRouteNotice(notice: ProjectRouteNotice) {
+/** Why Jev did not decide: the message went to a chat, or to the project named by `startedIn`. */
+export function notifyProjectRouteNotice(notice: ProjectRouteNotice, startedIn: string | null) {
   toastManager.add(
     stackedThreadToast({
       type: "info",
-      title: m(msg("Sent as a chat")),
+      title:
+        startedIn === null
+          ? m(msg("Sent as a chat"))
+          : m(msg("Started in {project}", { project: startedIn })),
       description: m(NOTICE_DESCRIPTIONS[notice]),
     }),
   );
+}
+
+export interface ProjectSendTarget extends ProjectRouteTarget {
+  readonly runtimeMode: RuntimeMode;
+  /** Set while the project is unconfirmed: the thread's first turn waits for the user's answer. */
+  readonly codingConfirmation?: OrchestrationV2CodingConfirmation;
 }
 
 interface ProjectRouteSendInput {
@@ -95,7 +125,6 @@ interface ProjectRouteSendInput {
   readonly composerDraftTarget: ComposerThreadTarget;
   readonly composerRef: ComposerHandleRef;
   readonly promptRef: { current: string };
-  readonly runtimeMode: RuntimeMode;
   readonly resetLocalDispatch: ReturnType<typeof useLocalDispatchState>["resetLocalDispatch"];
   readonly setThreadError: (threadId: ThreadId | null, error: string | null) => void;
 }
@@ -114,7 +143,6 @@ export function useProjectRouteSend(input: ProjectRouteSendInput) {
     composerDraftTarget,
     composerRef,
     promptRef,
-    runtimeMode,
     resetLocalDispatch,
     setThreadError,
   } = input;
@@ -132,10 +160,7 @@ export function useProjectRouteSend(input: ProjectRouteSendInput) {
   const { sendInFlight: sendInFlightRef, uncertainSubmissions: uncertainSubmissionsRef } =
     draftSendState(routeThreadKey);
 
-  const requestRoute = async (text: string): Promise<ProjectRouteResult> => {
-    const message = projectRouteMessage(text);
-
-    if (message === null) return { matches: [] };
+  const requestRoute = async (message: string): Promise<ProjectRouteResult> => {
     appAtomRegistry.set(pendingAtom, true);
 
     const result = await routeProjects(
@@ -150,7 +175,8 @@ export function useProjectRouteSend(input: ProjectRouteSendInput) {
 
   const sendToProjects = async ({
     threadId,
-    plan,
+    targets,
+    notice,
     modelSelection,
     messageText,
     sendSnapshot,
@@ -163,7 +189,10 @@ export function useProjectRouteSend(input: ProjectRouteSendInput) {
     draftChangedDuringPreparation,
   }: {
     readonly threadId: ThreadId;
-    readonly plan: ProjectsRoutePlan;
+    /** Best first; the first one opens. */
+    readonly targets: readonly [ProjectSendTarget, ...ProjectSendTarget[]];
+    /** Why Jev did not decide, reported once a thread started. */
+    readonly notice: ProjectRouteNotice | null;
     readonly modelSelection: ModelSelection;
     readonly messageText: string;
     readonly sendSnapshot: ComposerSendSnapshot;
@@ -179,7 +208,7 @@ export function useProjectRouteSend(input: ProjectRouteSendInput) {
     readonly draftChangedDuringPreparation: () => boolean;
   }) => {
     const { attachments: attachmentsSnapshot } = sendSnapshot;
-    const matches = [plan.primary, ...plan.others];
+    const [primary] = targets;
     const startedThreadIds = new Map<ProjectId, ThreadId>();
     let clearedDraft = false;
     let canRestoreDraft = () => false;
@@ -232,9 +261,9 @@ export function useProjectRouteSend(input: ProjectRouteSendInput) {
       setThreadError(threadId, null);
 
       await Promise.all(
-        matches.map(async (match) => {
+        targets.map(async (target) => {
           const projectTitle =
-            readProject(scopeProjectRef(environmentId, match.projectId))?.title ??
+            readProject(scopeProjectRef(environmentId, target.projectId))?.title ??
             m(msg("this project"));
 
           const used: ThreadId[] = [];
@@ -243,7 +272,7 @@ export function useProjectRouteSend(input: ProjectRouteSendInput) {
             retryKey: JSON.stringify([
               "project-route",
               routeThreadKey,
-              match.projectId,
+              target.projectId,
               messageText,
               // Context IDs survive draft restoration and attachment re-uploads.
               context?.records.map((record) => record.contextId) ?? [],
@@ -264,19 +293,23 @@ export function useProjectRouteSend(input: ProjectRouteSendInput) {
                     attachments,
                     ...withMessageContext({
                       text: messageText,
-                      context: withProjectRoute(context, match.score),
+                      context:
+                        target.route.kind === "jev"
+                          ? withProjectRoute(context, target.route.score)
+                          : context,
                     }),
                   },
                   modelSelection,
                   titleSeed: title,
-                  runtimeMode,
+                  runtimeMode: target.runtimeMode,
                   interactionMode: DEFAULT_INTERACTION_MODE,
+                  codingConfirmation: target.codingConfirmation,
                   bootstrap: {
                     createThread: {
-                      projectId: match.projectId,
+                      projectId: target.projectId,
                       title,
                       modelSelection,
-                      runtimeMode,
+                      runtimeMode: target.runtimeMode,
                       interactionMode: DEFAULT_INTERACTION_MODE,
                       branch: null,
                       worktreePath: null,
@@ -293,22 +326,35 @@ export function useProjectRouteSend(input: ProjectRouteSendInput) {
           const usedThreadId = used.at(-1);
 
           if (!started || usedThreadId === undefined) return;
-          startedThreadIds.set(match.projectId, usedThreadId);
+          startedThreadIds.set(target.projectId, usedThreadId);
 
-          if (match === plan.primary) navigations.push(openStartedThread(usedThreadId));
+          if (target === primary) navigations.push(openStartedThread(usedThreadId));
         }),
       );
 
       if (startedThreadIds.size === 0) return;
 
-      const bestStarted = matches.flatMap((match) => startedThreadIds.get(match.projectId) ?? []);
+      const bestStarted = targets.flatMap((target) => startedThreadIds.get(target.projectId) ?? []);
 
       if (navigations.length === 0 && bestStarted[0]) {
         navigations.push(openStartedThread(bestStarted[0]));
       }
 
       const alsoStarted =
-        startedThreadIds.size - (startedThreadIds.has(plan.primary.projectId) ? 1 : 0);
+        primary.route.kind !== "jev"
+          ? 0
+          : startedThreadIds.size - (startedThreadIds.has(primary.projectId) ? 1 : 0);
+
+      if (notice !== null) {
+        const startedProject = targets.find((target) => startedThreadIds.has(target.projectId));
+
+        notifyProjectRouteNotice(
+          notice,
+          readProject(
+            scopeProjectRef(environmentId, startedProject?.projectId ?? primary.projectId),
+          )?.title ?? m(msg("this project")),
+        );
+      }
 
       if (alsoStarted > 0) {
         toastManager.add(

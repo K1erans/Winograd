@@ -302,6 +302,7 @@ export function layerWithRegistry<Error>(
     readonly runContinuationWorker?: boolean;
     readonly recoverOnStartup?: boolean;
     readonly continueThreadsAfterServerUpdate?: boolean;
+    readonly serverSettings?: Parameters<typeof ServerSettings.layerTest>[0];
     /** Lets a test hold a projection read open to order concurrent dispatches. */
     readonly wrapProjectionStore?: (
       store: ProjectionStore.ProjectionStoreV2["Service"],
@@ -367,12 +368,15 @@ export function layerWithRegistry<Error>(
   const layerServerSettings = Layer.unwrap(
     Effect.map(ManagedPolicy.fromDocument("/test/policy.json", options.managedPolicy), (policy) =>
       ServerSettings.layerTest(
-        options.continueThreadsAfterServerUpdate === undefined
-          ? { responseStreamingMode: "turn" }
-          : {
-              responseStreamingMode: "turn",
-              continueThreadsAfterServerUpdate: options.continueThreadsAfterServerUpdate,
-            },
+        {
+          ...(options.continueThreadsAfterServerUpdate === undefined
+            ? { responseStreamingMode: "turn" }
+            : {
+                responseStreamingMode: "turn",
+                continueThreadsAfterServerUpdate: options.continueThreadsAfterServerUpdate,
+              }),
+          ...options.serverSettings,
+        },
         policy.summary,
       ),
     ),

@@ -18,6 +18,7 @@ import {
   deriveLatestThreadRun,
   deriveThreadRuntime,
 } from "@t3tools/client-runtime/state/thread-execution";
+import { summarizePendingRuntimeRequest } from "@t3tools/client-runtime/state/thread-requests";
 import * as Option from "effect/Option";
 
 import { scopedThreadKey } from "../lib/scopedEntities";
@@ -93,10 +94,7 @@ function threadDetailToShell(
     latestRunId: latestRun?.runId ?? null,
     activeRunId: runtime?.activeRunId ?? null,
     status: runtime?.status ?? "idle",
-    pendingRuntimeRequest:
-      pendingRequest === null
-        ? null
-        : { id: pendingRequest.id, kind: pendingRequest.kind, createdAt: pendingRequest.createdAt },
+    pendingRuntimeRequest: summarizePendingRuntimeRequest(pendingRequest),
     latestVisibleMessage: null,
     latestUserMessageAt: latestUserMessageAt(projection),
     hasActionableProposedPlan: false,

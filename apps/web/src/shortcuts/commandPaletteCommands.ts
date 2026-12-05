@@ -8,7 +8,6 @@ import {
 } from "../commandPaletteStore";
 import { CommandPaletteUiAction, overlayModeForCommand } from "../components/CommandPalette.logic";
 import { APPEARANCE_OPTIONS, notifyThemeSaveFailure } from "../components/CommandPaletteThemeItems";
-import { setSidebarMode } from "../components/sidebar/sidebarViewFilter";
 import { toggleThemeEditorForTheme } from "../components/settings/themeEditorStore";
 import { toastManager } from "../components/ui/toast";
 import { getThemeSnapshot, setAppearanceMode } from "../hooks/useTheme";
@@ -95,18 +94,6 @@ export function installCommandPaletteCommands(
           ),
           timeout: 1500,
         });
-      },
-      "sidebar.chatMode": (event) => {
-        consume(event);
-
-        if (event.repeat) return;
-        setSidebarMode("chat");
-      },
-      "sidebar.workMode": (event) => {
-        consume(event);
-
-        if (event.repeat) return;
-        setSidebarMode("work");
       },
       "theme.select": (event) => {
         consume(event);

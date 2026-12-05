@@ -19,6 +19,10 @@ Use the **"Applying settings for …"** selector at the top of Settings (web/des
 - **Archive**: Archive finished projects in **Settings → Projects** (mobile: **Settings → Projects → Organize**). Archived projects leave pickers while keeping their threads, settings, and files; unarchive anytime from Settings.
 - Pinning or archiving a project that exists on multiple machines requires all of those machines to be connected.
 
+## Ask before New starts a coding task
+
+The first time a message from **New** would start a coding task in a project, the new thread waits for you to confirm it (see [Where New starts](./chat-routing.md#the-first-coding-task-in-a-project)). With a project selected in **Applying settings for …**, **Coding confirmation** shows **Not confirmed**, **Confirmed**, or **Confirmed for some checkouts**. Click **Reset** to be asked again on the next one.
+
 ## Project icons and multi-repo projects
 
 - **Icons**: In **Settings → Projects**, set an icon, emoji, monogram, or image (applies across checkouts). Without one, T3 Code generates a two-character monogram (or single CJK character) from the project name.

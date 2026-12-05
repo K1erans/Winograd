@@ -1509,6 +1509,26 @@ export function isQueuedProviderThreadPlaceholder(
   );
 }
 
+/** Why a New chat's first message landed in its project. Shown on the coding confirmation card. */
+export const OrchestrationV2CodingConfirmationRoute = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal("jev"),
+    score: Schema.Number.check(Schema.isBetween({ minimum: 0, maximum: 1 })),
+  }),
+  Schema.Struct({ kind: Schema.Literal("last_used") }),
+  Schema.Struct({ kind: Schema.Literal("picked") }),
+]);
+
+export type OrchestrationV2CodingConfirmationRoute =
+  typeof OrchestrationV2CodingConfirmationRoute.Type;
+
+/** Holds a thread's first run until the user confirms coding in its project. */
+export const OrchestrationV2CodingConfirmation = Schema.Struct({
+  route: OrchestrationV2CodingConfirmationRoute,
+});
+
+export type OrchestrationV2CodingConfirmation = typeof OrchestrationV2CodingConfirmation.Type;
+
 export const OrchestrationV2RuntimeRequest = Schema.Struct({
   id: RuntimeRequestId,
   nodeId: NodeId,
@@ -1516,7 +1536,7 @@ export const OrchestrationV2RuntimeRequest = Schema.Struct({
   nativeRequestRef: Schema.NullOr(OrchestrationV2ProviderRef),
   kind: Schema.Union([
     ProviderRequestKind,
-    Schema.Literals(["dynamic_tool_call", "user_input", "auth_refresh"]),
+    Schema.Literals(["dynamic_tool_call", "user_input", "auth_refresh", "coding_confirmation"]),
   ]),
   status: Schema.Literals(["pending", "resolved", "expired", "cancelled"]),
   responseCapability: Schema.Union([
@@ -1533,6 +1553,7 @@ export const OrchestrationV2RuntimeRequest = Schema.Struct({
   decision: Schema.optional(ProviderApprovalDecision),
   feedback: Schema.optional(Schema.String),
   answers: Schema.optional(ProviderUserInputAnswers),
+  codingConfirmation: Schema.optional(OrchestrationV2CodingConfirmation),
 });
 
 export type OrchestrationV2RuntimeRequest = typeof OrchestrationV2RuntimeRequest.Type;
@@ -3539,6 +3560,8 @@ export const OrchestrationV2Command = Schema.Union([
         senderThreadId: Schema.optional(ThreadId),
         outputSchema: Schema.optional(Schema.Record(Schema.String, Schema.Json)),
         workspaceStrategy: Schema.optional(OrchestrationV2ThreadLaunchWorkspaceStrategy),
+        /** Holds the first run until the user answers. */
+        codingConfirmation: Schema.optional(OrchestrationV2CodingConfirmation),
       }),
     ),
   }),
@@ -3795,6 +3818,8 @@ export const OrchestrationV2Command = Schema.Union([
     freshContext: Schema.optional(Schema.Boolean),
     /** Asks the run for a result as data matching this JSON Schema. Never steers. */
     outputSchema: Schema.optional(Schema.Record(Schema.String, Schema.Json)),
+    /** Only with `defer_start` on a thread's first run; the run waits for the user's answer. */
+    codingConfirmation: Schema.optional(OrchestrationV2CodingConfirmation),
     commandId: CommandId,
     threadId: ThreadId,
     messageId: MessageId,
@@ -3861,6 +3886,13 @@ export const OrchestrationV2Command = Schema.Union([
     commandId: CommandId,
     threadId: ThreadId,
     runId: RunId,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("thread.coding-confirmation.answer"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    requestId: RuntimeRequestId,
+    answer: Schema.Literals(["start", "chat"]),
   }),
   Schema.Struct({
     type: Schema.Literal("subagent.stop"),
@@ -4022,6 +4054,21 @@ export type OrchestrationV2Command = typeof OrchestrationV2Command.Type;
 
 // Excluded from dispatchCommand so only the server can send these.
 const OrchestrationV2InternalCommand = Schema.Union([
+  // The server issues this after the user answers a held first run's coding confirmation.
+  Schema.Struct({
+    type: Schema.Literal("thread.coding-confirmation.resolve"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    requestId: RuntimeRequestId,
+    resolution: Schema.Union([
+      Schema.Struct({ answer: Schema.Literal("start") }),
+      Schema.Struct({
+        answer: Schema.Literal("chat"),
+        projectId: ProjectId,
+        worktreePath: Schema.NullOr(TrimmedNonEmptyString),
+      }),
+    ]),
+  }),
   // The server issues this after checking the value against the run's declared schema.
   Schema.Struct({
     type: Schema.Literal("run.output.submit"),
@@ -4374,6 +4421,8 @@ export const OrchestrationV2ThreadLaunchInput = Schema.Struct({
       attachments: Schema.Array(ChatAttachment),
     }),
   ),
+  /** Holds the thread's first run until the user confirms coding in the project. */
+  codingConfirmation: Schema.optional(OrchestrationV2CodingConfirmation),
 });
 
 export type OrchestrationV2ThreadLaunchInput = typeof OrchestrationV2ThreadLaunchInput.Type;

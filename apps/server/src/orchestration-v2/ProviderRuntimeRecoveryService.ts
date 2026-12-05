@@ -284,6 +284,19 @@ export const make = Effect.gen(function* () {
       let runs: Array<OrchestrationV2ThreadProjection["runs"][number]> = [];
 
       for (const run of nonterminalRuns(projection)) {
+        // A held first run waits for the user's answer, which survives the restart.
+        if (
+          run.status === "preparing" &&
+          projection.runtimeRequests.some(
+            (request) =>
+              request.status === "pending" &&
+              request.kind === "coding_confirmation" &&
+              request.nodeId === run.rootNodeId,
+          )
+        ) {
+          continue;
+        }
+
         if (run.status === "waiting") {
           const checkpointEffects = yield* outbox
             .listByCommandId(CommandId.make(`command:effect:checkpoint.capture:${run.id}`))

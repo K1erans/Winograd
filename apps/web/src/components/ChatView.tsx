@@ -58,6 +58,7 @@ import { useProjectScriptEditing } from "./chat/useProjectScriptEditing";
 import { RightPanelSurfaceContent } from "./chat/RightPanelSurfaceContent";
 import { usePendingThreadRequests } from "./chat/usePendingThreadRequests";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
+import { derivePendingCodingConfirmation } from "@t3tools/client-runtime/state/thread-requests";
 import { resolveWorktreeRepositorySelection } from "@t3tools/client-runtime/state/thread-repositories";
 import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
 import type { UsageLimitSourceSnapshots } from "@t3tools/contracts";
@@ -416,6 +417,7 @@ import { ChatRightPanel } from "./chat/ChatRightPanel";
 import type { RightPanelTabsHandle } from "./RightPanelTabs";
 import { useDraftEnvironmentRouting } from "./chat/useDraftEnvironmentRouting";
 import { branchMismatchBannerItem, extensionStatusBannerItem } from "./chat/ThreadActivityBanners";
+import { CodingConfirmationCard } from "./chat/CodingConfirmationCard";
 import { ThreadNow } from "./chat/ThreadNow";
 import { threadRuntimeIsActive, type ThreadStructure } from "@t3tools/client-runtime/state/shell";
 import { useDelayedStatus } from "../hooks/useDelayedStatus";
@@ -1730,7 +1732,9 @@ export default function ChatView(props: ChatViewProps) {
     conversationProviderStatus !== null &&
     conversationProviderStatus.supportsConversationRollback !== false;
 
-  const phase = derivePhase(activeRuntime);
+  const pendingCodingConfirmation = derivePendingCodingConfirmation(serverProjection);
+  // A held first run is waiting on the user: nothing generates, so the composer is idle, not Stop.
+  const phase = pendingCodingConfirmation === null ? derivePhase(activeRuntime) : "ready";
   const serverThreadId = serverThread?.id;
   const serverThreadEnvironmentId = serverThread?.environmentId;
 
@@ -1872,12 +1876,15 @@ export default function ChatView(props: ChatViewProps) {
     activeRunId: activeRuntime?.activeRunId,
   });
 
-  const isWorking = deriveTimelineWorking({
-    phase,
-    isSendBusy,
-    isCompacting,
-    runlessWorkStartedAt,
-  });
+  // A held first run is waiting on the user, not working.
+  const isWorking =
+    pendingCodingConfirmation === null &&
+    deriveTimelineWorking({
+      phase,
+      isSendBusy,
+      isCompacting,
+      runlessWorkStartedAt,
+    });
 
   const activeContextWindow = deriveLatestContextWindowSnapshot(
     serverVisibleTurnItems ?? [],
@@ -2363,7 +2370,9 @@ export default function ChatView(props: ChatViewProps) {
     useComposerFocus(composerRef);
 
   const canInterruptRunningThread =
-    canOperateThread && deriveCanInterruptRunningThread(activeThread !== undefined, activeRuntime);
+    canOperateThread &&
+    pendingCodingConfirmation === null &&
+    deriveCanInterruptRunningThread(activeThread !== undefined, activeRuntime);
 
   const onInterrupt = async () => {
     if (
@@ -3923,6 +3932,7 @@ export default function ChatView(props: ChatViewProps) {
   // its lifecycle status, guest messages awaiting you, then your queued messages.
   const timelineFooter =
     pendingHandoff === null &&
+    pendingCodingConfirmation === null &&
     !hasThreadNow &&
     threadStatusLine === null &&
     pendingGuestMessageCount === 0 &&
@@ -3937,6 +3947,18 @@ export default function ChatView(props: ChatViewProps) {
               pending
             />
           </div>
+        )}
+        {pendingCodingConfirmation === null || !activeThread ? null : (
+          <CodingConfirmationCard
+            key={pendingCodingConfirmation.requestId}
+            environmentId={environmentId}
+            threadId={activeThread.id}
+            requestId={pendingCodingConfirmation.requestId}
+            projectId={activeThread.projectId}
+            projectTitle={activeProject?.title ?? null}
+            runtimeMode={activeThread.runtimeMode}
+            route={pendingCodingConfirmation.route}
+          />
         )}
         <ThreadNow
           key={routeThreadKey}

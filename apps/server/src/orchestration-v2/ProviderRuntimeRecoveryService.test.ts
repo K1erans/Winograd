@@ -1831,3 +1831,91 @@ it.effect("leaves delegated tasks to their own child threads after process loss"
     assert.deepEqual(noted, [`subagent ${nativeSubagentId}`]);
   }).pipe(Effect.provide(layer));
 });
+
+it.effect.each([{ held: true }, { held: false }])(
+  "restart handles a preparing run (held by a coding confirmation: $held)",
+  ({ held }) => {
+    const threadId = ThreadId.make(`thread_recovery_held_${held}`);
+    const runId = RunId.make(`run_recovery_held_${held}`);
+    const nodeId = NodeId.make(`node_recovery_held_${held}`);
+    const providerInstanceId = ProviderInstanceId.make("codex");
+
+    const projection = fixture<OrchestrationV2ThreadProjection>({
+      thread: { id: threadId, providerInstanceId },
+      runs: [
+        {
+          id: runId,
+          threadId,
+          status: "preparing",
+          rootNodeId: nodeId,
+          providerInstanceId,
+          activeAttemptId: null,
+          startedAt: null,
+        },
+      ],
+      attempts: [],
+      nodes: [{ id: nodeId, threadId, runId, kind: "root_turn", status: "pending" }],
+      subagents: [],
+      runtimeRequests: held
+        ? [
+            {
+              id: RuntimeRequestId.make(`coding-confirmation:${runId}`),
+              nodeId,
+              kind: "coding_confirmation",
+              status: "pending",
+              responseCapability: { type: "message" },
+            },
+          ]
+        : [],
+      providerSessions: [],
+      providerThreads: [],
+      providerTurns: [],
+      messages: [],
+      turnItems: [],
+    });
+
+    const committed: Array<Parameters<EventSink.EventSinkV2["Service"]["commitCommand"]>[0]> = [];
+
+    const layer = ProviderRuntimeRecovery.layer.pipe(
+      Layer.provide(ServerSettings.layerTest()),
+      Layer.provide(
+        Layer.mergeAll(
+          Layer.mock(ProjectionStore.ProjectionStoreV2)({
+            getRecoveryThreadIds: () => Effect.succeed([threadId]),
+            getRuntimeRecoveryProjection: () => Effect.succeed(projection),
+            getMessagesById: () => Effect.succeed(new Map()),
+          }),
+          Layer.mock(EventSink.EventSinkV2)({
+            commitCommand: (input) => {
+              committed.push(input);
+
+              // SAFETY: the code under test reads only committed and cancelledEffectCount from a commit result.
+              return Effect.succeed({ committed: true, cancelledEffectCount: 0 } as never);
+            },
+          }),
+          IdAllocator.layer,
+          Layer.mock(EffectWorker.OrchestrationEffectWorkerV2)({
+            runRecoveryOnce: Effect.succeed(false),
+          }),
+          Layer.mock(EffectOutbox.EffectOutboxV2)({
+            reconcileAfterProcessLoss: Effect.succeed({ requeued: 0, cancelled: 0 }),
+            cancelUnsettled: () => Effect.succeed([]),
+            signalCancellations: () => Effect.void,
+          }),
+        ),
+      ),
+    );
+
+    return Effect.gen(function* () {
+      yield* (yield* ProviderRuntimeRecovery.ProviderRuntimeRecoveryService).reconcile("startup");
+
+      const written = committed.flatMap((command) => command.events.map((event) => event.type));
+
+      if (held) {
+        assert.isEmpty(written);
+      } else {
+        assert.include(written, "run.updated");
+      }
+    }).pipe(Effect.provide(layer));
+  },
+);

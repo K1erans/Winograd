@@ -1,8 +1,10 @@
+import { DEFAULT_SERVER_SETTINGS, ProjectId, type ServerSettings } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   draftRuntimeModeLimitsInstance,
   draftSupportedRuntimeModes,
+  projectThreadRuntimeMode,
   resolveCompatibleRuntimeMode,
   resolveRuntimeModeOptions,
   runtimeModeOptions,
@@ -68,5 +70,54 @@ describe("resolveRuntimeModeOptions", () => {
       ["auto", "This project's Claude settings turn auto mode off."],
       ["full-access", undefined],
     ]);
+  });
+});
+
+describe("projectThreadRuntimeMode", () => {
+  const projectId = ProjectId.make("alpha");
+
+  const settingsWith = (
+    defaultRuntimeMode: ServerSettings["defaultRuntimeMode"],
+    override?: ServerSettings["defaultRuntimeMode"],
+  ): ServerSettings => ({
+    ...DEFAULT_SERVER_SETTINGS,
+    defaultRuntimeMode,
+    projectSettingsOverrides:
+      override === undefined ? {} : { [projectId]: { defaultRuntimeMode: override } },
+  });
+
+  const run = (
+    settings: ServerSettings,
+    supportedRuntimeModes?: Parameters<typeof projectThreadRuntimeMode>[0]["supportedRuntimeModes"],
+    maxRuntimeMode?: "approval-required" | "auto-accept-edits" | "auto" | "full-access",
+  ) =>
+    projectThreadRuntimeMode({
+      settings,
+      projectId,
+      supportedRuntimeModes,
+      managedPolicy:
+        maxRuntimeMode === undefined
+          ? undefined
+          : { organization: "Acme", lockedSettings: [], limits: { maxRuntimeMode } },
+    });
+
+  it("uses the global default when the project sets none", () => {
+    expect(run(settingsWith("auto-accept-edits"))).toBe("auto-accept-edits");
+  });
+
+  it("lets the project override win over the global default", () => {
+    expect(run(settingsWith("full-access", "approval-required"))).toBe("approval-required");
+  });
+
+  it("narrows an unsupported mode to what the provider supports", () => {
+    expect(run(settingsWith("auto"), ["approval-required", "full-access"])).toBe(
+      "approval-required",
+    );
+  });
+
+  it("clamps to the managed ceiling", () => {
+    expect(run(settingsWith("full-access"), undefined, "auto-accept-edits")).toBe(
+      "auto-accept-edits",
+    );
   });
 });
