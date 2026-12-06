@@ -68,11 +68,10 @@ export class ThreadWorkspaceService extends Context.Service<
       ThreadWorkspaceError
     >;
     /**
-     * Turns a Chats thread's folder into a project, in place, and moves every
-     * thread working in that folder into it. Running it again finishes a partial move.
-     * The project is named `title`, or the thread's title when none is given.
-     * A chat whose folder is still under the legacy `scratch` root is refused: the chats-folder
-     * migration skipped it, and only a later start that can move it lets it through.
+     * Turns a Chats thread's folder into a project named `title` (default: the thread's title),
+     * in place, and moves every thread working in that folder into it. Re-running finishes a
+     * partial move. A chat still under the legacy `scratch` root is refused until a later
+     * start's chats-folder migration moves it.
      */
     readonly promote: (input: {
       readonly threadId: ThreadId;
