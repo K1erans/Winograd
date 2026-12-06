@@ -1940,7 +1940,7 @@ describe("deleted thread worktrees", () => {
     }).pipe(Effect.provide(cleanupTestLayer)),
   );
 
-  it.effect("removes a deleted No project thread's scratch folder", () =>
+  it.effect("removes a deleted chat's folder", () =>
     Effect.gen(function* () {
       yield* TestClock.setTime(NOW_MS);
 
@@ -1951,7 +1951,7 @@ describe("deleted thread worktrees", () => {
         worktreeKeepWhen: "tracked-changes",
       });
 
-      const scratchRoot = `${fixture.config.baseDir}/scratch`;
+      const scratchRoot = `${fixture.config.baseDir}/chats`;
       const folder = `${scratchRoot}/quiet-otter`;
       yield* fixture.fs.makeDirectory(folder, { recursive: true });
       yield* fixture.fs.writeFileString(`${folder}/notes.md`, "scratch\n");
@@ -1967,6 +1967,103 @@ describe("deleted thread worktrees", () => {
       ]);
       expect(yield* fixture.fs.exists(folder)).toBe(false);
     }).pipe(Effect.provide(cleanupTestLayer)),
+  );
+
+  it.effect("removes a deleted chat's folder still in the legacy scratch root", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(NOW_MS);
+
+      const fixture = yield* cleanupFixture({
+        ...DEFAULT_SERVER_SETTINGS.storageCleanup,
+        worktreeAfterDays: null,
+        worktreeOnDelete: true,
+        worktreeKeepWhen: "tracked-changes",
+      });
+
+      // The chats root is not even created: a home that never migrated has only the old root.
+      const legacyRoot = `${fixture.config.baseDir}/scratch`;
+      const folder = `${legacyRoot}/quiet-otter`;
+      yield* fixture.fs.makeDirectory(folder, { recursive: true });
+      yield* fixture.fs.writeFileString(`${folder}/notes.md`, "chat\n");
+      fixture.setProjectRoots([`${fixture.config.baseDir}/chats`]);
+      fixture.setStoredWorktreePaths([]);
+      fixture.setThreads([]);
+      fixture.setDeletedThreads([
+        shell({ worktreePath: folder, branch: null, deletedAt: at(-DAY_MS) }),
+      ]);
+      const report = yield* fixture.service.runNow;
+      expect(report.entries).toEqual([
+        expect.objectContaining({ path: folder, outcome: "removed" }),
+      ]);
+      expect(yield* fixture.fs.exists(folder)).toBe(false);
+    }).pipe(Effect.provide(cleanupTestLayer)),
+  );
+
+  it.effect("removes an idle chat's folder in the legacy scratch root and keeps a sibling", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(NOW_MS);
+        const fixture = yield* cleanupFixture();
+        const legacyRoot = `${fixture.config.baseDir}/scratch`;
+        const chatsRoot = `${fixture.config.baseDir}/chats`;
+        const stale = `${legacyRoot}/quiet-otter`;
+        const fresh = `${chatsRoot}/brisk-heron`;
+        yield* fixture.fs.makeDirectory(stale, { recursive: true });
+        yield* fixture.fs.makeDirectory(fresh, { recursive: true });
+        fixture.setProjectRoots([chatsRoot]);
+        fixture.setStoredWorktreePaths([]);
+        fixture.setPolicy("tracked-changes");
+        fixture.setThreads([
+          shell({
+            id: ThreadId.make("thread-old"),
+            worktreePath: stale,
+            settledAt: at(-20 * DAY_MS),
+            status: "completed",
+          }),
+          shell({
+            id: ThreadId.make("thread-new"),
+            worktreePath: fresh,
+            createdAt: at(-DAY_MS),
+            settledAt: at(-DAY_MS),
+            status: "completed",
+          }),
+        ]);
+        const report = yield* fixture.service.runNow;
+        expect(report.entries.find((entry) => entry.path === stale)?.outcome).toBe("removed");
+        expect(report.entries.find((entry) => entry.path === fresh)?.outcome).not.toBe("removed");
+        expect(yield* fixture.fs.exists(stale)).toBe(false);
+        expect(yield* fixture.fs.exists(fresh)).toBe(true);
+      }),
+    ),
+  );
+
+  it.effect("lists an unreferenced folder in either chats root and leaves it in place", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(NOW_MS);
+        const fixture = yield* cleanupFixture();
+        const chatsRoot = `${fixture.config.baseDir}/chats`;
+        const legacyRoot = `${fixture.config.baseDir}/scratch`;
+        const orphans = [`${chatsRoot}/orphan-new`, `${legacyRoot}/orphan-old`];
+
+        for (const orphan of orphans) {
+          yield* fixture.fs.makeDirectory(orphan, { recursive: true });
+          yield* fixture.fs.utimes(orphan, 1, 1);
+        }
+
+        fixture.setProjectRoots([chatsRoot]);
+        fixture.setStoredWorktreePaths([]);
+        fixture.setThreads([]);
+        const report = yield* fixture.service.runNow;
+        expect(
+          report.entries.map(({ path, outcome, reason }) => ({ path, outcome, reason })),
+        ).toEqual(
+          orphans.map((path) => ({ path, outcome: "kept", reason: "No thread uses this folder" })),
+        );
+
+        for (const orphan of orphans) expect(yield* fixture.fs.exists(orphan)).toBe(true);
+      }),
+    ),
   );
 
   it.effect("removes a deleted thread's worktree once its session stops", () =>
@@ -2202,12 +2299,12 @@ describe("storage cleanup reports and local file policies", () => {
       }),
     ),
   );
-  it.effect("removes an idle No project thread's scratch folder past the retention", () =>
+  it.effect("removes an idle chat's folder past the retention", () =>
     runCleanupTest(
       Effect.gen(function* () {
         yield* TestClock.setTime(NOW_MS);
         const fixture = yield* cleanupFixture();
-        const scratchRoot = `${fixture.config.baseDir}/scratch`;
+        const scratchRoot = `${fixture.config.baseDir}/chats`;
         const folder = `${scratchRoot}/quiet-otter`;
         yield* fixture.fs.makeDirectory(folder, { recursive: true });
         yield* fixture.fs.writeFileString(`${folder}/notes.md`, "scratch\n");
@@ -2241,7 +2338,7 @@ describe("storage cleanup reports and local file policies", () => {
       reason: "Thread has a scheduled task",
     },
   ] as const)(
-    "keeps an idle No project thread's scratch folder with $name",
+    "keeps an idle chat's folder with $name",
     ({
       policy,
       repository,
@@ -2257,7 +2354,7 @@ describe("storage cleanup reports and local file policies", () => {
         Effect.gen(function* () {
           yield* TestClock.setTime(NOW_MS);
           const fixture = yield* cleanupFixture();
-          const scratchRoot = `${fixture.config.baseDir}/scratch`;
+          const scratchRoot = `${fixture.config.baseDir}/chats`;
           const folder = `${scratchRoot}/quiet-otter`;
           yield* fixture.fs.makeDirectory(
             repository === undefined ? folder : `${folder}/${repository}`,

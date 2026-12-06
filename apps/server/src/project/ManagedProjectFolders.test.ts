@@ -117,12 +117,12 @@ const requireRoot = Effect.gen(function* () {
   return Option.getOrThrow(yield* scratch.scratchRoot);
 });
 
-it.effect("offers a Scratch folder when Git is not installed", () =>
+it.effect("offers a Chats folder when Git is not installed", () =>
   withScratch(
     ({ baseDir }) =>
       Effect.gen(function* () {
         const path = yield* Path.Path;
-        assert.equal(yield* requireRoot, path.resolve(baseDir, "scratch"));
+        assert.equal(yield* requireRoot, path.resolve(baseDir, "chats"));
       }),
     {
       vcsProcess: Layer.succeed(VcsProcess.VcsProcess, {
@@ -166,12 +166,48 @@ it.effect("creates one Scratch project, even for concurrent first requests", () 
       const root = yield* requireRoot;
       const scratchProjects = snapshot.projects.filter((project) => project.workspaceRoot === root);
       assert.lengthOf(scratchProjects, 1);
-      assert.equal(scratchProjects[0]?.title, "No project");
+      assert.equal(scratchProjects[0]?.title, "Chats");
       assert.deepEqual(scratchProjects[0]?.projectIcon, {
         kind: "lucide",
         name: "message-square-dashed",
         color: "gray",
       });
+    }),
+  ),
+);
+
+it.effect("roots chats at <baseDir>/chats, apart from the legacy scratch root", () =>
+  withScratch(({ baseDir }) =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const scratch = yield* ManagedProjectFolders.ManagedProjectFolders;
+
+      assert.equal(
+        ManagedProjectFolders.chatsFolderRoot(baseDir, path),
+        path.resolve(baseDir, "chats"),
+      );
+
+      assert.equal(
+        ManagedProjectFolders.legacyScratchFolderRoot(baseDir, path),
+        path.resolve(baseDir, "scratch"),
+      );
+
+      // A home that still has the old layout keeps its folder; new chats never land in it.
+      const legacy = path.resolve(baseDir, "scratch");
+      yield* fileSystem.makeDirectory(path.join(legacy, "old-chat"), { recursive: true });
+      const { projectId } = yield* scratch.ensureScratchProject;
+
+      const folder = Option.getOrThrow(
+        yield* scratch.folderForThread({
+          projectId,
+          threadId: ThreadId.make("thread-new"),
+          text: "hello",
+        }),
+      );
+
+      assert.equal(path.dirname(folder), path.resolve(baseDir, "chats"));
+      assert.deepEqual(yield* fileSystem.readDirectory(legacy), ["old-chat"]);
     }),
   ),
 );

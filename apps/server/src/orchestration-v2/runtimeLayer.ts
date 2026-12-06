@@ -18,6 +18,7 @@ import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
 import * as AgentSessionImporter from "../project/AgentSessionImporter.ts";
 import * as AgentSessionScanner from "../project/AgentSessionScanner.ts";
+import * as ChatsFolderMigration from "../project/ChatsFolderMigration.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
@@ -397,6 +398,17 @@ const layerThreadWorkspaceServiceProvided = ThreadWorkspaceService.layer.pipe(
   ),
 );
 
+const layerChatsFolderMigrationProvided = ChatsFolderMigration.layer.pipe(
+  Layer.provide(
+    Layer.mergeAll(
+      layerManagedProjectFoldersProvided,
+      layerThreadManagementProvided,
+      ProjectStore.layer,
+      ProjectionStore.layer,
+    ).pipe(Layer.provideMerge(layerProjectService)),
+  ),
+);
+
 const layerProviderContinuationWorkerProvided = ProviderContinuationService.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
@@ -511,6 +523,7 @@ export const layerProduction = Layer.mergeAll(
   layerScheduledTaskProvided,
   layerWorkflowsProvided,
   layerThreadWorkspaceServiceProvided,
+  layerChatsFolderMigrationProvided,
   layerSecretRequestsProvided,
   layerFeedbackStoreProvided,
   GuestShareService.layer.pipe(

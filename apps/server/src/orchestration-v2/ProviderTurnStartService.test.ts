@@ -508,14 +508,36 @@ effectIt.effect("hands a checkout left by a failed recreate to the next restore 
 });
 
 it.each([
-  { label: "directly in the scratch root", folder: "/tmp/t3-home/scratch/notes", recreated: true },
+  { label: "directly in the chats root", folder: "/tmp/t3-home/chats/notes", recreated: true },
+  {
+    label: "directly in the legacy scratch root",
+    folder: "/tmp/t3-home/scratch/notes",
+    recreated: true,
+  },
+  {
+    label: "directly in the legacy scratch root of a project still rooted there",
+    folder: "/tmp/t3-home/scratch/notes",
+    workspaceRoot: "/tmp/t3-home/scratch",
+    recreated: true,
+  },
   {
     label: "in another project",
     folder: "/tmp/elsewhere/notes",
     workspaceRoot: "/tmp/elsewhere",
     recreated: false,
   },
-])("recreates a pruned No project folder only $label", async (input) => {
+  {
+    label: "when its project is not the chats project",
+    folder: "/tmp/t3-home/chats/notes",
+    workspaceRoot: "/tmp/elsewhere",
+    recreated: false,
+  },
+  {
+    label: "when nested below the chats root",
+    folder: "/tmp/t3-home/chats/outer/notes",
+    recreated: false,
+  },
+])("recreates a pruned chat folder only $label", async (input) => {
   const makeDirectory = vi.fn(() => Effect.void);
   // SAFETY: worktree restore only reads worktreesDir from the server config; the other stubs return values it does not inspect.
   await Effect.gen(function* () {
@@ -548,7 +570,7 @@ it.each([
             Layer.mock(ProjectService.ProjectService)({
               getById: () =>
                 Effect.succeedSome({
-                  workspaceRoot: input.workspaceRoot ?? "/tmp/t3-home/scratch",
+                  workspaceRoot: input.workspaceRoot ?? "/tmp/t3-home/chats",
                 } as never),
             }),
           ),

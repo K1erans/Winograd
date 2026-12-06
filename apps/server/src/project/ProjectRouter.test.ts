@@ -24,6 +24,7 @@ import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 import { FetchHttpClient, HttpClient, HttpClientError, HttpClientResponse } from "effect/http";
 
+import * as ServerConfig from "../config.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -137,6 +138,7 @@ interface Harness {
   readonly projects?: ReadonlyArray<FakeProject>;
   readonly threads?: ReadonlyArray<FakeThread>;
   readonly scratchRoot?: string;
+  readonly baseDir?: string;
   readonly settings?: { readonly enabled: boolean; readonly apiKey?: string | SecretReference };
   readonly secretRead?: (reference: string) => string | undefined;
   readonly reply?: Reply;
@@ -191,6 +193,10 @@ const routerWith = Effect.fn("test.routerWith")(function* (harness: Harness) {
           scratchRoot: Effect.succeed(Option.fromNullishOr(harness.scratchRoot)),
           namedProjectsRoot: "/unused",
         }),
+        Layer.mock(ServerConfig.ServerConfig)(
+          // SAFETY: test fixture; the router reads only baseDir.
+          { baseDir: harness.baseDir ?? "/unused" } as ServerConfig.ServerConfig["Service"],
+        ),
       ),
     ),
     Layer.provide(NodeServices.layer),
@@ -287,15 +293,33 @@ it.layer(NodeServices.layer)("ProjectRouter", (it) => {
   it.effect("asks nobody when there is no project to route to", () =>
     Effect.gen(function* () {
       const { folder } = yield* workspace;
-      const scratch = yield* folder("scratch");
+      const scratch = yield* folder("chats");
       const archived = yield* folder("archived");
 
       const { route, seen } = yield* routerWith({
         scratchRoot: scratch,
         projects: [
-          { id: scratchId, title: "No project", workspaceRoot: scratch },
+          { id: scratchId, title: "Chats", workspaceRoot: scratch },
           { id: archivedId, title: "Old", workspaceRoot: archived, archived: true },
         ],
+      });
+
+      assert.deepEqual(yield* route(), noMatches);
+      assert.lengthOf(seen, 0);
+    }),
+  );
+
+  it.effect("never routes to a Chats project the migration left at the legacy root", () =>
+    Effect.gen(function* () {
+      const { root, folder } = yield* workspace;
+      const legacy = yield* folder("scratch");
+      const scratch = yield* folder("chats");
+
+      const { route, seen } = yield* routerWith({
+        baseDir: root,
+        scratchRoot: scratch,
+        projects: [{ id: scratchId, title: "No project", workspaceRoot: legacy }],
+        reply: answering({ "No project": 0.9 }),
       });
 
       assert.deepEqual(yield* route(), noMatches);
@@ -313,7 +337,7 @@ it.layer(NodeServices.layer)("ProjectRouter", (it) => {
       );
 
       const beta = yield* folder("beta-api");
-      const scratch = yield* folder("scratch");
+      const scratch = yield* folder("chats");
       const archived = yield* folder("archived");
 
       const { route, seen, logs } = yield* routerWith({
@@ -321,7 +345,7 @@ it.layer(NodeServices.layer)("ProjectRouter", (it) => {
         projects: [
           { id: alphaId, title: "Alpha", workspaceRoot: alpha },
           { id: betaId, title: "Beta", workspaceRoot: beta, updatedAt: "2026-03-01T00:00:00.000Z" },
-          { id: scratchId, title: "No project", workspaceRoot: scratch },
+          { id: scratchId, title: "Chats", workspaceRoot: scratch },
           { id: archivedId, title: "Old", workspaceRoot: archived, archived: true },
         ],
         threads: [

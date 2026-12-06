@@ -23,6 +23,7 @@ import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
+import * as ServerConfig from "../config.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import { requireSettingsSecret } from "../secrets/settingsSecretValue.ts";
@@ -116,6 +117,7 @@ const make = Effect.gen(function* () {
   const projectStore = yield* ProjectStore.ProjectStoreV2;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const managedFolders = yield* ManagedProjectFolders.ManagedProjectFolders;
+  const config = yield* ServerConfig.ServerConfig;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const readmes = yield* Ref.make(new Map<string, ReadmeEntry>());
@@ -163,13 +165,16 @@ const make = Effect.gen(function* () {
       else list.push(thread);
     }
 
-    const scratchPath = Option.map(scratchRoot, (root) => path.resolve(root));
+    // A Chats project the migration could not re-root still sits at the legacy root.
+    const systemRoots = [
+      ...Option.toArray(scratchRoot),
+      ManagedProjectFolders.legacyScratchFolderRoot(config.baseDir, path),
+    ].map((root) => path.resolve(root));
 
     const ranked = shells
       .filter(
         (shell) =>
-          shell.archivedAt == null &&
-          !Option.exists(scratchPath, (root) => path.resolve(shell.workspaceRoot) === root),
+          shell.archivedAt == null && !systemRoots.includes(path.resolve(shell.workspaceRoot)),
       )
       .map((shell) => {
         const recent = (threadsByProject.get(shell.id) ?? []).toSorted(

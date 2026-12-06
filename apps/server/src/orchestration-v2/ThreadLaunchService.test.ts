@@ -3790,57 +3790,54 @@ it.effect("runs the held turn in the project when the user answers start", () =>
 it.effect.each([
   { name: "scratch folder", folder: Option.some("/scratch/fix-parser"), expected: "existing" },
   { name: "no folder", folder: Option.none<string>(), expected: "root" },
-] as const)(
-  "moves the same thread to No project when the user answers chat ($name)",
-  (scenario) => {
-    const harness = makeHarness({
-      managedFolders: Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
-        namedProjectsRoot: "/projects",
-        isScratchProject: () => Effect.succeed(false),
-        ensureScratchProject: Effect.succeed({ projectId: otherProjectId }),
-        folderForThread: () => Effect.succeed(scenario.folder),
-      }),
+] as const)("moves the same thread to Chats when the user answers chat ($name)", (scenario) => {
+  const harness = makeHarness({
+    managedFolders: Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+      namedProjectsRoot: "/projects",
+      isScratchProject: () => Effect.succeed(false),
+      ensureScratchProject: Effect.succeed({ projectId: otherProjectId }),
+      folderForThread: () => Effect.succeed(scenario.folder),
+    }),
+  });
+
+  return Effect.gen(function* () {
+    const launches = yield* ThreadLaunch.ThreadLaunchService;
+
+    const input = heldLaunch(`held-chat-${scenario.expected}`, {
+      type: "worktree",
+      baseRef: "main",
     });
 
-    return Effect.gen(function* () {
-      const launches = yield* ThreadLaunch.ThreadLaunchService;
+    const launched = yield* launches.launch(input);
+    const run = launched.projection.runs[0]!;
 
-      const input = heldLaunch(`held-chat-${scenario.expected}`, {
-        type: "worktree",
-        baseRef: "main",
-      });
+    yield* launches.answerCodingConfirmation(
+      answerCommand(`held-chat-${scenario.expected}`, launched, "chat"),
+    );
+    const projection = yield* preparationSettled(launched.threadId);
 
-      const launched = yield* launches.launch(input);
-      const run = launched.projection.runs[0]!;
-
-      yield* launches.answerCodingConfirmation(
-        answerCommand(`held-chat-${scenario.expected}`, launched, "chat"),
-      );
-      const projection = yield* preparationSettled(launched.threadId);
-
-      assert.equal(projection.thread.id, launched.threadId);
-      assert.equal(projection.thread.projectId, otherProjectId);
-      assert.equal(projection.thread.worktreePath, Option.getOrNull(scenario.folder));
-      assert.isNull(projection.thread.branch);
-      assert.deepEqual(
-        projection.runs[0]?.workspacePreparation,
-        scenario.expected === "existing"
-          ? { type: "existing_worktree", worktreePath: "/scratch/fix-parser" }
-          : { type: "root" },
-      );
-      assert.deepEqual(
-        projection.runtimeRequests.map((request) => [request.status, request.decision]),
-        [["resolved", "decline"]],
-      );
-      assert.equal(harness.createWorktree.mock.calls.length, 0);
-      assert.deepEqual(
-        projection.messages.map((message) => message.id),
-        launched.projection.messages.map((message) => message.id),
-      );
-      assert.lengthOf(yield* releaseEffectsOf(`coding-confirmation:${run.id}:prepare`, run.id), 1);
-    }).pipe(Effect.provide(harness.layer));
-  },
-);
+    assert.equal(projection.thread.id, launched.threadId);
+    assert.equal(projection.thread.projectId, otherProjectId);
+    assert.equal(projection.thread.worktreePath, Option.getOrNull(scenario.folder));
+    assert.isNull(projection.thread.branch);
+    assert.deepEqual(
+      projection.runs[0]?.workspacePreparation,
+      scenario.expected === "existing"
+        ? { type: "existing_worktree", worktreePath: "/scratch/fix-parser" }
+        : { type: "root" },
+    );
+    assert.deepEqual(
+      projection.runtimeRequests.map((request) => [request.status, request.decision]),
+      [["resolved", "decline"]],
+    );
+    assert.equal(harness.createWorktree.mock.calls.length, 0);
+    assert.deepEqual(
+      projection.messages.map((message) => message.id),
+      launched.projection.messages.map((message) => message.id),
+    );
+    assert.lengthOf(yield* releaseEffectsOf(`coding-confirmation:${run.id}:prepare`, run.id), 1);
+  }).pipe(Effect.provide(harness.layer));
+});
 
 it.effect("refuses to resolve a coding confirmation any way but the user's answer", () => {
   const harness = makeHarness();
@@ -4210,7 +4207,7 @@ it.effect("holds a send after archive and unarchive again", () => {
   }).pipe(Effect.provide(harness.layer));
 });
 
-it.effect("moves a thread held again to No project when the user keeps it as chat", () => {
+it.effect("moves a thread held again to Chats when the user keeps it as chat", () => {
   const harness = makeHarness({ managedFolders: chatFolders });
 
   return Effect.gen(function* () {

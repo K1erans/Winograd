@@ -19,7 +19,7 @@ import * as Schema from "effect/Schema";
 import * as ServerConfig from "../config.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import type * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
-import { scratchFolderRoot } from "../project/ManagedProjectFolders.ts";
+import { chatsFolderRoot, legacyScratchFolderRoot } from "../project/ManagedProjectFolders.ts";
 import { parseGitfileTarget } from "../project/worktreeContainer.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as WorktreesDirectory from "../worktreesDirectory.ts";
@@ -94,19 +94,33 @@ const make = Effect.gen(function* () {
   const { isManagedWorktreePath } = yield* WorktreesDirectory.ManagedWorktreePaths;
   const serverConfig = yield* ServerConfig.ServerConfig;
 
-  // Storage cleanup prunes idle No project folders, which have no branch to restore from.
-  // An empty folder, only directly inside the No project's own root, lets the thread run again.
+  // Storage cleanup prunes idle chat folders, which have no branch to restore from.
+  // An empty folder, only directly inside the Chats project's own root, lets the thread run again.
+  // A chat the migration has not moved yet still lives in the legacy root, so either root counts.
   const recreateScratchFolder = Effect.fn("restoreMissingWorktree.recreateScratchFolder")(
     function* (thread: WorktreeThread, folder: string) {
       if (path.resolve(folder) !== folder || (yield* fileSystem.exists(folder))) return;
       const project = Option.getOrUndefined(yield* projects.getById(thread.projectId));
 
-      if (project === undefined || path.dirname(folder) !== path.resolve(project.workspaceRoot))
-        return;
-      const root = scratchFolderRoot(serverConfig.baseDir, path);
-      const realRoot = yield* fileSystem.realPath(root).pipe(Effect.orElseSucceed(() => root));
+      if (project === undefined) return;
 
-      if (path.dirname(folder) !== root && path.dirname(folder) !== realRoot) return;
+      const roots = yield* Effect.forEach(
+        [
+          chatsFolderRoot(serverConfig.baseDir, path),
+          legacyScratchFolderRoot(serverConfig.baseDir, path),
+        ],
+        (root) =>
+          fileSystem.realPath(root).pipe(
+            Effect.orElseSucceed(() => root),
+            Effect.map((realRoot) => [root, realRoot]),
+          ),
+      ).pipe(Effect.map((pairs) => pairs.flat()));
+
+      if (
+        !roots.includes(path.dirname(folder)) ||
+        !roots.includes(path.resolve(project.workspaceRoot))
+      )
+        return;
       yield* Effect.logWarning("recreating missing scratch folder", {
         threadId: thread.id,
         folder,

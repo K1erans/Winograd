@@ -1225,7 +1225,7 @@ it.effect("an agent cannot delete the built-in scratch project, even with force"
     expect(deleted).toEqual([]);
     expect(refused.at(-1)?.result).toMatchObject({
       code: "invalid_request",
-      message: expect.stringMatching(/scratch|no project/i),
+      message: expect.stringContaining('"Chats"'),
     });
   }),
 );

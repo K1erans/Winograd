@@ -11901,7 +11901,7 @@ const layerScratchPromotionTest = ThreadWorkspaceService.layer.pipe(
   Layer.provideMerge(layerProjectDeletionTest),
 );
 
-it.layer(layerScratchPromotionTest)("turning a No project thread into a project", (it) => {
+it.layer(layerScratchPromotionTest)("turning a Chats thread into a project", (it) => {
   const setup = Effect.fn(function* (name: string) {
     const projects = yield* ProjectService.ProjectService;
     const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -11911,7 +11911,7 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
       yield* projects.create({
         commandId: CommandId.make("promotion-scratch-create"),
         projectId: SCRATCH_PROJECT_ID,
-        title: "No project",
+        title: "Chats",
         workspaceRoot: SCRATCH_ROOT,
       });
     }
@@ -11991,6 +11991,27 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
       const saved = (yield* tasks.list()).tasks.find((candidate) => candidate.id === task.id);
       assert.equal(saved?.projectId, projectId);
       assert.deepEqual(yield* promotion.promote({ threadId }), { projectId });
+    }),
+  );
+
+  it.effect("refuses a chat whose folder is outside the chats root, in words a user can read", () =>
+    Effect.gen(function* () {
+      const promotion = yield* ThreadWorkspaceService.ThreadWorkspaceService;
+      const { baseDir } = yield* ServerConfig.ServerConfig;
+      const { createThread } = yield* setup("outside");
+      // Where a chat the migration skipped still keeps its folder.
+      const unmoved = yield* createThread("unmoved", `${baseDir}/scratch/2026-01-01-old`);
+      const elsewhere = yield* createThread("elsewhere", "/tmp/runtime-layer-promotion-other/x");
+
+      assert.equal(
+        (yield* promotion.promote({ threadId: unmoved }).pipe(Effect.flip)).reason,
+        "This chat's folder hasn't moved to Chats yet. Restart Winograd to finish moving it, then try again.",
+      );
+      assert.equal(
+        (yield* promotion.promote({ threadId: elsewhere }).pipe(Effect.flip)).reason,
+        "Only a Chats thread with its own folder can become a project.",
+      );
+      assert.equal((yield* shellOf(unmoved))?.projectId, SCRATCH_PROJECT_ID);
     }),
   );
 
