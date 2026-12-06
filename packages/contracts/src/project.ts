@@ -659,7 +659,7 @@ export const ProjectRouteSkipReason = Schema.Literals([
 export type ProjectRouteSkipReason = typeof ProjectRouteSkipReason.Type;
 
 export const ProjectRouteResult = Schema.Struct({
-  /** Best match first. Empty means the message is a chat. */
+  /** At most one: the best match. Empty means the message is a chat. */
   matches: Schema.Array(ProjectRouteMatch),
   skipped: Schema.optionalKey(ProjectRouteSkipReason),
 });
@@ -668,6 +668,8 @@ export type ProjectRouteResult = typeof ProjectRouteResult.Type;
 
 export const ProjectCreateFromThreadInput = Schema.Struct({
   threadId: ThreadId,
+  /** The new project's name. Defaults to the thread's title. */
+  title: Schema.optionalKey(TrimmedNonEmptyString),
 });
 
 export type ProjectCreateFromThreadInput = typeof ProjectCreateFromThreadInput.Type;

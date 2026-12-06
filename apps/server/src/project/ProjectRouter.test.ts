@@ -431,7 +431,7 @@ it.layer(NodeServices.layer)("ProjectRouter", (it) => {
     }),
   );
 
-  it.effect("keeps every project at or above the threshold, best first", () =>
+  it.effect("returns only the top-scoring project when several clear the threshold", () =>
     Effect.gen(function* () {
       const { folder } = yield* workspace;
 
@@ -446,12 +446,29 @@ it.layer(NodeServices.layer)("ProjectRouter", (it) => {
       });
 
       // Delta is never answered, which counts as no match.
-      assert.deepEqual(yield* route(), {
-        matches: [
-          { projectId: betaId, score: 0.95 },
-          { projectId: alphaId, score: 0.7 },
+      assert.deepEqual(yield* route(), { matches: [{ projectId: betaId, score: 0.95 }] });
+    }),
+  );
+
+  it.effect("breaks a tie on the top score toward the more recently active project", () =>
+    Effect.gen(function* () {
+      const { folder } = yield* workspace;
+
+      const { route } = yield* routerWith({
+        projects: [
+          { id: alphaId, title: "Alpha", workspaceRoot: yield* folder("a") },
+          {
+            id: betaId,
+            title: "Beta",
+            workspaceRoot: yield* folder("b"),
+            updatedAt: "2026-03-01T00:00:00.000Z",
+          },
+          { id: gammaId, title: "Gamma", workspaceRoot: yield* folder("c") },
         ],
+        reply: answering({ Alpha: 0.9, Beta: 0.9, Gamma: 0.8 }),
       });
+
+      assert.deepEqual(yield* route(), { matches: [{ projectId: betaId, score: 0.9 }] });
     }),
   );
 

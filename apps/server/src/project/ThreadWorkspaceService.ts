@@ -69,9 +69,11 @@ export class ThreadWorkspaceService extends Context.Service<
     /**
      * Turns a No project thread's folder into a project, in place, and moves every
      * thread working in that folder into it. Running it again finishes a partial move.
+     * The project is named `title`, or the thread's title when none is given.
      */
     readonly promote: (input: {
       readonly threadId: ThreadId;
+      readonly title?: string;
     }) => Effect.Effect<{ readonly projectId: ProjectId }, ThreadWorkspaceError>;
   }
 >()("wino/project/ThreadWorkspaceService") {}
@@ -152,7 +154,7 @@ const make = Effect.gen(function* () {
 
     return yield* Effect.uninterruptible(
       Effect.gen(function* () {
-        const projectId = yield* createProject(thread.title, folder);
+        const projectId = yield* createProject(input.title ?? thread.title, folder);
         yield* scheduledTasks
           .moveThreadTasks({ threadIds: [...moveSet.keys()], projectId })
           .pipe(Effect.mapError(fail("Could not move the thread's scheduled tasks.")));

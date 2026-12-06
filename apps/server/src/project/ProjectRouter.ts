@@ -257,7 +257,8 @@ const make = Effect.gen(function* () {
           ? [{ projectId: candidate.projectId, score: outcome.success.probability }]
           : [];
       })
-      .toSorted((a, b) => b.score - a.score);
+      .toSorted((a, b) => b.score - a.score)
+      .slice(0, 1);
   });
 
   const skipped = Effect.fn("ProjectRouter.skipped")(function* (
