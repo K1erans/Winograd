@@ -150,7 +150,7 @@ export function ThreadTabStrip(props: {
     >
       <div
         role="tablist"
-        aria-label={gt("Open threads")}
+        aria-label={gt`Open threads`}
         onWheel={scrollTabsWithWheel}
         // The padding keeps the shown tab's overlap onto the frame border inside the scroll clip.
         className="-mb-px flex min-w-0 flex-1 items-end gap-1 self-stretch overflow-x-auto pb-px [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
@@ -203,7 +203,7 @@ export function ThreadTabStrip(props: {
               )}
               <button
                 type="button"
-                aria-label={gt("Close {title}", { title: tab.title })}
+                aria-label={gt`Close ${{ title: tab.title }}`}
                 onClick={() => closeTab(tab.key)}
                 className={cn(
                   "absolute end-1.5 grid size-5 cursor-pointer place-items-center rounded-sm text-muted-foreground outline-none hover:bg-background/60 hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring pointer-coarse:opacity-100",
@@ -217,11 +217,11 @@ export function ThreadTabStrip(props: {
         })}
       </div>
       <SharedTooltipTrigger
-        label={gt("New thread")}
+        label={gt`New thread`}
         render={
           <button
             type="button"
-            aria-label={gt("New thread")}
+            aria-label={gt`New thread`}
             onClick={props.onNewThread}
             className="grid size-7 shrink-0 cursor-pointer place-items-center rounded-md text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
           />

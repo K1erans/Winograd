@@ -20,6 +20,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
 } from "react";
+import { flushSync } from "react-dom";
 import { isTrailingDoubleClick } from "../Sidebar.logic";
 import { Badge } from "../ui/badge";
 import { toastManager } from "../ui/toast";
@@ -117,6 +118,7 @@ export const ChatHeader = memo(function ChatHeader({
       : null;
 
   const renameCommittedRef = useRef(false);
+  const titleButtonRef = useRef<HTMLButtonElement>(null);
 
   const startRename = () => {
     if (
@@ -132,6 +134,11 @@ export const ChatHeader = memo(function ChatHeader({
     });
   };
 
+  const closeRename = () => {
+    flushSync(() => setRenaming(null));
+    titleButtonRef.current?.focus({ preventScroll: true });
+  };
+
   const commitRename = (title: string) => {
     setRenaming(null);
 
@@ -143,7 +150,7 @@ export const ChatHeader = memo(function ChatHeader({
     });
 
     if (resolution.action === "reject-empty") {
-      toastManager.add({ type: "warning", title: gt("Thread title cannot be empty") });
+      toastManager.add({ type: "warning", title: gt`Thread title cannot be empty` });
 
       return;
     }
@@ -157,8 +164,8 @@ export const ChatHeader = memo(function ChatHeader({
         const error = squashAtomCommandFailure(result);
         toastManager.add({
           type: "error",
-          title: gt("Failed to rename thread"),
-          description: error instanceof Error ? error.message : gt("An error occurred."),
+          title: gt`Failed to rename thread`,
+          description: error instanceof Error ? error.message : gt`An error occurred.`,
         });
       }
     });
@@ -200,7 +207,7 @@ export const ChatHeader = memo(function ChatHeader({
       if (!api) return;
       void api.contextMenu
         .show(
-          [{ id: "project-settings", label: gt("Project settings"), icon: "settings" }],
+          [{ id: "project-settings", label: gt`Project settings`, icon: "settings" }],
           { x: event.clientX, y: event.clientY },
           contextMenuSourceOf(event),
         )
@@ -218,12 +225,14 @@ export const ChatHeader = memo(function ChatHeader({
     if (event.nativeEvent.isComposing || event.keyCode === 229) return;
 
     if (event.key === "Enter") {
+      event.preventDefault();
       renameCommittedRef.current = true;
       commitRename(event.currentTarget.value);
+      closeRename();
     } else if (event.key === "Escape") {
       event.preventDefault();
       renameCommittedRef.current = true;
-      setRenaming(null);
+      closeRename();
     }
   };
 
@@ -232,7 +241,7 @@ export const ChatHeader = memo(function ChatHeader({
       <input
         autoFocus
         dir="auto"
-        aria-label={gt("Thread title")}
+        aria-label={gt`Thread title`}
         className="min-w-0 flex-1 rounded-sm bg-transparent font-mono text-xs font-semibold text-foreground outline-none ring-1 ring-inset ring-ring/50 focus:ring-ring"
         defaultValue={renamingTitle}
         onBlur={(event) => {
@@ -253,8 +262,9 @@ export const ChatHeader = memo(function ChatHeader({
       <SharedTooltipTrigger
         render={
           <button
+            ref={titleButtonRef}
             type="button"
-            aria-label={gt("Thread actions for {title}", { title: activeThreadTitle })}
+            aria-label={gt`Thread actions for ${{ title: activeThreadTitle }}`}
             aria-haspopup="menu"
             onClick={openMenuFromTitle}
             onDoubleClick={canOperateThread ? handleTitleDoubleClick : undefined}
@@ -304,7 +314,7 @@ export const ChatHeader = memo(function ChatHeader({
           render={
             <button
               type="button"
-              aria-label={gt("Open parent thread: {title}", { title: parentThreadLink.title })}
+              aria-label={gt`Open parent thread: ${{ title: parentThreadLink.title }}`}
               onClick={() => onOpenThread(parentThreadLink.threadId)}
               className="inline-flex max-w-40 shrink-0 cursor-pointer items-center gap-1 rounded-sm text-xs text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
             />

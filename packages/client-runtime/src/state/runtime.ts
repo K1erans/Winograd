@@ -36,6 +36,7 @@ import {
   type EnvironmentSubscriptionRpcTag,
   type EnvironmentUnaryRpcTag,
   EnvironmentRpcUnavailableError,
+  isLostTransportCause,
   request,
   requestGuarded,
   RpcPermissionGuard,
@@ -425,6 +426,11 @@ export function mapAtomCommandResult<A, E, B>(
 
 export function isAtomCommandInterrupted(result: AtomCommandResult<unknown, unknown>): boolean {
   return Predicate.isTagged(result, "Failure") && Cause.hasInterruptsOnly(result.cause);
+}
+
+/** The command may have been applied even though its reply was lost with the socket. */
+export function isAtomCommandOutcomeUnknown(result: AtomCommandResult<unknown, unknown>): boolean {
+  return result._tag === "Failure" && isLostTransportCause(result.cause);
 }
 
 export function squashAtomCommandFailure(result: {
@@ -920,20 +926,19 @@ export function createEnvironmentQueryAtomFamily<R, ER, Input, A, E>(
                   environmentId: target.environmentId,
                   ...translatableMessage(
                     Match.value(connectionState.phase).pipe(
-                      Match.when("offline", () =>
-                        msg("Environment {environmentId} is offline.", {
-                          environmentId: target.environmentId,
-                        }),
+                      Match.when(
+                        "offline",
+                        () =>
+                          msg`Environment ${{ environmentId: target.environmentId }} is offline.`,
                       ),
-                      Match.when("blocked", () =>
-                        msg("Environment {environmentId} is blocked.", {
-                          environmentId: target.environmentId,
-                        }),
+                      Match.when(
+                        "blocked",
+                        () =>
+                          msg`Environment ${{ environmentId: target.environmentId }} is blocked.`,
                       ),
-                      Match.orElse(() =>
-                        msg("Environment {environmentId} is not connected.", {
-                          environmentId: target.environmentId,
-                        }),
+                      Match.orElse(
+                        () =>
+                          msg`Environment ${{ environmentId: target.environmentId }} is not connected.`,
                       ),
                     ),
                   ),
@@ -1038,7 +1043,7 @@ export function createEnvironmentSubscriptionAtomFamily<R, ER, Input, A, E>(
     Input,
     A,
     E,
-    EnvironmentSupervisor.EnvironmentSupervisor | R
+    EnvironmentSupervisor.EnvironmentSupervisor | AtomRegistry.AtomRegistry | R
   >,
 ) {
   const idleTtlMs = options.idleTtlMs ?? 5 * 60_000;

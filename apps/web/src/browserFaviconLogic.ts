@@ -10,7 +10,7 @@ export type BrowserFaviconEntry = {
   aliases?: ReadonlyArray<string>;
 };
 
-export const BROWSER_FAVICON_MAX_ENTRIES = 40;
+const BROWSER_FAVICON_MAX_ENTRIES = 40;
 const BROWSER_FAVICON_MAX_KEY_LENGTH = 4_096;
 const BROWSER_FAVICON_MAX_FUTURE_SKEW_MS = 5 * 60 * 1_000;
 export const BROWSER_FAVICON_MAX_ALIASES_PER_ENTRY = 4;
@@ -44,7 +44,7 @@ export function isValidFaviconCapturedAt(value: unknown): value is number {
   );
 }
 
-function migratePersistedFaviconKey(key: string): string | null {
+function persistedFaviconKey(key: string, renameLegacyLocalHost: boolean): string | null {
   if (key.length === 0 || key.length > BROWSER_FAVICON_MAX_KEY_LENGTH) return null;
   const separator = key.indexOf(" ");
 
@@ -65,7 +65,7 @@ function migratePersistedFaviconKey(key: string): string | null {
     )
       return null;
 
-    if (normalizeHostname(parsed.hostname) !== "local") return key;
+    if (!renameLegacyLocalHost || normalizeHostname(parsed.hostname) !== "local") return key;
     const port = parsed.port || (parsed.protocol === "https:" ? "443" : "80");
 
     return `${scope} ${parsed.protocol}//localhost:${port}`;
@@ -195,6 +195,13 @@ export interface MigratedBrowserFaviconState {
 export function migratePersistedBrowserFaviconState(
   persistedState: Schema.Json | undefined,
 ): MigratedBrowserFaviconState {
+  return readPersistedBrowserFaviconState(persistedState, true);
+}
+
+export function readPersistedBrowserFaviconState(
+  persistedState: Schema.Json | undefined,
+  renameLegacyLocalHost = false,
+): MigratedBrowserFaviconState {
   if (!Predicate.isObject(persistedState)) return { byKey: {} };
   const raw = persistedState.byKey;
 
@@ -202,7 +209,7 @@ export function migratePersistedBrowserFaviconState(
   const byKey: Record<string, BrowserFaviconEntry> = {};
 
   for (const [key, value] of Object.entries(raw)) {
-    const migratedKey = migratePersistedFaviconKey(key);
+    const migratedKey = persistedFaviconKey(key, renameLegacyLocalHost);
 
     if (!migratedKey) continue;
 

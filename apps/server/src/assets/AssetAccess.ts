@@ -58,6 +58,7 @@ import { findThemeBackground } from "../environmentTheme.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as ProjectFaviconResolver from "../project/ProjectFaviconResolver.ts";
+import * as BuiltInDrivers from "../sourceControl/builtInDrivers.ts";
 import { isWithinRoot } from "../workspace/KnownWorkspaces.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import { toHostDrivePath } from "../workspace/hostDrivePath.ts";
@@ -169,6 +170,7 @@ const AssetClaimsSchema = Schema.Union([
     fileName: Schema.optionalKey(Schema.String),
     mimeType: Schema.optionalKey(Schema.String),
     renderIntent: Schema.optionalKey(Schema.Literal("mcp-app")),
+    mcpAppDocumentId: Schema.optionalKey(Schema.String),
     expiresAt: Schema.Number,
   }),
   Schema.Struct({
@@ -230,6 +232,7 @@ export type ResolvedAsset =
       readonly mimeType?: string;
       readonly file?: OpenMediaFile;
       readonly renderIntent?: "mcp-app" | "file-preview";
+      readonly mcpAppDocumentProof?: string;
     }
   | {
       readonly kind: "bytes";
@@ -247,6 +250,7 @@ export type ResolvedAsset =
 function attachmentFileAsset(
   attachmentPath: string,
   claims: Extract<AssetClaims, { kind: "attachment" }>,
+  mcpAppDocumentProof: string | undefined,
 ) {
   const asset: Types.Mutable<Extract<ResolvedAsset, { kind: "file" }>> = {
     kind: "file",
@@ -260,6 +264,8 @@ function attachmentFileAsset(
   if (claims.mimeType !== undefined) asset.mimeType = claims.mimeType;
 
   if (claims.renderIntent === "mcp-app") asset.renderIntent = "mcp-app";
+
+  if (mcpAppDocumentProof !== undefined) asset.mcpAppDocumentProof = mcpAppDocumentProof;
 
   return asset;
 }
@@ -342,20 +348,35 @@ const projectFaviconAsset = Effect.fn("AssetAccess.projectFaviconAsset")(functio
     : null;
 });
 
+// Windows' native realpath returns ENOENT on drives without a mount-manager name
+// (some USB and RAM-disk drivers), and UNKNOWN on some FUSE drives (rclone over
+// WinFsp), although the file is readable.
+const canonicalPath = Effect.fn("AssetAccess.canonicalPath")(function* (filePath: string) {
+  const fileSystem = yield* FileSystem.FileSystem;
+
+  return yield* fileSystem.realPath(filePath).pipe(
+    Effect.catchIf(
+      (error) =>
+        Predicate.isTagged(error.reason, "NotFound") || Predicate.isTagged(error.reason, "Unknown"),
+      (error) =>
+        realPathWithoutNativeResolver(filePath).pipe(
+          Effect.filterOrFail(
+            (resolved): resolved is string => resolved !== null,
+            () => error,
+          ),
+        ),
+    ),
+  );
+});
+
 const resolveCanonicalFile = Effect.fn("AssetAccess.resolveCanonicalFile")(function* (
   filePath: string,
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
 
-  const nativeCanonicalFile = yield* ProjectFaviconResolver.optionOnNotFound(
-    fileSystem.realPath(filePath),
+  const canonicalFile = Option.getOrNull(
+    yield* ProjectFaviconResolver.optionOnNotFound(canonicalPath(filePath)),
   );
-
-  // Windows' native realpath returns ENOENT on drives without a mount-manager name
-  // (some USB and RAM-disk drivers) although the file is readable.
-  const canonicalFile = Option.isSome(nativeCanonicalFile)
-    ? nativeCanonicalFile.value
-    : yield* realPathWithoutNativeResolver(filePath);
 
   if (canonicalFile === null) return null;
 
@@ -389,8 +410,8 @@ const resolveCanonicalWorkspaceFile = Effect.fn("AssetAccess.resolveCanonicalWor
     if (Option.isNone(resolved)) return null;
 
     const [canonicalRoot, canonicalFile] = yield* Effect.all([
-      ProjectFaviconResolver.optionOnNotFound(fileSystem.realPath(input.workspaceRoot)),
-      ProjectFaviconResolver.optionOnNotFound(fileSystem.realPath(resolved.value.absolutePath)),
+      ProjectFaviconResolver.optionOnNotFound(canonicalPath(input.workspaceRoot)),
+      ProjectFaviconResolver.optionOnNotFound(canonicalPath(resolved.value.absolutePath)),
     ]);
 
     if (Option.isNone(canonicalRoot) || Option.isNone(canonicalFile)) return null;
@@ -403,7 +424,7 @@ const resolveCanonicalWorkspaceFile = Effect.fn("AssetAccess.resolveCanonicalWor
     if (input.previewBaseRelativePath !== undefined) {
       // The opened entry's own folder may be hidden; nothing below it may.
       const canonicalBase = yield* ProjectFaviconResolver.optionOnNotFound(
-        fileSystem.realPath(path.join(canonicalRoot.value, input.previewBaseRelativePath)),
+        canonicalPath(path.join(canonicalRoot.value, input.previewBaseRelativePath)),
       );
 
       const belowBase = Option.isSome(canonicalBase)
@@ -579,7 +600,6 @@ const finalizeWorkspaceFileAsset = Effect.fn("AssetAccess.finalizeWorkspaceFileA
     readonly expiresAt: number;
   }) {
     const path = yield* Path.Path;
-    const fileSystem = yield* FileSystem.FileSystem;
     const workspacePaths = yield* WorkspacePaths.WorkspacePaths;
 
     const relativePath = path.isAbsolute(input.requestedPath)
@@ -659,7 +679,7 @@ const finalizeWorkspaceFileAsset = Effect.fn("AssetAccess.finalizeWorkspaceFileA
       });
     }
 
-    const canonicalWorkspaceRoot = yield* fileSystem.realPath(input.workspaceRoot).pipe(
+    const canonicalWorkspaceRoot = yield* canonicalPath(input.workspaceRoot).pipe(
       Effect.mapError(
         (cause) =>
           new AssetWorkspaceResolutionError({
@@ -907,6 +927,10 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
 
         if (resource.renderIntent === "mcp-app" && inlinePreviewMimeType === "text/html") {
           attachmentClaims.renderIntent = "mcp-app";
+
+          if (resource.mcpAppDocumentId !== undefined) {
+            attachmentClaims.mcpAppDocumentId = resource.mcpAppDocumentId;
+          }
         }
 
         return {
@@ -1006,7 +1030,7 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
             : {
                 version: 1,
                 kind: "project-favicon",
-                workspaceRoot: yield* fileSystem.realPath(workspaceRoot).pipe(
+                workspaceRoot: yield* canonicalPath(workspaceRoot).pipe(
                   Effect.mapError(
                     (cause) =>
                       new AssetWorkspaceResolutionError({
@@ -1101,8 +1125,17 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
 
       [SOURCE_CONTROL_MEDIA_ASSET]: Effect.fnUntraced(function* (resource) {
         const media = sourceControlDefinitions.mediaUrl(resource.url);
+        const drivers = yield* BuiltInDrivers.SourceControlDrivers;
 
-        if (media === null) {
+        // A host whose driver is off cannot serve the signed URL; failing here lets clients load
+        // the original URL directly.
+        if (
+          media === null ||
+          !drivers.some(
+            ({ driver, instance }) =>
+              driver.kind === media.definition.kind && instance.fetchMedia !== undefined,
+          )
+        ) {
           return yield* new AssetSourceControlMediaUrlValidationError({});
         }
 
@@ -1150,6 +1183,17 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
 
   const token = `${encodedPayload}.${signature}`;
 
+  const mcpAppDocumentProof =
+    claims.kind === "attachment" && claims.mcpAppDocumentId !== undefined
+      ? yield* signer
+          .sign(`mcp-app-document:${encodedPayload}`)
+          .pipe(
+            Effect.mapError(
+              (cause) => new AssetSigningKeyLoadError({ resource: input.resource, cause }),
+            ),
+          )
+      : undefined;
+
   const result: Types.Mutable<AssetCreateUrlResult> = {
     relativeUrl: `${ASSET_ROUTE_PREFIX}/${token}/${encodeURIComponent(fileName)}`,
     expiresAt,
@@ -1160,6 +1204,8 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
   if (imageDimensions !== null) result.imageDimensions = imageDimensions;
 
   if (fileRevision !== undefined) result.fileRevision = fileRevision;
+
+  if (mcpAppDocumentProof !== undefined) result.mcpAppDocumentProof = mcpAppDocumentProof;
 
   return result;
 });
@@ -1209,9 +1255,14 @@ export const resolveAsset = Effect.fn("AssetAccess.resolveAsset")(function* (
       Effect.orElseSucceed(() => Option.none()),
     );
 
-    return Option.isSome(info) && info.value.type === "File"
-      ? attachmentFileAsset(attachmentPath, claims)
-      : null;
+    if (Option.isNone(info) || info.value.type !== "File") return null;
+
+    const mcpAppDocumentProof =
+      claims.mcpAppDocumentId !== undefined
+        ? yield* signer.sign(`mcp-app-document:${encodedPayload}`).pipe(Effect.option)
+        : Option.none();
+
+    return attachmentFileAsset(attachmentPath, claims, Option.getOrUndefined(mcpAppDocumentProof));
   }
 
   if (claims.kind === "project-favicon") {

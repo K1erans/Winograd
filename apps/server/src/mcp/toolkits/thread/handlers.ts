@@ -21,6 +21,7 @@ import {
   unavailable,
 } from "../../threadAccess.ts";
 import { providerOptionDescriptors, refuseAgentModePick } from "../../delegatedTaskModes.ts";
+import { firstLineTitle } from "../../firstLineTitle.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import type * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ThreadMessageIntake from "../../../orchestration-v2/ThreadMessageIntake.ts";
@@ -168,7 +169,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           };
     }),
   ),
-  t3_thread_search: McpToolAccess.reads((input) =>
+  t3_thread_search: McpToolAccess.readsHistory((input) =>
     Effect.gen(function* () {
       const { caller } = yield* readCaller();
       const scope = yield* McpInvocationContext.McpInvocationContext;
@@ -233,10 +234,11 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           }
 
           const targetThreadId = ThreadId.make(`${commandId}:fork`);
+          const title = firstLineTitle(input.title);
 
           const result = yield* threads
             .dispatch(
-              input.title === undefined
+              title === undefined
                 ? {
                     type: "thread.fork",
                     commandId,
@@ -252,7 +254,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
                     sourceThreadId: projection.thread.id,
                     targetThreadId,
                     sourcePoint,
-                    title: input.title,
+                    title,
                     createdBy: "agent",
                     creationSource: "mcp",
                   },

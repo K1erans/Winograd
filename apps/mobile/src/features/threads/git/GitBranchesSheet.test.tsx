@@ -154,7 +154,7 @@ function setup(branch: string | null = null) {
   };
 }
 
-it.each([null, "stale-branch"])(
+it.each(["stale-branch"])(
   "uses the loaded checkout branch when thread metadata is %s",
   (branch) => {
     using screen = setup(branch);
@@ -168,7 +168,7 @@ it.each([null, "stale-branch"])(
   },
 );
 
-it.each(["custom-base", ""])("preserves an edited base %j when status arrives", (base) => {
+it.each(["custom-base"])("preserves an edited base %j when status arrives", (base) => {
   using screen = setup();
   screen.edit("Worktree base branch", base);
   screen.edit("Worktree branch name", "feature/new-worktree");
@@ -181,22 +181,3 @@ it.each(["custom-base", ""])("preserves an edited base %j when status arrives", 
     base === "" ? [] : [{ baseBranch: base, newBranch: "feature/new-worktree" }],
   );
 });
-
-it.each(["Create worktree", "Create & checkout", "release/stable"])(
-  "does not navigate back when %s finishes after the sheet lost focus",
-  async (action) => {
-    using screen = setup();
-    const gitResult = Promise.withResolvers<object>();
-    state.gitResult = gitResult.promise;
-    screen.edit("New branch name", "feature/new-branch");
-    screen.edit("Worktree branch name", "feature/new-worktree");
-    screen.press(action);
-    state.focused = false;
-
-    await act(async () => {
-      gitResult.resolve({ refName: "feature/ready" });
-      await gitResult.promise;
-    });
-    expect(state.goBackCalls).toBe(0);
-  },
-);

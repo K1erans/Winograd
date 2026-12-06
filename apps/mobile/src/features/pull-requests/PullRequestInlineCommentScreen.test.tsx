@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => {
   return {
     write: vi.fn<(typeof import("../../lib/atomic-file"))["writeFileAtomically"]>(),
     goBack: vi.fn(),
+    isFocused: vi.fn(() => true),
     // SAFETY: starts empty; the button mock stores the props it renders with.
     button: null as ButtonProps | null,
     // SAFETY: a settled placeholder widened to the save promise the runtime mock stores.
@@ -60,7 +61,7 @@ vi.mock("react-native", () => ({
 }));
 
 vi.mock("@react-navigation/native", () => ({
-  useNavigation: () => ({ goBack: mocks.goBack }),
+  useNavigation: () => ({ goBack: mocks.goBack, isFocused: mocks.isFocused }),
   useFocusEffect: () => {},
 }));
 
@@ -118,12 +119,11 @@ vi.mock("./usePullRequestCompletions", () => ({ usePullRequestCompletions: () =>
 import { appAtomRegistry } from "../../state/atom-registry";
 import { PullRequestInlineCommentScreen } from "./PullRequestInlineCommentScreen";
 
-it("keeps a new comment open after a failed save and saves it once on retry", async () => {
+function renderScreen() {
   // SAFETY: React reads this flag from the global scope; the test environment does not declare it.
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const container = document.createElement("div");
   const root = createRoot(container);
-  using _root = { [Symbol.dispose]: () => act(() => root.unmount()) };
 
   const params = {
     environmentId: "environment",
@@ -146,6 +146,13 @@ it("keeps a new comment open after a failed save and saves it once on retry", as
       </RegistryContext.Provider>,
     ),
   );
+
+  return { container, [Symbol.dispose]: () => act(() => root.unmount()) };
+}
+
+it("keeps a new comment open after a failed save and saves it once on retry", async () => {
+  using screen = renderScreen();
+  const { container } = screen;
   await act(() => mocks.loaded);
   act(() => mocks.changeText("Rename this"));
   const failure = Promise.withResolvers<void>();

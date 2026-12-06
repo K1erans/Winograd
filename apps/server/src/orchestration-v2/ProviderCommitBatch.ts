@@ -11,6 +11,8 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import { Predicate } from "effect";
 
+import { withoutParentSpan } from "../serverActivation.ts";
+
 const MAX_EVENTS = 64;
 const MAX_BYTES = 1024 * 1024;
 
@@ -459,7 +461,7 @@ export const make = Effect.fn("ProviderCommitBatch.make")(function* (
 
         while (units.length > 0) units = units.slice(yield* commitPrefix(units, batch.reason));
       }),
-    ).pipe(Effect.ensuring(shutdown), Effect.forkScoped);
+    ).pipe(Effect.ensuring(shutdown), withoutParentSpan, Effect.forkScoped);
   }
 
   /**
@@ -505,9 +507,14 @@ export const make = Effect.fn("ProviderCommitBatch.make")(function* (
     source: Stream.Stream<A, E, R>,
     process: (event: A) => Effect.Effect<void, E2, R2>,
     after: Effect.Effect<boolean, E2, R2>,
-    canBatch: Effect.Effect<boolean, never, R2> = Effect.succeed(true),
+    /** A snapshot that does not batch runs in order like a control, outside the shared commit. */
+    canBatch:
+      | Effect.Effect<boolean, never, R2>
+      | ((event: A) => Effect.Effect<boolean, never, R2>) = Effect.succeed(true),
     priority?: StreamPriority,
   ) {
+    const batches = Effect.isEffect(canBatch) ? () => canBatch : canBatch;
+
     if (!enabled)
       return yield* source.pipe(
         Stream.mapEffect((event) => process(event).pipe(Effect.andThen(after))),
@@ -544,7 +551,9 @@ export const make = Effect.fn("ProviderCommitBatch.make")(function* (
           let check = false;
 
           const snapshot =
-            Predicate.isTagged(signal, "Event") && isSnapshot(signal.event) && (yield* canBatch)
+            Predicate.isTagged(signal, "Event") &&
+            isSnapshot(signal.event) &&
+            (yield* batches(signal.event))
               ? signal.event
               : undefined;
 

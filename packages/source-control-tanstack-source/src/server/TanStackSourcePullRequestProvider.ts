@@ -20,7 +20,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 
-import { definition } from "../shared/definition.ts";
+import { definition, pullRequestRepository } from "../shared/definition.ts";
 import * as TanStackSourceApi from "./TanStackSourceApi.ts";
 import * as Events from "./tanStackSourceEvents.ts";
 import * as Hosts from "./tanStackSourceHosts.ts";
@@ -83,7 +83,18 @@ export const make = Effect.gen(function* () {
         : { provider: KIND, operation, reason: "failed", detail, cause },
     );
 
+  /** Pull requests, checks and labels all live on the public repository, never its companion. */
   const repositoryPath = (
+    operation: string,
+    input: ProviderRepositoryRef,
+  ): Effect.Effect<string, PullRequestProviderError> =>
+    contentsRepositoryPath(operation, {
+      ...input,
+      repository: pullRequestRepository(input.repository),
+    });
+
+  /** A private pull request's head commits are only readable from the companion that holds them. */
+  const contentsRepositoryPath = (
     operation: string,
     input: ProviderRepositoryRef,
   ): Effect.Effect<string, PullRequestProviderError> => {
@@ -728,7 +739,7 @@ export const make = Effect.gen(function* () {
           return yield* failure(operation, "TanStack Source has not reported the diff's commits.");
 
         const readFile = (repository: string, revision: string, filePath: string) =>
-          repositoryPath(operation, { ...input, repository }).pipe(
+          contentsRepositoryPath(operation, { ...input, repository }).pipe(
             Effect.flatMap((base) =>
               read(
                 operation,
@@ -750,7 +761,7 @@ export const make = Effect.gen(function* () {
           [
             input.changeType === "new"
               ? Effect.succeed("")
-              : readFile(input.repository, oldRevision, input.oldPath),
+              : readFile(pullRequestRepository(input.repository), oldRevision, input.oldPath),
             input.changeType === "deleted"
               ? Effect.succeed("")
               : readFile(pull.headRepo ?? input.repository, newRevision, input.newPath),

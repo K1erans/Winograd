@@ -279,7 +279,7 @@ export function compareExactServiceVersions(left: string, right: string): number
   return 0;
 }
 
-export function decodeServiceState(value: Schema.Json): ServiceState | undefined {
+function decodeServiceState(value: Schema.Json): ServiceState | undefined {
   if (!isRecord(value)) return undefined;
   const update = value.update === undefined ? undefined : decodeServiceUpdate(value.update);
 

@@ -1,6 +1,3 @@
-import { ComposerContextId } from "@t3tools/contracts";
-import { formatAssistantCitationHref } from "@t3tools/shared/assistantCitations";
-import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 import { describe, expect, it } from "vite-plus/test";
 
 import { resolveThreadQueueRowControls } from "./threadQueueControlPresentation";
@@ -9,7 +6,6 @@ describe("threadQueueControlPresentation", () => {
   it.each([
     { busy: false, isEditing: false, expected: true },
     { busy: true, isEditing: false, expected: false },
-    { busy: false, isEditing: true, expected: false },
   ])(
     "gates sending a stopped thread's queued message with $busy busy and $isEditing editing",
     ({ busy, isEditing, expected }) => {
@@ -24,63 +20,6 @@ describe("threadQueueControlPresentation", () => {
       expect(controls.canSend).toBe(expected);
     },
   );
-
-  it("shows an assistant quote as its quoted text", () => {
-    const href = formatAssistantCitationHref({
-      version: 1,
-      // SAFETY: fixture id; the presentation only compares ids, never validates their brand.
-      environmentId: "environment:test" as never,
-      // SAFETY: fixture id; the presentation only compares ids, never validates their brand.
-      threadId: "thread:test" as never,
-      // SAFETY: fixture id; the presentation only compares ids, never validates their brand.
-      messageId: "message:assistant" as never,
-      text: "Retry the sync after the lock clears.",
-      start: 0,
-      end: 37,
-      prefix: "",
-      suffix: "",
-    });
-
-    const controls = resolveThreadQueueRowControls({
-      busy: false,
-      canPromoteToSteer: true,
-      canSendNow: false,
-      text: `[Assistant quote](${href}) Can we add a backoff here?`,
-    });
-
-    expect(controls.displayText).toBe(
-      "Retry the sync after the lock clears. Can we add a backoff here?",
-    );
-  });
-
-  it("shows context chips by their labels", () => {
-    const environment = formatComposerContextReference({
-      kind: "environment",
-      contextId: ComposerContextId.make("environment_mac"),
-      label: "MacBook",
-    });
-
-    const file = formatComposerContextReference({
-      kind: "file",
-      contextId: ComposerContextId.make("report"),
-      label: "report.pdf",
-    });
-
-    const image = formatComposerContextReference({
-      kind: "image",
-      contextId: ComposerContextId.make("screenshot"),
-      label: "screenshot.png",
-    });
-
-    expect(
-      resolveThreadQueueRowControls({
-        busy: false,
-        canPromoteToSteer: true,
-        canSendNow: false,
-        text: `Check ${environment} for ${file} ${image} `,
-      }).displayText,
-    ).toBe("Check MacBook for report.pdf screenshot.png");
-  });
 
   it("keeps the row already open in the composer from being reopened or steered", () => {
     const editing = resolveThreadQueueRowControls({

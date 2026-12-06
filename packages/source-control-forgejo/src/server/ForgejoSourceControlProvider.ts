@@ -554,6 +554,8 @@ export const make = Effect.gen(function* () {
         const source = SourceControlProvider.sourceControlRefFromInput(input);
         const branch = SourceControlProvider.sourceBranch(input);
         const limit = input.limit ?? 20;
+        const expectedRepository = source?.repository?.toLowerCase();
+        const expectedOwner = source?.owner?.toLowerCase();
 
         const matching = (items: Iterable<ForgejoPull>) => {
           const results: ReturnType<typeof toForgejoChangeRequest>[] = [];
@@ -563,8 +565,9 @@ export const make = Effect.gen(function* () {
 
             if (
               normalized.headRefName !== branch ||
-              (source?.repository && item.head.repo?.full_name !== source.repository) ||
-              (source?.owner && item.head.repo?.owner.login !== source.owner)
+              (expectedRepository &&
+                item.head.repo?.full_name.toLowerCase() !== expectedRepository) ||
+              (expectedOwner && item.head.repo?.owner.login.toLowerCase() !== expectedOwner)
             )
               continue;
 

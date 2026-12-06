@@ -72,14 +72,14 @@ function localStatusLabel(
 ) {
   const seconds = restartSecondsLeft(run, now);
 
-  if (seconds !== null) return resolve(msg("restarts in {seconds}s", { seconds }));
+  if (seconds !== null) return resolve(msg`restarts in ${{ seconds }}s`);
 
   if (run.phase === "installing") return resolve(msg("restarting"));
 
   if (local?.status === "downloading") {
     return local.percent === null
       ? resolve(msg("downloading"))
-      : resolve(msg("downloading {percent}%", { percent: Math.floor(local.percent) }));
+      : resolve(msg`downloading ${{ percent: Math.floor(local.percent) }}%`);
   }
 
   return resolve(msg("restarts after the servers"));
@@ -120,9 +120,9 @@ export function SidebarUpdateCapsule({
       : "@min-[12rem]/sidebar-update:block";
 
   const actionLabel = Match.value(view.action).pipe(
-    Match.when("later", () => gt("Later")),
-    Match.when("retry", () => gt("Retry")),
-    Match.orElse(() => gt("Dismiss")),
+    Match.when("later", () => gt`Later`),
+    Match.when("retry", () => gt`Retry`),
+    Match.orElse(() => gt`Dismiss`),
   );
 
   const runAction = () => {
@@ -196,7 +196,7 @@ export function SidebarUpdateCapsule({
               "rounded-full text-xs font-medium tabular-nums ring-1 ring-current/22 ring-inset",
           )}
         >
-          {restartSeconds !== null ? m(msg("{seconds}s", { seconds: restartSeconds })) : icon}
+          {restartSeconds !== null ? m(msg`${{ seconds: restartSeconds }}s`) : icon}
         </span>
       </div>
       <PopoverPopup side="top" align="end" padding="compact" width="sm">

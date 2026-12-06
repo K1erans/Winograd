@@ -85,12 +85,10 @@ export type AssetUrlState =
       readonly sourcePath?: string;
       readonly imageDimensions?: AssetImageDimensions;
       readonly fileRevision?: string;
+      readonly mcpAppDocumentProof?: string;
     };
 
 const AssetUrlStates = Data.taggedEnum<AssetUrlState>();
-
-export const MISSING_FILE_ACCESS_MESSAGE =
-  "This connection cannot read host files. Pair again with a new link to view it.";
 
 export function blockedAssetUrlState(
   resource: AssetResource | null,
@@ -135,7 +133,7 @@ export function assetUrlStateFromResult(
 
   if (url === null) return AssetUrlStates.Failure({});
 
-  const { sourcePath, imageDimensions, fileRevision } = result.value;
+  const { sourcePath, imageDimensions, fileRevision, mcpAppDocumentProof } = result.value;
 
   const success: Types.Mutable<Data.TaggedEnum.Args<AssetUrlState, "Success">> = {
     url,
@@ -147,6 +145,8 @@ export function assetUrlStateFromResult(
   if (imageDimensions !== undefined) success.imageDimensions = imageDimensions;
 
   if (fileRevision !== undefined) success.fileRevision = fileRevision;
+
+  if (mcpAppDocumentProof !== undefined) success.mcpAppDocumentProof = mcpAppDocumentProof;
 
   return AssetUrlStates.Success(success);
 }

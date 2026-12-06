@@ -1,6 +1,10 @@
 import type { ScheduledTaskWebhookFilter } from "@t3tools/contracts";
 
-import { webhookExpressionResolver, type WebhookRequest } from "./webhookTemplate.ts";
+import {
+  hasWebhookWildcard,
+  webhookExpressionResolver,
+  type WebhookRequest,
+} from "./webhookTemplate.ts";
 import { Predicate, type Schema } from "effect";
 
 export interface FailedWebhookFilter {
@@ -41,7 +45,7 @@ function matchesWebhookFilter(
   filter: ScheduledTaskWebhookFilter,
   value: Schema.Json | undefined,
 ): boolean {
-  if (Array.isArray(value) && /\[\]/.test(filter.path)) {
+  if (Array.isArray(value) && hasWebhookWildcard(filter.path)) {
     if (filter.op === "exists")
       return value.some((element) => element !== null && element !== undefined);
     const texts = value.map(scalarText).filter((text): text is string => text !== undefined);

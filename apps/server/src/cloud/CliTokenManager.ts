@@ -308,6 +308,8 @@ export const CloudCliTokenManagerError = Schema.Union([
 
 export type CloudCliTokenManagerError = typeof CloudCliTokenManagerError.Type;
 
+export const isCloudCliTokenManagerError = Schema.is(CloudCliTokenManagerError);
+
 export class CloudCliTokenManager extends Context.Service<
   CloudCliTokenManager,
   {
@@ -720,8 +722,7 @@ export const make = Effect.gen(function* () {
         : authorization;
     }).pipe(
       Effect.mapError((cause) =>
-        Terminal.isQuitError(cause) ||
-        Predicate.isTagged(cause, "CloudCliHostedAppNotConfiguredError")
+        Terminal.isQuitError(cause) || isCloudCliTokenManagerError(cause)
           ? cause
           : new CloudCliAuthorizationError({ cause }),
       ),

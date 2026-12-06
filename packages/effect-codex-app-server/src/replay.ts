@@ -304,7 +304,13 @@ function normalizeThreadRequest(
 
   const { cwd: _cwd, model: _model, config, ...params } = frame.params;
 
-  if (!isJsonObject(config)) return { ...frame, params };
+  // Older recordings omitted the source for ordinary threads.
+  const normalizedParams =
+    frame.method === "thread/start" && params.threadSource === "user"
+      ? Object.fromEntries(Object.entries(params).filter(([key]) => key !== "threadSource"))
+      : params;
+
+  if (!isJsonObject(config)) return { ...frame, params: normalizedParams };
 
   const owned: Record<string, Schema.Json> = {};
 
@@ -319,7 +325,7 @@ function normalizeThreadRequest(
     }
   }
 
-  return { ...frame, params: { ...params, config: owned } };
+  return { ...frame, params: { ...normalizedParams, config: owned } };
 }
 
 function sameFrame(

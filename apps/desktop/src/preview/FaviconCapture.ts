@@ -2,7 +2,7 @@ import { FAVICON_DATA_URL_MAX_LENGTH } from "@t3tools/contracts";
 import { Predicate } from "effect";
 
 export const MAX_FAVICON_RESPONSE_BYTES = 100_000;
-export const MAX_FAVICON_CANDIDATES = 8;
+const MAX_FAVICON_CANDIDATES = 8;
 const MAX_FAVICON_HTTP_URL_LENGTH = 2_048;
 
 const MAX_FAVICON_CANDIDATE_INPUT_UNITS = 262_144;
@@ -267,10 +267,15 @@ function parseInlineFavicon(
 
   try {
     if (base64) {
-      if (!/^[a-z0-9+/]*={0,2}$/i.test(payload) || payload.length % 4 === 1) return null;
-      buffer = Buffer.from(payload, "base64");
+      const encoded = decodeInlineFaviconPayload(payload)?.toString("latin1");
 
-      if (buffer.toString("base64").replace(/=+$/, "") !== payload.replace(/=+$/, "")) {
+      if (!encoded || !/^[a-z0-9+/]*={0,2}$/i.test(encoded) || encoded.length % 4 === 1) {
+        return null;
+      }
+
+      buffer = Buffer.from(encoded, "base64");
+
+      if (buffer.toString("base64").replace(/=+$/, "") !== encoded.replace(/=+$/, "")) {
         return null;
       }
     } else {

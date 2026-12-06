@@ -44,7 +44,21 @@ export interface SerializedWorkerError {
   readonly code?: string;
   readonly status?: number;
   readonly sdkErrorKind?: CursorSdkErrorKind;
+  /** Names from the SDK's InlineMcpServersBlockedError, which lists the servers a team MCP policy rejected. */
+  readonly servers?: ReadonlyArray<string>;
   readonly cause?: SerializedWorkerError;
+}
+
+function serializeBlockedMcpServers(value: unknown): ReadonlyArray<string> | undefined {
+  if (!Array.isArray(value)) return undefined;
+
+  const names = value.flatMap((server: unknown) => {
+    const name = safeDecodeField(decodeErrorName, server)?.name;
+
+    return name === undefined ? [] : [name];
+  });
+
+  return names.length === 0 ? undefined : names;
 }
 
 export interface SerializedRunnerFailure {
@@ -209,6 +223,7 @@ const decodeErrorStack = Schema.decodeUnknownOption(Schema.Struct({ stack: Schem
 const decodeErrorCode = Schema.decodeUnknownOption(Schema.Struct({ code: Schema.String }));
 const decodeErrorStatus = Schema.decodeUnknownOption(Schema.Struct({ status: Schema.Number }));
 const decodeErrorCause = Schema.decodeUnknownOption(Schema.Struct({ cause: Schema.Unknown }));
+const decodeErrorServers = Schema.decodeUnknownOption(Schema.Struct({ servers: Schema.Unknown }));
 
 function safeDecodeField<A>(
   decode: (cause: unknown) => Option.Option<A>,
@@ -238,6 +253,7 @@ interface MutableSerializedWorkerError {
   code?: string;
   status?: number;
   sdkErrorKind?: CursorSdkErrorKind;
+  servers?: ReadonlyArray<string>;
   cause?: SerializedWorkerError;
 }
 
@@ -257,6 +273,7 @@ export function serializeWorkerError(
     const rawStack = safeDecodeField(decodeErrorStack, cause)?.stack;
     const rawCode = safeDecodeField(decodeErrorCode, cause)?.code;
     const rawStatus = safeDecodeField(decodeErrorStatus, cause)?.status;
+    const servers = serializeBlockedMcpServers(safeDecodeField(decodeErrorServers, cause)?.servers);
 
     const rawCause =
       depth < MAX_ERROR_CAUSE_DEPTH ? safeDecodeField(decodeErrorCause, cause)?.cause : undefined;
@@ -281,6 +298,8 @@ export function serializeWorkerError(
     if (rawStatus !== undefined) serialized.status = rawStatus;
 
     if (sdkErrorKind !== undefined) serialized.sdkErrorKind = sdkErrorKind;
+
+    if (servers !== undefined) serialized.servers = servers;
 
     if (rawCause !== undefined) {
       serialized.cause = serializeWorkerError(rawCause, depth + 1, seen);
@@ -319,6 +338,14 @@ export function deserializeWorkerError(serialized: SerializedWorkerError): Error
 
   if (serialized.sdkErrorKind !== undefined) {
     tagCursorSdkError(error, serialized.sdkErrorKind);
+  }
+
+  if (serialized.servers !== undefined) {
+    Reflect.set(
+      error,
+      "servers",
+      serialized.servers.map((name) => ({ name })),
+    );
   }
 
   return error;

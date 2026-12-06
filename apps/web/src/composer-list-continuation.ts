@@ -87,16 +87,15 @@ function contentColumn(indent: string, markerWidth: number, padding: string): nu
   return markerEnd + (space >= 1 && space <= 4 ? space : 1);
 }
 
+// CommonMark ordered markers allow at most nine digits.
+const MAX_ORDERED_MARKER = 999_999_999;
+
 export function nextOrderedMarkerText(marker: string): string {
   const numberText = marker.slice(0, -1);
   const delimiter = marker.slice(-1);
-  const number = Number.parseInt(numberText, 10);
+  const next = String(Number.parseInt(numberText, 10) + 1).padStart(numberText.length, "0");
 
-  const next = Number.isSafeInteger(number)
-    ? String(number + 1).padStart(numberText.length, "0")
-    : numberText;
-
-  return `${next}${delimiter}`;
+  return `${next.length <= 9 ? next : numberText}${delimiter}`;
 }
 
 function nextMarkerText(marker: ListMarker): string {
@@ -140,7 +139,7 @@ function renumberFollowingItems(
   let copiedUntil = afterLineEnd;
   let tokenIndex = 0;
 
-  while (position < value.length && Number.isSafeInteger(expected)) {
+  while (position < value.length && expected <= MAX_ORDERED_MARKER) {
     const lineStart = position + 1;
     const nextBreak = value.indexOf("\n", lineStart);
     const lineEnd = nextBreak === -1 ? value.length : nextBreak;

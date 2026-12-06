@@ -66,6 +66,7 @@ vi.mock("../../state/assets", () => ({
   useAssetUrlState: (_environmentId: string, resource: { attachmentId: string }) => ({
     _tag: "Success",
     url: `https://assets.test/${resource.attachmentId}.html`,
+    mcpAppDocumentProof: "proof",
   }),
 }));
 

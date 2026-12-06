@@ -7,6 +7,8 @@ export { ConnectionPersistenceError } from "./persistence.ts";
 
 export * from "./orchestrationCache.ts";
 
+export { yieldToHostTimer } from "./hostYield.ts";
+
 export * from "./shellCacheEncoding.ts";
 
 export * from "./threadCacheEncoding.ts";

@@ -73,7 +73,7 @@ const HOP_MARK = { ok: "✓", failed: "✕", unchecked: "–" } as const;
 
 const HOP_NOTE = {
   ok: "",
-  failed: msg("Failed", { $context: "connection hop status" }),
+  failed: msg({ context: "connection hop status" })`Failed`,
   unchecked: msg("Not checked"),
 } as const;
 
@@ -81,14 +81,14 @@ const HOP_NOTE = {
 function RetryCountdown({ retryAt }: { readonly retryAt: number }) {
   const gt = useGT();
 
-  return useDeadlinePassed(retryAt) ? gt("retrying") : <RetryCountdownTicker retryAt={retryAt} />;
+  return useDeadlinePassed(retryAt) ? gt`retrying` : <RetryCountdownTicker retryAt={retryAt} />;
 }
 
 function RetryCountdownTicker({ retryAt }: { readonly retryAt: number }) {
   const gt = useGT();
   const seconds = Math.ceil((retryAt - useNowSecond()) / 1_000);
 
-  return <>{seconds > 0 ? gt("retrying in {seconds}s", { seconds }) : gt("retrying")}</>;
+  return <>{seconds > 0 ? gt`retrying in ${{ seconds }}s` : gt`retrying`}</>;
 }
 
 /** The collapsed failure: the full headline, then the retry state and a Details toggle. */
@@ -164,7 +164,7 @@ export function ConnectionDiagnosisPanel({
       toastManager.add(
         stackedThreadToast({
           type: "error",
-          title: gt("Could not copy diagnostics"),
+          title: gt`Could not copy diagnostics`,
           description: error.message,
         }),
       ),

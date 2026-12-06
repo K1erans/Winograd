@@ -34,19 +34,16 @@ function changeKindOf(tr: Transaction): ComposerChangeKind | null {
 
   // IME input replaces its own range on each keystroke; it is still typing.
   if (tr.getMeta("composition") != null || tr.getMeta(COMPOSITION_REPLACE_META)) return "insert";
-  let kind: ComposerChangeKind | null = null;
 
-  for (const step of tr.steps) {
-    if (!(step instanceof ReplaceStep)) return "other";
-    const inserts = step.slice.size > 0;
-    const deletes = step.to > step.from;
-    const stepKind = inserts && !deletes ? "insert" : deletes && !inserts ? "delete" : "other";
+  // Multi-step edits (such as wrapping a selection) are distinct commands, not typing.
+  if (tr.steps.length !== 1) return "other";
+  const [step] = tr.steps;
 
-    if (kind !== null && kind !== stepKind) return "other";
-    kind = stepKind;
-  }
+  if (!(step instanceof ReplaceStep)) return "other";
+  const inserts = step.slice.size > 0;
+  const deletes = step.to > step.from;
 
-  return kind;
+  return inserts && !deletes ? "insert" : deletes && !inserts ? "delete" : "other";
 }
 
 /** Must run before the transaction is applied. */

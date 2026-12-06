@@ -333,27 +333,6 @@ export function omitIdleSubagentShells(
   return omitIdleSubagentShellsWith(threads, shellTrimFacts(threads));
 }
 
-interface SubscriberShellRows {
-  readonly threads: ReadonlyArray<OrchestrationV2ThreadShell>;
-  readonly subagentThreadIds: Set<string>;
-}
-
-/**
- * The active rows a shell subscriber gets, and the subagent ids whose transcript events its stream
- * drops. The ids come from every row, so an omitted child that wakes keeps that filter.
- */
-export function activeShellRowsForSubscriber(
-  threads: ReadonlyArray<OrchestrationV2ThreadShell>,
-  omitIdleSubagents: boolean,
-): SubscriberShellRows {
-  const facts = shellTrimFacts(threads);
-
-  return {
-    threads: omitIdleSubagents ? omitIdleSubagentShellsWith(threads, facts) : threads,
-    subagentThreadIds: facts.subagentThreadIds,
-  };
-}
-
 /**
  * Opted-in snapshots keep the 25 newest settled top-level threads (and ties) and count the rest per
  * project in `olderSettled`; clients page them with `getOlderSettledThreads`. Older rows stay while
@@ -569,7 +548,25 @@ export type ShellApplicationEvent =
   | {
       readonly sequence: number;
       readonly event: Pick<OrchestrationV2StoredEvent["event"], "threadId">;
+      readonly acknowledgesCommand?: true;
     };
+
+/** Optimistic client updates wait for these receipts, even when the command changed nothing. */
+const ACKNOWLEDGED_THREAD_EVENTS: ReadonlySet<string> = new Set<
+  OrchestrationV2StoredEvent["event"]["type"]
+>([
+  "thread.settled",
+  "thread.unsettled",
+  "thread.snoozed",
+  "thread.unsnoozed",
+  "thread.auto-settle-set",
+  "thread.pinned",
+  "thread.unpinned",
+  "thread.pin-reordered",
+  "thread.active-reordered",
+  "thread.model-selection-updated",
+  "thread.provider-switched",
+]);
 
 /** Focused subagents receive these updates through their thread subscription. */
 export function shouldPublishShellApplicationEvent(
@@ -614,7 +611,11 @@ export function toShellApplicationEvent(stored: ApplicationStoredEvent): ShellAp
         type: stored.type,
         sequence: stored.sequence,
       }
-    : { sequence: stored.sequence, event: { threadId: stored.event.threadId } };
+    : {
+        sequence: stored.sequence,
+        event: { threadId: stored.event.threadId },
+        ...(ACKNOWLEDGED_THREAD_EVENTS.has(stored.event.type) && { acknowledgesCommand: true }),
+      };
 }
 
 export function coalesceShellApplicationEvents<A extends ShellApplicationEvent>(
@@ -628,7 +629,13 @@ export function coalesceShellApplicationEvents<A extends ShellApplicationEvent>(
         ? `project:${stored.aggregateId}`
         : `thread:${stored.event.threadId}`;
 
-    latestByAggregate.set(key, stored);
+    const previous = latestByAggregate.get(key);
+    latestByAggregate.set(
+      key,
+      previous && "acknowledgesCommand" in previous
+        ? { ...stored, acknowledgesCommand: true }
+        : stored,
+    );
   }
 
   return Array.from(latestByAggregate.values()).sort(
@@ -840,6 +847,7 @@ export function skipUnchangedThreadShells<A extends OrchestrationV2ShellStreamIt
 
           if (
             previous !== undefined &&
+            !("acknowledgesCommand" in item) &&
             now - previous.sentAt < UNCHANGED_THREAD_SHELL_RESEND_MS &&
             sameThreadShell(
               { ...item.thread, updatedAt: previous.thread.updatedAt },
@@ -864,7 +872,7 @@ export function shellStreamItemFromThreadShell(input: {
 }): Extract<
   OrchestrationV2ShellStreamItem,
   { readonly kind: "thread.updated" | "thread.removed" }
-> {
+> & { readonly acknowledgesCommand?: true } {
   if (input.shell !== null) {
     if (input.shell.archivedAt !== null) {
       return {
@@ -880,6 +888,7 @@ export function shellStreamItemFromThreadShell(input: {
       sequence: input.stored.sequence,
       location: "active",
       thread: input.shell,
+      ...("acknowledgesCommand" in input.stored && { acknowledgesCommand: true }),
     };
   }
 

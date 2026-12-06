@@ -1,5 +1,6 @@
 import type { AssistantMessage, OpencodeClient } from "@opencode-ai/sdk/v2";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Schema from "effect/Schema";
 
 import {
@@ -220,6 +221,7 @@ export const createOpenCodeTextGeneration = Effect.fn("createOpenCodeTextGenerat
   openCodeSettings: OpenCodeSettings,
 ) {
   const host = yield* ProviderHost.ProviderHost;
+  const fileSystem = yield* FileSystem.FileSystem;
   const openCodeRuntime = yield* OpenCodeRuntime.OpenCodeRuntime;
   const serverOwner = yield* OpenCodeServerOwner.OpenCodeServerOwner;
 
@@ -235,9 +237,10 @@ export const createOpenCodeTextGeneration = Effect.fn("createOpenCodeTextGenerat
       });
     }
 
-    const fileParts = OpenCodeRuntime.toOpenCodeFileParts({
+    const fileParts = yield* OpenCodeRuntime.toOpenCodeFileParts({
       attachments: input.attachments?.filter((attachment) => attachment.type === "image"),
       resolveAttachmentPath: host.resolveAttachmentPath,
+      fileSystem,
     });
 
     const runAgainstServer = Effect.fn("runOpenCodeJson.runAgainstServer")(

@@ -6,7 +6,7 @@ import type {
 } from "@t3tools/contracts";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { ClockIcon, RefreshCwIcon, TriangleAlertIcon, XIcon } from "lucide-react";
-import { msg, T, useGT, Var } from "gt-react";
+import { msg, T, useGT, Var, plural, part, select } from "gt-react";
 import { useState } from "react";
 
 import { m } from "~/i18n/messages";
@@ -110,7 +110,7 @@ export function PullRequestStackMenu({
     mergeLayers.length === 0 ||
     mergeLayers.some((layer) => layer.isDraft);
 
-  const staleReason = notice ?? gt("Checking the stack with the host…");
+  const staleReason = notice ?? gt`Checking the stack with the host…`;
   const rebaseDisabled = pending || stale || hasUnknownHead || hasClosed || unmerged.length === 0;
 
   const run = async () => {
@@ -195,14 +195,11 @@ export function PullRequestStackMenu({
         ),
         description: Match.value(action).pipe(
           Match.when("merge", () =>
-            m(msg("{host} merged the stack or added it to its merge queue.", { host: hostLabel })),
+            m(msg`${{ host: hostLabel }} merged the stack or added it to its merge queue.`),
           ),
           Match.when("enable-auto-merge", () =>
             m(
-              msg("{host} merges the stack through #{number} once its requirements are met.", {
-                host: hostLabel,
-                number: reference.number,
-              }),
+              msg`${{ host: hostLabel }} merges the stack through #${{ number: reference.number }} once its requirements are met.`,
             ),
           ),
           Match.orElse(() => undefined),
@@ -248,11 +245,7 @@ export function PullRequestStackMenu({
                 <Button
                   variant="ghost"
                   size="xs"
-                  aria-label={gt("Stack {number}, layer {position} of {size}", {
-                    number: stack.number,
-                    position,
-                    size: stack.layers.length,
-                  })}
+                  aria-label={gt`Stack ${{ number: stack.number }}, layer ${{ position }} of ${{ size: stack.layers.length }}`}
                 />
               }
             >
@@ -367,15 +360,27 @@ export function PullRequestStackMenu({
           label={
             stale
               ? staleReason
-              : gt(
-                  "{count, plural, one {Merge stack through '#'{number} into {base} ({count} {term, select, mr {merge request} cr {change request} other {pull request}})} other {Merge stack through '#'{number} into {base} ({count} {term, select, mr {merge requests} cr {change requests} other {pull requests}})}}",
+              : gt`${plural(
+                  { count: mergeLayers.length },
                   {
-                    count: mergeLayers.length,
-                    number: reference.number,
-                    base: stack.base,
-                    term: changeRequestTermKind(terminology),
+                    one: part`Merge stack through #${{ number: reference.number }} into ${{ base: stack.base }} (${{ count: mergeLayers.length }} ${select(
+                      { term: changeRequestTermKind(terminology) },
+                      {
+                        mr: "merge request",
+                        cr: "change request",
+                        other: "pull request",
+                      },
+                    )})`,
+                    other: part`Merge stack through #${{ number: reference.number }} into ${{ base: stack.base }} (${{ count: mergeLayers.length }} ${select(
+                      { term: changeRequestTermKind(terminology) },
+                      {
+                        mr: "merge requests",
+                        cr: "change requests",
+                        other: "pull requests",
+                      },
+                    )})`,
                   },
-                )
+                )}`
           }
         />
       ) : null}
@@ -389,64 +394,97 @@ export function PullRequestStackMenu({
           <DialogHeader>
             <DialogTitle>
               {Match.value(confirmation).pipe(
-                Match.when("merge", () =>
-                  gt(
-                    "{count, plural, one {Merge {count} {term, select, mr {merge request} cr {change request} other {pull request}}?} other {Merge {count} {term, select, mr {merge requests} cr {change requests} other {pull requests}}?}}",
-                    {
-                      count: mergeLayers.length,
-                      term: changeRequestTermKind(terminology),
-                    },
-                  ),
+                Match.when(
+                  "merge",
+                  () =>
+                    gt`${plural(
+                      { count: mergeLayers.length },
+                      {
+                        one: part`Merge ${{ count: mergeLayers.length }} ${select(
+                          { term: changeRequestTermKind(terminology) },
+                          {
+                            mr: "merge request",
+                            cr: "change request",
+                            other: "pull request",
+                          },
+                        )}?`,
+                        other: part`Merge ${{ count: mergeLayers.length }} ${select(
+                          { term: changeRequestTermKind(terminology) },
+                          {
+                            mr: "merge requests",
+                            cr: "change requests",
+                            other: "pull requests",
+                          },
+                        )}?`,
+                      },
+                    )}`,
                 ),
-                Match.when("enable-auto-merge", () =>
-                  gt(
-                    "{count, plural, one {Auto-merge {count} {term, select, mr {merge request} cr {change request} other {pull request}}?} other {Auto-merge {count} {term, select, mr {merge requests} cr {change requests} other {pull requests}}?}}",
-                    {
-                      count: mergeLayers.length,
-                      term: changeRequestTermKind(terminology),
-                    },
-                  ),
+                Match.when(
+                  "enable-auto-merge",
+                  () =>
+                    gt`${plural(
+                      { count: mergeLayers.length },
+                      {
+                        one: part`Auto-merge ${{ count: mergeLayers.length }} ${select(
+                          { term: changeRequestTermKind(terminology) },
+                          {
+                            mr: "merge request",
+                            cr: "change request",
+                            other: "pull request",
+                          },
+                        )}?`,
+                        other: part`Auto-merge ${{ count: mergeLayers.length }} ${select(
+                          { term: changeRequestTermKind(terminology) },
+                          {
+                            mr: "merge requests",
+                            cr: "change requests",
+                            other: "pull requests",
+                          },
+                        )}?`,
+                      },
+                    )}`,
                 ),
-                Match.orElse(() =>
-                  gt(
-                    "{count, plural, one {Rebase {count} {term, select, mr {merge request} cr {change request} other {pull request}}?} other {Rebase {count} {term, select, mr {merge requests} cr {change requests} other {pull requests}}?}}",
-                    {
-                      count: unmerged.length,
-                      term: changeRequestTermKind(terminology),
-                    },
-                  ),
+                Match.orElse(
+                  () =>
+                    gt`${plural(
+                      { count: unmerged.length },
+                      {
+                        one: part`Rebase ${{ count: unmerged.length }} ${select(
+                          { term: changeRequestTermKind(terminology) },
+                          {
+                            mr: "merge request",
+                            cr: "change request",
+                            other: "pull request",
+                          },
+                        )}?`,
+                        other: part`Rebase ${{ count: unmerged.length }} ${select(
+                          { term: changeRequestTermKind(terminology) },
+                          {
+                            mr: "merge requests",
+                            cr: "change requests",
+                            other: "pull requests",
+                          },
+                        )}?`,
+                      },
+                    )}`,
                 ),
               )}
             </DialogTitle>
             <DialogDescription>
               {Match.value(confirmation).pipe(
-                Match.when("merge", () =>
-                  gt(
-                    "Merge #{number} and its unmerged layers below into {base} using {method}. {host} checks their rules before merging or queueing them and rebases the remaining stack after merging.",
-                    {
-                      number: reference.number,
-                      base: stack.base,
-                      method: mergeMethod,
-                      host: hostLabel,
-                    },
-                  ),
+                Match.when(
+                  "merge",
+                  () =>
+                    gt`Merge #${{ number: reference.number }} and its unmerged layers below into ${{ base: stack.base }} using ${{ method: mergeMethod }}. ${{ host: hostLabel }} checks their rules before merging or queueing them and rebases the remaining stack after merging.`,
                 ),
-                Match.when("enable-auto-merge", () =>
-                  gt(
-                    "Merge #{number} and its unmerged layers below into {base} using {method} once every one of them meets the requirements on {host}. This may happen immediately.",
-                    {
-                      number: reference.number,
-                      base: stack.base,
-                      method: mergeMethod,
-                      host: hostLabel,
-                    },
-                  ),
+                Match.when(
+                  "enable-auto-merge",
+                  () =>
+                    gt`Merge #${{ number: reference.number }} and its unmerged layers below into ${{ base: stack.base }} using ${{ method: mergeMethod }} once every one of them meets the requirements on ${{ host: hostLabel }}. This may happen immediately.`,
                 ),
-                Match.orElse(() =>
-                  gt(
-                    "Rebase the remote branches from bottom to top onto {base}. This rewrites branch history and may restart checks. If a layer fails, earlier updates remain.",
-                    { base: stack.base },
-                  ),
+                Match.orElse(
+                  () =>
+                    gt`Rebase the remote branches from bottom to top onto ${{ base: stack.base }}. This rewrites branch history and may restart checks. If a layer fails, earlier updates remain.`,
                 ),
               )}
             </DialogDescription>
@@ -469,9 +507,9 @@ export function PullRequestStackMenu({
             </Button>
             <Button onClick={() => void run()}>
               {Match.value(confirmation).pipe(
-                Match.when("merge", () => gt("Merge stack")),
-                Match.when("enable-auto-merge", () => gt("Enable auto-merge")),
-                Match.orElse(() => gt("Rebase stack")),
+                Match.when("merge", () => gt`Merge stack`),
+                Match.when("enable-auto-merge", () => gt`Enable auto-merge`),
+                Match.orElse(() => gt`Rebase stack`),
               )}
             </Button>
           </DialogFooter>

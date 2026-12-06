@@ -3,6 +3,7 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeOS from "node:os";
 
 import {
+  type AgentControlGroups,
   AgentScope,
   agentScopeCommand,
   type AgentScopeService,
@@ -55,12 +56,13 @@ export interface ScopeState {
   readonly loadState: string;
   readonly activeState: string;
   readonly result: string;
+  readonly oomPolicy: string;
   readonly oomKills: number | undefined;
   readonly populated: boolean | undefined;
 }
 
 /** Pipes can close before systemd records oom-kill; stopping, empty or OOM-counted scopes remain pending. */
-export function classifyScope(state: ScopeState): "oom-killed" | "gone" | "running" | "stopping" {
+function classifyScope(state: ScopeState): "oom-killed" | "gone" | "running" | "stopping" {
   if (state.result === "oom-kill") return "oom-killed";
 
   if (
@@ -130,10 +132,16 @@ export const make = Effect.gen(function* () {
       Effect.provideService(HostProcess.Platform, platform),
     );
 
-  // Termux and similar hosts have no /bin/sh, only an `sh` on PATH.
+  // systemd-run does not search the caller's cwd, so anchor a relative path to it. Keep ".."
+  // as spelled: collapsing it would skip a symlinked parent directory.
+  const anchor = (resolved: string) =>
+    path.isAbsolute(resolved) ? resolved : `${process.cwd()}${path.sep}${resolved}`;
+
+  // Termux and similar hosts have no /bin/sh, only an `sh` on PATH. Launcher
+  // scripts put it in a shebang, which needs an absolute path.
   const shell = (yield* fileSystem.exists("/bin/sh").pipe(Effect.orElseSucceed(() => false)))
     ? "/bin/sh"
-    : ((yield* resolve("sh", hostEnvironment)) ?? "/bin/sh");
+    : anchor((yield* resolve("sh", hostEnvironment)) ?? "/bin/sh");
 
   const run = (command: string, args: ReadonlyArray<string>) =>
     runner.run({ command, args, timeout: "5 seconds" }).pipe(Effect.option);
@@ -307,7 +315,7 @@ export const make = Effect.gen(function* () {
       "--user",
       "show",
       unit,
-      "--property=LoadState,ActiveState,Result,ControlGroup",
+      "--property=LoadState,ActiveState,Result,OOMPolicy,ControlGroup",
     ]);
 
     if (Predicate.isTagged(shown, "None") || shown.value.code !== 0) return undefined;
@@ -321,6 +329,7 @@ export const make = Effect.gen(function* () {
       loadState: values.get("LoadState") ?? "",
       activeState: values.get("ActiveState") ?? "",
       result: values.get("Result") ?? "",
+      oomPolicy: values.get("OOMPolicy") ?? "",
       oomKills: parseCgroupCounter(memoryEvents, "oom_kill"),
       populated: populated === undefined ? undefined : populated === 1,
     } satisfies ScopeState;
@@ -443,8 +452,14 @@ export const make = Effect.gen(function* () {
 
     // The kernel counts OOM kills before signaling the victim. Let OOMPolicy
     // record the result before a manual stop can overwrite it; an unreadable
-    // counter cannot rule out that race. Older managers need us to stop it.
-    if (scope.supportsOomPolicy && (state.oomKills === undefined || state.oomKills > 0)) return;
+    // counter cannot rule out that race. Older managers need us to stop it, and
+    // a continuing shared scope records no OOM result: a tool's past kill stays counted.
+    if (
+      scope.supportsOomPolicy &&
+      state.oomPolicy !== "continue" &&
+      (state.oomKills === undefined || state.oomKills > 0)
+    )
+      return;
     const stopped = yield* run(scope.systemctl, ["--user", "stop", "--no-block", unit]);
 
     if (Predicate.isTagged(stopped, "None") || stopped.value.code !== 0) {
@@ -498,6 +513,54 @@ export const make = Effect.gen(function* () {
     return Predicate.isTagged(killed, "Some") && killed.value.code === 0;
   });
 
+  let sliceControlGroup: string | undefined;
+
+  const controlGroups: AgentScopeService["controlGroups"] = Effect.gen(function* () {
+    const scope = yield* systemd;
+
+    if (scope === undefined) return undefined;
+
+    if (sliceControlGroup === undefined) {
+      const shown = yield* run(scope.systemctl, [
+        "--user",
+        "show",
+        AGENT_SLICE,
+        "--property=ControlGroup",
+      ]);
+
+      const controlGroup = Predicate.isTagged(shown, "Some")
+        ? parseKeyValues(shown.value.stdout).get("ControlGroup")
+        : undefined;
+
+      // Empty until the first agent starts the slice.
+      if (controlGroup === undefined || controlGroup.length === 0) return undefined;
+      sliceControlGroup = controlGroup;
+    }
+
+    const ownedControlGroup = path.join(sliceControlGroup, ownedSlice);
+
+    const entries = yield* fileSystem
+      .readDirectory(path.join("/sys/fs/cgroup", ownedControlGroup))
+      .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
+
+    const threadByUnit = new Map(
+      [...scopeByThread].flatMap(([threadId, tracked]) =>
+        tracked.shared ? [] : [[tracked.unit, threadId] as const],
+      ),
+    );
+
+    return {
+      slice: sliceControlGroup,
+      scopes: entries.flatMap((unit) => {
+        const agent = /^t3code-(.+)-[0-9a-f]{8}\.scope$/.exec(unit)?.[1];
+
+        return agent === undefined
+          ? []
+          : [{ path: path.join(ownedControlGroup, unit), threadId: threadByUnit.get(unit), agent }];
+      }),
+    } satisfies AgentControlGroups;
+  });
+
   const clear: AgentScopeService["clear"] = Effect.fn("agentScope.clear")(function* (threadId) {
     if (!scopeByThread.has(threadId)) return;
     const scope = yield* systemd;
@@ -547,20 +610,15 @@ export const make = Effect.gen(function* () {
         ],
       };
 
-      // systemd-run does not search the caller's cwd, so anchor a relative path to it. Keep ".."
-      // as spelled: collapsing it would skip a symlinked parent directory.
-      const executable = path.isAbsolute(resolved)
-        ? resolved
-        : `${process.cwd()}${path.sep}${resolved}`;
-
       return {
-        ...agentScopeCommand({ command: executable, args, scope: systemdScope, shell }),
+        ...agentScopeCommand({ command: anchor(resolved), args, scope: systemdScope, shell }),
         unit,
       };
     }),
     oomKilled,
     stop,
     kill,
+    controlGroups,
     clear,
   } satisfies AgentScopeService;
 });

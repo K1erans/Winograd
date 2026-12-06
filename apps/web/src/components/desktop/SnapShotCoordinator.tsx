@@ -61,7 +61,7 @@ function isSameCaptureTarget(a: CaptureTarget, b: CaptureTarget): boolean {
   return a.environmentId === b.environmentId && a.threadId === b.threadId;
 }
 
-export function resolveExistingSnapShotTarget(
+function resolveExistingSnapShotTarget(
   target: CaptureTarget,
   routeThreadRef: ScopedThreadRef | null,
 ): CaptureTarget | null {
@@ -103,7 +103,7 @@ export function resolveSnapShotAttachmentTarget(
 
 const NEXT_PAINT_FALLBACK_MS = 100;
 
-export async function beginSnapShotAnimationWhenReady(
+async function beginSnapShotAnimationWhenReady(
   id: string,
   target: Promise<CaptureTarget | null>,
   pendingStarts: Set<string>,
@@ -121,7 +121,7 @@ export async function beginSnapShotAnimationWhenReady(
   }
 }
 
-export function dismissFailedSnapShot(
+function dismissFailedSnapShot(
   id: string | undefined,
   soundedIds: Set<string>,
   pendingStarts: Set<string>,
@@ -198,7 +198,11 @@ export async function deliverSnapShot(
 
   if (!compressed.ok) {
     finishSnapShotAnimation(item.id);
-    throw new Error(m(msg("The captured window is too large to attach.")));
+    throw new Error(
+      compressed.reason === "unreadable"
+        ? m(msg`'${{ name: original.name }}' could not be read as an image.`)
+        : m(msg("The captured window is too large to attach.")),
+    );
   }
 
   const file = compressed.file;
@@ -484,10 +488,7 @@ export function SnapShotCoordinator() {
                 type: "error",
                 title: m(msg("Snapshot failed")),
                 description: m(
-                  msg("Capture {id}: {error}", {
-                    id: item.id,
-                    error: thrownErrorMessage(error, m) ?? m(msg("Try the capture again.")),
-                  }),
+                  msg`Capture ${{ id: item.id }}: ${{ error: thrownErrorMessage(error, m) ?? m(msg("Try the capture again.")) }}`,
                 ),
               }),
             );

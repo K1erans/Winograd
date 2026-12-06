@@ -41,6 +41,9 @@ const updateWriter = Effect.fn("TaskCache.manageWriter")(function* (
           "--backend",
           "cloudflare",
           "--no-input",
+          // Alchemy logs its upgrade notice to stdout, which would corrupt the JSON output.
+          "--log-level",
+          "error",
         ],
         { cwd: `${import.meta.dirname}/..`, stderr: "inherit" },
       ),

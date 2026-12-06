@@ -4,6 +4,7 @@ import { useRef, type ComponentProps } from "react";
 
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import {
+  serializeTableElementForChat,
   serializeTableElementToCsv,
   serializeTableElementToHtml,
   serializeTableElementToMarkdown,
@@ -15,7 +16,7 @@ import { reportMarkdownActionFailure, type TableCopyFormat } from "./markdownAct
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Predicate } from "effect";
 
-type TableTextFormat = Exclude<TableCopyFormat, "png">;
+type TableTextFormat = Exclude<TableCopyFormat, "png" | "chat">;
 
 const TABLE_COPY_SERIALIZERS: Record<TableTextFormat, (table: Element) => string> = {
   markdown: serializeTableElementToMarkdown,
@@ -41,7 +42,7 @@ export function MarkdownTable({ children, ...props }: ComponentProps<"table">) {
       reportMarkdownActionFailure({ operation: "copy-table", format }, cause),
   });
 
-  const copyLabel = copied ? gt("Copied") : gt("Copy table");
+  const copyLabel = copied ? gt`Copied` : gt`Copy table`;
 
   // Insecure origins (plain http over a LAN or tailnet) have no async clipboard for images.
   const canCopyPng =
@@ -59,6 +60,14 @@ export function MarkdownTable({ children, ...props }: ComponentProps<"table">) {
       format === "html" ? { "text/html": `<meta charset="utf-8">${text}` } : undefined,
       { requireHtml: format === "html" },
     );
+  };
+
+  const handleCopyForChat = () => {
+    const table = containerRef.current?.querySelector("table");
+
+    if (!table) return;
+    const { text, html } = serializeTableElementForChat(table);
+    copyToClipboard(text, "chat", { "text/html": html });
   };
 
   const handleCopyPng = () => {
@@ -102,6 +111,9 @@ export function MarkdownTable({ children, ...props }: ComponentProps<"table">) {
             </MenuItem>
             <MenuItem onClick={() => handleCopy("html")}>
               <T>Copy as HTML</T>
+            </MenuItem>
+            <MenuItem onClick={handleCopyForChat}>
+              <T>Copy for chat apps</T>
             </MenuItem>
             {canCopyPng ? (
               <MenuItem onClick={handleCopyPng}>

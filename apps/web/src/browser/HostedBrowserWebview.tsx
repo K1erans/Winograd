@@ -13,11 +13,16 @@ import {
   takeThumbButtonNavigation,
 } from "~/components/preview/thumbButtons";
 import { usePreviewBridge } from "~/components/preview/usePreviewBridge";
+import { useThreadPreviewState } from "~/previewStateStore";
 import { useClientSettingsHydrated } from "~/hooks/useSettings";
 import { useViewportSize } from "~/hooks/useViewportSize";
 import { cn, isMacPlatform } from "~/lib/utils";
 
-import { resolveBrowserSurfacePanelRect, useBrowserSurfaceStore } from "./browserSurfaceStore";
+import {
+  browserSurfaceElementId,
+  resolveBrowserSurfacePanelRect,
+  useBrowserSurfaceStore,
+} from "./browserSurfaceStore";
 import { useActiveBrowserRecordingTabIds } from "./browserRecording";
 import {
   browserViewportSettingKey,
@@ -119,6 +124,7 @@ export function HostedBrowserWebview(props: {
 
   const recordingActive = useActiveBrowserRecordingTabIds().has(runtimeTabId);
   usePreviewBridge({ threadRef, tabId, runtimeTabId, serverDriven });
+  const viewerSize = useThreadPreviewState(threadRef).desktopByTabId[tabId]?.viewerSize ?? null;
 
   const serverColorScheme = serverRendering?.colorScheme;
   const serverZoomFactor = serverRendering?.zoomFactor;
@@ -283,20 +289,28 @@ export function HostedBrowserWebview(props: {
 
   const content = presentation.content;
   const windowSize = useViewportSize();
+  // A streamed viewer's size is a page size at zoom 1, as a server-rendered tab applies it.
+  const watchedSize = shown || viewport._tag !== "fill" ? null : viewerSize;
 
-  const { width: hiddenWidth, height: hiddenHeight } = resolveHiddenBrowserViewportSize({
-    setting: viewport,
-    zoomFactor: layoutZoomFactor,
-    content,
-    lastRect,
-    windowSize,
-  });
+  const { width: hiddenWidth, height: hiddenHeight } = watchedSize
+    ? {
+        width: (watchedSize.width / zoomFactor) * layoutZoomFactor,
+        height: (watchedSize.height / zoomFactor) * layoutZoomFactor,
+      }
+    : resolveHiddenBrowserViewportSize({
+        setting: viewport,
+        zoomFactor: layoutZoomFactor,
+        content,
+        lastRect,
+        windowSize,
+      });
 
   // Build from primitives on each side of the resize hook to keep both objects cached.
   const containerSize =
     active && lastRect ? lastRect : { width: hiddenWidth, height: hiddenHeight };
 
-  const deviceToolbarVisible = active && !isFillViewport(viewport) && !presentation.fitSourceContent;
+  const deviceToolbarVisible =
+    active && !isFillViewport(viewport) && !presentation.fitSourceContent;
 
   const {
     activeDrag,
@@ -315,7 +329,7 @@ export function HostedBrowserWebview(props: {
   });
 
   const fittedSourceViewport =
-    presentation.fitSourceContent && lastRect
+    presentation.fitSourceContent && lastRect && !watchedSize
       ? resolveFittedBrowserViewport(viewport, presentation.fittedSourceContent, layoutZoomFactor)
       : null;
 
@@ -327,7 +341,8 @@ export function HostedBrowserWebview(props: {
   const syncContentPresentation = () => {
     const wrapper = wrapperRef.current;
 
-    if (!wrapper) return;
+    // The hidden fallback reads content back, so a viewer-sized layout would outlive the viewer.
+    if (!wrapper || watchedSize) return;
     useBrowserSurfaceStore.getState().presentContent(runtimeTabId, {
       x: layout.viewportX,
       y: layout.viewportY,
@@ -426,6 +441,7 @@ export function HostedBrowserWebview(props: {
   return (
     <div
       ref={wrapperRef}
+      id={browserSurfaceElementId(runtimeTabId)}
       className="fixed overflow-hidden bg-muted/35"
       style={{ ...wrapperStyle, overscrollBehavior: "contain" }}
       onScroll={syncContentPresentation}

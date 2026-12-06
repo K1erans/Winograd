@@ -12,12 +12,7 @@ export function buildCollapsedProposedPlanPreviewMarkdown(
 ): string {
   const maxLines = options?.maxLines ?? 8;
   const { markdown, separatorLine } = displayedPlanMarkdown(planMarkdown);
-
-  const lines = markdown
-    .trimEnd()
-    .split(/\r?\n/)
-    .map((line) => line.trimEnd());
-
+  const lines = markdown.split(/\r?\n/);
   const previewLines: string[] = [];
   let visibleLineCount = 0;
   let hasMoreContent = false;
@@ -37,7 +32,7 @@ export function buildCollapsedProposedPlanPreviewMarkdown(
       visibleLineCount += 1;
     }
 
-    const match = /^( {0,3})(?:(`{3,})[^`]*|(~{3,}).*)$/.exec(line);
+    const match = /^( {0,3})(?:(`{3,})[^`]*|(~{3,}).*)$/s.exec(line);
     const fence = match?.[2] ?? match?.[3];
 
     if (match === null || fence === undefined) {

@@ -100,13 +100,11 @@ export const remoteTarget = (scope: Scope, environmentId: EnvironmentId | undefi
 const BEFORE_POSITION_REFUSAL =
   /^Invalid parameters for tool 't3_thread_read': Unknown arguments? (?:"[^"]+", )*"beforePosition"(?:, "[^"]+")*\. Accepted arguments: /;
 
-export const refusesBeforePosition = (failure: {
-  readonly code: string;
-  readonly message: string;
-}) => failure.code === "invalid_request" && BEFORE_POSITION_REFUSAL.test(failure.message);
+const refusesBeforePosition = (failure: { readonly code: string; readonly message: string }) =>
+  failure.code === "invalid_request" && BEFORE_POSITION_REFUSAL.test(failure.message);
 
 /** A newest-page read, retried as the peer always served it when the peer refuses the cursor. */
-export const readNewestOrRetry = Effect.fn("PeerForwarding.readNewestOrRetry")(function* <A, P>(
+const readNewestOrRetry = Effect.fn("PeerForwarding.readNewestOrRetry")(function* <A, P>(
   read: (args: P) => Effect.Effect<A, OrchestratorMcpFailure>,
   newest: P,
   params: P,

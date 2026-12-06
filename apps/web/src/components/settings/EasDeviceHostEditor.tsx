@@ -1,7 +1,7 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m as resolveMessage } from "~/i18n/messages";
 import { useAtomValue } from "@effect/atom-react";
-import { msg, T, useGT, useMessages } from "gt-react";
+import { msg, T, useGT, useMessages, type Msg } from "gt-react";
 import { useId, useRef, useState } from "react";
 import * as Cause from "effect/Cause";
 import * as Match from "effect/Match";
@@ -36,10 +36,16 @@ import { Predicate } from "effect";
 
 const FROM_THREAD_PROJECT = "thread-project";
 
-const SIGNED_IN_MESSAGES: Record<DeviceEasAccount["credentialSource"], string> = {
-  settings: msg("Signed in as {account} with the access token saved here."),
-  env: msg("Signed in as {account} with EXPO_TOKEN on the server."),
-  "eas-login": msg("Signed in as {account} with the server's eas login."),
+const SIGNED_IN_MESSAGES: Record<
+  DeviceEasAccount["credentialSource"],
+  (values: { account: string }) => string | Msg
+> = {
+  settings: ({ account }: { account: string }) =>
+    msg`Signed in as ${{ account }} with the access token saved here.`,
+  env: ({ account }: { account: string }) =>
+    msg`Signed in as ${{ account }} with EXPO_TOKEN on the server.`,
+  "eas-login": ({ account }: { account: string }) =>
+    msg`Signed in as ${{ account }} with the server's eas login.`,
 };
 
 const failureMessage = (cause: Cause.Cause<unknown>) => {
@@ -117,10 +123,10 @@ export function EasDeviceHostEditor(props: {
   const problem = valid
     ? null
     : !tokenValid
-      ? gt("Enter a valid secret reference.")
+      ? gt`Enter a valid secret reference.`
       : draft.maxSessionMinutes > 0 && draft.idleMinutes >= draft.maxSessionMinutes
-        ? gt("Idle minutes must be smaller than session minutes.")
-        : gt("Give the host a label and limits within the ranges shown.");
+        ? gt`Idle minutes must be smaller than session minutes.`
+        : gt`Give the host a label and limits within the ranges shown.`;
 
   const apps = account.status === "signed-in" ? account.account.apps : [];
 
@@ -199,7 +205,7 @@ export function EasDeviceHostEditor(props: {
           }}
         >
           <DialogHeader>
-            <DialogTitle>{props.isNew ? gt("Add Expo host") : gt("Edit Expo host")}</DialogTitle>
+            <DialogTitle>{props.isNew ? gt`Add Expo host` : gt`Edit Expo host`}</DialogTitle>
             <DialogDescription>
               <T>
                 The environment's server signs in to Expo and starts the sessions. Without a token
@@ -231,7 +237,7 @@ export function EasDeviceHostEditor(props: {
                 <SecretSourceInput
                   key={tokenInputKey}
                   id={tokenId}
-                  aria-label={gt("Expo access token")}
+                  aria-label={gt`Expo access token`}
                   className="min-w-0 flex-1"
                   configured={token.kind === "saved" && Predicate.isString(props.host.accessToken)}
                   value={
@@ -252,7 +258,7 @@ export function EasDeviceHostEditor(props: {
                     resetAccount();
                   }}
                   disabled={props.busy}
-                  placeholder={gt("Optional")}
+                  placeholder={gt`Optional`}
                   onChange={(event) => {
                     const value = event.target.value;
                     // Emptying the field is not clearing the saved token; the
@@ -272,7 +278,7 @@ export function EasDeviceHostEditor(props: {
                     type="button"
                     size="icon-sm"
                     variant="ghost-destructive"
-                    aria-label={gt("Clear access token")}
+                    aria-label={gt`Clear access token`}
                     onClick={() => {
                       setToken({ kind: "cleared" });
                       setTokenValid(true);
@@ -289,13 +295,15 @@ export function EasDeviceHostEditor(props: {
               <p role="status" className="min-w-0 text-xs text-muted-foreground">
                 {Match.value(account).pipe(
                   Match.when({ status: "signed-in" }, (signedIn) =>
-                    m(SIGNED_IN_MESSAGES[signedIn.account.credentialSource], {
-                      account: signedIn.account.signedInAs,
-                    }),
+                    m(
+                      SIGNED_IN_MESSAGES[signedIn.account.credentialSource]({
+                        account: signedIn.account.signedInAs,
+                      }),
+                    ),
                   ),
                   Match.when({ status: "failed" }, (failed) => failed.error),
-                  Match.when({ status: "checking" }, () => gt("Checking the Expo account…")),
-                  Match.orElse(() => gt("Check the Expo account before choosing a project.")),
+                  Match.when({ status: "checking" }, () => gt`Checking the Expo account…`),
+                  Match.orElse(() => gt`Check the Expo account before choosing a project.`),
                 )}
               </p>
               <Button
@@ -324,11 +332,11 @@ export function EasDeviceHostEditor(props: {
                   });
                 }}
               >
-                <SelectTrigger size="sm" aria-label={gt("Expo project")}>
+                <SelectTrigger size="sm" aria-label={gt`Expo project`}>
                   <SelectValue>
                     {(value: string) =>
                       value === FROM_THREAD_PROJECT
-                        ? gt("From the thread's project")
+                        ? gt`From the thread's project`
                         : (apps.find((app) => app.id === value)?.fullName ?? value)
                     }
                   </SelectValue>
@@ -355,9 +363,9 @@ export function EasDeviceHostEditor(props: {
               </p>
             </div>
             <div className="grid grid-cols-3 gap-3 text-sm">
-              {limit("maxConcurrentSessions", gt("Sessions at once"), 20)}
-              {limit("maxSessionMinutes", gt("Session minutes"), 115)}
-              {limit("idleMinutes", gt("Idle minutes"), 60)}
+              {limit("maxConcurrentSessions", gt`Sessions at once`, 20)}
+              {limit("maxSessionMinutes", gt`Session minutes`, 115)}
+              {limit("idleMinutes", gt`Idle minutes`, 60)}
             </div>
             <p className="text-xs text-muted-foreground">
               <T>

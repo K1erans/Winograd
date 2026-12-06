@@ -10,7 +10,7 @@ import {
 } from "@t3tools/client-runtime/source-control-clients";
 import { DEFAULT_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import * as Schema from "effect/Schema";
-import { decodeMsg, msg, useMessages } from "gt-react";
+import { mFallback, msg, useMessages, type Msg } from "gt-react";
 import { TYPOGRAPHY_ADVANCED_STORAGE_KEY } from "../../appearanceFonts";
 import { writeLocalStorageValue } from "../../hooks/useLocalStorage";
 import type { MessageResolver } from "../../i18n/messages";
@@ -30,6 +30,7 @@ export type SettingsPath =
   | "/settings/snap-shot"
   | "/settings/providers"
   | "/settings/skills"
+  | "/settings/tools"
   | "/settings/threads"
   | "/settings/browser"
   | "/settings/devices"
@@ -55,7 +56,7 @@ export type SettingsSearchScope =
 
 export interface SettingsSearchItem {
   readonly id: string;
-  readonly title: string;
+  readonly title: string | Msg;
   readonly to: SettingsPath;
   readonly targetId?: string;
   readonly searchTerms?: ReadonlyArray<string>;
@@ -65,6 +66,8 @@ export interface SettingsSearchItem {
   readonly windowsOnly?: boolean;
   readonly releaseChannelOnly?: boolean;
   readonly secretProvidersOnly?: boolean;
+  /** Shown only where the Labs MCP gateway is on. */
+  readonly mcpGatewayOnly?: boolean;
   readonly cloudOnly?: boolean;
   readonly environmentOnly?: boolean;
   readonly providerSettingsOnly?: boolean;
@@ -97,6 +100,7 @@ export interface SettingsSearchAvailability {
   readonly hasTextGeneratorsEnvironment?: boolean;
   readonly hasPrimaryEnvironment?: boolean;
   readonly hasSecretProvidersEnvironment?: boolean;
+  readonly hasMcpGatewayEnvironment?: boolean;
 }
 
 export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
@@ -115,6 +119,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/browser": msg("Browser"),
   "/settings/devices": msg("Devices"),
   "/settings/scheduled-tasks": msg("Scheduled tasks"),
+  "/settings/tools": msg("Tools"),
   "/settings/source-control": msg("Source control & issues"),
   "/settings/worktrees": msg("Worktrees"),
   "/settings/local-mirrors": msg("Local Mirrors"),
@@ -129,12 +134,10 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
 };
 
 /** Sidebar labels; an entry of its own lets a translator shorten one below its page title. */
-export const SETTINGS_NAV_LABELS: Readonly<Record<SettingsPath, string>> = {
+export const SETTINGS_NAV_LABELS: Readonly<Record<SettingsPath, string | Msg>> = {
   ...SETTINGS_SECTION_LABELS,
-  "/settings/source-control": msg("Source control & issues", {
-    $context: "settings navigation item",
-  }),
-  "/settings/access": msg("Sharing & access", { $context: "settings navigation item" }),
+  "/settings/source-control": msg({ context: "settings navigation item" })`Source control & issues`,
+  "/settings/access": msg({ context: "settings navigation item" })`Sharing & access`,
 };
 
 type SettingsNavGroup = {
@@ -164,6 +167,7 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
     paths: [
       "/settings/providers",
       "/settings/skills",
+      "/settings/tools",
       "/settings/threads",
       "/settings/browser",
       "/settings/devices",
@@ -190,17 +194,32 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
   },
 ];
 
-const SETTINGS_NAV_GROUPS_WITHOUT_SECRETS = ALL_SETTINGS_NAV_GROUPS.map((group) => ({
-  ...group,
-  paths: group.paths.filter((path) => path !== "/settings/secrets"),
-}));
-
-/** Sidebar groups; Secrets shows only when some environment's server enables secret providers. */
-export function settingsNavGroups(hasSecretProvidersEnvironment: boolean) {
-  return hasSecretProvidersEnvironment
-    ? ALL_SETTINGS_NAV_GROUPS
-    : SETTINGS_NAV_GROUPS_WITHOUT_SECRETS;
+/**
+ * Sidebar groups. Secrets shows only when some environment's server enables secret providers, and
+ * Tools only when some environment has the Labs MCP gateway on.
+ */
+export function settingsNavGroups(
+  hasSecretProvidersEnvironment: boolean,
+  hasMcpGatewayEnvironment: boolean,
+) {
+  return NAV_GROUPS_BY_AVAILABILITY[
+    `${hasSecretProvidersEnvironment ? 1 : 0}${hasMcpGatewayEnvironment ? 1 : 0}`
+  ]!;
 }
+
+const navGroupsWithout = (hidden: ReadonlySet<string>) =>
+  ALL_SETTINGS_NAV_GROUPS.map((group) => ({
+    ...group,
+    paths: group.paths.filter((path) => !hidden.has(path)),
+  }));
+
+/** Built once per combination, so the sidebar gets a stable list. */
+const NAV_GROUPS_BY_AVAILABILITY: Readonly<Record<string, ReturnType<typeof navGroupsWithout>>> = {
+  "11": navGroupsWithout(new Set()),
+  "10": navGroupsWithout(new Set(["/settings/tools"])),
+  "01": navGroupsWithout(new Set(["/settings/secrets"])),
+  "00": navGroupsWithout(new Set(["/settings/secrets", "/settings/tools"])),
+};
 
 export function keybindingSearchAnchorId<Command extends KeybindingCommand>(command: Command) {
   return `keybinding-${command}` as const;
@@ -240,7 +259,7 @@ export function sourceControlHostSettingsSearchId(kind: string) {
 }
 
 /** Each host's own settings: its accounts and token, or the fields of its settings form. */
-export function sourceControlHostSearchItems(
+function sourceControlHostSearchItems(
   definitions: ReadonlyArray<SourceControlDefinition>,
 ): ReadonlyArray<
   SettingsSearchItem & { readonly id: ReturnType<typeof sourceControlHostSettingsSearchId> }
@@ -254,8 +273,8 @@ export function sourceControlHostSearchItems(
       {
         id: sourceControlHostSettingsSearchId(definition.kind),
         title: credentials
-          ? msg("{label} accounts and token", { label: definition.label })
-          : msg("{label} credentials", { label: definition.label }),
+          ? msg`${{ label: definition.label }} accounts and token`
+          : msg`${{ label: definition.label }} credentials`,
         to: "/settings/source-control" as const,
         searchTerms: [
           credentials
@@ -278,7 +297,7 @@ const SOURCE_CONTROL_HOST_TERMS = sourceControlClients.definitions
   .flatMap((definition) => [definition.label, ...(definition.searchKeywords ?? [])])
   .join(" ");
 
-export const SETTINGS_SEARCH_ITEMS = [
+const SETTINGS_SEARCH_ITEMS = [
   {
     id: "storage-worktree-keep-when",
     targetId: "storage-worktrees",
@@ -339,7 +358,11 @@ export const SETTINGS_SEARCH_ITEMS = [
     id: "project-overview",
     title: msg("Project overview"),
     to: "/settings/projects",
-    searchTerms: [msg("name icon emoji image checkout remove delete")],
+    searchTerms: [
+      msg("Pin"),
+      msg("Pinned projects come first in project pickers."),
+      msg("name icon emoji image checkout remove delete"),
+    ],
   },
   {
     id: "project-local-mirror-include-globs",
@@ -443,6 +466,16 @@ export const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
+    id: "sidebar-row-layout",
+    title: msg("Sidebar thread rows"),
+    to: "/settings/appearance",
+    searchTerms: [
+      msg(
+        "customize layout sidebar thread row card line branch worktree environment machine project pull request issues terminals agents hide move",
+      ),
+    ],
+  },
+  {
     id: "effort-display",
     title: msg("Effort display"),
     to: "/settings/appearance",
@@ -519,6 +552,12 @@ export const SETTINGS_SEARCH_ITEMS = [
     title: msg("Project grouping"),
     to: "/settings/general",
     searchTerms: [msg("combine matching repositories environments sidebar")],
+  },
+  {
+    id: "navigation-entries",
+    title: msg("Navigation entries"),
+    to: "/settings/general",
+    searchTerms: [msg("hide show sidebar tabs pull requests issues usage")],
   },
   {
     id: "project-order",
@@ -614,6 +653,13 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("beta tab autocomplete predict next message claude codex ghost text")],
   },
   {
+    id: "mcp-gateway-beta",
+    title: msg("MCP gateway"),
+    to: "/settings/labs",
+    scope: "environment",
+    searchTerms: [msg("beta mcp server gateway sign in oauth token claude codex connector proxy")],
+  },
+  {
     id: "simlock-hosts",
     title: msg("Simlock device hosts (alpha)"),
     to: "/settings/labs",
@@ -673,6 +719,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/voice",
     scope: "project-defaults",
     searchTerms: [
+      msg("Shared dictionary"),
       msg("speech voice transcription vocabulary shared dictionary team environment glossary"),
     ],
   },
@@ -705,7 +752,10 @@ export const SETTINGS_SEARCH_ITEMS = [
     id: "speech-post-processing",
     title: msg("Clean up transcripts"),
     to: "/settings/voice",
-    searchTerms: [msg("speech transcription polish clean provider prompt post-processing")],
+    searchTerms: [
+      msg("Cleanup"),
+      msg("speech transcription polish clean provider prompt post-processing"),
+    ],
   },
   {
     id: "speech-models",
@@ -1076,7 +1126,14 @@ export const SETTINGS_SEARCH_ITEMS = [
     id: "diagnostics",
     title: msg("Diagnostics"),
     to: "/settings/maintenance",
-    searchTerms: [msg("logs traces processes resource history failures spans cpu memory")],
+    searchTerms: [
+      msg("logs traces processes resource history failures spans cpu memory"),
+      msg("Live Processes"),
+      msg("Latest Failures"),
+      msg("Most Common Failures"),
+      msg("Slowest Spans"),
+      msg("Top Span Names"),
+    ],
   },
   {
     id: "agent-feedback",
@@ -1092,6 +1149,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     id: "open-source-licenses",
     title: msg("Open source licenses"),
     to: "/settings/about",
+    searchTerms: [msg("Third-party notices")],
   },
   {
     id: "keybindings",
@@ -1196,6 +1254,18 @@ export const SETTINGS_SEARCH_ITEMS = [
     id: "scheduled-tasks",
     title: msg("Scheduled tasks"),
     to: "/settings/scheduled-tasks",
+  },
+  {
+    id: "mcp-servers",
+    title: msg("MCP servers"),
+    to: "/settings/tools",
+    scope: "environment",
+    mcpGatewayOnly: true,
+    // One entry: Found in your agents is hidden from connections that can't add servers.
+    searchTerms: [
+      msg("tools mcp server add edit remove sign in sign out oauth gateway connector token revoke"),
+      msg("import mcp servers claude codex grok cursor kiro antigravity config"),
+    ],
   },
   {
     id: "agent-browser-access",
@@ -1344,6 +1414,8 @@ export const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/source-control",
     scope: "environment-defaults",
     searchTerms: [
+      msg("Version Control"),
+      msg("Server environment"),
       `version control git ${SOURCE_CONTROL_HOST_TERMS} hosting integrations credentials scan server environment`,
     ],
   },
@@ -1427,6 +1499,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     id: "project-actions",
     title: msg("Actions"),
     to: "/settings/projects",
+    scope: "project-defaults",
     searchTerms: [msg("commands scripts setup run dev server checkout worktree t3.json import")],
   },
   {
@@ -1489,6 +1562,14 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("managed tunnel cloud other devices remote tunnels limit t3 chat")],
     desktopOnly: true,
     cloudOnly: true,
+  },
+  {
+    id: "mcp-url",
+    localEnvironmentOnly: true,
+    title: msg("MCP URL"),
+    to: "/settings/access",
+    targetId: "connections-environment",
+    searchTerms: [msg("outside agents chatgpt claude codex hosted bot oauth server address copy")],
   },
   {
     id: "connect-device-approval",
@@ -1664,6 +1745,7 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
   "/settings/access": "connections",
   "/settings/secrets": null,
   "/settings/scheduled-tasks": null,
+  "/settings/tools": null,
   "/settings/maintenance": null,
   "/settings/labs": null,
   "/settings/about": null,
@@ -1728,7 +1810,7 @@ export function getSettingsSearchTargetScope(targetId: string) {
 }
 
 interface SettingsSearchTargetScope {
-  readonly title: string;
+  readonly title: string | Msg;
   readonly scope: SettingsSearchScope | null;
   requiresThreadAutoSettlement?: true;
   agentFeedbackOnly?: true;
@@ -1828,7 +1910,8 @@ export function filterAvailableSettingsSearchItems(
         availability.hasFastWorktreeCheckoutEnvironment === true) &&
       (!item.agentFeedbackOnly || availability.hasAgentFeedbackEnvironment === true) &&
       (!item.textGeneratorsOnly || availability.hasTextGeneratorsEnvironment === true) &&
-      (!item.secretProvidersOnly || availability.hasSecretProvidersEnvironment === true),
+      (!item.secretProvidersOnly || availability.hasSecretProvidersEnvironment === true) &&
+      (!item.mcpGatewayOnly || availability.hasMcpGatewayEnvironment === true),
   );
 }
 
@@ -1860,7 +1943,7 @@ function titleMatchRank(title: string, query: string, queryTokens: ReadonlyArray
 export function searchSettings(
   query: string,
   items: ReadonlyArray<SettingsSearchItem> = SETTINGS_SEARCH_ITEMS,
-  translate: (message: string) => string = (message) => message,
+  translate: (message: string | Msg) => string = mFallback,
 ): ReadonlyArray<SettingsSearchItem> {
   const normalizedQuery = normalizeSearchText(query);
 
@@ -1869,7 +1952,7 @@ export function searchSettings(
 
   return settingsForThisPlatform(items)
     .flatMap((item, index) => {
-      const title = normalizeSearchText(decodeMsg(item.title));
+      const title = normalizeSearchText(mFallback(item.title));
       // The title as displayed, so search also works in the active language.
       const displayedTitle = normalizeSearchText(translate(item.title));
       const navLabel = SETTINGS_NAV_LABELS[item.to];
@@ -1880,10 +1963,7 @@ export function searchSettings(
         normalizeSearchText(SETTINGS_SECTION_LABELS[item.to]),
         displayedTitle,
         normalizeSearchText(translate(SETTINGS_SECTION_LABELS[item.to])),
-        // Decode only the untranslated label: decodeMsg truncates a translation at its first colon.
-        normalizeSearchText(
-          displayedNavLabel === navLabel ? decodeMsg(navLabel) : displayedNavLabel,
-        ),
+        normalizeSearchText(displayedNavLabel),
         ...(item.searchTerms ?? []).map(normalizeSearchText),
         ...(item.searchTerms ?? []).map((term) => normalizeSearchText(translate(term))),
       ];

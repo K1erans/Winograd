@@ -1,5 +1,5 @@
 import { lazy, Suspense, useState } from "react";
-import { T, useGT, useLocale } from "gt-react";
+import { part, plural, T, useGT, useLocale } from "gt-react";
 import {
   formatCount,
   formatPercent,
@@ -56,38 +56,46 @@ export function ProfileSettingsPanel() {
     merged.uncachedInputTokens + merged.cachedInputTokens + merged.cacheCreationTokens;
 
   const statTiles = [
-    { value: formatTokens(stats.totalTokens), label: gt("Tokens this year") },
-    { value: formatTokens(stats.peakTokens), label: gt("Peak day") },
-    { value: formatCount(stats.activeDays, locale), label: gt("Active days") },
+    { value: formatTokens(stats.totalTokens), label: gt`Tokens this year` },
+    { value: formatTokens(stats.peakTokens), label: gt`Peak day` },
+    { value: formatCount(stats.activeDays, locale), label: gt`Active days` },
     {
-      value: gt("{count, plural, one {{count} day} other {{count} days}}", {
-        count: stats.longestStreak,
-      }),
-      label: gt("Longest streak"),
+      value: gt`${plural(
+        { count: stats.longestStreak },
+        {
+          one: part`${{ count: stats.longestStreak }} day`,
+          other: part`${{ count: stats.longestStreak }} days`,
+        },
+      )}`,
+      label: gt`Longest streak`,
     },
     {
-      value: gt("{count, plural, one {{count} day} other {{count} days}}", {
-        count: stats.currentStreak,
-      }),
-      label: gt("Current streak"),
+      value: gt`${plural(
+        { count: stats.currentStreak },
+        {
+          one: part`${{ count: stats.currentStreak }} day`,
+          other: part`${{ count: stats.currentStreak }} days`,
+        },
+      )}`,
+      label: gt`Current streak`,
     },
   ];
 
   const insights = [
-    { label: gt("Top model"), value: topModel?.model ?? gt("None") },
-    { label: gt("Sessions"), value: formatCount(merged.sessions, locale) },
+    { label: gt`Top model`, value: topModel?.model ?? gt`None` },
+    { label: gt`Sessions`, value: formatCount(merged.sessions, locale) },
     {
-      label: gt("Cached input"),
-      value: inputTokens > 0 ? formatPercent(merged.cachedInputTokens / inputTokens) : gt("None"),
+      label: gt`Cached input`,
+      value: inputTokens > 0 ? formatPercent(merged.cachedInputTokens / inputTokens) : gt`None`,
     },
     {
-      label: gt("Reasoning share of output"),
+      label: gt`Reasoning share of output`,
       value:
         merged.outputTokens > 0
           ? formatPercent(merged.reasoningTokens / merged.outputTokens)
-          : gt("None"),
+          : gt`None`,
     },
-    { label: gt("Estimated cost"), value: formatUsd(merged.costUsd, locale) },
+    { label: gt`Estimated cost`, value: formatUsd(merged.costUsd, locale) },
   ];
 
   return (
@@ -115,7 +123,7 @@ export function ProfileSettingsPanel() {
               <T>Token activity</T>
             </h3>
             <ToggleGroup
-              aria-label={gt("Token activity view")}
+              aria-label={gt`Token activity view`}
               variant="segmented"
               value={[mode]}
               onValueChange={(next) => {
@@ -139,9 +147,7 @@ export function ProfileSettingsPanel() {
           </div>
           <div
             role="img"
-            aria-label={gt("{tokens} tokens over the past year", {
-              tokens: formatTokens(stats.totalTokens),
-            })}
+            aria-label={gt`${{ tokens: formatTokens(stats.totalTokens) }} tokens over the past year`}
             className="grid grid-flow-col grid-rows-7 gap-0.75"
             style={{ gridTemplateColumns: `repeat(${grid.weeks.length}, minmax(0, 1fr))` }}
           >

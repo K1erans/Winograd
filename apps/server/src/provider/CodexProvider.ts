@@ -35,11 +35,7 @@ import type {
 } from "@t3tools/contracts";
 import { PREFERRED_DEFAULT_CODEX_MODELS, ServerSettingsError } from "@t3tools/contracts";
 
-import {
-  codexModelFamily,
-  createModelCapabilities,
-  formatCodexModelName,
-} from "@t3tools/shared/model";
+import { codexModelFamily, createModelCapabilities } from "@t3tools/shared/model";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import {
   codexAppServerArgs,
@@ -221,6 +217,8 @@ function codexAccountAuthLabel(
   if (account.type === "apiKey") return "OpenAI API Key";
 
   if (account.type === "amazonBedrock") return "Amazon Bedrock";
+
+  if (account.type === "gcp") return "Google Cloud Vertex AI";
 
   if (account.type !== "chatgpt") return undefined;
   // account/read takes the plan from the cached login token; the usage read asks the backend.
@@ -412,14 +410,14 @@ function parseCodexModelListResponse(
     model.isDefault
       ? {
           slug: model.model,
-          name: formatCodexModelName(model.displayName),
+          name: model.displayName,
           isCustom: false,
           isDefault: true,
           capabilities: mapCodexModelCapabilities(model),
         }
       : {
           slug: model.model,
-          name: formatCodexModelName(model.displayName),
+          name: model.displayName,
           isCustom: false,
           capabilities: mapCodexModelCapabilities(model),
         },

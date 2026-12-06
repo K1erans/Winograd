@@ -144,8 +144,8 @@ function ProjectPageContent(props: {
             }}
           >
             <textarea
-              aria-label={gt("New thread in {project}", { project: props.title })}
-              placeholder={gt("New thread in {project}", { project: props.title })}
+              aria-label={gt`New thread in ${{ project: props.title }}`}
+              placeholder={gt`New thread in ${{ project: props.title }}`}
               className="min-h-16 w-full resize-none bg-transparent px-1 text-sm outline-none placeholder:text-muted-foreground"
               value={prompt}
               onChange={(event) => setPrompt(event.target.value)}
@@ -157,7 +157,7 @@ function ProjectPageContent(props: {
               }}
             />
             <div className="flex justify-end">
-              <Button type="submit" size="icon-sm" aria-label={gt("Start thread")}>
+              <Button type="submit" size="icon-sm" aria-label={gt`Start thread`}>
                 <ArrowUpIcon />
               </Button>
             </div>
@@ -187,7 +187,7 @@ function ProjectPageContent(props: {
                 size="icon-xs"
                 data-testid="project-instructions-edit"
                 disabled={settings === null}
-                aria-label={instructions ? gt("Edit instructions") : gt("Add instructions")}
+                aria-label={instructions ? gt`Edit instructions` : gt`Add instructions`}
                 onClick={() => setEditingInstructions(true)}
               >
                 {instructions ? <PencilIcon /> : <PlusIcon />}

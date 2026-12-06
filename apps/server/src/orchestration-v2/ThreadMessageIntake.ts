@@ -33,6 +33,7 @@ function dispatchWasNotAccepted(
       "OrchestratorCommandPreviouslyRejectedError",
       "OrchestratorCommandIdConflictError",
       "OrchestratorSubagentThreadReadOnlyError",
+      "OrchestratorThreadMovedError",
       "OrchestratorThreadAboveModeLimitError",
       "OrchestratorProviderSelectionBusyError",
       "OrchestratorRuntimeModeAboveCeilingError",

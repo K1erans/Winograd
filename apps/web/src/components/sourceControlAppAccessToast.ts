@@ -33,12 +33,9 @@ export async function suggestAppAccessForRemote(
 
   const id = toastManager.add({
     type: "info",
-    title: m(msg("Give {appName} access to {owner}", { appName: target.appSignIn.appName, owner })),
+    title: m(msg`Give ${{ appName: target.appSignIn.appName }} access to ${{ owner }}`),
     description: m(
-      msg(
-        "It isn't installed there, so GitHub requests for {repository} use your own login and its lower rate limit.",
-        { repository: target.input.repository },
-      ),
+      msg`It isn't installed there, so GitHub requests for ${{ repository: target.input.repository }} use your own login and its lower rate limit.`,
     ),
     actionProps: {
       children: m(msg("Install")),

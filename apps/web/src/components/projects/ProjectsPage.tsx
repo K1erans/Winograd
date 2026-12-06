@@ -1,6 +1,6 @@
 import { useNavigate } from "@tanstack/react-router";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
-import { T, useGT, useLocale } from "gt-react";
+import { T, part, plural, useGT, useLocale } from "gt-react";
 import {
   ArrowUpDownIcon,
   Clock3Icon,
@@ -90,8 +90,8 @@ export function ProjectsPage() {
                 type="text"
                 role="searchbox"
                 value={query}
-                placeholder={gt("Search projects")}
-                aria-label={gt("Search projects")}
+                placeholder={gt`Search projects`}
+                aria-label={gt`Search projects`}
                 onChange={(event) => setQuery(event.target.value)}
                 onKeyDown={(event) => {
                   if (event.key === "Escape") setQuery("");
@@ -101,7 +101,7 @@ export function ProjectsPage() {
             <Menu>
               <MenuTrigger
                 render={
-                  <Button size="icon-sm" variant="ghost-muted" aria-label={gt("Sort projects")} />
+                  <Button size="icon-sm" variant="ghost-muted" aria-label={gt`Sort projects`} />
                 }
               >
                 <ArrowUpDownIcon />
@@ -198,9 +198,13 @@ export function ProjectsPage() {
                           <span className="mt-auto flex min-w-0 items-center gap-3 border-t px-4 py-2.5 text-xs text-muted-foreground">
                             <span className="flex shrink-0 items-center gap-1.5">
                               <MessagesSquareIcon aria-hidden className="size-3.5" />
-                              {gt("{count, plural, one {# thread} other {# threads}}", {
-                                count: threadCount,
-                              })}
+                              {gt`${plural(
+                                { count: threadCount },
+                                {
+                                  one: part`${{ count: threadCount }} thread`,
+                                  other: part`${{ count: threadCount }} threads`,
+                                },
+                              )}`}
                             </span>
                             <span className="flex shrink-0 items-center gap-1.5">
                               <Clock3Icon aria-hidden className="size-3.5" />

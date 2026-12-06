@@ -138,7 +138,7 @@ function expandableMarkdownImageProps(
     role: "button" as const,
     tabIndex: 0,
     "aria-label": previewName
-      ? resolve(msg("Preview {name}", { name: previewName }))
+      ? resolve(msg`Preview ${{ name: previewName }}`)
       : resolve(msg("Preview image")),
     onClick: expand,
     onKeyDown: (event: ReactKeyboardEvent) => {
@@ -155,9 +155,9 @@ function ChatMarkdownMediaUnavailableLabel(props: {
   const gt = useGT();
 
   const label = Match.value(props.kind).pipe(
-    Match.when("audio", () => gt("Audio unavailable")),
-    Match.when("video", () => gt("Video unavailable")),
-    Match.orElse(() => gt("Image unavailable")),
+    Match.when("audio", () => gt`Audio unavailable`),
+    Match.when("video", () => gt`Video unavailable`),
+    Match.orElse(() => gt`Image unavailable`),
   );
 
   return (
@@ -298,7 +298,7 @@ export function ChatMarkdownImage(props: {
         id={props.imageProps?.id}
         data-markdown-copy={props.copyMarkdown}
         role="status"
-        aria-label={gt("Loading image")}
+        aria-label={gt`Loading image`}
         className={CHAT_MARKDOWN_MEDIA_LAYOUT_CLASS_NAME}
       />
     );
@@ -317,7 +317,7 @@ export function ChatMarkdownImage(props: {
         style={props.frameStyle ?? props.style}
         {...(failed
           ? { role: "alert" as const }
-          : { role: "status" as const, "aria-label": gt("Loading image") })}
+          : { role: "status" as const, "aria-label": gt`Loading image` })}
       >
         {failed ? (
           <span className="flex size-full items-center justify-center p-2 text-center text-xs text-muted-foreground">
@@ -384,6 +384,7 @@ type ChatMarkdownAssetResource = Extract<
     readonly _tag:
       | "attachment"
       | "workspace-file"
+      | "draft-workspace-file"
       | "media-file"
       | typeof SOURCE_CONTROL_MEDIA_ASSET
       | "tool-output-image";
@@ -404,11 +405,13 @@ export function assetMediaActionsSource(input: {
 }): MediaActionSource {
   const { environmentId, resource } = input;
 
-  const path = Predicate.isTagged(resource, "media-file")
-    ? resource.path
-    : Predicate.isTagged(resource, "workspace-file") && input.workspaceRoot
-      ? `${input.workspaceRoot.replace(/[\\/]+$/, "")}/${resource.path}`
-      : undefined;
+  const path =
+    Predicate.isTagged(resource, "media-file") ||
+    Predicate.isTagged(resource, "draft-workspace-file")
+      ? resource.path
+      : Predicate.isTagged(resource, "workspace-file") && input.workspaceRoot
+        ? `${input.workspaceRoot.replace(/[\\/]+$/, "")}/${resource.path}`
+        : undefined;
 
   const reference = path
     ? mediaFileReference(path, input.workspaceRoot)
@@ -476,7 +479,9 @@ export const ChatMarkdownAssetImage = memo(function ChatMarkdownAssetImage(props
     props.pending ? null : resource,
     workspaceMutationId !== undefined &&
       props.kind !== "video" &&
-      (Predicate.isTagged(resource, "media-file") || Predicate.isTagged(resource, "workspace-file"))
+      (Predicate.isTagged(resource, "media-file") ||
+        Predicate.isTagged(resource, "workspace-file") ||
+        Predicate.isTagged(resource, "draft-workspace-file"))
       ? workspaceMutationId
       : undefined,
   );
@@ -490,15 +495,14 @@ export const ChatMarkdownAssetImage = memo(function ChatMarkdownAssetImage(props
     fallbackSrc === undefined;
 
   const unavailableDetail = missingFileAccess
-    ? gt("This connection cannot read host files. Pair again with a new link to view it.")
+    ? gt`This connection cannot read host files. Pair again with a new link to view it.`
     : undefined;
 
-  const src =
-    Predicate.isTagged(assetUrl, "Success")
-      ? assetUrl.url + (props.srcFragment ?? "")
-      : fallbackSrc === undefined
-        ? null
-        : fallbackSrc + (props.srcFragment ?? "");
+  const src = Predicate.isTagged(assetUrl, "Success")
+    ? assetUrl.url + (props.srcFragment ?? "")
+    : fallbackSrc === undefined
+      ? null
+      : fallbackSrc + (props.srcFragment ?? "");
 
   const knownSize = Predicate.isTagged(assetUrl, "Success") ? assetUrl.imageDimensions : undefined;
   const maxHeightRem = props.maxHeightRem ?? 30;

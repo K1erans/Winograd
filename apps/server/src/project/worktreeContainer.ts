@@ -9,7 +9,7 @@ import * as ProcessRunner from "../processRunner.ts";
 import { explicitBareRepositoryEnv, unsetInheritedRepositoryEnv } from "../vcs/VcsProcess.ts";
 import { Predicate } from "effect";
 
-const parseGitfileTarget = (contents: string): string | undefined => {
+export const parseGitfileTarget = (contents: string): string | undefined => {
   const prefix = "gitdir: ";
 
   if (!contents.startsWith(prefix)) return undefined;

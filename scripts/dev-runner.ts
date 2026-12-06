@@ -33,6 +33,10 @@ const MAX_HASH_OFFSET = 3000;
 const MAX_PORT = 65535;
 const DESKTOP_DEV_LOOPBACK_HOST = "127.0.0.1";
 
+// Vite binds this numeric loopback (apps/web/vite.config.ts). Announcing `localhost` could send
+// the browser, and its pairing token, to another account's listener on the other family.
+const DEV_WEB_LOOPBACK_HOST = "127.0.0.1";
+
 // Browsers block these ports before networking even when curl accepts them.
 // https://fetch.spec.whatwg.org/#port-blocking
 const FETCH_BAD_PORTS = new Set([
@@ -65,14 +69,15 @@ export function isProxiableBindHost(host: string): boolean {
   );
 }
 
-function sharedBackendTargetHost(host: string | undefined): string {
-  const normalized = host?.trim() ?? "";
+/**
+ * The numeric loopback the backend listens on. A `localhost` name can resolve to the other
+ * family, where another account on this machine may be listening.
+ */
+function backendLoopbackHost(host: string | undefined): string {
+  const normalized = host?.trim().replace(/^\[|\]$/gu, "") ?? "";
 
-  if (normalized === "::1" || normalized === "[::1]") return "[::1]";
-
-  if (normalized === "localhost") return "localhost";
-
-  return "127.0.0.1";
+  // A `::` wildcard can be IPv6-only (bindv6only), but it always answers on ::1.
+  return normalized === "::1" || normalized === "::" ? "[::1]" : "127.0.0.1";
 }
 
 export const DEFAULT_T3_HOME = Effect.map(Effect.service(Path.Path), (path) =>
@@ -198,7 +203,7 @@ export class DevRunnerHostNotProxiableError extends Schema.TaggedError<DevRunner
   },
 ) {
   override get message(): string {
-    return `--host ${this.host} cannot be combined with ${this.mode}: single-origin browser dev proxies the backend at localhost, and a backend bound only to ${this.host} leaves localhost unanswered, so every proxied request fails. Use a wildcard (0.0.0.0 or ::) to serve that interface and loopback together, or --share for remote access.`;
+    return `--host ${this.host} cannot be combined with ${this.mode}: single-origin browser dev proxies the backend over loopback, and a backend bound only to ${this.host} leaves loopback unanswered, so every proxied request fails. Use a wildcard (0.0.0.0 or ::) to serve that interface and loopback together, or --share for remote access.`;
   }
 }
 
@@ -344,9 +349,10 @@ export const createDevRunnerEnv = Effect.fn("dev-runner.createDevRunnerEnv")(fun
   const output: NodeJS.ProcessEnv = {
     ...baseEnv,
     PORT: String(webPort),
-    VITE_DEV_SERVER_URL:
-      devUrl?.toString() ??
-      `http://${isDesktopMode ? DESKTOP_DEV_LOOPBACK_HOST : "localhost"}:${webPort}`,
+    // Vite's loadRepoEnv can restore HOST, or this, from .env; set in every mode, it keeps
+    // Vite's bind on the announced URL.
+    T3CODE_DEV_WEB_HOST: DEV_WEB_LOOPBACK_HOST,
+    VITE_DEV_SERVER_URL: devUrl?.toString() ?? `http://${DEV_WEB_LOOPBACK_HOST}:${webPort}`,
   };
 
   const path = yield* Path.Path;
@@ -387,8 +393,8 @@ export const createDevRunnerEnv = Effect.fn("dev-runner.createDevRunnerEnv")(fun
       // single-origin mode.
       output.T3CODE_SINGLE_ORIGIN_DEV = "1";
     } else {
-      output.VITE_HTTP_URL = `http://localhost:${serverPort}`;
-      output.VITE_WS_URL = `ws://localhost:${serverPort}`;
+      output.VITE_HTTP_URL = `http://${backendLoopbackHost(host)}:${serverPort}`;
+      output.VITE_WS_URL = `ws://${backendLoopbackHost(host)}:${serverPort}`;
       delete output.T3CODE_SINGLE_ORIGIN_DEV;
     }
   } else {
@@ -484,6 +490,25 @@ export function devPortProbeHosts(configuredHost: string | undefined): ReadonlyA
   return [...DEV_PORT_PROBE_HOSTS, host];
 }
 
+// Windows reserves port ranges (Hyper-V, WSL, Docker), so one port can be denied while binding
+// still works.
+const probePortSkippingReserved = (
+  net: NetService.NetServiceApi,
+  port: number,
+  host: string,
+): Effect.Effect<boolean, NetService.NetListenError> =>
+  net.probeListenOnHost(port, host).pipe(
+    Effect.catchTags({
+      NetListenError: (error) =>
+        error.code === "EACCES" || error.code === "EPERM"
+          ? net.probeListenOnHost(0, host).pipe(
+              Effect.as(false),
+              Effect.mapError(() => error),
+            )
+          : Effect.fail(error),
+    }),
+  );
+
 const makeDefaultCheckPortAvailability =
   (configuredHost: string | undefined): PortAvailabilityCheck<NetService.NetService> =>
   (port, role) =>
@@ -492,7 +517,7 @@ const makeDefaultCheckPortAvailability =
       const hosts = role === "web" ? DEV_PORT_PROBE_HOSTS : devPortProbeHosts(configuredHost);
 
       return yield* checkPortAvailabilityOnHosts(port, hosts, (candidatePort, host) =>
-        net.probeListenOnHost(candidatePort, host),
+        probePortSkippingReserved(net, candidatePort, host),
       );
     });
 
@@ -896,14 +921,13 @@ export const runDevRunnerWithInput = Effect.fn("dev-runner.runDevRunnerWithInput
       // leave a mapping pointing at a port nothing is listening on.
       const shared = yield* Effect.acquireRelease(
         // The backend binds 127.0.0.1 unless --host changes it. A wildcard
-        // still answers there; `--host ::1` binds only the IPv6 loopback, and
-        // `localhost` binds whichever loopback Node resolves first.
+        // or `localhost` still answers there; `--host ::1` binds only the IPv6 loopback.
         input.built
           ? shareDevServer({
               webPort: sharedWebPort,
               localTarget: {
                 port: Number(env.T3CODE_PORT),
-                host: sharedBackendTargetHost(input.host),
+                host: backendLoopbackHost(input.host),
               },
             })
           : shareDevServer({ webPort: sharedWebPort }),

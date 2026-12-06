@@ -88,9 +88,30 @@ export function withInfoStringLanguage(info: string, language: string): string {
 }
 
 export function codeLanguageEntry(language: string): CodeBlockLanguage | null {
-  const id = LANGUAGE_ALIASES.get(language.toLowerCase()) ?? language;
+  const key = language.toLowerCase();
+  const id = LANGUAGE_ALIASES.get(key) ?? key;
 
-  return CODE_BLOCK_LANGUAGES.find((entry) => entry.id === id.toLowerCase()) ?? null;
+  return CODE_BLOCK_LANGUAGES.find((entry) => entry.id === id) ?? null;
+}
+
+/** Substring matches on label or id, with the entry an alias names (`ts`, `yml`) first. */
+export function filterCodeLanguages<T extends CodeBlockLanguage>(
+  items: readonly T[],
+  query: string,
+): readonly T[] {
+  const needle = query.trim().toLowerCase();
+
+  if (!needle) return items;
+  const aliasId = codeLanguageEntry(needle)?.id;
+  const aliased = items.find((entry) => entry.id === aliasId);
+
+  const matches = items.filter(
+    (entry) =>
+      entry !== aliased &&
+      (entry.label.toLowerCase().includes(needle) || entry.id.includes(needle)),
+  );
+
+  return aliased ? [aliased, ...matches] : matches;
 }
 
 export function codeLanguageLabel(language: string, resolve: MessageResolver = m): string {

@@ -60,6 +60,8 @@ export * from "./settings.ts";
 
 export * from "./managedPolicy.ts";
 
+export * from "./agentTools.ts";
+
 export * from "./git.ts";
 
 export * from "./vcs.ts";

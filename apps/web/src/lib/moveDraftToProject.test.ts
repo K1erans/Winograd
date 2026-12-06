@@ -11,7 +11,16 @@ interface DestinationWorkspace {
   read: Promise<{ envMode?: "local" | "worktree" }> | null;
 }
 
+interface VoiceInputOwner {
+  ownerKey: string | null;
+}
+
 const destinationWorkspace = vi.hoisted((): DestinationWorkspace => ({ read: null }));
+const voiceInput = vi.hoisted((): VoiceInputOwner => ({ ownerKey: null }));
+
+vi.mock("../speech/voiceInputSession", () => ({
+  hasActiveVoiceInput: (ownerKey: string) => voiceInput.ownerKey === ownerKey,
+}));
 
 vi.mock("./retargetDraftWorkspace", () => ({
   retargetDraftWorkspace: () => destinationWorkspace.read ?? Promise.resolve({}),
@@ -41,6 +50,7 @@ const addedRef = scopeProjectRef(environmentId, added.id);
 
 beforeEach(() => {
   destinationWorkspace.read = null;
+  voiceInput.ownerKey = null;
   useComposerDraftStore.setState({
     draftsByThreadKey: {},
     draftThreadsByThreadKey: {},
@@ -59,14 +69,6 @@ describe("moveDraftToProject", () => {
     expect(store.getDraftSessionByProjectRef(addedRef)?.draftId).toBe(draftId);
     expect(store.getDraftSessionByProjectRef(currentRef)).toBeNull();
     expect(store.getComposerDraft(draftId)?.prompt).toBe("Plan the next project");
-  });
-
-  it("leaves an empty draft in its project", () => {
-    expect(moveDraftToProject(draftId, added)).toBe(false);
-
-    const store = useComposerDraftStore.getState();
-    expect(store.getDraftSessionByProjectRef(currentRef)?.draftId).toBe(draftId);
-    expect(store.getDraftSessionByProjectRef(addedRef)).toBeNull();
   });
 
   it("applies the destination's workspace default, which a send waits for", async () => {

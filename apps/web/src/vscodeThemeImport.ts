@@ -1,4 +1,3 @@
-import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import { parse, type ParseError } from "jsonc-parser";
 import { msg } from "gt-react";
 
@@ -19,11 +18,14 @@ import {
   type ThemeAppearance,
   type ThemeColorRole,
   type ThemeDefinition,
+  type ThemeFile,
   type ThemeFileObject,
   type ThemeFileValue,
 } from "./themePalette";
+import type { ThemeSyntax } from "@t3tools/shared/themePalettes";
 import { Predicate } from "effect";
 import type * as Schema from "effect/Schema";
+import type * as Types from "effect/Types";
 
 type VsCodeRgba = { r: number; g: number; b: number; a: number };
 
@@ -155,6 +157,113 @@ function hexToRgb(value: string): VsCodeRgb {
   return parseVsCodeColor(themeColorToHex(value) ?? value) ?? { r: 0, g: 0, b: 0, a: 1 };
 }
 
+// Highlights token types and the TextMate scopes that stand for them, tried in order.
+// An unmatched subtype such as `keyword.import` inherits its parent's style.
+const SYNTAX_SCOPES: ReadonlyArray<readonly [string, ...string[]]> = [
+  ["comment", "comment"],
+  ["string", "string"],
+  ["string.escape", "constant.character.escape"],
+  ["string.regex", "string.regexp"],
+  ["number", "constant.numeric"],
+  ["boolean", "constant.language.boolean", "constant.language"],
+  ["constant", "variable.other.constant", "constant"],
+  ["keyword", "keyword.control", "keyword", "storage"],
+  ["keyword.declaration", "storage.type", "storage"],
+  ["keyword.import", "keyword.control.import"],
+  ["operator", "keyword.operator"],
+  ["function", "entity.name.function", "support.function"],
+  ["type", "entity.name.type", "entity.name.class", "support.type"],
+  ["variable", "variable.other.readwrite", "variable"],
+  ["variable.parameter", "variable.parameter"],
+  ["variable.special", "variable.language"],
+  ["property", "variable.other.property", "support.type.property-name"],
+  ["punctuation", "punctuation"],
+  ["tag", "entity.name.tag"],
+  ["attribute", "entity.other.attribute-name"],
+  ["namespace", "entity.name.namespace"],
+  ["title", "markup.heading"],
+  ["emphasis", "markup.italic"],
+  ["emphasis.strong", "markup.bold"],
+  ["link_uri", "markup.underline.link"],
+  ["text.literal", "markup.inline.raw"],
+  ["diff.plus", "markup.inserted"],
+  ["diff.minus", "markup.deleted"],
+];
+
+function parseTokenColors(
+  tokenColors: ThemeFileValue,
+  canvas: VsCodeRgb,
+  foreground: string | null,
+): ThemeSyntax | undefined {
+  if (!Array.isArray(tokenColors)) return undefined;
+
+  const rules = tokenColors.flatMap((rule: ThemeFileValue) => {
+    if (!isThemeFileObject(rule) || !isThemeFileObject(rule.settings)) return [];
+
+    const scopes: ReadonlyArray<ThemeFileValue> = Predicate.isString(rule.scope)
+      ? rule.scope.split(",")
+      : [rule.scope].flat();
+
+    // Highlights tokens carry no parent scopes, so descendant and exclusion selectors never match.
+    const selectors = scopes.flatMap((scope) =>
+      Predicate.isString(scope) && /^\w[\w.-]*$/.test(scope.trim()) ? [scope.trim()] : [],
+    );
+
+    return [{ selectors, settings: rule.settings }];
+  });
+
+  // TextMate precedence: the longest matching selector wins, then the later rule.
+  const lookup = (scope: string, key: "foreground" | "fontStyle") => {
+    let value: ThemeFileValue;
+    let depth = 0;
+
+    for (const { selectors, settings } of rules) {
+      if (settings[key] === undefined) continue;
+
+      for (const selector of selectors) {
+        if (scope !== selector && !scope.startsWith(`${selector}.`)) continue;
+
+        if (selector.split(".").length < depth) continue;
+        depth = selector.split(".").length;
+        value = settings[key];
+      }
+    }
+
+    return value;
+  };
+
+  const syntax: Record<string, ThemeSyntax[string]> = {};
+
+  for (const [tokenType, ...scopes] of SYNTAX_SCOPES) {
+    for (const scope of scopes) {
+      const color = parseVsCodeColor(lookup(scope, "foreground"));
+      const fontStyle = lookup(scope, "fontStyle");
+      const fontStyles = Predicate.isString(fontStyle) ? fontStyle.split(/\s+/) : [];
+      const style: Types.Mutable<ThemeSyntax[string]> = {};
+
+      if (color) style.color = flattenOver(color, canvas);
+
+      if (fontStyle === "") {
+        style.font_style = "normal";
+        style.font_weight = 400;
+      }
+
+      if (fontStyles.includes("italic")) style.font_style = "italic";
+
+      if (fontStyles.includes("bold")) style.font_weight = 700;
+
+      if (Object.keys(style).length === 0) continue;
+      syntax[tokenType] = style;
+      break;
+    }
+  }
+
+  if (Object.keys(syntax).length === 0) return undefined;
+
+  // Unscoped code takes the editor's text color, as it does in VS Code.
+  return foreground ? { ...syntax, foreground: { color: foreground } } : syntax;
+}
+
 export function isVsCodeThemeFile(value: ThemeFileValue): boolean {
   if (!isThemeFileObject(value)) return false;
 
@@ -199,14 +308,25 @@ export function humanizeThemeName(raw: string): string {
     .join(" ");
 }
 
+const themeNameGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+export function truncateThemeName(value: string): string {
+  let end = 0;
+
+  for (const { index, segment } of themeNameGraphemes.segment(value)) {
+    if (index + segment.length > 48) return value.slice(0, end);
+    end = index + segment.length;
+  }
+
+  return value;
+}
+
 function resolveName(value: ThemeFileObject): string {
   for (const candidate of [value.displayName, value.name]) {
     if (!Predicate.isString(candidate)) continue;
-    const humanized = humanizeThemeName(candidate);
+    const truncated = truncateThemeName(humanizeThemeName(candidate));
 
-    if (humanized.length > 0) {
-      return humanized.slice(0, splitsSurrogatePair(humanized, 48) ? 47 : 48);
-    }
+    if (truncated.length > 0) return truncated;
   }
 
   return m(msg("VS Code theme"));
@@ -451,17 +571,24 @@ export function parseVsCodeThemeFile(value: ThemeFileValue): ThemeDefinition {
   const name = resolveName(value);
   const generatedId = themeIdFromName(name);
 
-  return parseThemeFile(
-    isReservedThemeId(generatedId)
-      ? {
-          version: THEME_FILE_VERSION,
-          id: `${generatedId}-vscode`,
-          name,
-          appearance,
-          colors: { ...derived, ...overrides },
-        }
-      : { version: THEME_FILE_VERSION, name, appearance, colors: { ...derived, ...overrides } },
+  const syntax = parseTokenColors(
+    value.tokenColors,
+    canvas,
+    solidOver(canvas, "editor.foreground", "foreground"),
   );
+
+  const file: Types.Mutable<Partial<ThemeFile>> = {
+    version: THEME_FILE_VERSION,
+    name,
+    appearance,
+    colors: { ...derived, ...overrides },
+  };
+
+  if (isReservedThemeId(generatedId)) file.id = `${generatedId}-vscode`;
+
+  if (syntax) file.syntax = { [appearance]: syntax };
+
+  return parseThemeFile(file);
 }
 
 export function pairVsCodeThemes(
@@ -521,6 +648,7 @@ export function pairVsCodeThemes(
                   colors: light.colors,
                   variants: { dark: dark.colors },
                   css: light.css ?? dark.css,
+                  syntax: { ...light.syntax, ...dark.syntax },
                 }
               : {
                   version: THEME_FILE_VERSION,
@@ -529,6 +657,7 @@ export function pairVsCodeThemes(
                   colors: light.colors,
                   variants: { dark: dark.colors },
                   css: light.css ?? dark.css,
+                  syntax: { ...light.syntax, ...dark.syntax },
                 },
           ),
         });
@@ -546,7 +675,7 @@ export function pairVsCodeThemes(
 
 export function numberedThemeName(label: string, suffix: string): string {
   const suffixId = themeIdFromName(suffix);
-  const base = [...label];
+  const base = Array.from(themeNameGraphemes.segment(label), ({ segment }) => segment);
 
   while (base.length > 0) {
     const stem = base.join("").trimEnd();
@@ -568,7 +697,7 @@ export function resolveThemeLabelCollisions(
 ): ReadonlyArray<ThemeDefinition> {
   const rename = (theme: ThemeDefinition, name: string): ThemeDefinition | null => {
     try {
-      return renameTheme(theme, name.slice(0, splitsSurrogatePair(name, 48) ? 47 : 48));
+      return renameTheme(theme, truncateThemeName(name));
     } catch {
       return null;
     }

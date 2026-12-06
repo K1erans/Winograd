@@ -32,6 +32,11 @@ const access = async (path: string, mode: number) => {
   try {
     await NodeFSP.access(path, mode);
 
+    // X_OK passes on a searchable directory, which Linux execve refuses with EACCES.
+    if (mode === NodeFS.constants.X_OK && (await NodeFSP.stat(path)).isDirectory()) {
+      return Object.assign(new Error(`access '${path}'`), { code: "EACCES" });
+    }
+
     return undefined;
   } catch (error) {
     // SAFETY: fs/promises access rejects only with a Node system error.
@@ -89,6 +94,21 @@ const spawnFailure = (command: ChildProcess.StandardCommand, code: "ENOENT" | "E
   });
 };
 
+// Node throws ENOTDIR synchronously, without the command, and Effect's spawner maps the throw.
+const notDirectoryFailure = (command: ChildProcess.StandardCommand) =>
+  PlatformError.systemError({
+    _tag: "BadResource",
+    module: "ChildProcess",
+    method: "spawn",
+    pathOrDescriptor: CommandLine.display([command.command, ...command.args], { format: "posix" }),
+    syscall: "spawn",
+    cause: Object.assign(new Error("spawn ENOTDIR"), {
+      errno: -20,
+      code: "ENOTDIR",
+      syscall: "spawn",
+    }),
+  });
+
 // The error of the `FileSystem.access(cwd)` Effect's Node spawner runs before it spawns.
 const cwdFailure = (cwd: string, cause: NodeJS.ErrnoException) =>
   PlatformError.systemError({
@@ -109,8 +129,8 @@ const cwdFailure = (cwd: string, cause: NodeJS.ErrnoException) =>
 
 /**
  * Fails as a native spawn does when the command is missing or not executable: callers read
- * that error to tell a CLI that is not installed from one that failed. execvp reports EACCES
- * when a candidate exists but cannot be run, and ENOENT otherwise.
+ * that error to tell a CLI that is not installed from one that failed. When PATH is exhausted,
+ * execvp reports EACCES if any candidate was denied, or the last lookup error otherwise.
  */
 const findExecutable = Effect.fnUntraced(function* (
   command: ChildProcess.StandardCommand,
@@ -126,7 +146,7 @@ const findExecutable = Effect.fnUntraced(function* (
         .split(":")
         .map((entry) => `${fromCwd(entry || ".")}/${command.command}`);
 
-  let denied = false;
+  let failure: "ENOENT" | "EACCES" | "ENOTDIR" = "ENOENT";
 
   for (const candidate of candidates) {
     const error = yield* check(
@@ -135,12 +155,17 @@ const findExecutable = Effect.fnUntraced(function* (
       NodeFS.constants.X_OK,
     );
 
+    const code = error?.code;
+
     // Any other errno is left for `env` to report through its exit code.
-    if (error === undefined || (error.code !== "ENOENT" && error.code !== "EACCES")) return;
-    denied ||= error.code === "EACCES";
+    if (code !== "ENOENT" && code !== "EACCES" && code !== "ENOTDIR") return;
+
+    if (failure !== "EACCES") failure = code;
   }
 
-  return yield* spawnFailure(command, denied ? "EACCES" : "ENOENT");
+  if (failure === "ENOTDIR") return yield* notDirectoryFailure(command);
+
+  return yield* spawnFailure(command, failure);
 });
 
 const make = Effect.gen(function* () {
@@ -156,7 +181,14 @@ const make = Effect.gen(function* () {
     const { cwd: givenCwd, shell, ...options } = input.options;
 
     // Effect rejects a shell command with arguments, and a NUL, itself.
-    if ((shell && input.args.length > 0) || input.command.includes("\0")) return input;
+    if (
+      (shell && input.args.length > 0) ||
+      [input.command, ...input.args].some((arg) =>
+        (Redacted.isRedacted(arg) ? Redacted.value(arg) : arg).includes("\0"),
+      )
+    ) {
+      return input;
+    }
 
     // Node's shell mode on Unix, spelled out so the trampoline can run it.
     const command = shell
@@ -173,6 +205,12 @@ const make = Effect.gen(function* () {
       const error = yield* check(cwd, givenCwd, NodeFS.constants.F_OK);
 
       if (error !== undefined) return yield* cwdFailure(givenCwd, error);
+      // Resolving `.` fails as the child's chdir would: ENOTDIR on a file, EACCES unsearchable.
+      const chdirError = yield* check(cwd, `${cwd}/.`, NodeFS.constants.F_OK);
+
+      if (chdirError?.code === "ENOTDIR") return yield* notDirectoryFailure(command);
+
+      if (chdirError?.code === "EACCES") return yield* spawnFailure(command, "EACCES");
     }
 
     yield* findExecutable(ChildProcess.make(command.command, command.args, options), cwd);

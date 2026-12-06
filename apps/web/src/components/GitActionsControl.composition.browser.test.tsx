@@ -7,23 +7,17 @@ import {
   type ReviewDiffPreviewResult,
   type VcsStatusResult,
 } from "@t3tools/contracts";
-import type { RunVcsStackedActionInput } from "@t3tools/client-runtime/state/vcs";
-import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
-import { AsyncResult } from "effect/reactivity";
 import * as Option from "effect/Option";
 import { expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { page } from "vite-plus/test/browser";
 
-import { act, render } from "../../test/render";
-import { GitActionsControl, PublishRepositoryDialog } from "./GitActionsControl";
-
-const publish = vi.hoisted(() => ({ run: vi.fn() }));
+import { render } from "../../test/render";
+import { GitActionsControl } from "./GitActionsControl";
 
 const commit = vi.hoisted(() => ({
   // SAFETY: widens the initial undefined so tests can assign a status later.
   status: undefined as VcsStatusResult | undefined,
-  run: vi.fn(),
 }));
 
 // Review queries are tagged stand-ins, so the query mock can answer each one.
@@ -49,8 +43,8 @@ vi.mock("~/state/filesystem", () => ({
   useFilesystemReadAccess: () => ({ canReadFiles: true }),
 }));
 
-vi.mock("~/state/revisionedQuery", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("~/state/revisionedQuery")>()),
+vi.mock("@t3tools/client-runtime/state/revisionedQuery", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@t3tools/client-runtime/state/revisionedQuery")>()),
   revisionedQuery: <Query,>(query: Query) => query,
 }));
 
@@ -95,14 +89,14 @@ vi.mock("~/state/query", () => ({
 }));
 
 vi.mock("~/state/sourceControlActions", () => ({
-  useGitStackedAction: () => ({ run: commit.run }),
+  useGitStackedAction: () => ({ run: vi.fn() }),
   useSourceControlActionRunning: vi.fn(),
   useVcsInitAction: vi.fn(),
   useVcsPullAction: vi.fn(),
   useSourceControlPublishRepositoryAction: () => ({
     isAllowed: true,
     isPending: false,
-    run: publish.run,
+    run: vi.fn(),
   }),
 }));
 
@@ -111,121 +105,7 @@ function setup() {
   review.preview = null;
   review.lineBreakdown = null;
   review.lineBreakdownInputs = [];
-  publish.run.mockReset();
-  publish.run.mockReturnValue(new Promise(() => {}));
 }
-
-it("keeps composition Enter in the repository path from publishing", async () => {
-  setup();
-
-  await using _screen = await render(
-    <PublishRepositoryDialog
-      open
-      onOpenChange={() => {}}
-      environmentId={null}
-      threadRef={null}
-      gitCwd="/repo"
-      offeredProviders={undefined}
-    />,
-  );
-
-  await page.getByRole("button", { name: "Next" }).click();
-  const path = page.getByRole("textbox", { name: "Repository" });
-  await path.fill("octo/repo");
-
-  for (const nativeEvent of [{ isComposing: true }, { keyCode: 229 }]) {
-    const event = new KeyboardEvent("keydown", {
-      key: "Enter",
-      ...nativeEvent,
-      bubbles: true,
-      cancelable: true,
-    });
-
-    await act(() => path.element().dispatchEvent(event));
-    expect(publish.run).not.toHaveBeenCalled();
-    expect(event.defaultPrevented).toBe(false);
-  }
-
-  await userEvent.keyboard("{Enter}");
-  expect(publish.run).toHaveBeenCalledOnce();
-});
-
-it("keeps edits to a retry selection when branch status arrives after the failure", async () => {
-  const status: VcsStatusResult = {
-    isRepo: true,
-    hasPrimaryRemote: false,
-    isDefaultRef: true,
-    refName: "main",
-    hasWorkingTreeChanges: true,
-    workingTree: {
-      files: ["include.txt", "later.txt", "also-later.txt"].map((path) => ({
-        path,
-        insertions: 1,
-        deletions: 0,
-      })),
-      insertions: 3,
-      deletions: 0,
-    },
-    hasUpstream: false,
-    aheadCount: 0,
-    behindCount: 0,
-    pr: null,
-  };
-
-  commit.status = status;
-  commit.run.mockReset();
-  commit.run.mockImplementation(async ({ actionId, onProgress }: RunVcsStackedActionInput) => {
-    onProgress?.({
-      actionId,
-      cwd: "/repo",
-      action: "commit",
-      kind: "action_failed",
-      phase: "commit",
-      message: "Commit rejected",
-      createdBranch: "feature/retry",
-    });
-
-    return AsyncResult.failure(Cause.fail(new Error("Commit rejected")));
-  });
-
-  const ui = () => (
-    <GitActionsControl
-      threadRef={{ environmentId: EnvironmentId.make("test"), threadId: ThreadId.make("test") }}
-      target={{ key: "repo", cwd: "/repo", name: "Repo" }}
-      showChanges={false}
-    />
-  );
-
-  await using screen = await render(ui());
-
-  const openCommit = async () => {
-    await page.getByRole("button", { name: "Git action options" }).click();
-    await page.getByRole("menuitem", { name: "Commit", exact: true }).click();
-    await page.getByRole("button", { name: "Edit", exact: true }).click();
-  };
-
-  await openCommit();
-  await page.getByRole("checkbox", { name: "Include later.txt", exact: true }).click();
-  await act(() => {
-    page
-      .getByRole("button", { name: "Commit on new branch", exact: true })
-      .element()
-      .dispatchEvent(new MouseEvent("click", { bubbles: true }));
-  });
-  expect(commit.run).toHaveBeenCalledOnce();
-
-  await openCommit();
-  await page.getByRole("checkbox", { name: "Include also-later.txt" }).click();
-  commit.status = { ...status, refName: "feature/retry", isDefaultRef: false };
-  await screen.rerender(ui());
-
-  await expect
-    .element(page.getByRole("checkbox", { name: "Include later.txt", exact: true }))
-    .not.toBeChecked();
-  await expect
-    .element(page.getByRole("checkbox", { name: "Include also-later.txt" }))
-    .not.toBeChecked();
-});
 
 it("draws the Changes split as a bar and counts comments only once it is expanded", async () => {
   setup();

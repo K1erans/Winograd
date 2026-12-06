@@ -82,7 +82,7 @@ export function providerTextColor(driverKind: ProviderDriverKind): ProviderTextC
   return className ? { className } : {};
 }
 
-export function resolveProviderInstanceAcpRegistryIconUrl(input: {
+function resolveProviderInstanceAcpRegistryIconUrl(input: {
   readonly driverKind: ProviderDriverKind;
   readonly agentId?: string | undefined;
   readonly iconUrl?: string | undefined;
@@ -181,7 +181,12 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
       ) : Icon ? (
         <Icon className={cn("size-5 shrink-0", iconClassName)} aria-hidden />
       ) : (
-        <span className={cn("text-3xs font-semibold leading-none", iconClassName)}>
+        <span
+          className={cn(
+            "inline-flex items-center justify-center text-3xs font-semibold leading-none",
+            iconClassName,
+          )}
+        >
           {providerInstanceInitials(props.displayName)}
         </span>
       )}

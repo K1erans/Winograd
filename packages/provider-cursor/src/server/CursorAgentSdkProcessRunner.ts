@@ -167,6 +167,7 @@ interface SpawnedCursorWorker {
   readonly drainBackgroundShellStops: (sessionId: number) => Effect.Effect<void>;
   readonly closeBackgroundShellSession: (sessionId: number) => void;
   readonly isAlive: () => boolean;
+  readonly ended: Effect.Effect<void>;
   readonly close: (graceful: boolean) => Effect.Effect<void>;
 }
 
@@ -279,6 +280,7 @@ export const makeCursorAgentSdkProcessRunner = Effect.fn("makeCursorAgentSdkProc
         >();
 
         const closedDone = yield* Deferred.make<void>();
+        const endedDone = yield* Deferred.make<void>();
         const stdoutDone = yield* Deferred.make<void>();
         const stderrDone = yield* Deferred.make<void>();
         let nextRequestId = 0;
@@ -353,6 +355,7 @@ export const makeCursorAgentSdkProcessRunner = Effect.fn("makeCursorAgentSdkProc
             }
           }
 
+          yield* Deferred.succeed(endedDone, undefined);
           const pending = Array.from(pendingRequests.entries());
           pendingRequests.clear();
 
@@ -875,6 +878,7 @@ export const makeCursorAgentSdkProcessRunner = Effect.fn("makeCursorAgentSdkProc
             }
           },
           isAlive: () => WorkerLifecycle.$is("Alive")(lifecycle),
+          ended: Deferred.await(endedDone),
           close,
         };
       },
@@ -971,6 +975,8 @@ export const makeCursorAgentSdkProcessRunner = Effect.fn("makeCursorAgentSdkProc
           }
         });
 
+        const sessionClosedDone = yield* Deferred.make<void>();
+
         const closeWorkerSession = Effect.suspend(() => {
           openPhase = OpenPhase.Closed();
 
@@ -984,7 +990,7 @@ export const makeCursorAgentSdkProcessRunner = Effect.fn("makeCursorAgentSdkProc
               Effect.ignore,
               Effect.ensuring(worker.failSessionRuns(sessionId)),
             );
-        });
+        }).pipe(Effect.ensuring(Deferred.succeed(sessionClosedDone, undefined)));
 
         const release = (closeInWorker: boolean) =>
           Effect.suspend(() => {
@@ -1337,6 +1343,7 @@ export const makeCursorAgentSdkProcessRunner = Effect.fn("makeCursorAgentSdkProc
                 Effect.asVoid,
               ),
             isAlive: () => OpenPhase.$is("HandedOff")(openPhase) && worker.isAlive(),
+            ended: Effect.raceFirst(Deferred.await(sessionClosedDone), worker.ended),
             close: closeSession,
           } satisfies CursorAgentSdk.CursorAgentSdkSession;
 

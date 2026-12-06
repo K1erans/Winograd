@@ -54,14 +54,13 @@ export interface SettingsScopeUrlSearch {
 export function validateSettingsScopeSearch(raw: SettingsScopeUrlSearch): SettingsScopeSearch {
   const search: SettingsScopeSearch = {};
 
-  if (Predicate.isString(raw.project) && raw.project.trim().length > 0)
-    search.project = raw.project;
+  for (const key of ["project", "machine", "checkout"] as const) {
+    const value = raw[key];
+    const valid = Predicate.isString(value) && value.trim().length > 0 ? value : undefined;
 
-  if (Predicate.isString(raw.machine) && raw.machine.trim().length > 0)
-    search.machine = raw.machine;
-
-  if (Predicate.isString(raw.checkout) && raw.checkout.trim().length > 0) {
-    search.checkout = raw.checkout;
+    // Keep invalid present keys as explicit undefined so they override raw parent search values
+    // without forging keys that retainSettingsScope would mistake for an explicit scope reset.
+    if (valid !== undefined || Object.hasOwn(raw, key)) search[key] = valid;
   }
 
   return search;

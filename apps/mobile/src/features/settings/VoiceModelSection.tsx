@@ -16,6 +16,7 @@ import { speechModelDownloadPercent } from "@t3tools/shared/speech";
 import { AsyncResult } from "effect/reactivity";
 import { type ReactNode, useEffect, useState } from "react";
 import { Platform, Text as NativeText, View } from "react-native";
+import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { m } from "../../i18n/messages";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
@@ -25,7 +26,7 @@ import { ListActionRow } from "../../components/ui/ListActionRow";
 import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
 import { ListRow } from "../../components/ui/ListRow";
 import { Progress } from "../../components/ui/Progress";
-import { formatBytes } from "../../lib/formatBytes";
+import { formatBytes } from "@t3tools/shared/formatBytes";
 import { useEnvironmentScope } from "../../state/session";
 import {
   runSpeech,
@@ -96,15 +97,12 @@ export function useVoiceModels(environmentId: EnvironmentId, label: string) {
     download: (model: EnvironmentSpeechModel) => {
       if (!ready) return;
       Dialog.confirm({
-        title: gt("Download {model}?", { model: model.name }),
-        message: gt("{environment} will download {size} and use it as its transcription model.", {
-          environment: label,
-          size: formatBytes(model.size),
-        }),
-        confirmText: gt("Download", { $context: "verb" }),
+        title: gt`Download ${{ model: model.name }}?`,
+        message: gt`${{ environment: label }} will download ${{ size: formatBytes(model.size) }} and use it as its transcription model.`,
+        confirmText: gt({ context: "verb" })`Download`,
         onConfirm: () =>
           void run(
-            gt("Could not download the model"),
+            gt`Could not download the model`,
             () => runSpeech(installEnvironmentSpeechModel(connection, model.id)),
             model.id,
           ),
@@ -112,13 +110,13 @@ export function useVoiceModels(environmentId: EnvironmentId, label: string) {
     },
     select: (model: EnvironmentSpeechModel) => {
       if (!ready || model.active) return;
-      void run(gt("Could not select the model"), () =>
+      void run(gt`Could not select the model`, () =>
         runSpeech(selectEnvironmentSpeechModel(connection, model.id)),
       );
     },
     cancel: (model: EnvironmentSpeechModel) => {
       if (!ready) return;
-      void run(gt("Could not cancel the download"), () =>
+      void run(gt`Could not cancel the download`, () =>
         runSpeech(cancelEnvironmentSpeechModelDownload(connection, model.id)),
       );
     },
@@ -142,6 +140,7 @@ function languageLabel(code: string, locale: string) {
 function ModelStats(props: { readonly model: EnvironmentSpeechModel; readonly language: string }) {
   const { model, language } = props;
   const locale = useLocale();
+  const decimal = new Intl.NumberFormat(useFormattingLocale(), { maximumFractionDigits: 2 });
   const data = model.benchmark;
 
   const code = !data
@@ -162,7 +161,7 @@ function ModelStats(props: { readonly model: EnvironmentSpeechModel; readonly la
               <Text className="font-t3-medium text-foreground">
                 <Var>{score.grade}</Var>
               </Text>{" "}
-              (<Var>{score.errorPercent}</Var>% error)
+              (<Var>{decimal.format(score.errorPercent)}</Var>% error)
             </T>,
           ],
         ] as const)
@@ -173,7 +172,7 @@ function ModelStats(props: { readonly model: EnvironmentSpeechModel; readonly la
             "speed",
             <>
               <Text className="font-t3-medium text-foreground">
-                {Number(data.secondsPer30s.accelerated.toFixed(2))} s
+                {decimal.format(data.secondsPer30s.accelerated)} s
               </Text>{" "}
               / 30 s
             </>,
@@ -277,10 +276,8 @@ export function VoiceModelRow(props: {
           label={model.name}
           description={
             model.state === "verifying"
-              ? gt("Verifying download…")
-              : gt("{percent}% downloaded · Tap to cancel", {
-                  percent: percent ?? 0,
-                })
+              ? gt`Verifying download…`
+              : gt`${{ percent: percent ?? 0 }}% downloaded · Tap to cancel`
           }
           disabled={!voice.canManage || voice.busy}
           onPress={() => voice.cancel(model)}
@@ -288,7 +285,7 @@ export function VoiceModelRow(props: {
         <Progress
           className="bg-grouped-card px-4 pb-3"
           percent={model.state === "verifying" ? undefined : percent}
-          label={gt("{model} download progress", { model: model.name })}
+          label={gt`${{ model: model.name }} download progress`}
         />
       </View>
     );
@@ -325,13 +322,13 @@ export function LocalModelChoice(props: {
   if (!voice.connection || !status || !status.supported)
     return (
       <ListChoiceRow
-        label={gt("Local model")}
+        label={gt`Local model`}
         description={
           !voice.connection
-            ? gt("Not available on this environment")
+            ? gt`Not available on this environment`
             : status?.supported === false
               ? status.reason
-              : gt("Checking…")
+              : gt`Checking…`
         }
         selected={props.selected}
         disabled
@@ -344,23 +341,17 @@ export function LocalModelChoice(props: {
 
   return (
     <ListRow
-      label={active?.model ?? gt("Local model")}
+      label={active?.model ?? gt`Local model`}
       description={
         pending
           ? pending.state === "verifying"
-            ? gt("Verifying {model}…", { model: pending.name })
-            : gt("Downloading {model} · {percent}%", {
-                model: pending.name,
-                percent: speechModelDownloadPercent(pending.downloaded ?? 0, pending.size),
-              })
+            ? gt`Verifying ${{ model: pending.name }}…`
+            : gt`Downloading ${{ model: pending.name }} · ${{ percent: speechModelDownloadPercent(pending.downloaded ?? 0, pending.size) }}%`
           : active
-            ? gt("Local model · {size}", { size: formatBytes(active.size) })
+            ? gt`Local model · ${{ size: formatBytes(active.size) }}`
             : voice.canManage
-              ? gt("No model installed · Choose one to download")
-              : gt("No model installed · Add one using {product} on {environment}", {
-                  product: "Winograd",
-                  environment: props.label,
-                })
+              ? gt`No model installed · Choose one to download`
+              : gt`No model installed · Add one using ${{ product: "Winograd" }} on ${{ environment: props.label }}`
       }
       selected={props.selected}
       onPress={() => {

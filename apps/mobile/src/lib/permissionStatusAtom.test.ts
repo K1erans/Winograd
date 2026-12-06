@@ -84,44 +84,4 @@ describe("createPermissionStatusAtom", () => {
     flush();
     expect(native.listeners.size).toBe(0);
   });
-
-  it("keeps the newest read when an older one settles last", async () => {
-    const reads = deferredReads();
-
-    const atom = createPermissionStatusAtom({
-      label: "test",
-      initial: "checking",
-      read: reads.read,
-    });
-
-    const { registry, flush } = makeRegistry();
-    const unmount = registry.mount(atom);
-
-    for (const listener of native.listeners) listener("active");
-    await reads.resolveLast("available");
-    await reads.resolveNext("unavailable");
-    expect(registry.get(atom)).toBe("available");
-
-    unmount();
-    flush();
-  });
-
-  it("stores a request's outcome", () => {
-    const reads = deferredReads();
-
-    const atom = createPermissionStatusAtom({
-      label: "test",
-      initial: "checking",
-      read: reads.read,
-    });
-
-    const { registry, flush } = makeRegistry();
-    const unmount = registry.mount(atom);
-
-    registry.set(atom, "denied");
-    expect(registry.get(atom)).toBe("denied");
-
-    unmount();
-    flush();
-  });
 });

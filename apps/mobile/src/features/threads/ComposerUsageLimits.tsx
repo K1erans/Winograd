@@ -23,7 +23,7 @@ export function ComposerUsageLimits({
 
   const close = (
     <Pressable
-      accessibilityLabel={gt("Dismiss usage limits")}
+      accessibilityLabel={gt`Dismiss usage limits`}
       accessibilityRole="button"
       hitSlop={12}
       onPress={onClose}

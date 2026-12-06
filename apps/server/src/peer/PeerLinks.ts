@@ -63,7 +63,7 @@ const PairingCodeDecision = AuthMcpApprovalDecision.members[1];
 const LIST_PROBE_TIMEOUT = Duration.seconds(3);
 
 /** Node's TLS verification code in a failed request's cause chain, if any. */
-export const certificateErrorCode = (cause: unknown) => {
+const certificateErrorCode = (cause: unknown) => {
   let current = cause;
 
   for (let depth = 0; depth < 6 && Predicate.isObject(current); depth++) {

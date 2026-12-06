@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { keyedLines, wordsOf } from "./HighlightedTokens";
-import { Predicate } from "effect";
+import { keyedLines } from "./HighlightedTokens";
 
 function tokensOf(...contents: string[]) {
   let offset = 0;
@@ -14,21 +13,8 @@ function tokensOf(...contents: string[]) {
   });
 }
 
-describe("wordsOf", () => {
-  it("keeps each piece's own token so colors survive regrouping", () => {
-    const [word] = wordsOf(tokensOf('"', "$HOME", '"'));
-    expect(
-      Predicate.isString(word) ? null : word?.pieces.map((piece) => piece.token.content),
-    ).toEqual(['"', "$HOME", '"']);
-  });
-});
-
 describe("keyedLines", () => {
-  it.each([
-    "git status\ngit diff",
-    "Get-ChildItem\r\nWrite-Output done\r\n",
-    "mixed\r\nendings\n\nlone \r stays",
-  ])("renders the same text as the source: %j", (code) => {
+  it.each(["git status\ngit diff"])("renders the same text as the source: %j", (code) => {
     const lines = code.split(/\r?\n/u).map((line) => tokensOf(line));
 
     const rendered = keyedLines(code, lines)

@@ -47,9 +47,7 @@ function ChildApproval({ entry }: { entry: ChildThreadApproval }) {
           if (Predicate.isTagged(result, "Failure") && !isAtomCommandInterrupted(result)) {
             const failure = squashAtomCommandFailure(result);
             setError(
-              failure instanceof Error
-                ? failure.message
-                : gt("Failed to submit approval decision."),
+              failure instanceof Error ? failure.message : gt`Failed to submit approval decision.`,
             );
           }
 

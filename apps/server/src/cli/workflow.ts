@@ -30,7 +30,11 @@ const WithdrawResult = Schema.Struct({
 });
 
 const ThreadTitleResult = Schema.Struct({ thread: Schema.Struct({ title: Schema.String }) });
-const SignalResult = Schema.Struct({ delivery: Schema.Literals(["delivered", "buffered"]) });
+
+const SignalResult = Schema.Struct({
+  delivery: Schema.Literals(["delivered", "buffered"]),
+  alreadyDelivered: Schema.optional(Schema.Boolean),
+});
 
 const decodeJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Json));
 
@@ -308,7 +312,7 @@ const signalCommand = Command.make("signal", {
         // Named on the answer to a question it sends.
         { ...flags, json: false, clientLabel: threadTitle || "wino workflow signal" },
         Effect.fn("cli.workflow.signal")(function* (tools) {
-          const { delivery } = yield* tools.call(
+          const { delivery, alreadyDelivered } = yield* tools.call(
             "t3_workflow",
             definedArguments({
               action: "signal",
@@ -323,7 +327,11 @@ const signalCommand = Command.make("signal", {
           );
 
           yield* Console.log(
-            delivery === "delivered" ? "Delivered." : "Kept until a run waits for it.",
+            alreadyDelivered === true
+              ? "Already delivered."
+              : delivery === "delivered"
+                ? "Delivered."
+                : "Kept until a run waits for it.",
           );
         }),
       );

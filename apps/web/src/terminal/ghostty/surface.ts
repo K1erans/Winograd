@@ -21,9 +21,8 @@ import {
 import symbolsFontUrl from "./fonts/SymbolsNerdFontMono-Regular.woff2?url";
 import { isMonospaceFamily } from "../../appearanceFonts";
 import { observeResize } from "../../lib/observeResize";
-import { msg } from "gt-react";
+import { msg, onCurrentMessagesChange } from "gt-react";
 import { m } from "../../i18n/messages";
-import { subscribeI18n } from "../../i18n/runtime";
 import { Predicate } from "effect";
 
 const DEFAULT_TERMINAL_FONT_SIZE = 12;
@@ -153,7 +152,7 @@ function shouldBlinkTerminalCursor(state: {
   return state.focused && state.cursorBlinking && state.cursorVisible && !state.reducedMotion;
 }
 
-export function terminalContentOriginY(
+function terminalContentOriginY(
   mountHeight: number,
   padding: number,
   rows: number,
@@ -395,7 +394,7 @@ export function isTerminalCopyShortcut(
 }
 
 /** Primes native and Electron menu copy from the focused textarea; canvas has no DOM selection. */
-export function primeTerminalCopyInput(
+function primeTerminalCopyInput(
   input: Pick<HTMLTextAreaElement, "value" | "select">,
   selection: string,
 ): void {
@@ -405,7 +404,7 @@ export function primeTerminalCopyInput(
   input.select();
 }
 
-export function clearPrimedTerminalCopyInput(
+function clearPrimedTerminalCopyInput(
   input: Pick<HTMLTextAreaElement, "value">,
   primedSelection: string,
 ): void {
@@ -460,7 +459,7 @@ function isTerminalCompositionCommitInput(event: Pick<InputEvent, "inputType">):
   );
 }
 
-export function isTerminalCompositionKey(
+function isTerminalCompositionKey(
   event: Pick<KeyboardEvent, "isComposing" | "key" | "keyCode">,
   composing: boolean,
 ): boolean {
@@ -556,11 +555,7 @@ export function terminalWheelDeltaRows(
 const SELECTION_AUTOSCROLL_RAMP_PX = 50;
 const SELECTION_AUTOSCROLL_MAX_ROWS = 15;
 
-export function terminalSelectionAutoscrollRows(
-  clientY: number,
-  top: number,
-  bottom: number,
-): number {
+function terminalSelectionAutoscrollRows(clientY: number, top: number, bottom: number): number {
   const distance = clientY < top ? clientY - top : clientY > bottom ? clientY - bottom : 0;
 
   if (distance === 0) return 0;
@@ -847,7 +842,7 @@ export class GhosttyTerminalSurface {
     if (!context) throw new Error("Canvas 2D is unavailable");
     context.fillStyle = `rgb(${options.theme.background.r}, ${options.theme.background.g}, ${options.theme.background.b})`;
     context.fillRect(0, 0, canvas.width, canvas.height);
-    const stopObservingI18n = subscribeI18n(updateAccessibleNames);
+    const stopObservingI18n = onCurrentMessagesChange(updateAccessibleNames);
 
     try {
       const fontSize = terminalFontSize(options.font?.size);
@@ -1182,6 +1177,11 @@ export class GhosttyTerminalSurface {
 
   getSelection(): string {
     return this.core.selectionText();
+  }
+
+  /** The selection with one line per terminal row, soft-wrapped rows included. */
+  getSelectionRows(): string {
+    return this.core.selectionText({ unwrap: false });
   }
 
   /** An upper bound on the selection's size, read without formatting its text. */

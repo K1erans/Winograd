@@ -1,6 +1,6 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { ChevronDownIcon, GitBranchIcon } from "lucide-react";
-import { useGT } from "gt-react";
+import { part, plural, useGT } from "gt-react";
 import { memo } from "react";
 
 import { cn } from "~/lib/utils";
@@ -26,13 +26,13 @@ export const SidebarBranchHeader = memo(function SidebarBranchHeader(props: {
         data-sidebar-row={props.rowId}
         data-sidebar-parent={props.parentRowId}
         aria-expanded={!props.collapsed}
-        aria-label={gt(
-          "Branch {branch}, {count, plural, one {{count} thread} other {{count} threads}}",
+        aria-label={gt`Branch ${{ branch: props.branch }}, ${plural(
+          { count: props.threads.length },
           {
-            branch: props.branch,
-            count: props.threads.length,
+            one: part`${{ count: props.threads.length }} thread`,
+            other: part`${{ count: props.threads.length }} threads`,
           },
-        )}
+        )}`}
         onClick={props.onToggle}
         className="flex h-8 w-full cursor-pointer items-center gap-2 rounded-(--control-radius) ps-9 pe-(--sidebar-row-content-inset) text-left text-sidebar-muted-foreground outline-none hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
       >

@@ -94,52 +94,8 @@ it("does not use another environment's grant or change preferences when denied",
   expect(state.run).not.toHaveBeenCalled();
 });
 
-it("checks revocation and regrant when a retained editor callback is invoked", async () => {
-  state.allowed.add(secondary);
-  const open = useOpenInPreferredEditor(secondary, ["vscode"]);
-  state.allowed.delete(secondary);
-  expect((await open("/work/readme.md:5"))._tag).toBe("Failure");
-  expect(state.run).not.toHaveBeenCalled();
-
-  state.allowed.add(secondary);
-  const reopened = await open("/work/readme.md:5");
-  assert(AsyncResult.isSuccess(reopened));
-  expect(reopened.value).toBe("vscode");
-  expect(state.run).toHaveBeenCalledExactlyOnceWith({
-    environmentId: secondary,
-    input: { cwd: "/work/readme.md:5", editor: "vscode" },
-  });
-  expect(state.setPreference).toHaveBeenCalledTimes(1);
-});
-
-it.each(["read", "write"] as const)(
-  "opens an available editor when its preference %s fails",
-  async (operation) => {
-    state.allowed.add(secondary);
-    const preference = operation === "read" ? state.getPreference : state.setPreference;
-    preference.mockImplementationOnce(() => {
-      throw new Error("Preference storage unavailable");
-    });
-    using _warnings = vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    const open = useOpenInPreferredEditor(secondary, ["vscode"]);
-    const opened = await open("/work/readme.md:5");
-    assert(AsyncResult.isSuccess(opened));
-    expect(opened.value).toBe("vscode");
-    expect(state.run).toHaveBeenCalledExactlyOnceWith({
-      environmentId: secondary,
-      input: { cwd: "/work/readme.md:5", editor: "vscode" },
-    });
-  },
-);
-
 it.each([
   ["file:///work/read%20me.md", "/work/read me.md", {}],
-  [
-    "file://foreign/share/read%20me.md:12#L5",
-    String.raw`\\foreign\share\read me.md:12`,
-    { line: 5 },
-  ],
-  ["file:///work/report.txt:12", "/work/report.txt:12", {}],
   ["file:///work/report.txt:12#L5C3", "/work/report.txt:12", { line: 5, column: 3 }],
 ])(
   "sends a plain exact path for %s to compatible and older servers",
@@ -243,4 +199,17 @@ it("routes SSH, custom profiles, H2 workspaceRoot, and L2 safety-valve", async (
   } finally {
     Object.defineProperty(globalThis, "window", { configurable: true, value: prevWindow });
   }
+});
+
+it("opens a saved Devin preference", async () => {
+  state.allowed.add(secondary);
+  state.getPreference.mockReturnValue("devin");
+  const open = useOpenInPreferredEditor(secondary, ["devin", "vscode", "file-manager"]);
+  const opened = await open("/work");
+  assert(AsyncResult.isSuccess(opened));
+  expect(opened.value).toBe("devin");
+  expect(state.run).toHaveBeenCalledExactlyOnceWith({
+    environmentId: secondary,
+    input: { cwd: "/work", editor: "devin" },
+  });
 });

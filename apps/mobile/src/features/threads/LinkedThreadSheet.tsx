@@ -35,7 +35,7 @@ import {
   formatItemFullDetail,
   type ThreadFeedActivity,
   type ThreadFeedEntry,
-} from "../../lib/threadActivity";
+} from "@t3tools/client-runtime/work-log/thread-feed";
 import { useConnectLinkedEnvironment, useLinkedThreadView } from "../../state/linkedThread";
 import { peerLinkEnvironment } from "../../state/peerLinks";
 import { useEnvironmentQuery } from "../../state/query";
@@ -80,11 +80,15 @@ function ActivityRow(props: {
       ? toolCallLines({ command: shownItem.input })
       : shownItem.type === "dynamic_tool"
         ? toolCallLines({ args: shownItem.input })
-        : null;
+        : shownItem.type === "file_search"
+          ? toolCallLines({ args: { pattern: shownItem.pattern } })
+          : shownItem.type === "web_search"
+            ? toolCallLines({ args: { query: shownItem.patterns?.join(", ") } })
+            : null;
 
   const callText = call
     ? (call.command ??
-      call.args?.map(([key, value]) => `${key}: ${value}`).join("\n") ??
+      call.args?.map(({ key, text }) => `${key}: ${text}`).join("\n") ??
       call.argsText)
     : null;
 
@@ -92,21 +96,23 @@ function ActivityRow(props: {
     ? null
     : call
       ? callText
-      : fetchedItem
-        ? formatItemFullDetail(row, fetchedItem)
-        : (activity.getFullDetail() ?? activity.detail);
+      : shownItem.type === "reasoning"
+        ? shownItem.text
+        : fetchedItem
+          ? formatItemFullDetail(row, fetchedItem)
+          : (activity.getFullDetail() ?? activity.detail);
 
   const output = !open
     ? null
     : !activity.fetchesDetail
       ? turnItemOutputText(row.item)
       : fetchedItem
-        ? (turnItemOutputText(fetchedItem) ?? gt("No output."))
+        ? (turnItemOutputText(fetchedItem) ?? gt`No output.`)
         : fetched.error
-          ? gt("Couldn't load output: {error}", { error: fetched.error })
+          ? gt`Couldn't load output: ${{ error: fetched.error }}`
           : fetched.data
-            ? gt("Output is no longer available.")
-            : gt("Loading output…");
+            ? gt`Output is no longer available.`
+            : gt`Loading output…`;
 
   return (
     <Pressable
@@ -138,12 +144,7 @@ function ActivityRow(props: {
       ) : null}
       {open && fetched.error ? (
         <View className="mt-1.5 self-start">
-          <Button
-            size="compact"
-            tone="secondary"
-            label={gt("Try again")}
-            onPress={fetched.refresh}
-          />
+          <Button size="compact" tone="secondary" label={gt`Try again`} onPress={fetched.refresh} />
         </View>
       ) : null}
     </Pressable>
@@ -204,11 +205,11 @@ function FailureCard(props: {
       <Text className="font-t3-medium text-sm text-danger-foreground">{props.failure.title}</Text>
       <Text className="text-sm text-danger-foreground">
         {props.failure.detail}
-        {props.stale ? ` ${gt("Showing what was read before.")}` : ""}
+        {props.stale ? ` ${gt`Showing what was read before.`}` : ""}
       </Text>
       {props.failure.retryable ? (
         <View className="mt-2 self-start">
-          <Button size="compact" tone="secondary" label={gt("Try again")} onPress={props.onRetry} />
+          <Button size="compact" tone="secondary" label={gt`Try again`} onPress={props.onRetry} />
         </View>
       ) : null}
     </View>
@@ -241,8 +242,8 @@ function LinkedThreadComposer(props: {
           </Text>
           <Text numberOfLines={1} className="font-sans text-xs text-foreground-secondary">
             {props.working
-              ? gt("On {label} via {via} · Working", { label, via })
-              : gt("On {label} via {via}", { label, via })}
+              ? gt`On ${{ label }} via ${{ via }} · Working`
+              : gt`On ${{ label }} via ${{ via }}`}
           </Text>
         </View>
         {props.action}
@@ -281,7 +282,7 @@ export function LinkedThreadView(props: {
   const via =
     useEnvironments().environments.find(
       (environment) => environment.environmentId === target.viaEnvironmentId,
-    )?.label ?? gt("this environment");
+    )?.label ?? gt`this environment`;
 
   // The stream runs only while this screen is the one being looked at.
   const focused = useIsFocused();
@@ -348,7 +349,7 @@ export function LinkedThreadView(props: {
   const notice = Match.value(connectState).pipe(
     Match.when({ phase: "connecting" }, () => (
       <Text accessibilityLiveRegion="polite" className="px-2 text-xs text-foreground-muted">
-        {gt("Connecting to {environment}...", { environment: label })}
+        {gt`Connecting to ${{ environment: label }}...`}
       </Text>
     )),
     Match.when({ phase: "unreachable" }, (unreachable) => (
@@ -357,9 +358,7 @@ export function LinkedThreadView(props: {
         className="gap-1 rounded-2xl border border-danger-border bg-danger px-3.5 py-3"
       >
         <Text className="font-t3-medium text-sm text-danger-foreground">
-          {gt("{label} is not reachable from this device", {
-            label: unreachable.label,
-          })}
+          {gt`${{ label: unreachable.label }} is not reachable from this device`}
         </Text>
         <Text className="text-sm text-danger-foreground">
           <T>
@@ -376,7 +375,7 @@ export function LinkedThreadView(props: {
     <View collapsable={false} className={inInspector ? "flex-1 bg-screen" : "flex-1 bg-sheet"}>
       <ThreadInspectorHeader
         {...presentation}
-        title={projection?.thread.title || target.title || gt("Thread on {label}", { label })}
+        title={projection?.thread.title || target.title || gt`Thread on ${{ label }}`}
       />
       <ScreenContent>
         <ScrollView
@@ -407,7 +406,7 @@ export function LinkedThreadView(props: {
               <View className="flex-row items-center gap-2 pt-6">
                 <AppActivityIndicator size="small" />
                 <Text className="text-sm text-foreground-muted">
-                  {gt("Reading from {label}…", { label })}
+                  {gt`Reading from ${{ label }}…`}
                 </Text>
               </View>
             ) : (
@@ -420,7 +419,7 @@ export function LinkedThreadView(props: {
                   <Button
                     size="compact"
                     tone="text"
-                    label={gt("Load earlier")}
+                    label={gt`Load earlier`}
                     loading={view.history.loading}
                     disabled={view.history.loading}
                     onPress={view.loadEarlier}
@@ -431,7 +430,7 @@ export function LinkedThreadView(props: {
                       accessibilityRole="alert"
                       className="w-full text-center text-xs text-danger-foreground"
                     >
-                      {gt("Could not load earlier turns. Try again.")}
+                      {gt`Could not load earlier turns. Try again.`}
                     </Text>
                   ) : null}
                 </View>
@@ -459,7 +458,7 @@ export function LinkedThreadView(props: {
             action={
               <Button
                 tone="secondary"
-                label={gt("Connect to interact")}
+                label={gt`Connect to interact`}
                 loading={connectState.phase === "connecting"}
                 onPress={() => void connect()}
               />

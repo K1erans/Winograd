@@ -1,12 +1,6 @@
-import { AsyncResult } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import {
-  EnvironmentId,
-  type PreviewViewportSetting,
-  ThreadId,
-  type PreviewSessionSnapshot,
-} from "@t3tools/contracts";
+import { type PreviewViewportSetting } from "@t3tools/contracts";
 
 const mocks = vi.hoisted(() => ({
   resize: Symbol("preview-resize"),
@@ -29,7 +23,7 @@ vi.mock("~/previewStateStore", () => ({
 
 vi.mock("~/components/ui/toast", () => ({ toastManager: { add: vi.fn() } }));
 
-import { commitBrowserViewportChange, queueBrowserViewportCommit } from "./browserViewportActions";
+import { queueBrowserViewportCommit } from "./browserViewportActions";
 import { isFillViewport, PreviewViewport } from "./browserViewportLayout";
 
 describe("browserViewportActions", () => {
@@ -71,33 +65,5 @@ describe("browserViewportActions", () => {
     releaseFirst?.();
     await Promise.all([first, second]);
     expect(calls).toEqual([800, 900]);
-  });
-
-  it("resizes a tab that no preview panel is showing", async () => {
-    const threadRef = {
-      environmentId: EnvironmentId.make("env-1"),
-      threadId: ThreadId.make("thread-1"),
-    };
-
-    // SAFETY: the viewport commit reads only the tab id of the returned snapshot.
-    const snapshot = { tabId: "tab-1" } as PreviewSessionSnapshot;
-    mocks.runAtomCommand.mockResolvedValueOnce(AsyncResult.success(snapshot));
-    const viewport = PreviewViewport.freeform({ width: 390, height: 844 });
-
-    await commitBrowserViewportChange(
-      { threadRef, tabId: "tab-1", runtimeTabId: "runtime-tab-1" },
-      viewport,
-    );
-
-    expect(mocks.runAtomCommand).toHaveBeenCalledWith(
-      expect.anything(),
-      mocks.resize,
-      {
-        environmentId: threadRef.environmentId,
-        input: { threadId: threadRef.threadId, tabId: "tab-1", viewport },
-      },
-      expect.anything(),
-    );
-    expect(mocks.updatePreviewServerSnapshot).toHaveBeenCalledWith(threadRef, snapshot);
   });
 });

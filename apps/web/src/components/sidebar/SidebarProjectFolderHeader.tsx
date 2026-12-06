@@ -1,7 +1,7 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { ContextMenuSource } from "@t3tools/contracts";
-import { SquarePenIcon } from "lucide-react";
+import { PlusIcon } from "lucide-react";
 import { msg, useMessages } from "gt-react";
 import { memo, type KeyboardEvent, type ReactNode } from "react";
 
@@ -21,10 +21,10 @@ const FOLDER_DOT_CLASS_NAME = {
 } as const;
 
 const FOLDER_DOT_LABEL = {
-  attention: msg(", needs you", { $context: "project folder status, read after its name" }),
-  failed: msg(", failed", { $context: "project folder status, read after its name" }),
-  unread: msg(", done", { $context: "project folder status, read after its name" }),
-  working: msg(", working", { $context: "project folder status, read after its name" }),
+  attention: msg({ context: "project folder status, read after its name" })`, needs you`,
+  failed: msg({ context: "project folder status, read after its name" })`, failed`,
+  unread: msg({ context: "project folder status, read after its name" })`, done`,
+  working: msg({ context: "project folder status, read after its name" })`, working`,
 } as const;
 
 /** The status dot shared by folder, branch and shelf headers and the attention strip. */
@@ -137,7 +137,7 @@ export const SidebarFolderHeader = memo(function SidebarFolderHeader(props: {
           }
           label={newThread.label}
         >
-          <SquarePenIcon aria-hidden />
+          <PlusIcon aria-hidden />
         </SharedTooltipTrigger>
       </span>
     </li>

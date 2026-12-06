@@ -505,7 +505,10 @@ const make = Effect.gen(function* () {
     "ManagedProjectFolders.createNamedProject",
   )(function* (input) {
     const workspaceRoot = yield* claimNamedFolder(input.name);
-    const removeFolder = fileSystem.remove(workspaceRoot, { recursive: true }).pipe(Effect.ignore);
+
+    const removeFolder = fileSystem
+      .remove(workspaceRoot, { recursive: true })
+      .pipe(Effect.ignoreCause);
 
     const prepared = yield* Effect.all([
       scaffoldRepository(workspaceRoot, input.name).pipe(
@@ -536,13 +539,16 @@ const make = Effect.gen(function* () {
             },
       )
       .pipe(
-        // Re-check ownership before deleting rejected creations; interruption after commit or conflicts can leave an owner.
-        Effect.tapError((error) =>
-          Predicate.isTagged(error, "ProjectConflictError")
+        // Re-check ownership (deleted projects included) before removing the folder; interruption after commit can leave an owner.
+        Effect.onExit((exit) =>
+          Exit.isSuccess(exit) ||
+          Option.exists(Cause.findErrorOption(exit.cause), (error) =>
+            Predicate.isTagged(error, "ProjectConflictError"),
+          )
             ? Effect.void
-            : projects.getByWorkspaceRoot(workspaceRoot).pipe(
+            : projects.getByWorkspaceRoot(workspaceRoot, { includeDeleted: true }).pipe(
                 Effect.flatMap((owner) => (Option.isNone(owner) ? removeFolder : Effect.void)),
-                Effect.ignore,
+                Effect.ignoreCause,
               ),
         ),
         Effect.mapError((cause) => new NamedProjectCreateError({ workspaceRoot, cause })),

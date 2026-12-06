@@ -48,7 +48,7 @@ export function ProjectThreadList(props: {
         </h2>
         {props.threads.length > 0 && !props.isChat ? (
           <ToggleGroup
-            aria-label={gt("Filter threads by kind")}
+            aria-label={gt`Filter threads by kind`}
             className="shrink-0"
             value={[filter]}
             onValueChange={(value) => {
@@ -58,13 +58,13 @@ export function ProjectThreadList(props: {
             }}
           >
             <Toggle value="all">
-              {gt("All", { $context: "project threads filter, every kind" })}
+              {gt({ context: "project threads filter, every kind" })`All`}
             </Toggle>
             <Toggle value="work">
-              {gt("Work", { $context: "project threads filter, threads that changed files" })}
+              {gt({ context: "project threads filter, threads that changed files" })`Work`}
             </Toggle>
             <Toggle value="discussion">
-              {gt("Discussion", { $context: "project threads filter, threads without changes" })}
+              {gt({ context: "project threads filter, threads without changes" })`Discussion`}
             </Toggle>
           </ToggleGroup>
         ) : null}
@@ -97,7 +97,7 @@ export function ProjectThreadList(props: {
                   <ThreadKindIcon kind={kind} />
                 )}
                 <span className="min-w-0 flex-1 truncate text-sm">
-                  {thread.title || gt("Untitled thread")}
+                  {thread.title || gt`Untitled thread`}
                 </span>
                 <span className="shrink-0 text-xs text-muted-foreground">
                   {formatRelativeTimeLabel(thread.updatedAt, props.nowMs, messages)}

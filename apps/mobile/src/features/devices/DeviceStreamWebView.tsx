@@ -8,7 +8,8 @@ import {
   useState,
   type Ref,
 } from "react";
-import { decodeOptions, msg, useGT } from "gt-react-native";
+import { isMarked, type Marked } from "@t3tools/client-runtime/errors";
+import { msg, useGT } from "gt-react-native";
 import { Platform, View } from "react-native";
 import { WebView } from "react-native-webview";
 import type { DeviceStreamStatus } from "@t3tools/client-runtime/device/stream";
@@ -25,24 +26,19 @@ import {
 } from "./device-stream-document";
 import { Predicate } from "effect";
 
-/** Resolves a status detail the WebView left marked, including marked variables inside it. */
-function streamDetailText(detail: string, resolve: MessageResolver): string {
-  const options = decodeOptions(detail);
+/** Resolves a status detail the WebView left marked, including marked values inside it. */
+function streamDetailText(detail: Marked, resolve: MessageResolver): string {
+  if (Predicate.isString(detail)) return detail;
 
-  if (!Predicate.isString(options?.$_source)) return detail;
-  const { $_source: source, ...variables } = options;
-
-  return resolve(
-    source,
-    Object.fromEntries(
-      Object.entries(variables).map(([key, value]) => [
-        key,
-        Predicate.isString(value) && !key.startsWith("$")
-          ? streamDetailText(value, resolve)
-          : value,
+  return resolve({
+    ...detail,
+    values: Object.fromEntries(
+      Object.entries(detail.values).map(([name, value]) => [
+        name,
+        Predicate.isObject(value) && isMarked(value) ? streamDetailText(value, resolve) : value,
       ]),
     ),
-  );
+  });
 }
 
 export interface DeviceStreamRef {
@@ -76,8 +72,8 @@ export function DeviceStreamWebView({
           colors: props.colors,
           labels: {
             screen:
-              props.platform === "ios" ? gt("iOS Simulator screen") : gt("Android Emulator screen"),
-            reconnectingControls: gt("Reconnecting device controls..."),
+              props.platform === "ios" ? gt`iOS Simulator screen` : gt`Android Emulator screen`,
+            reconnectingControls: gt`Reconnecting device controls...`,
           },
         }
       : {
@@ -87,8 +83,8 @@ export function DeviceStreamWebView({
           colors: props.colors,
           labels: {
             screen:
-              props.platform === "ios" ? gt("iOS Simulator screen") : gt("Android Emulator screen"),
-            reconnectingControls: gt("Reconnecting device controls..."),
+              props.platform === "ios" ? gt`iOS Simulator screen` : gt`Android Emulator screen`,
+            reconnectingControls: gt`Reconnecting device controls...`,
           },
         }) satisfies DeviceStreamConfiguration,
   );
@@ -190,7 +186,7 @@ function DeviceStreamDocumentView({
     html: deviceStreamDocument(
       configuration,
       deviceStreamScript,
-      gt("Device viewer stopped unexpectedly."),
+      gt`Device viewer stopped unexpectedly.`,
     ),
     baseUrl,
   };
@@ -269,11 +265,11 @@ function DeviceStreamDocumentView({
             accessibilityLiveRegion="polite"
             className="text-center text-sm text-foreground-muted"
           >
-            {status === "error" ? error : gt("Connecting to device...")}
+            {status === "error" ? error : gt`Connecting to device...`}
           </AppText>
           {status === "error" ? (
             <View className="items-center">
-              <Button label={gt("Reconnect")} tone="secondary" onPress={onRetry} />
+              <Button label={gt`Reconnect`} tone="secondary" onPress={onRetry} />
             </View>
           ) : null}
         </View>

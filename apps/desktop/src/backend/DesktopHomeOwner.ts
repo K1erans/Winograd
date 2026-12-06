@@ -118,31 +118,19 @@ export const homeOwnedMessage = (owner: Option.Option<HomeOwner>): string =>
       if (owner.serviceManaged) {
         return owner.serverVersion
           ? m(
-              msg(
-                "The Winograd background service is using this T3 home (PID {pid}, port {port}, version {version}). Stop it with `wino service uninstall`, passing `--base-dir` with this T3 home, and reopen Winograd. You can also set a separate T3CODE_HOME and pair with the running server.",
-              ),
-              variables,
+              msg`The Winograd background service is using this T3 home (PID ${{ pid: variables.pid }}, port ${{ port: variables.port }}, version ${{ version: variables.version }}). Stop it with \`wino service uninstall\`, passing \`--base-dir\` with this T3 home, and reopen Winograd. You can also set a separate T3CODE_HOME and pair with the running server.`,
             )
           : m(
-              msg(
-                "The Winograd background service is using this T3 home (PID {pid}, port {port}). Stop it with `wino service uninstall`, passing `--base-dir` with this T3 home, and reopen Winograd. You can also set a separate T3CODE_HOME and pair with the running server.",
-              ),
-              variables,
+              msg`The Winograd background service is using this T3 home (PID ${{ pid: variables.pid }}, port ${{ port: variables.port }}). Stop it with \`wino service uninstall\`, passing \`--base-dir\` with this T3 home, and reopen Winograd. You can also set a separate T3CODE_HOME and pair with the running server.`,
             );
       }
 
       return owner.serverVersion
         ? m(
-            msg(
-              "Another Winograd server (for example `wino serve`, or one started over SSH) is using this T3 home (PID {pid}, port {port}, version {version}). If a Winograd app on another machine started it over SSH, that app restarts it: remove or disconnect that SSH environment there, or quit that app. Then stop the server, and reopen Winograd. You can also set a separate T3CODE_HOME and pair with the running server.",
-            ),
-            variables,
+            msg`Another Winograd server (for example \`wino serve\`, or one started over SSH) is using this T3 home (PID ${{ pid: variables.pid }}, port ${{ port: variables.port }}, version ${{ version: variables.version }}). If a Winograd app on another machine started it over SSH, that app restarts it: remove or disconnect that SSH environment there, or quit that app. Then stop the server, and reopen Winograd. You can also set a separate T3CODE_HOME and pair with the running server.`,
           )
         : m(
-            msg(
-              "Another Winograd server (for example `wino serve`, or one started over SSH) is using this T3 home (PID {pid}, port {port}). If a Winograd app on another machine started it over SSH, that app restarts it: remove or disconnect that SSH environment there, or quit that app. Then stop the server, and reopen Winograd. You can also set a separate T3CODE_HOME and pair with the running server.",
-            ),
-            variables,
+            msg`Another Winograd server (for example \`wino serve\`, or one started over SSH) is using this T3 home (PID ${{ pid: variables.pid }}, port ${{ port: variables.port }}). If a Winograd app on another machine started it over SSH, that app restarts it: remove or disconnect that SSH environment there, or quit that app. Then stop the server, and reopen Winograd. You can also set a separate T3CODE_HOME and pair with the running server.`,
           );
     },
   });

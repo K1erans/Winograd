@@ -49,7 +49,7 @@ export const IOS_PHONE_PROFILE: DeviceBodyProfile = {
   },
 };
 
-export const IOS_TABLET_PROFILE: DeviceBodyProfile = {
+const IOS_TABLET_PROFILE: DeviceBodyProfile = {
   id: "ios-tablet",
   bezel: 0.065,
   bodyRadius: 0.105,
@@ -72,7 +72,7 @@ export const IOS_TABLET_PROFILE: DeviceBodyProfile = {
   },
 };
 
-export const ANDROID_PHONE_PROFILE: DeviceBodyProfile = {
+const ANDROID_PHONE_PROFILE: DeviceBodyProfile = {
   id: "android-phone",
   bezel: 0.035,
   bodyRadius: 0.115,

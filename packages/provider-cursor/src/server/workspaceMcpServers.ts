@@ -150,7 +150,9 @@ export const cursorWorkspaceMcpServers = Effect.fn("cursorWorkspaceMcpServers")(
     ChildProcess.make("git", ["rev-parse", "--show-toplevel"], { cwd }),
   ).pipe(Effect.option);
 
-  const projectRoot = Option.isSome(root) && root.value.code === 0 ? root.value.stdout.trim() : cwd;
+  const projectRoot =
+    Option.isSome(root) && root.value.code === 0 ? root.value.stdout.replace(/\n$/, "") : cwd;
+
   const userHome = yield* HostProcess.HomeDirectory;
   const cursorDataDirectory = hostEnvironment.CURSOR_DATA_DIR || path.join(userHome, ".cursor");
 

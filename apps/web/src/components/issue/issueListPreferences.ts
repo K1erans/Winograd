@@ -8,6 +8,7 @@ import {
   ProjectId,
 } from "@t3tools/contracts";
 import { Predicate, type Types } from "effect";
+import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 
 /**
  * What the issues page remembers between visits; the selection in the URL is not part of it.
@@ -35,7 +36,12 @@ const DEFAULT_ISSUE_LIST_PREFERENCES = {
 
 const STORAGE_KEY = "t3.issues.preferences";
 
-const BoundedPreference = Schema.String.check(Schema.isMaxLength(200));
+const TEXT_MAX = 200;
+const LABELS_MAX = 20;
+const BoundedPreference = Schema.String.check(Schema.isMaxLength(TEXT_MAX));
+
+const bounded = (value: string) =>
+  value.slice(0, splitsSurrogatePair(value, TEXT_MAX) ? TEXT_MAX - 1 : TEXT_MAX);
 
 export const IssueListPreferencesSchema = Schema.Struct({
   who: IssueInvolvement,
@@ -47,7 +53,7 @@ export const IssueListPreferencesSchema = Schema.Struct({
   ),
   host: Schema.optional(BoundedPreference),
   q: Schema.optional(BoundedPreference),
-  label: Schema.optional(Schema.Array(BoundedPreference).check(Schema.isMaxLength(20))),
+  label: Schema.optional(Schema.Array(BoundedPreference).check(Schema.isMaxLength(LABELS_MAX))),
   assignee: Schema.optional(BoundedPreference),
   order: Schema.optional(Schema.Literal("created")),
 });
@@ -80,13 +86,13 @@ export function issueListPreferences(search: {
     preferences.hideProjects = search.hideProjects.slice(0, ISSUE_LIST_MAX_EXCLUDED_PROJECTS);
   }
 
-  if (search.host) preferences.host = search.host;
+  if (search.host) preferences.host = bounded(search.host);
 
-  if (search.q) preferences.q = search.q;
+  if (search.q) preferences.q = bounded(search.q);
 
-  if (search.label?.length) preferences.label = search.label;
+  if (search.label?.length) preferences.label = search.label.slice(0, LABELS_MAX).map(bounded);
 
-  if (search.assignee) preferences.assignee = search.assignee;
+  if (search.assignee) preferences.assignee = bounded(search.assignee);
 
   if (search.order) preferences.order = search.order;
 

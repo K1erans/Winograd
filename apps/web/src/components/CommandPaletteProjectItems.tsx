@@ -1,4 +1,5 @@
 import type { EnvironmentId, EnvironmentMachineKind } from "@t3tools/contracts";
+import { projectSearchPathTerm } from "@t3tools/shared/paletteSearch";
 import { T, useGT } from "gt-react";
 
 import { m, type MessageResolver } from "../i18n/messages";
@@ -118,62 +119,34 @@ export function buildProjectSearchItems(input: ProjectItemsInput, resolve: Messa
 export function buildNewThreadInProjectItems(
   input: ProjectItemsInput & { readonly currentProjectKey: string | null },
 ) {
-  return buildProjectActionItems(
-    input.pin
-      ? {
-          projects: input.projects,
-          valuePrefix: "new-thread-in",
-          searchTerms: (project) => {
-            const group = input.projectGroupByTargetKey.get(
-              `${project.environmentId}:${project.id}`,
-            );
+  const options: Parameters<typeof buildProjectActionItems>[0] = {
+    projects: input.projects,
+    valuePrefix: "new-thread-in",
+    searchTerms: (project) => {
+      const group = input.projectGroupByTargetKey.get(`${project.environmentId}:${project.id}`);
+      const location = input.locationByEnvironmentId.get(project.environmentId);
 
-            const location = input.locationByEnvironmentId.get(project.environmentId);
+      return [
+        ...(group?.memberProjects.flatMap((member) => {
+          const pathTerm = projectSearchPathTerm(member.workspaceRoot);
 
-            return [
-              ...(group?.memberProjects.flatMap((member) => [member.title, member.workspaceRoot]) ??
-                []),
-              ...(location ? [location.label] : []),
-            ];
-          },
-          renderDescription: (project) => (
-            <ProjectLocationDescription
-              location={input.locationByEnvironmentId.get(project.environmentId)}
-              workspaceRoot={project.workspaceRoot}
-              current={input.currentProjectKey === `${project.environmentId}:${project.id}`}
-            />
-          ),
-          icon: projectFaviconIcon,
-          runProject: input.runProject,
-          pin: input.pin,
-        }
-      : {
-          projects: input.projects,
-          valuePrefix: "new-thread-in",
-          searchTerms: (project) => {
-            const group = input.projectGroupByTargetKey.get(
-              `${project.environmentId}:${project.id}`,
-            );
+          return pathTerm ? [member.title, pathTerm] : [member.title];
+        }) ?? []),
+        ...(location ? [location.label] : []),
+      ];
+    },
+    renderDescription: (project) => (
+      <ProjectLocationDescription
+        location={input.locationByEnvironmentId.get(project.environmentId)}
+        workspaceRoot={project.workspaceRoot}
+        current={input.currentProjectKey === `${project.environmentId}:${project.id}`}
+      />
+    ),
+    icon: projectFaviconIcon,
+    runProject: input.runProject,
+  };
 
-            const location = input.locationByEnvironmentId.get(project.environmentId);
-
-            return [
-              ...(group?.memberProjects.flatMap((member) => [member.title, member.workspaceRoot]) ??
-                []),
-              ...(location ? [location.label] : []),
-            ];
-          },
-          renderDescription: (project) => (
-            <ProjectLocationDescription
-              location={input.locationByEnvironmentId.get(project.environmentId)}
-              workspaceRoot={project.workspaceRoot}
-              current={input.currentProjectKey === `${project.environmentId}:${project.id}`}
-            />
-          ),
-          icon: projectFaviconIcon,
-          runProject: input.runProject,
-        },
-  );
+  return buildProjectActionItems(input.pin ? { ...options, pin: input.pin } : options);
 }
 
 function ProjectLocationDescription(props: {
@@ -185,7 +158,7 @@ function ProjectLocationDescription(props: {
 
   const location: CommandPaletteProjectLocation = props.location ?? {
     kind: "remote",
-    label: gt("Remote", { $context: "machine location" }),
+    label: gt({ context: "machine location" })`Remote`,
     machine: "server",
   };
 

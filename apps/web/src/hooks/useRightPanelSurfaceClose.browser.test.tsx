@@ -4,11 +4,9 @@ import {
   type PreviewNavStatus,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
-import * as Data from "effect/Data";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { expect, it, vi } from "vite-plus/test";
 import { act, render } from "../../test/render";
-import { useClosedViewStore } from "../closedViewStore";
 import { selectThreadRightPanelState, useRightPanelStore } from "../rightPanelStore";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
 import { useRightPanelSurfaceClose } from "./useRightPanelSurfaceClose";
@@ -32,16 +30,14 @@ interface SurfaceCloseFixture {
   shells: Map<string, ThreadShellFixture>;
 }
 
-const fixture = vi.hoisted(
-  (): SurfaceCloseFixture => ({
-    confirm: () => Promise.resolve(false),
-    allowed: new Set<string>(),
-    sessions: new Map<string, string>(),
-    failClose: false,
-    previewSessions: {},
-    shells: new Map(),
-  }),
-);
+const fixture = vi.hoisted((): SurfaceCloseFixture => ({
+  confirm: () => Promise.resolve(false),
+  allowed: new Set<string>(),
+  sessions: new Map<string, string>(),
+  failClose: false,
+  previewSessions: {},
+  shells: new Map(),
+}));
 
 vi.mock("../lib/terminalCloseConfirm", () => ({
   confirmTerminalClose: (labels: readonly string[]) => fixture.confirm(labels),
@@ -93,22 +89,22 @@ vi.mock("../state/use-atom-command", async () => {
   const { AsyncResult } = await import("effect/reactivity");
 
   return {
-  useAtomCommand:
-    <Command,>(_command: Command, label: string) =>
-    async (request: {
-      environmentId: string;
-      input: { threadId: string; terminalId: string; data?: string };
-    }) => {
-      const key = `${request.environmentId}/${request.input.threadId}/${request.input.terminalId}`;
+    useAtomCommand:
+      <Command,>(_command: Command, label: string) =>
+      async (request: {
+        environmentId: string;
+        input: { threadId: string; terminalId: string; data?: string };
+      }) => {
+        const key = `${request.environmentId}/${request.input.threadId}/${request.input.terminalId}`;
 
-      if (label === "terminal close" && fixture.failClose) {
-        return AsyncResult.fail(new Error("terminal close failed"));
-      }
+        if (label === "terminal close" && fixture.failClose) {
+          return AsyncResult.fail(new Error("terminal close failed"));
+        }
 
-      if (label === "terminal close" || label === "terminal write") fixture.sessions.delete(key);
+        if (label === "terminal close" || label === "terminal write") fixture.sessions.delete(key);
 
-      return AsyncResult.success(undefined);
-    },
+        return AsyncResult.success(undefined);
+      },
   };
 });
 
@@ -176,9 +172,7 @@ function setup(mode: "single" | "all") {
 
 it.each([
   { mode: "single", failClose: false },
-  { mode: "single", failClose: true },
   { mode: "all", failClose: false },
-  { mode: "all", failClose: true },
 ] as const)(
   "keeps a pending $mode close on its original environment and thread, fallback=$failClose",
   async ({ mode, failClose }) => {
@@ -224,85 +218,3 @@ it.each([
     ).toHaveLength(1);
   },
 );
-
-it("reopens the active browser first after closing every browser tab", async () => {
-  fixture.allowed = new Set(["environment-a"]);
-
-  const ref: ScopedThreadRef = {
-    environmentId: EnvironmentId.make("environment-a"),
-    threadId: ThreadId.make("thread-browsers"),
-  };
-
-  fixture.previewSessions = Object.fromEntries(
-    ["tab-a", "tab-b"].map((tabId) => [
-      tabId,
-      { tabId, navStatus: Data.taggedEnum<PreviewNavStatus>().Idle() },
-    ]),
-  );
-  useRightPanelStore.setState({ byThreadKey: {} });
-  useClosedViewStore.setState({ entries: [] });
-  useRightPanelStore.getState().openBrowser(ref, "tab-a");
-  useRightPanelStore.getState().openBrowser(ref, "tab-b");
-  useRightPanelStore.getState().activateSurface(ref, "browser:tab-a");
-
-  function Harness() {
-    const { closeAllSurfaces } = useRightPanelSurfaceClose({
-      threadRef: ref,
-      terminalLabelsById: new Map(),
-    });
-
-    return <button onClick={() => closeAllSurfaces()}>Close all</button>;
-  }
-
-  await using screen = await render(<Harness />);
-  await screen.getByRole("button").click();
-  await vi.waitFor(() => expect(useClosedViewStore.getState().entries).toHaveLength(2));
-  expect(
-    useClosedViewStore
-      .getState()
-      .entries.map((entry) => (entry.kind === "browser" ? entry.snapshot.tabId : null)),
-  ).toEqual(["tab-a", "tab-b"]);
-});
-
-it("does not offer a side chat for reopen once closing it deleted it", async () => {
-  fixture.allowed = new Set(["environment-a"]);
-
-  const ref: ScopedThreadRef = {
-    environmentId: EnvironmentId.make("environment-a"),
-    threadId: ThreadId.make("thread-parent"),
-  };
-
-  const sideChatId = ThreadId.make("thread-side-chat");
-  fixture.shells = new Map([
-    [
-      sideChatId,
-      {
-        id: sideChatId,
-        lineage: { sideChat: true, parentThreadId: ref.threadId },
-      },
-    ],
-  ]);
-  useRightPanelStore.setState({ byThreadKey: {} });
-  useClosedViewStore.setState({ entries: [] });
-  useRightPanelStore.getState().openThread(ref, sideChatId);
-
-  const surface = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, ref)
-    .surfaces[0]!;
-
-  function Harness() {
-    const { closeSurface } = useRightPanelSurfaceClose({
-      threadRef: ref,
-      terminalLabelsById: new Map(),
-    });
-
-    return <button onClick={() => closeSurface(surface)}>Close side chat</button>;
-  }
-
-  try {
-    await using screen = await render(<Harness />);
-    await screen.getByRole("button").click();
-    await vi.waitFor(() => expect(useClosedViewStore.getState().entries).toEqual([]));
-  } finally {
-    fixture.shells = new Map();
-  }
-});

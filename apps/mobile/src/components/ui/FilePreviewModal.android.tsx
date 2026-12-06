@@ -15,6 +15,7 @@ import ImageViewing from "react-native-image-viewing";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { openAttachmentInViewer } from "../../lib/attachmentDownload";
+import { nativeSvgPreviewUri } from "../../lib/svgDataUrl";
 import { useMediaActions } from "../../state/mediaActions";
 import type {
   FilePreviewImages,
@@ -38,11 +39,17 @@ import { AppText as Text } from "./AppText";
 function PdfDocumentPreview(props: {
   readonly source: ResolvedFilePreviewDocument;
   readonly onRequestClose: () => void;
+  readonly onAttachFile?: FilePreviewViewerProps["onAttachFile"];
 }) {
   const gt = useGT();
   const insets = useSafeAreaInsets();
-  const media = useMediaActions(props.source.actionsSource);
+
+  const media = useMediaActions(props.source.actionsSource, props.onRequestClose, {
+    onAttachFile: props.onAttachFile,
+  });
+
   const save = media.actions.find((action) => action.id === "save");
+  const addToChat = media.actions.find((action) => action.id === "add-to-chat");
 
   return (
     <Modal
@@ -57,21 +64,31 @@ function PdfDocumentPreview(props: {
       >
         <SheetHeader
           presentation="inline"
-          title={props.source.name ?? gt("PDF")}
+          title={props.source.name ?? gt`PDF`}
           onClose={props.onRequestClose}
-          actions={
-            save
+          actions={[
+            ...(addToChat
               ? [
                   {
-                    accessibilityLabel: gt("Save or share"),
-                    icon: "square.and.arrow.up",
+                    accessibilityLabel: addToChat.title,
+                    icon: "plus.bubble" as const,
+                    disabled: addToChat.disabled,
+                    onPress: addToChat.run,
+                  },
+                ]
+              : []),
+            ...(save
+              ? [
+                  {
+                    accessibilityLabel: gt`Save or share`,
+                    icon: "square.and.arrow.up" as const,
                     disabled: save.disabled,
                     loading: media.sharing,
                     onPress: () => void save.run(),
                   },
                 ]
-              : []
-          }
+              : []),
+          ]}
         />
         <PdfPreview uri={props.source.uri} />
       </View>
@@ -92,8 +109,8 @@ function DocumentPreview(props: {
     if (props.onOpenError) props.onOpenError(cause);
     else
       Dialog.alert(
-        gt("Could not open document"),
-        gt("A compatible viewer must be installed. Check your connection and try again."),
+        gt`Could not open document`,
+        gt`A compatible viewer must be installed. Check your connection and try again.`,
       );
   });
 
@@ -132,10 +149,10 @@ function DocumentPreview(props: {
             <T>Opening document…</T>
           </Text>
           <Text className="text-foreground-muted" numberOfLines={2}>
-            {name ?? gt("Document")}
+            {name ?? gt`Document`}
           </Text>
           <View className="items-end">
-            <Button label={gt("Cancel")} tone="text" onPress={props.onRequestClose} />
+            <Button label={gt`Cancel`} tone="text" onPress={props.onRequestClose} />
           </View>
         </View>
       </View>
@@ -143,7 +160,7 @@ function DocumentPreview(props: {
   );
 }
 
-type ImagePreviewProps = {
+type ImagePreviewProps = Pick<FilePreviewViewerProps, "onAttachFile"> & {
   readonly source: FilePreviewImages;
   readonly onRequestClose: () => void;
 };
@@ -165,14 +182,15 @@ function ImagePreviewPageHeader(header: { readonly imageIndex: number }) {
 
   const mediaActions = useMediaActions(source?.actionsSource, props.onRequestClose, {
     getSaveImageSignal: props.getSaveImageSignal,
+    onAttachFile: props.onAttachFile,
   });
 
   return (
     <View className="bg-black/70" style={{ paddingTop: insets.top }}>
       <MediaPreviewHeader
-        title={source?.name ?? gt("Image")}
+        title={source?.name ?? gt`Image`}
         media={mediaActions}
-        closeAccessibilityLabel={gt("Close image")}
+        closeAccessibilityLabel={gt`Close image`}
         onClose={props.onRequestClose}
       />
     </View>
@@ -184,7 +202,7 @@ function imageViewingProps(
   source: FilePreviewImages,
 ): Pick<ComponentProps<typeof ImageViewing>, "images" | "keyExtractor" | "imageIndex"> {
   return {
-    images: source.images.map((image) => (image.uri ? { uri: image.uri } : {})),
+    images: source.images.map(({ uri }) => (uri ? { uri: nativeSvgPreviewUri(uri) } : {})),
     keyExtractor: (_, index) => source.images[index]?.uri ?? `pending:${index}`,
     // Stays fixed: react-native-image-viewing remounts the Modal and replays its fade when it changes.
     imageIndex: source.selectedIndex,
@@ -237,7 +255,13 @@ function AndroidFilePreview(props: FilePreviewViewerProps) {
   const gallery = { ...source, images, selectedIndex: images.indexOf(selected) };
 
   if (selected.actionsSource)
-    return <ImagePreview source={gallery} onRequestClose={props.onRequestClose} />;
+    return (
+      <ImagePreview
+        source={gallery}
+        onRequestClose={props.onRequestClose}
+        onAttachFile={props.onAttachFile}
+      />
+    );
 
   return (
     <ImageViewing

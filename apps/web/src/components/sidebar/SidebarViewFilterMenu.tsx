@@ -1,6 +1,6 @@
 import type { ThreadListFilter } from "@t3tools/client-runtime/state/thread-list-filter";
 import type { EnvironmentId } from "@t3tools/contracts";
-import { msg, T, useGT, useMessages } from "gt-react";
+import { msg, part, plural, T, useGT, useMessages, type Msg } from "gt-react";
 import { ListFilterIcon } from "lucide-react";
 import type { ReactElement } from "react";
 
@@ -27,58 +27,58 @@ const SHOW_OPTIONS = [
   { value: "everything", label: msg("Everything") },
   {
     value: "chats",
-    label: msg("Chats", { $context: "sidebar filter, threads without a project" }),
+    label: msg({ context: "sidebar filter, threads without a project" })`Chats`,
   },
   {
     value: "projects",
-    label: msg("Projects", { $context: "sidebar filter, threads that belong to a project" }),
+    label: msg({ context: "sidebar filter, threads that belong to a project" })`Projects`,
   },
 ] as const satisfies ReadonlyArray<{ value: ThreadListFilter["show"]; label: unknown }>;
 
 const STATUS_OPTIONS = [
-  { value: "active", label: msg("Active", { $context: "sidebar filter, threads still in play" }) },
+  { value: "active", label: msg({ context: "sidebar filter, threads still in play" })`Active` },
   { value: "needs-you", label: msg("Needs you") },
-  { value: "working", label: msg("Working", { $context: "sidebar filter, threads running now" }) },
+  { value: "working", label: msg({ context: "sidebar filter, threads running now" })`Working` },
   {
     value: "settled",
-    label: msg("Settled", { $context: "sidebar filter, threads with nothing left to do" }),
+    label: msg({ context: "sidebar filter, threads with nothing left to do" })`Settled`,
   },
-  { value: "all", label: msg("All", { $context: "sidebar filter, every status" }) },
+  { value: "all", label: msg({ context: "sidebar filter, every status" })`All` },
 ] as const satisfies ReadonlyArray<{ value: ThreadListFilter["status"]; label: unknown }>;
 
 const LAST_ACTIVITY_OPTIONS = [
-  { value: "any", label: msg("Any", { $context: "sidebar filter, any time" }) },
-  { value: "1d", label: msg("1d", { $context: "sidebar filter, within the last day" }) },
-  { value: "7d", label: msg("7d", { $context: "sidebar filter, within the last 7 days" }) },
-  { value: "30d", label: msg("30d", { $context: "sidebar filter, within the last 30 days" }) },
+  { value: "any", label: msg({ context: "sidebar filter, any time" })`Any` },
+  { value: "1d", label: msg({ context: "sidebar filter, within the last day" })`1d` },
+  { value: "7d", label: msg({ context: "sidebar filter, within the last 7 days" })`7d` },
+  { value: "30d", label: msg({ context: "sidebar filter, within the last 30 days" })`30d` },
 ] as const satisfies ReadonlyArray<{ value: ThreadListFilter["lastActivity"]; label: unknown }>;
 
 const SCHEDULED_RUNS_OPTIONS = [
   {
     value: "shown",
-    label: msg("Shown", { $context: "sidebar filter, scheduled runs are listed" }),
+    label: msg({ context: "sidebar filter, scheduled runs are listed" })`Shown`,
   },
   {
     value: "hidden",
-    label: msg("Hidden", { $context: "sidebar filter, scheduled runs are not listed" }),
+    label: msg({ context: "sidebar filter, scheduled runs are not listed" })`Hidden`,
   },
 ] as const satisfies ReadonlyArray<{ value: ThreadListFilter["scheduledRuns"]; label: unknown }>;
 
 const GROUP_BY_OPTIONS = [
   {
     value: "topic",
-    label: msg("Topic", { $context: "sidebar group by, threads with a shared goal" }),
+    label: msg({ context: "sidebar group by, threads with a shared goal" })`Topic`,
   },
   {
     value: "project",
-    label: msg("Project", { $context: "sidebar group by, one folder per project" }),
+    label: msg({ context: "sidebar group by, one folder per project" })`Project`,
   },
 ] as const satisfies ReadonlyArray<{ value: SidebarGroupBy; label: unknown }>;
 
 const ALL_ENVIRONMENTS_VALUE = "";
 
 const resolveOptions = <Value extends string>(
-  options: ReadonlyArray<{ readonly value: Value; readonly label: string }>,
+  options: ReadonlyArray<{ readonly value: Value; readonly label: string | Msg }>,
   resolve: MessageResolver,
 ) => options.map((option) => ({ value: option.value, label: resolve(option.label) }));
 
@@ -164,7 +164,7 @@ export function SidebarViewFilterMenu({
   const environmentOptions = [
     {
       value: ALL_ENVIRONMENTS_VALUE,
-      label: gt("All", { $context: "sidebar filter, every machine" }),
+      label: gt({ context: "sidebar filter, every machine" })`All`,
     },
     ...environments.map((environment) => ({
       value: environment.environmentId,
@@ -177,7 +177,7 @@ export function SidebarViewFilterMenu({
       <MenuTrigger
         render={
           <SidebarHeaderIconButton
-            label={active ? gt("Filter threads (filters on)") : gt("Filter threads")}
+            label={active ? gt`Filter threads (filters on)` : gt`Filter threads`}
           />
         }
       >
@@ -193,26 +193,26 @@ export function SidebarViewFilterMenu({
       </MenuTrigger>
       <MenuPopup align="start" side="bottom" className="w-[min(18rem,var(--available-width))]">
         <FilterRadioSubmenu
-          label={gt("Show", { $context: "sidebar filter, what the thread list includes" })}
+          label={gt({ context: "sidebar filter, what the thread list includes" })`Show`}
           value={filter.show}
           options={showOptions}
           onChange={(show) => onFilterChange({ ...filter, show })}
         />
         <FilterRadioSubmenu
-          label={gt("Status", { $context: "sidebar filter, thread status" })}
+          label={gt({ context: "sidebar filter, thread status" })`Status`}
           value={filter.status}
           options={statusOptions}
           onChange={(status) => onFilterChange({ ...filter, status })}
         />
         <FilterRadioSubmenu
-          label={gt("Last activity")}
+          label={gt`Last activity`}
           value={filter.lastActivity}
           options={lastActivityOptions}
           onChange={(lastActivity) => onFilterChange({ ...filter, lastActivity })}
         />
         {environments.length > 1 ? (
           <FilterRadioSubmenu
-            label={gt("Machine", { $context: "sidebar filter, the environment a thread runs on" })}
+            label={gt({ context: "sidebar filter, the environment a thread runs on" })`Machine`}
             value={filter.environmentId ?? ALL_ENVIRONMENTS_VALUE}
             options={environmentOptions}
             onChange={(next) =>
@@ -224,14 +224,14 @@ export function SidebarViewFilterMenu({
           />
         ) : null}
         <FilterRadioSubmenu
-          label={gt("Scheduled runs")}
+          label={gt`Scheduled runs`}
           value={filter.scheduledRuns}
           options={scheduledRunsOptions}
           onChange={(scheduledRuns) => onFilterChange({ ...filter, scheduledRuns })}
         />
         <MenuSeparator />
         <FilterRadioSubmenu
-          label={gt("Group by")}
+          label={gt`Group by`}
           value={groupBy}
           options={groupByOptions}
           onChange={onGroupByChange}
@@ -254,10 +254,13 @@ export function SidebarHiddenByFiltersRow({
 }): ReactElement {
   const gt = useGT();
 
-  const label = gt(
-    "{count, plural, one {{count} thread hidden by filters} other {{count} threads hidden by filters}}",
+  const label = gt`${plural(
     { count },
-  );
+    {
+      one: part`${{ count }} thread hidden by filters`,
+      other: part`${{ count }} threads hidden by filters`,
+    },
+  )}`;
 
   // One line at every width: the count truncates so Reset never wraps under it.
   return (

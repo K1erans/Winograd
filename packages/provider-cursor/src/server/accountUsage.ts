@@ -71,12 +71,17 @@ const pageRequestBody = (
   endDate: number,
   teamId?: number,
   userId?: number,
-) =>
-  JSON.stringify(
+) => {
+  // Cursor decodes both dates as BigInt and rejects fractional milliseconds.
+  const startDate = String(Math.floor(sinceMs));
+  const endDateText = String(Math.ceil(endDate));
+
+  return JSON.stringify(
     teamId === undefined
-      ? { page, pageSize, startDate: String(sinceMs), endDate: String(endDate) }
-      : { page, pageSize, startDate: String(sinceMs), endDate: String(endDate), teamId, userId },
+      ? { page, pageSize, startDate, endDate: endDateText }
+      : { page, pageSize, startDate, endDate: endDateText, teamId, userId },
   );
+};
 
 const billedEventIdentity = (
   ...fields: readonly (string | number | null | UsageRecord["totals"])[]

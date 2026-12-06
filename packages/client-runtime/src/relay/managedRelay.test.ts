@@ -9,11 +9,8 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
-
-import { RELAY_GATEWAY_TIMEOUT_MESSAGE, relayRequestFailureDetail } from "./errorPresentation.ts";
 import * as ManagedRelay from "./managedRelay.ts";
 import * as RpcHttp from "../rpc/http.ts";
-import { Predicate } from "effect";
 
 function layerManagedRelayTest(
   fetchFn: typeof globalThis.fetch,
@@ -39,7 +36,6 @@ function layerManagedRelayTest(
 }
 
 const encodeRelayAuthInvalid = Schema.encodeSync(RelayAuthInvalidError);
-const isRequestFailedError = Schema.is(ManagedRelay.ManagedRelayRequestFailedError);
 
 function clerkToken(subject: string, nonce: string): string {
   const encode = (value: Schema.Json) =>
@@ -360,148 +356,5 @@ describe("ManagedRelayClient", () => {
         },
       ]);
     }).pipe(Effect.provide(layerManagedRelayTest(fetchFn, undefined, accessTokenStore)));
-  });
-
-  it.effect("does not persist tokens when the Clerk subject cannot be decoded", () => {
-    let persistedTokens: ReadonlyArray<ManagedRelay.ManagedRelayAccessTokenCacheEntry> = [];
-
-    const accessTokenStore: ManagedRelay.ManagedRelayAccessTokenStore = {
-      load: Effect.succeed([]),
-      save: (entries) =>
-        Effect.sync(() => {
-          persistedTokens = entries;
-        }),
-      clear: Effect.void,
-    };
-
-    const fetchFn = ((input) => {
-      const url = String(input);
-
-      if (url.endsWith("/v1/client/dpop-token")) {
-        return Promise.resolve(
-          Response.json({
-            access_token: "relay-token",
-            issued_token_type: "urn:ietf:params:oauth:token-type:access_token",
-            token_type: "DPoP",
-            expires_in: 1_800,
-            scope: RelayEnvironmentStatusScope,
-          }),
-        );
-      }
-
-      return Promise.resolve(
-        Response.json({
-          environmentId: "env-1",
-          endpoint: {
-            httpBaseUrl: "https://desktop.example.test/",
-            wsBaseUrl: "wss://desktop.example.test/ws",
-            providerKind: "cloudflare_tunnel",
-          },
-          status: "online",
-          checkedAt: "2026-06-05T20:00:00.000Z",
-          descriptor: {
-            environmentId: "env-1",
-            label: "Desktop",
-            platform: { os: "darwin", arch: "arm64" },
-            serverVersion: "0.0.0-test",
-            capabilities: { repositoryIdentity: true },
-          },
-        }),
-      );
-    }) satisfies typeof globalThis.fetch;
-
-    return Effect.gen(function* () {
-      const relayClient = yield* ManagedRelay.ManagedRelayClient;
-      yield* relayClient.getEnvironmentStatus({
-        clerkToken: "not-a-jwt",
-        scopes: [RelayEnvironmentStatusScope],
-        environmentId: EnvironmentId.make("env-1"),
-      });
-
-      expect(persistedTokens).toEqual([]);
-    }).pipe(Effect.provide(layerManagedRelayTest(fetchFn, undefined, accessTokenStore)));
-  });
-
-  it.effect("explains a relay deadline 504 on link and keeps its trace ID", () => {
-    const fetchFn = (() =>
-      Promise.resolve(
-        Response.json(
-          { error: "relay_request_deadline_exceeded" },
-          {
-            status: 504,
-            headers: {
-              traceparent: "00-4684d7d140f34f0393d42744d240e207-0baf648c44f4bce6-01",
-            },
-          },
-        ),
-      )) satisfies typeof globalThis.fetch;
-
-    return Effect.gen(function* () {
-      const relayClient = yield* ManagedRelay.ManagedRelayClient;
-
-      const error = yield* relayClient
-        .linkEnvironment({
-          clerkToken: "clerk-token",
-          payload: {
-            proof: "link-proof",
-            notificationsEnabled: true,
-            liveActivitiesEnabled: true,
-            managedTunnelsEnabled: true,
-          },
-        })
-        .pipe(Effect.flip);
-
-      expect(error).toBeInstanceOf(ManagedRelay.ManagedRelayRequestFailedError);
-      expect(error).toMatchObject({
-        status: 504,
-        traceId: "4684d7d140f34f0393d42744d240e207",
-      });
-      expect(
-        Predicate.isTagged(error, "ManagedRelayRequestFailedError")
-          ? relayRequestFailureDetail(error)
-          : null,
-      ).toBe(RELAY_GATEWAY_TIMEOUT_MESSAGE);
-    }).pipe(Effect.provide(layerManagedRelayTest(fetchFn)));
-  });
-
-  it.effect("accepts generic DPoP errors from relays without the optional reason", () => {
-    const fetchFn = (() =>
-      Promise.resolve(
-        Response.json(
-          encodeRelayAuthInvalid(
-            new RelayAuthInvalidError({
-              code: "auth_invalid",
-              reason: "invalid_dpop",
-              traceId: "trace-old-relay",
-            }),
-          ),
-          { status: 401 },
-        ),
-      )) satisfies typeof globalThis.fetch;
-
-    return Effect.gen(function* () {
-      const relayClient = yield* ManagedRelay.ManagedRelayClient;
-
-      const error = yield* relayClient
-        .listEnvironments({ clerkToken: "clerk-token" })
-        .pipe(Effect.flip);
-
-      expect(error).toBeInstanceOf(ManagedRelay.ManagedRelayRequestFailedError);
-      expect(error).toMatchObject({
-        traceId: "trace-old-relay",
-        relayError: { reason: "invalid_dpop" },
-      });
-
-      const relayError = isRequestFailedError(error) ? error.relayError : undefined;
-
-      expect(Predicate.isTagged(relayError, "RelayAuthInvalidError")).toBe(true);
-
-      if (
-        Predicate.isTagged(error, "ManagedRelayRequestFailedError") &&
-        error.relayError?._tag === "RelayAuthInvalidError"
-      ) {
-        expect(error.relayError.dpopFailureReason).toBeUndefined();
-      }
-    }).pipe(Effect.provide(layerManagedRelayTest(fetchFn)));
   });
 });

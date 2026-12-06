@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { observeResize } from "../../lib/observeResize";
 
 function measureComposerMultilinePrompt(body: HTMLElement): boolean | null {
@@ -28,6 +28,7 @@ export function useComposerMultilinePrompt(): readonly [
   (body: HTMLElement | null) => (() => void) | undefined,
 ] {
   const [isMultiline, setIsMultiline] = useState(false);
+  const measuredMultiline = useRef(false);
 
   const observeBody = (body: HTMLElement | null) => {
     if (!body) return;
@@ -41,7 +42,9 @@ export function useComposerMultilinePrompt(): readonly [
         frame = null;
         const next = measureComposerMultilinePrompt(body);
 
-        if (next !== null) setIsMultiline(next);
+        if (next === null || next === measuredMultiline.current) return;
+        measuredMultiline.current = next;
+        setIsMultiline(next);
       });
     };
 

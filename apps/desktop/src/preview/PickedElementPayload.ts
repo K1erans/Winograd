@@ -29,7 +29,7 @@ function isPickedStackFrame(frame: unknown): frame is PickedStackFrame {
   );
 }
 
-export function isPickedElementPayload(c: unknown): c is PickedElementPayload {
+function isPickedElementPayload(c: unknown): c is PickedElementPayload {
   if (!Predicate.isObject(c)) return false;
 
   if (!Predicate.isString(c["pageUrl"])) return false;

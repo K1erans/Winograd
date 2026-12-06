@@ -13,25 +13,42 @@ async function loadCliMain(): Promise<typeof import("./binMain.ts")> {
   const require = NodeModule.createRequire(import.meta.url);
   // require() resolves links in the executable path, such as a Windows junction.
   const cliUrl = NodeURL.pathToFileURL(require.resolve(process.execPath)).href;
+  // The CLI's chunks are assets that appear to sit beside the executable. The hooks stay
+  // registered because the CLI imports most of its chunks lazily.
+  const assets = new Map([[cliUrl, "binMain.mjs"]]);
 
-  const hook = NodeModule.registerHooks({
+  for (const key of NodeSea.getAssetKeys()) {
+    if (key !== "binMain.mjs") assets.set(new URL(key, cliUrl).href, key);
+  }
+
+  NodeModule.registerHooks({
+    resolve(specifier, context, next) {
+      const { parentURL } = context;
+
+      const url =
+        parentURL !== undefined && assets.has(parentURL) && specifier.startsWith("./")
+          ? new URL(specifier, parentURL).href
+          : undefined;
+
+      if (url === undefined || !assets.has(url)) return next(specifier, context);
+
+      return { url, format: "module", shortCircuit: true };
+    },
     load(url, context, next) {
-      if (url !== cliUrl) return next(url, context);
+      const asset = assets.get(url);
+
+      if (asset === undefined) return next(url, context);
 
       return {
         format: "module",
-        source: new Uint8Array(NodeSea.getRawAsset("binMain.mjs")),
+        source: new Uint8Array(NodeSea.getRawAsset(asset)),
         shortCircuit: true,
       };
     },
   });
 
-  try {
-    // SAFETY: the load hook above serves the embedded binMain.mjs bundle for this exact URL.
-    return require(process.execPath) as typeof import("./binMain.ts");
-  } finally {
-    hook.deregister();
-  }
+  // SAFETY: the load hook above serves the embedded binMain.mjs bundle for this exact URL.
+  return require(process.execPath) as typeof import("./binMain.ts");
 }
 
 function ignoreOutputError(): void {}

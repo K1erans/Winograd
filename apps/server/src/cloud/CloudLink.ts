@@ -504,7 +504,6 @@ export class CloudLink extends Context.Service<
     ) => Effect.Effect<boolean, CloudLinkBackgroundError>;
     readonly startManagedTunnelIfOriginConfirmed: (
       localOrigin: string,
-      options?: { readonly requireConfirmedOrigin?: boolean },
     ) => Effect.Effect<
       boolean,
       | CloudLinkEndpointUnavailableError
@@ -745,9 +744,7 @@ const make = Effect.gen(function* () {
 
   const startManagedTunnelIfOriginConfirmed = Effect.fn(
     "environment.cloud.startManagedCloudTunnelIfOriginConfirmed",
-  )(function* (localOrigin: string, options?: { readonly requireConfirmedOrigin?: boolean }) {
-    const requireConfirmedOrigin = options?.requireConfirmedOrigin ?? true;
-
+  )(function* (localOrigin: string) {
     const parsedOrigin = yield* Effect.try({
       try: () => parseManagedEndpointLocalOrigin(localOrigin),
       catch: () => new CloudLinkOriginInvalidError({ origin: "local" }),
@@ -765,19 +762,18 @@ const make = Effect.gen(function* () {
 
         if (config === null || config.providerKind !== "cloudflare_tunnel") return false;
 
-        // Require the relay-confirmed port unless falling back after the relay stayed unreachable.
-        if (requireConfirmedOrigin) {
-          if (Option.isNone(markerBytes)) return false;
-          const marker = Option.getOrNull(decodeConfirmedOrigin(bytesToString(markerBytes.value)));
+        // The tunnel's ingress targets the origin the relay confirmed, and another process can
+        // hold any other port, so only a confirmed match for this config and listener starts it.
+        if (Option.isNone(markerBytes)) return false;
+        const marker = Option.getOrNull(decodeConfirmedOrigin(bytesToString(markerBytes.value)));
 
-          if (
-            marker === null ||
-            !managedEndpointRuntimeConfigsMatch(marker.config, config) ||
-            marker.origin.localHttpHost !== parsedOrigin.origin.localHttpHost ||
-            marker.origin.localHttpPort !== parsedOrigin.origin.localHttpPort
-          ) {
-            return false;
-          }
+        if (
+          marker === null ||
+          !managedEndpointRuntimeConfigsMatch(marker.config, config) ||
+          marker.origin.localHttpHost !== parsedOrigin.origin.localHttpHost ||
+          marker.origin.localHttpPort !== parsedOrigin.origin.localHttpPort
+        ) {
+          return false;
         }
 
         const status = yield* endpointRuntime.applyConfig(config);

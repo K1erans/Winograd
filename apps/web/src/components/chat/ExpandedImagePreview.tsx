@@ -21,6 +21,8 @@ import { resolveExternalWebLinkHost } from "./externalLinkContextMenu";
 import type { MediaActionSource } from "../media/MediaActions";
 import { resolveProtocolRelativeMediaUrl } from "../media/mediaContent";
 import { Predicate } from "effect";
+import { isHeicImageFile } from "../../lib/imageCompression";
+import type { EditedImage, ImageAnnotationTarget } from "./ImageAnnotationOverlay";
 
 export interface ExpandedImageItem {
   src: string | null;
@@ -31,6 +33,8 @@ export interface ExpandedImageItem {
   ownsSrc?: boolean;
   source?: SnapShotSource;
   onCopySnapshot?: (() => Promise<void>) | undefined;
+  /** Draft images can be drawn on in place; only they have bytes to replace. */
+  edit?: ImageAnnotationTarget | undefined;
   autoPlay?: boolean;
   originalUrl?: string;
   srcFragment?: string;
@@ -180,6 +184,7 @@ export function buildExpandedImagePreview(
   images: ReadonlyArray<ChatImageAttachment | ComposerFileAttachment>,
   selectedImageId: string,
   onCopySnapshot?: (id: string) => Promise<void>,
+  onSaveImageEdit?: (id: string, file: File) => Promise<EditedImage | null>,
 ): ExpandedImagePreview | null {
   const selected = images.find((image) => image.id === selectedImageId);
 
@@ -206,6 +211,12 @@ export function buildExpandedImagePreview(
             name: image.name,
             mimeType: image.mimeType,
             source: image.source,
+            file:
+              "file" in image &&
+              image.file instanceof File &&
+              !isHeicImageFile({ name: image.name, type: image.mimeType })
+                ? image.file
+                : null,
           },
         ]
       : [],
@@ -222,17 +233,28 @@ export function buildExpandedImagePreview(
   }
 
   return {
-    images: previewableImages.map((image) =>
-      image.source?.kind === "snap-shot"
+    images: previewableImages.map((image) => {
+      const edit =
+        onSaveImageEdit && image.file
+          ? {
+              file: image.file,
+              name: image.name,
+              mimeType: image.mimeType,
+              save: (file: File) => onSaveImageEdit(image.id, file),
+            }
+          : undefined;
+
+      return image.source?.kind === "snap-shot"
         ? {
             src: image.src,
             name: image.name,
             mimeType: image.mimeType,
+            edit,
             source: image.source,
             onCopySnapshot: onCopySnapshot ? () => onCopySnapshot(image.id) : undefined,
           }
-        : { src: image.src, name: image.name, mimeType: image.mimeType },
-    ),
+        : { src: image.src, name: image.name, mimeType: image.mimeType, edit };
+    }),
     index: selectedIndex,
   };
 }

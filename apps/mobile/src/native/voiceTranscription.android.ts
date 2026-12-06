@@ -1,6 +1,6 @@
 import { requireOptionalNativeModule } from "expo";
 import type { RecorderState, RecordingStatus } from "expo-audio";
-import { msg } from "gt-react-native";
+import { msg, type Msg } from "gt-react-native";
 import { Platform } from "react-native";
 import type { NativeVoiceRecorder } from "../features/voice-input/lazyVoiceRecorder";
 import { m } from "../i18n/messages";
@@ -25,17 +25,14 @@ type GoogleTranscriptionModule = {
 
 const native = requireOptionalNativeModule<GoogleTranscriptionModule>("T3VoiceTranscription");
 
-const nativeErrorMessages = new Map(
+const nativeErrorMessages = new Map<string, string | Msg>(
   Object.entries({
     unavailable: msg("On-device voice transcription is not available for this device language."),
     storage: msg("Not enough storage for on-device dictation. Free device storage and retry."),
     quota: msg("On-device speech quota reached. Let the device rest or charge it, then retry."),
     "no-speech": msg("No speech was detected. Speak again and retry dictation."),
     busy: msg("On-device speech is busy. Wait for it to finish, then retry dictation."),
-    "needs-update": msg(
-      "Update {platform} and its on-device speech services, then retry dictation.",
-      { platform: "Android" },
-    ),
+    "needs-update": msg`Update ${{ platform: "Android" }} and its on-device speech services, then retry dictation.`,
     "download-failed": msg(
       "Speech model download failed. Check your network connection and retry.",
     ),
@@ -123,10 +120,7 @@ async function runOperation<T>(
         m(Predicate.isString(code) ? nativeErrorMessages.get(code) : undefined) ??
         (fallbackCode === "preparation-failed"
           ? m(
-              msg(
-                "Voice transcription could not prepare this language. Check {service} and try again.",
-                { service: "Google speech services" },
-              ),
+              msg`Voice transcription could not prepare this language. Check ${{ service: "Google speech services" }} and try again.`,
             )
           : m(msg("Voice transcription failed."))),
       cause: error,

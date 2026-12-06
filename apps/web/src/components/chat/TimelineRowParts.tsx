@@ -26,6 +26,7 @@ export function TimelineRowTimestamp({
 
   return (
     <SharedTooltipTrigger
+      holdPositionOnExit={!alwaysVisible}
       render={
         <span
           className={cn(

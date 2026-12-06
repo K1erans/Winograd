@@ -1,6 +1,3 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- the SDK's spawn hook returns a Node child process.
-import * as NodeChildProcess from "node:child_process";
-
 import { resolveProviderProbeTimeoutMs } from "@t3tools/provider-core/server/snapshotProbe";
 import {
   type ClaudeSettings,
@@ -24,8 +21,8 @@ import * as Schema from "effect/Schema";
 import type * as Types from "effect/Types";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { createModelCapabilities } from "@t3tools/shared/model";
-import { envTrampoline, supportsEnvChdir } from "@t3tools/shared/envTrampoline";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as LaunchedChild from "../process/launchedChild.ts";
 import * as SpawnWorker from "../process/SpawnWorker.ts";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import {
@@ -258,32 +255,17 @@ const CLAUDE_CAPABILITIES_PROBE_SETTING_SOURCES = [
 ] as const satisfies ReadonlyArray<SettingSource>;
 
 /**
- * The SDK's own spawn stats the executable and hands libuv the workspace as cwd, so a mount
- * that stops answering freezes the server. `env` enters the cwd and finds the CLI in the child.
- * A shell would not do: dash drops the exported Bash functions a launcher may call.
+ * The SDK's own spawn forks the whole server on Linux and hands libuv the workspace as cwd, so a
+ * mount that stops answering freezes the server. The server's spawner launches the CLI from the
+ * process launcher and enters the cwd in the child.
  */
-export function spawnClaudeProbeThroughEnv({
-  command,
-  args,
-  cwd,
-  env,
-  signal,
-}: ClaudeSpawnOptions) {
-  const launch = envTrampoline(command, args, cwd) ?? { command, args, cwd };
-
-  // The probe ignores stderr.
-  return "cwd" in launch
-    ? NodeChildProcess.spawn(launch.command, launch.args, {
-        cwd: launch.cwd,
-        env,
-        signal,
-        stdio: ["pipe", "pipe", "ignore"],
-      })
-    : NodeChildProcess.spawn(launch.command, launch.args, {
-        env,
-        signal,
-        stdio: ["pipe", "pipe", "ignore"],
-      });
+function spawnClaudeProbeThroughLauncher(launch: LaunchedChild.Spawn) {
+  return ({ command, args, cwd, env, signal }: ClaudeSpawnOptions) =>
+    // The probe ignores stderr.
+    // SAFETY: the launcher returns the spawned ChildProcess, which is the process shape the SDK drives.
+    launch(command, args, { cwd, env, signal, stdio: ["pipe", "pipe", "ignore"] }) as ReturnType<
+      NonNullable<ClaudeQueryOptions["spawnClaudeCodeProcess"]>
+    >;
 }
 
 /** Windows runs CreateProcess on the calling thread, so the probe launches from a launcher thread. */
@@ -301,7 +283,7 @@ export function buildClaudeCapabilitiesProbeQueryOptions(input: {
   readonly environment: NodeJS.ProcessEnv;
   readonly cwd: string | undefined;
   readonly managedMcpConfig: boolean;
-  readonly spawnVia: "env" | "launcher-thread" | undefined;
+  readonly spawnVia: LaunchedChild.Spawn | "launcher-thread" | undefined;
 }): ClaudeQueryOptions {
   const options: ClaudeQueryOptions = {
     persistSession: false,
@@ -325,10 +307,10 @@ export function buildClaudeCapabilitiesProbeQueryOptions(input: {
     stderr: () => {},
   };
 
-  if (input.spawnVia === "env") options.spawnClaudeCodeProcess = spawnClaudeProbeThroughEnv;
-
   if (input.spawnVia === "launcher-thread") {
     options.spawnClaudeCodeProcess = spawnClaudeProbeOffThread;
+  } else if (input.spawnVia !== undefined) {
+    options.spawnClaudeCodeProcess = spawnClaudeProbeThroughLauncher(input.spawnVia);
   }
 
   if (!input.managedMcpConfig) options.strictMcpConfig = true;
@@ -586,8 +568,8 @@ const probeClaudeCapabilities = (
     const spawnVia =
       platform === "win32"
         ? "launcher-thread"
-        : platform === "linux" && (yield* Effect.promise(supportsEnvChdir))
-          ? "env"
+        : platform === "linux"
+          ? LaunchedChild.makeLaunch(yield* ChildProcessSpawner.ChildProcessSpawner)
           : undefined;
 
     return yield* Effect.tryPromise({
@@ -729,7 +711,11 @@ export const probeClaudeWorkspaceSnapshot = Effect.fn("probeClaudeWorkspaceSnaps
   machineSnapshot: ServerProvider,
   cwd: string,
   environment?: NodeJS.ProcessEnv,
-): Effect.fn.Return<ProviderWorkspaceSnapshot, never, FileSystem.FileSystem | Path.Path> {
+): Effect.fn.Return<
+  ProviderWorkspaceSnapshot,
+  never,
+  ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem | Path.Path
+> {
   if (!claudeSettings.enabled) return machineSnapshot;
   const skills = yield* discoverClaudeSkills(claudeSettings, cwd, environment);
   const fileSystem = yield* FileSystem.FileSystem;
@@ -746,9 +732,11 @@ export const probeClaudeWorkspaceSnapshot = Effect.fn("probeClaudeWorkspaceSnaps
   return {
     ...machineSnapshot,
     skills,
+    // With no answer from the workspace (a failed probe or a deleted worktree), the machine
+    // probe's commands are the best known list.
     slashCommands: dedupeSlashCommands([
       COMPACT_SLASH_COMMAND,
-      ...(capabilities?.slashCommands ?? []),
+      ...(capabilities?.slashCommands ?? machineSnapshot.slashCommands),
     ]),
     slashCommandsPending: cwdExists && !capabilities,
   };
@@ -899,7 +887,8 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
     capabilities?.effortCapSources ?? [],
   );
 
-  const skills = yield* discoverClaudeSkills(claudeSettings, cwd, resolvedEnvironment);
+  // Skills are scanned per project when a composer asks (probeClaudeWorkspaceSnapshot), not at startup.
+  const skills: ServerProvider["skills"] = [];
   const slashCommands = [COMPACT_SLASH_COMMAND, ...(capabilities?.slashCommands ?? [])];
   const dedupedSlashCommands = dedupeSlashCommands(slashCommands);
 

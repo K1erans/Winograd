@@ -1,4 +1,9 @@
-import { AssetWorkspaceAssetNotFoundError } from "@t3tools/contracts";
+import {
+  AssetSourceControlMediaUrlValidationError,
+  AssetWorkspaceAssetNotFoundError,
+  SOURCE_CONTROL_MEDIA_ASSET,
+} from "@t3tools/contracts";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import { msg, useGT } from "gt-react-native";
 import * as Dialog from "./Dialog";
@@ -45,6 +50,7 @@ class PreviewResolutionError extends Schema.TaggedError<PreviewResolutionError>(
 
 const isPreviewResolutionError = Schema.is(PreviewResolutionError);
 const isAssetNotFoundError = Schema.is(AssetWorkspaceAssetNotFoundError);
+const isUnproxiedMediaError = Schema.is(AssetSourceControlMediaUrlValidationError);
 
 function remotePreviewFailureMessage(cause: unknown): string {
   if (!isAssetNotFoundError(cause)) {
@@ -55,7 +61,7 @@ function remotePreviewFailureMessage(cause: unknown): string {
 
   const path = cause.checkedPath ?? ("path" in cause.resource ? cause.resource.path : undefined);
 
-  return path ? m(msg("The file was not found at {path}.", { path })) : cause.message;
+  return path ? m(msg`The file was not found at ${{ path }}.`) : cause.message;
 }
 
 interface ResolvedPreviewUri {
@@ -86,6 +92,15 @@ async function resolvePreviewUri(
       return value;
     })
     .catch((cause: unknown) => {
+      // The server cannot fetch this host (an older release, or the host turned off), so the
+      // inline image loaded it directly; the preview does the same.
+      if (
+        Predicate.isTagged(item.resource, SOURCE_CONTROL_MEDIA_ASSET) &&
+        isUnproxiedMediaError(cause)
+      ) {
+        return item.resource.url;
+      }
+
       throw new PreviewResolutionError({
         cause,
         fallbackMessage: remotePreviewFailureMessage(cause),
@@ -118,6 +133,7 @@ function ResolvedFilePreview(
     readonly onRequestClose: () => void;
     readonly onOpenError?: (cause: unknown) => void;
     readonly onPresent: (isFinished: () => boolean) => void;
+    readonly onAttachFile?: FilePreviewModalProps["onAttachFile"];
   },
 ) {
   const gt = useGT();
@@ -134,7 +150,7 @@ function ResolvedFilePreview(
 
   const onResolutionError = useEffectEvent((error: PreviewResolutionError) => {
     if (props.onOpenError) props.onOpenError(error.cause);
-    else Dialog.alert(gt("Could not open preview"), error.fallbackMessage);
+    else Dialog.alert(gt`Could not open preview`, error.fallbackMessage);
     props.onRequestClose();
   });
 
@@ -197,6 +213,7 @@ function ResolvedFilePreview(
       <Viewer
         source={{ kind: "image", images, selectedIndex }}
         onRequestClose={props.onRequestClose}
+        onAttachFile={props.onAttachFile}
         onPresent={props.onPresent}
         {...(props.onOpenError ? { onOpenError: props.onOpenError } : {})}
       />
@@ -209,12 +226,12 @@ function ResolvedFilePreview(
 
   const onOpenError = (cause: unknown) => {
     if (props.onOpenError) return props.onOpenError(cause);
-    Dialog.alert(gt("Could not open preview"), nativeViewerErrorMessage(cause), [
-      { text: gt("Cancel"), style: "cancel" },
+    Dialog.alert(gt`Could not open preview`, nativeViewerErrorMessage(cause), [
+      { text: gt`Cancel`, style: "cancel" },
       ...(selected.kind === "document"
         ? [
             {
-              text: gt("Save or share"),
+              text: gt`Save or share`,
               onPress: () => {
                 const input = {
                   attachment: {
@@ -229,7 +246,7 @@ function ResolvedFilePreview(
                   : downloadAndShareAttachment({ ...input, url: uri });
 
                 void sharing.catch(() =>
-                  Dialog.alert(gt("Could not share file"), gt("Please try again.")),
+                  Dialog.alert(gt`Could not share file`, gt`Please try again.`),
                 );
               },
             },
@@ -250,6 +267,7 @@ function ResolvedFilePreview(
       }
       onRequestClose={props.onRequestClose}
       onOpenError={onOpenError}
+      onAttachFile={props.onAttachFile}
       onPresent={props.onPresent}
     />
   );
@@ -310,6 +328,7 @@ export function FilePreviewSession(props: FilePreviewModalProps & FilePreviewSes
       onRequestClose={props.onRequestClose}
       progressiveGallery={props.progressiveGallery}
       Viewer={props.Viewer}
+      onAttachFile={props.onAttachFile}
       onPresent={onPresent}
       {...(props.onOpenError ? { onOpenError: props.onOpenError } : {})}
     />

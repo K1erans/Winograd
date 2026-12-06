@@ -7,7 +7,7 @@ import { quoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
 import * as Arr from "effect/Array";
 import { pipe } from "effect/Function";
 import * as Order from "effect/Order";
-import { msg } from "gt-react-native";
+import { msg, plural, part, type Msg } from "gt-react-native";
 
 import { m, type MessageResolver } from "../../i18n/messages";
 
@@ -21,9 +21,9 @@ const CHANGES_SECTION_ID = "git:branch-range";
 const GIT_SECTION_KINDS = ["working-tree", "branch-range"] as const;
 
 const GIT_PLACEHOLDER_TITLES = {
-  "working-tree": msg("Uncommitted", { $context: "diff section: working tree" }),
-  "branch-range": msg("Changes", { $context: "diff section: branch changes" }),
-} as const satisfies Record<ReviewGitSectionKind, ReturnType<typeof msg>>;
+  "working-tree": msg({ context: "diff section: working tree" })`Uncommitted`,
+  "branch-range": msg({ context: "diff section: branch changes" })`Changes`,
+} as const satisfies Record<ReviewGitSectionKind, string | Msg>;
 
 const UNCOMMITTED_SUBTITLE = msg("Staged, unstaged, and untracked files");
 
@@ -63,6 +63,9 @@ export interface ReviewRenderableLineRow {
   readonly change: "context" | "add" | "delete";
   readonly oldLineNumber: number | null;
   readonly newLineNumber: number | null;
+  /** Where the row sits on each side, including the side it does not consume. */
+  readonly oldPosition: number;
+  readonly newPosition: number;
   readonly content: string;
   readonly additionTokenIndex: number | null;
   readonly deletionTokenIndex: number | null;
@@ -133,20 +136,24 @@ export type ReviewParsedDiff =
     };
 
 function checkpointTitle(checkpoint: ThreadCheckpointSummary, resolve: MessageResolver): string {
-  return resolve(msg("Turn {count}", { count: checkpoint.checkpointTurnCount }));
+  return resolve(msg`Turn ${{ count: checkpoint.checkpointTurnCount }}`);
 }
 
 function checkpointSubtitle(checkpoint: ThreadCheckpointSummary, resolve: MessageResolver): string {
   if (checkpoint.status !== "ready" && !turnHasChanges(checkpoint)) {
-    return resolve(msg("Diff {status}", { status: checkpoint.status }));
+    return resolve(msg`Diff ${{ status: checkpoint.status }}`);
   }
 
   const { repositories, totals } = turnChanges(checkpoint);
 
   const files = resolve(
-    msg("{count, plural, one {{count} file changed} other {{count} files changed}}", {
-      count: totals.count,
-    }),
+    msg`${plural(
+      { count: totals.count },
+      {
+        one: part`${{ count: totals.count }} file changed`,
+        other: part`${{ count: totals.count }} files changed`,
+      },
+    )}`,
   );
 
   return repositories.length === 0
@@ -384,8 +391,9 @@ function buildRenderableRows(
       context: hunk.hunkContext ? stripTrailingNewline(hunk.hunkContext) : null,
     });
 
-    let deletionLineNumber = hunk.deletionStart;
-    let additionLineNumber = hunk.additionStart;
+    // A side with no lines names the line before the hunk.
+    let deletionLineNumber = hunk.deletionStart + (hunk.deletionCount === 0 ? 1 : 0);
+    let additionLineNumber = hunk.additionStart + (hunk.additionCount === 0 ? 1 : 0);
     let deletionTokenIndex = hunk.deletionLineIndex;
     let additionTokenIndex = hunk.additionLineIndex;
 
@@ -398,6 +406,8 @@ function buildRenderableRows(
             change: "context",
             oldLineNumber: deletionLineNumber,
             newLineNumber: additionLineNumber,
+            oldPosition: deletionLineNumber,
+            newPosition: additionLineNumber,
             content: stripTrailingNewline(
               file.additionLines[additionTokenIndex] ??
                 file.deletionLines[deletionTokenIndex] ??
@@ -427,6 +437,8 @@ function buildRenderableRows(
           change: "delete",
           oldLineNumber: deletionLineNumber,
           newLineNumber: null,
+          oldPosition: deletionLineNumber,
+          newPosition: additionLineNumber,
           content: stripTrailingNewline(file.deletionLines[deletionTokenIndex] ?? ""),
           additionTokenIndex: null,
           deletionTokenIndex,
@@ -449,6 +461,8 @@ function buildRenderableRows(
           change: "add",
           oldLineNumber: null,
           newLineNumber: additionLineNumber,
+          oldPosition: deletionLineNumber,
+          newPosition: additionLineNumber,
           content: stripTrailingNewline(file.additionLines[additionTokenIndex] ?? ""),
           additionTokenIndex,
           deletionTokenIndex: null,
@@ -830,6 +844,12 @@ export function applyReviewDiffMetadata(
   );
 
   const stats = new Map(selectedSection.files.map((file) => [file.path, file]));
+  const seenPaths = new Set<string>();
+
+  for (const file of previewDiff.files) {
+    if (seenPaths.has(file.path)) stats.delete(file.path);
+    seenPaths.add(file.path);
+  }
 
   const files = previewDiff.files.map((file) => {
     const stat = stats.get(file.path);

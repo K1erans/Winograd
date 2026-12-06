@@ -1,5 +1,5 @@
 import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 import {
   type IssueRef,
   type PullRequestRef,
@@ -8,6 +8,7 @@ import {
   WorkflowReferenceKind,
   type WorkflowQuestion,
   type WorkflowRun,
+  type WorkflowRunDetail,
   type WorkflowRunReference,
   type WorkflowRunsSnapshot,
   type WorkflowRunSubject,
@@ -16,6 +17,7 @@ import {
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import { markdownLinkDestinationScanner } from "@t3tools/shared/markdownLinks";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { parseUrl } from "@t3tools/shared/url";
 import { Predicate } from "effect";
@@ -109,6 +111,37 @@ export function workflowRunRefreshKey(snapshot: WorkflowRunsSnapshot | undefined
   const run = snapshot?.runs.find((candidate) => candidate.runId === runId);
 
   return run === undefined || run.endedAt === null ? snapshot : run.updatedAt;
+}
+
+/**
+ * The list with a run it leaves out, as read on its own, so a link to an old run still opens on
+ * it and its questions can be answered.
+ */
+export function withWorkflowRun(
+  snapshot: WorkflowRunsSnapshot,
+  detail: WorkflowRunDetail | null,
+): WorkflowRunsSnapshot {
+  if (detail === null || snapshot.runs.some((run) => run.runId === detail.run.runId)) {
+    return snapshot;
+  }
+
+  return {
+    ...snapshot,
+    runs: [...snapshot.runs, detail.run],
+    questions: [...snapshot.questions, ...(detail.questions ?? [])],
+  };
+}
+
+/** The runs `node` invoked: the detail reaches past the list's window, and the list's copies are live. */
+export function workflowRunChildren(
+  node: WorkflowRunNode,
+  detail: Pick<WorkflowRunDetail, "children"> | null | undefined,
+): ReadonlyArray<WorkflowRun> {
+  const children = new Map((detail?.children ?? []).map((child) => [child.runId, child]));
+
+  for (const { run } of node.children) children.set(run.runId, run);
+
+  return [...children.values()];
 }
 
 export interface WorkflowRunNode {
@@ -282,17 +315,14 @@ export function defaultWorkflowRunId(groups: WorkflowRunGroups): string | null {
 }
 
 /** What starts a workflow, in words. */
-export function workflowTriggerLine(
-  section: WorkflowSection,
-  resolve: MFunctionType = mFallback,
-): string {
+export function workflowTriggerLine(section: WorkflowSection, resolve: M = mFallback): string {
   if (section.triggers === null) return resolve(msg("No longer registered on this server"));
 
   if (section.invokedOnly) return resolve(msg("Runs as part of other workflows"));
 
   return section.triggers.length === 0
     ? resolve(msg("Started by hand"))
-    : resolve(msg("Starts on {triggers}", { triggers: section.triggers.join(", ") }));
+    : resolve(msg`Starts on ${{ triggers: section.triggers.join(", ") }}`);
 }
 
 export type WorkflowListTab = "needs-you" | "running" | "all";
@@ -329,7 +359,7 @@ export function workflowRunInvolves(node: WorkflowRunNode, workflow: string): bo
  * The filter value for the questions listed as Other: asked with no kind, or with one their
  * workflow does not declare. A workflow cannot declare a blank kind.
  */
-export const WORKFLOW_OTHER_KIND = "";
+const WORKFLOW_OTHER_KIND = "";
 
 export interface WorkflowQuestionKind {
   /** The kind as its workflow declares it, or `WORKFLOW_OTHER_KIND`. */
@@ -357,7 +387,7 @@ function workflowListedKind(
 }
 
 /** The first run among these, or the runs they invoked, that itself asks a question listed under this kind. */
-export function workflowRunAskingKind(
+function workflowRunAskingKind(
   workflows: ReadonlyArray<WorkflowSummary>,
   nodes: ReadonlyArray<WorkflowRunNode>,
   kind: string,
@@ -463,19 +493,16 @@ interface WorkflowRunState {
   readonly tone: WorkflowRunTone;
 }
 
-export function workflowRunState(
-  node: WorkflowRunNode,
-  resolve: MFunctionType = mFallback,
-): WorkflowRunState {
+export function workflowRunState(node: WorkflowRunNode, resolve: M = mFallback): WorkflowRunState {
   const { run } = node;
 
   const input = {
-    word: resolve(msg("Needs you", { $context: "workflow run status: it waits on a person" })),
+    word: resolve(msg({ context: "workflow run status: it waits on a person" })`Needs you`),
     tone: "input",
   } as const;
 
   const working = {
-    word: resolve(msg("Working", { $context: "workflow run status" })),
+    word: resolve(msg({ context: "workflow run status" })`Working`),
     tone: "working",
   } as const;
 
@@ -484,7 +511,7 @@ export function workflowRunState(
   switch (run.status) {
     case "paused":
       return {
-        word: resolve(msg("Paused", { $context: "workflow run status" })),
+        word: resolve(msg({ context: "workflow run status" })`Paused`),
         tone: "failed",
       };
     case "running":
@@ -496,16 +523,14 @@ export function workflowRunState(
 
       if (detail.startsWith("sleep ")) {
         return {
-          word: resolve(msg("Sleeping", { $context: "workflow run status" })),
+          word: resolve(msg({ context: "workflow run status" })`Sleeping`),
           tone: "quiet",
         };
       }
 
       if (detail.startsWith("queue ")) {
         return {
-          word: resolve(
-            msg("Queued", { $context: "workflow run status: it waits for a free place" }),
-          ),
+          word: resolve(msg({ context: "workflow run status: it waits for a free place" })`Queued`),
           tone: "quiet",
         };
       }
@@ -513,18 +538,18 @@ export function workflowRunState(
       // Something below it holds it up; say that, not that it idles.
       if (node.children.some(needsPerson)) return input;
 
-      return { word: resolve(msg("Waiting", { $context: "workflow run status" })), tone: "quiet" };
+      return { word: resolve(msg({ context: "workflow run status" })`Waiting`), tone: "quiet" };
     }
 
     case "completed":
-      return { word: resolve(msg("Done", { $context: "workflow run status" })), tone: "done" };
+      return { word: resolve(msg({ context: "workflow run status" })`Done`), tone: "done" };
     case "stopped":
-      return { word: resolve(msg("Stopped", { $context: "workflow run status" })), tone: "quiet" };
+      return { word: resolve(msg({ context: "workflow run status" })`Stopped`), tone: "quiet" };
     case "skipped":
-      return { word: resolve(msg("Skipped", { $context: "workflow run status" })), tone: "quiet" };
+      return { word: resolve(msg({ context: "workflow run status" })`Skipped`), tone: "quiet" };
     case "cancelled":
       return {
-        word: resolve(msg("Cancelled", { $context: "workflow run status" })),
+        word: resolve(msg({ context: "workflow run status" })`Cancelled`),
         tone: "quiet",
       };
   }
@@ -533,7 +558,7 @@ export function workflowRunState(
 const firstLine = (text: string) => text.trim().split("\n", 1)[0]!.trim();
 
 /** What a run is at right now, as the line under its title. */
-export function workflowRunNow(node: WorkflowRunNode, resolve: MFunctionType = mFallback): string {
+export function workflowRunNow(node: WorkflowRunNode, resolve: M = mFallback): string {
   const { run } = node;
   const detail = run.detail?.trim() ?? "";
   const asked = node.questions[0];
@@ -543,8 +568,8 @@ export function workflowRunNow(node: WorkflowRunNode, resolve: MFunctionType = m
     const question = readWorkflowQuestion(asked).title;
 
     return more > 0
-      ? resolve(msg("Asks: {question} and {more} more", { question, more }))
-      : resolve(msg("Asks: {question}", { question }));
+      ? resolve(msg`Asks: ${{ question }} and ${{ more }} more`)
+      : resolve(msg`Asks: ${{ question }}`);
   }
 
   const below = flattenWorkflowRunNodes(node.children);
@@ -564,33 +589,33 @@ export function workflowRunNow(node: WorkflowRunNode, resolve: MFunctionType = m
       }
 
       if (detail.startsWith("agent ")) {
-        return resolve(msg("{step} is working", { step: detail.slice(6) }));
+        return resolve(msg`${{ step: detail.slice(6) }} is working`);
       }
 
       if (detail.startsWith("sleep ")) {
-        return resolve(msg("Sleeping at {step}", { step: detail.slice(6) }));
+        return resolve(msg`Sleeping at ${{ step: detail.slice(6) }}`);
       }
 
       if (detail.startsWith("queue ")) {
-        return resolve(msg("Queued for {pool}", { pool: detail.slice(6) }));
+        return resolve(msg`Queued for ${{ pool: detail.slice(6) }}`);
       }
 
       if (below.some((child) => child.run.endedAt === null)) {
         const open = below.filter((child) => child.run.endedAt === null);
 
         return open.length === 1
-          ? resolve(msg("Runs {run}", { run: open[0]!.run.title }))
-          : resolve(msg("{count} runs under way", { count: open.length }));
+          ? resolve(msg`Runs ${{ run: open[0]!.run.title }}`)
+          : resolve(msg`${{ count: open.length }} runs under way`);
       }
 
       return detail === ""
-        ? resolve(msg("Waiting", { $context: "what a workflow run is doing now" }))
-        : resolve(msg("Waiting for {step}", { step: detail }));
+        ? resolve(msg({ context: "what a workflow run is doing now" })`Waiting`)
+        : resolve(msg`Waiting for ${{ step: detail }}`);
     case "completed": {
       const line = workflowResultLines(run.result)[0];
 
       if (line === undefined) {
-        return resolve(msg("Finished", { $context: "what a workflow run is doing now" }));
+        return resolve(msg({ context: "what a workflow run is doing now" })`Finished`);
       }
 
       return firstLine(line.label === null ? line.value : `${line.label}: ${line.value}`);
@@ -1091,17 +1116,99 @@ export function workflowStepReferences(
   return references.filter((reference) => reference.steps.includes(step));
 }
 
-/** A step's time in one shape down a column: 0.3s, 9.7s, 12s, then minutes. */
-export function workflowStepTime(ms: number, resolve: MFunctionType = mFallback): string {
+const tenthFormats = new Map<string | undefined, Intl.NumberFormat>();
+
+/**
+ * A step's time in one shape down a column: 0.3s, 9.7s, 12s, then minutes. `locale` is the app's
+ * formatting locale; `undefined` follows the host's, like `Intl`.
+ */
+export function workflowStepTime(
+  ms: number,
+  resolve: M = mFallback,
+  locale: string | undefined,
+): string {
   if (ms < 9_950 && ms % 1000 !== 0) {
-    return resolve(msg("{seconds}s", { seconds: (Math.max(ms, 100) / 1000).toFixed(1) }));
+    let format = tenthFormats.get(locale);
+
+    if (!format) {
+      format = new Intl.NumberFormat(locale, {
+        minimumFractionDigits: 1,
+        maximumFractionDigits: 1,
+      });
+      tenthFormats.set(locale, format);
+    }
+
+    // Round with toFixed first: Intl rounds 1.45 up to 1.5, where the column has always read 1.4.
+    const seconds = format.format(Number((Math.max(ms, 100) / 1000).toFixed(1)));
+
+    return resolve(msg`${{ seconds }}s`);
   }
 
   const seconds = Math.round(ms / 1000);
 
-  if (seconds < 60) return resolve(msg("{seconds}s", { seconds }));
+  if (seconds < 60) return resolve(msg`${{ seconds }}s`);
 
   return formatDuration(ms, resolve);
+}
+
+function stripMarkdownLinks(text: string): string {
+  const scan = markdownLinkDestinationScanner(text);
+  const brackets = /\\[!\\[\]]|!\[|[[\]]/g;
+  const openers: Array<{ index: number; image: boolean; linkGeneration: number }> = [];
+  const matchedOpeners = new Set<number>();
+  const destinationEnds = new Map<number, number>();
+  let linkGeneration = 0;
+
+  for (let match = brackets.exec(text); match; match = brackets.exec(text)) {
+    if (match[0].endsWith("[") && !match[0].startsWith("\\")) {
+      const image = match[0] === "![";
+      openers.push({ index: match.index, image, linkGeneration });
+      continue;
+    }
+
+    if (match[0] !== "]") continue;
+    const opener = openers.pop();
+
+    if (opener === undefined) continue;
+
+    if (!opener.image && opener.linkGeneration !== linkGeneration) continue;
+    const dest = scan(match.index + 1);
+
+    if (dest === null) continue;
+
+    // A link deactivates all earlier link openers, even across image boundaries.
+    if (!opener.image) linkGeneration += 1;
+    matchedOpeners.add(opener.index);
+    destinationEnds.set(match.index, dest.end);
+    brackets.lastIndex = dest.end;
+  }
+
+  if (matchedOpeners.size === 0) return text;
+
+  let out = "";
+  let cursor = 0;
+  let labelDepth = 0;
+
+  for (let match = brackets.exec(text); match; match = brackets.exec(text)) {
+    const index = match.index;
+    const end = destinationEnds.get(index);
+
+    if (matchedOpeners.has(index)) {
+      out += text.slice(cursor, index);
+      cursor = brackets.lastIndex;
+      labelDepth += 1;
+    } else if (end !== undefined) {
+      out += text.slice(cursor, index);
+      cursor = end;
+      brackets.lastIndex = end;
+      labelDepth -= 1;
+    } else if (labelDepth > 0 && match[0].startsWith("\\")) {
+      out += text.slice(cursor, index) + match[0][1];
+      cursor = brackets.lastIndex;
+    }
+  }
+
+  return out + text.slice(cursor);
 }
 
 /**
@@ -1116,7 +1223,7 @@ export function workflowOneLine(text: string): string {
 
   const line =
     text
-      .split("\n")
+      .split(/\r\n?|\n/)
       .find((candidate) => {
         const quote = /^(?: {0,3}>[ \t]?)+/.exec(candidate)?.[0] ?? "";
         const quoteDepth = quote.replace(/[^>]/g, "").length;
@@ -1129,7 +1236,7 @@ export function workflowOneLine(text: string): string {
           if (
             quoteDepth === fenceQuoteDepth &&
             marker?.startsWith(fence) &&
-            /^[ \t]*\r?$/.test(rest ?? "")
+            /^[ \t]*$/.test(rest ?? "")
           ) {
             fence = null;
           }
@@ -1146,7 +1253,7 @@ export function workflowOneLine(text: string): string {
 
         if (
           /^\s*$/.test(content) ||
-          /^ {0,3}#{1,6}(?:[ \t]|\r?$)/.test(content) ||
+          /^ {0,3}#{1,6}(?:[ \t]|$)/.test(content) ||
           /^[ \t]*\|/.test(candidate)
         )
           return false;
@@ -1162,13 +1269,19 @@ export function workflowOneLine(text: string): string {
 
   const code: string[] = [];
 
-  const plain = line
+  const stripped = line
     .replace(/^(?:>\s*)+/, "")
     .replace(/^([-*]|\d+\.)\s+/, "")
-    .replace(/(`+)(.+?)\1(?!`)/g, (_, _ticks, inner: string) => `\0${code.push(inner) - 1}\0`)
-    .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/(`+)(.+?)\1(?!`)/g, (_, _ticks, inner: string) => `\0${code.push(inner) - 1}\0`);
+
+  const plain = stripMarkdownLinks(stripped)
     .replace(/(?<![\p{L}\p{M}\p{N}_/])(__|_)(\S(?:.*?\S)?)\1(?![\p{L}\p{M}\p{N}_/])/gu, "$2")
-    .replace(/(\*\*|\*)(\S(?:.*?\S)?)\1/g, "$2")
+    // A glob star is not an emphasis delimiter: none opens beside a path separator or as `*.ext`,
+    // and none closes after a separator, so `src/**/*.ts` and `*.ts,*.tsx` stay as written.
+    .replace(
+      /(?<![/\\*])(?!\*\.[\p{L}\p{N}_{*])(\*{1,3})(?![*/])(\S(?:.*?\S)??)(?<![/\\*])\1(?!\*)/gu,
+      "$2",
+    )
     .replace(/\0(\d+)\0/g, (match, index: string) => code[Number(index)] ?? match);
 
   const end = plain.search(/[.!?](\s|$)/);

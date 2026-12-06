@@ -17,7 +17,8 @@ const ModelSelectionSource = Schema.Struct({
   provider: Schema.optional(Schema.Unknown),
   instanceId: Schema.optional(Schema.Unknown),
   model: Schema.Unknown,
-  options: Schema.optional(Schema.Unknown),
+  // Keep decoding array or object forms; advertised MCP JSON Schema uses the object map.
+  options: Schema.optional(Schema.NullOr(ProviderOptionSelections)),
 });
 
 export const ModelSelection = ModelSelectionSource.pipe(
@@ -40,12 +41,16 @@ export const ModelSelection = ModelSelectionSource.pipe(
         // SAFETY: ModelSelectionWire decodes and validates the normalized fields immediately after.
         return Effect.succeed(normalized as typeof ModelSelectionWire.Encoded);
       },
-      encode: (value) =>
-        Effect.succeed(
+      encode: (value) => {
+        const encoded =
           value.options !== undefined
             ? { instanceId: value.instanceId, model: value.model, options: value.options }
-            : { instanceId: value.instanceId, model: value.model },
-        ),
+            : { instanceId: value.instanceId, model: value.model };
+
+        // SAFETY: options encoded from a decoded selection are always the array form; the legacy
+        // object form only exists on input.
+        return Effect.succeed(encoded as typeof ModelSelectionSource.Type);
+      },
     }),
   ),
 );

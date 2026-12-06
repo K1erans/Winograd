@@ -39,10 +39,8 @@ export function DatabaseStorageNotice({
 
   return (
     <SettingsSection
-      title={gt("Reclaim database space")}
-      footer={gt(
-        "These databases still hold space freed by history cleanup. Run the command on each machine to reclaim it. It restarts the background service. Quit the desktop app first if it hosts the environment.",
-      )}
+      title={gt`Reclaim database space`}
+      footer={gt`These databases still hold space freed by history cleanup. Run the command on each machine to reclaim it. It restarts the background service. Quit the desktop app first if it hosts the environment.`}
     >
       {visible.map(({ environmentId, status }) => (
         <SettingsActionRow
@@ -50,13 +48,13 @@ export function DatabaseStorageNotice({
           icon="doc.on.doc"
           label={targets.find((target) => target.environmentId === environmentId)?.label ?? ""}
           description={status.compactCommand}
-          detail={gt("{size} GiB", { size: (status.reclaimableBytes / 1024 ** 3).toFixed(1) })}
+          detail={gt`${{ size: (status.reclaimableBytes / 1024 ** 3).toFixed(1) }} GiB`}
           onPress={() => copyTextWithHaptic(status.compactCommand, { target: "command" })}
         />
       ))}
       <SettingsActionRow
         icon="xmark"
-        label={gt("Dismiss")}
+        label={gt`Dismiss`}
         onPress={() => {
           void updatePreferences({
             transform: (current) => ({

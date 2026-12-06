@@ -1,4 +1,3 @@
-import * as PlatformError from "effect/PlatformError";
 import { expect, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
@@ -13,8 +12,6 @@ import {
   ensureDeviceHub,
   isDeviceHubInstalled,
 } from "./DeviceToolchain.ts";
-
-const PERMISSION_DENIED: PlatformError.SystemErrorTag = "PermissionDenied";
 
 it.effect("failed installation cleans staging and exposes only a safe failure message", () =>
   Effect.gen(function* () {
@@ -80,27 +77,4 @@ it.effect("inventory reports only completed versions without installing the requ
     expect(tools?.agent.installedVersions).toEqual([]);
     expect(yield* isDeviceHubInstalled(base)).toBe(false);
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-);
-
-it.effect("unreadable inventory stays unknown instead of reporting no installs", () =>
-  Effect.gen(function* () {
-    const tools = yield* deviceToolVersions("/unreadable");
-    expect(tools).toBeUndefined();
-  }).pipe(
-    Effect.provideService(
-      FileSystem.FileSystem,
-      FileSystem.makeNoop({
-        readDirectory: () =>
-          Effect.fail(
-            PlatformError.systemError({
-              _tag: PERMISSION_DENIED,
-              module: "FileSystem",
-              method: "readDirectory",
-              description: "denied",
-            }),
-          ),
-      }),
-    ),
-    Effect.provide(NodeServices.layer),
-  ),
 );

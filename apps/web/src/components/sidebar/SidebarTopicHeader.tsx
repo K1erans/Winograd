@@ -14,7 +14,7 @@ import {
 } from "@t3tools/contracts";
 import { Predicate } from "effect";
 import { ChevronDownIcon, EllipsisIcon } from "lucide-react";
-import { msg, useGT } from "gt-react";
+import { msg, part, plural, useGT } from "gt-react";
 import { type KeyboardEvent, type MouseEvent, useId, useRef, useState } from "react";
 
 import { cn } from "~/lib/utils";
@@ -63,7 +63,7 @@ function TopicRenameInput(props: {
       value={props.name}
       dir="auto"
       maxLength={TOPIC_NAME_MAX_LENGTH}
-      aria-label={gt("Topic name")}
+      aria-label={gt`Topic name`}
       onChange={(event) => props.onNameChange(event.target.value)}
       onFocus={(event) => event.currentTarget.select()}
       onKeyDown={handleKeyDown}
@@ -108,10 +108,13 @@ export function SidebarTopicHeader(props: {
 
   if (renamingName !== null && !canRename) setRenamingName(null);
 
-  const countLabel = gt(
-    "{count, plural, one {{count} thread in this topic} other {{count} threads in this topic}}",
+  const countLabel = gt`${plural(
     { count },
-  );
+    {
+      one: part`${{ count }} thread in this topic`,
+      other: part`${{ count }} threads in this topic`,
+    },
+  )}`;
 
   const commitRename = () => {
     const trimmed = (renamingName ?? "").trim();
@@ -147,7 +150,7 @@ export function SidebarTopicHeader(props: {
     void (async () => {
       const clicked = await settlePromise(() =>
         api.contextMenu.show(
-          [{ id: "rename", label: gt("Rename topic"), icon: "pencil" }],
+          [{ id: "rename", label: gt`Rename topic`, icon: "pencil" }],
           position,
           source,
         ),
@@ -190,9 +193,7 @@ export function SidebarTopicHeader(props: {
           type="button"
           data-sidebar-row={rowId}
           aria-expanded={!collapsed}
-          aria-label={
-            collapsed ? gt("Expand topic {name}", { name }) : gt("Collapse topic {name}", { name })
-          }
+          aria-label={collapsed ? gt`Expand topic ${{ name }}` : gt`Collapse topic ${{ name }}`}
           aria-describedby={`${countId} ${detailId}`}
           onClick={onToggle}
           className="flex w-full cursor-pointer flex-col rounded-(--control-radius) px-(--sidebar-row-content-inset) py-1 text-left outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
@@ -242,11 +243,11 @@ export function SidebarTopicHeader(props: {
                 data-sidebar-action-for={rowId}
                 size="icon-xs"
                 variant="ghost-muted"
-                aria-label={gt("Topic actions")}
+                aria-label={gt`Topic actions`}
                 onClick={openMenuFromButton}
               />
             }
-            label={gt("Topic actions")}
+            label={gt`Topic actions`}
           >
             <EllipsisIcon aria-hidden />
           </SharedTooltipTrigger>

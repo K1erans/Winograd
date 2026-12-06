@@ -14,6 +14,7 @@ interface BabelTransformOptions {
   readonly cwd: string;
   readonly code: boolean;
   readonly ast?: boolean;
+  readonly plugins?: ReadonlyArray<unknown>;
   readonly presets: ReadonlyArray<readonly [string, object]>;
   readonly caller: typeof metroCaller;
 }
@@ -102,6 +103,7 @@ function compileLikeMetro(
     babelrc: false,
     configFile: false,
     cwd: mobileRoot,
+    plugins: babelConfig.plugins,
     presets,
     caller: metroCaller,
     code: false,

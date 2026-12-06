@@ -72,7 +72,9 @@ export const layer: Layer.Layer<
       readonly runId: RunId;
       readonly scopeId: CheckpointScopeId;
     }) {
-      const context = yield* projections.getCheckpointCaptureContext(input.threadId, input);
+      const context = yield* projections.getCheckpointCaptureContext(input.threadId, input, {
+        preservedCheckpoints: "baselines",
+      });
 
       const { run, rootNode, scope, providerThread, preservedCheckpointOrdinals, sideChat } =
         context;
@@ -309,6 +311,7 @@ export const layer: Layer.Layer<
               ? []
               : (yield* projections.getThreadRecords(input.threadId, ["turnItems"], {
                   turnItemTypes: ["run_interrupt_request", "run_interrupt_result"],
+                  turnItemStatuses: ["completed", "interrupted"],
                   turnItemRunIds: [run.id],
                 })).turnItems;
 

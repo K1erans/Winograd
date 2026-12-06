@@ -1,4 +1,9 @@
-import { joinTextblockBackward, joinTextblockForward } from "@tiptap/pm/commands";
+import {
+  joinBackward,
+  joinForward,
+  joinTextblockBackward,
+  joinTextblockForward,
+} from "@tiptap/pm/commands";
 import {
   type Attrs,
   Fragment,
@@ -7,11 +12,7 @@ import {
   type Node as ProseMirrorNode,
   type ResolvedPos,
 } from "@tiptap/pm/model";
-import {
-  Bold,
-  starInputRegex as boldStarInputRegex,
-  underscoreInputRegex as boldUnderscoreInputRegex,
-} from "@tiptap/extension-bold";
+import { Bold, starInputRegex as boldStarInputRegex } from "@tiptap/extension-bold";
 import { Code } from "@tiptap/extension-code";
 import { Blockquote } from "@tiptap/extension-blockquote";
 import { CodeBlock } from "@tiptap/extension-code-block";
@@ -387,16 +388,21 @@ export function surroundSelectionWithMark(
   });
   const paragraph = state.schema.nodes.paragraph!.create(null, children);
   const markdown = serializeEditorDoc(state.doc.type.create(null, paragraph)).value;
-  const rebuilt = buildTiptapContent(markdown, () => null, { blocks: false });
+
+  const rebuilt = buildTiptapContent(markdown, () => null, {
+    blocks: false,
+    underscoreEmphasis: false,
+  });
+
   const restored = state.schema.nodeFromJSON({ type: "doc", content: rebuilt });
 
   return paragraph.content.eq(restored.firstChild!.content) ? tr : null;
 }
 
 /**
- * The composer writes italic as `*text*`, so it keeps only the `*` shortcuts.
- * Tiptap's `_text_` rules fire on the `_` in names like `node_modules` and
- * italicize back to an earlier `_build`, even one inside a code span.
+ * The composer writes italic and bold as `*text*` and `**text**`, so it keeps
+ * only the `*` shortcuts. Tiptap's `_` rules fire on identifiers like
+ * `node_modules` or `__init__` and format back to an earlier underscore.
  */
 export const ComposerItalicExtension = Italic.extend({
   addInputRules() {
@@ -406,10 +412,7 @@ export const ComposerItalicExtension = Italic.extend({
 
 export const ComposerBoldExtension = Bold.extend({
   addInputRules() {
-    return [
-      markInputRuleOutsideCode(boldStarInputRegex, this.type),
-      markInputRuleOutsideCode(boldUnderscoreInputRegex, this.type),
-    ];
+    return [markInputRuleOutsideCode(boldStarInputRegex, this.type)];
   },
 });
 
@@ -514,8 +517,8 @@ function codeBlockSource(node: ProseMirrorNode, followed: boolean): CodeBlockSou
     0,
     ...content
       .split("\n")
-      .filter((line) => isClosingFence(line, fence))
-      .map((line) => /^[`~]+/.exec(line)![0].length),
+      .filter((line) => isClosingFence(line.replace(/^ {1,3}/, ""), fence))
+      .map((line) => /^ {0,3}([`~]+)/.exec(line)![1]!.length),
   );
 
   if (longest > 0) {
@@ -540,12 +543,31 @@ const ComposerListItemExtension = ListItem.extend({
       space: { default: " " },
     };
   },
+  addCommands() {
+    return {
+      ...this.parent?.(),
+      // Tiptap's Cmd/Option/Shift+Backspace join backward, which would nest an item under the one above.
+      joinBackward:
+        () =>
+        ({ state, dispatch }) =>
+          ((listItemTypeAt(state.selection.$from) !== null ||
+            startsBelowList(state.selection.$from)) &&
+            joinTextblockBackward(state, dispatch)) ||
+          joinBackward(state, dispatch),
+      // Cmd/Option+Delete join forward, which would nest the next item under this one.
+      joinForward:
+        () =>
+        ({ state, dispatch }) =>
+          (listItemTypeAt(state.selection.$from) !== null && deleteAcrossList(state, dispatch)) ||
+          joinForward(state, dispatch),
+    };
+  },
   addKeyboardShortcuts() {
     return {
       ...withoutBlockChords(this.parent?.(), LIST_NESTING_KEYS),
       // Replacing Tiptap's Backspace drops its undoInputRule, which keeps a just-typed "+ " literal.
       Backspace: () => this.editor.commands.undoInputRule() || backspaceAcrossList(this.editor),
-      Delete: () => deleteAcrossList(this.editor),
+      Delete: () => deleteAcrossList(this.editor.state, this.editor.view.dispatch),
     };
   },
   // ProseMirror can reuse the parent list when only an item's marker changes.
@@ -1033,6 +1055,7 @@ export function buildTiptapContent(
     literalText?: boolean;
     literalLength?: number;
     isKnownModel?: IsKnownModel;
+    underscoreEmphasis?: boolean;
   },
 ): JSONContent[] {
   const chips = { skill: skillLabelFor, model: options?.isKnownModel ?? NO_MODELS };
@@ -1099,7 +1122,10 @@ export function buildTiptapContent(
   let atomIndex = 0;
 
   const buildInline = (content: string): InlineJson[] => {
-    const spans = styling ? parseInlineMarkdown(content) : [{ text: content, marks: [] }];
+    const spans = styling
+      ? parseInlineMarkdown(content, options?.underscoreEmphasis ?? true)
+      : [{ text: content, marks: [] }];
+
     const inline: InlineJson[] = [];
 
     for (const span of spans) {
@@ -1362,7 +1388,11 @@ export function buildDocJson(
   skillLabelFor: (name: string) => SkillMeta | null,
   options?: { styling?: boolean; literalText?: boolean; isKnownModel?: IsKnownModel },
 ) {
-  const content = buildTiptapContent(value, skillLabelFor, options);
+  // The composer writes emphasis with `*`, so an underscore in its draft was typed as text.
+  const content = buildTiptapContent(value, skillLabelFor, {
+    ...options,
+    underscoreEmphasis: false,
+  });
 
   if (content.at(-1)?.type === "horizontalRule") content.push({ type: "paragraph" });
 
@@ -1488,7 +1518,7 @@ function pushBlankLineRun(acc: RichAccumulator, pmPos: number): void {
 }
 
 // Moves an offset into a parsed `value` past the blank lines its serialization inserted,
-// treating other differences (`__` written as `**`) as same-length rewrites. When the two
+// treating other differences as same-length rewrites. When the two
 // strings do not align that way end to end, the offset is returned unmapped.
 export function serializedMarkdownOffset(
   value: string,
@@ -1705,8 +1735,7 @@ function alignListItemWithSiblings(tr: Transaction, itemType: string): void {
     item.type.name === "taskItem"
       ? { markerSpace: sibling.attrs.markerSpace }
       : {
-          marker:
-            index > 0 && /^\d+[.)]$/.test(marker) ? nextOrderedMarkerText(marker) : marker,
+          marker: index > 0 && /^\d+[.)]$/.test(marker) ? nextOrderedMarkerText(marker) : marker,
         };
 
   const attrs = { ...item.attrs, indent: sibling.attrs.indent, ...continuation };
@@ -1857,21 +1886,24 @@ function backspaceAcrossList(editor: Editor): boolean {
     return editor.chain().command(lift).run() || joinTextblockBackward(state, editor.view.dispatch);
   }
 
+  return startsBelowList($from) && joinTextblockBackward(state, editor.view.dispatch);
+}
+
+function startsBelowList($from: ResolvedPos): boolean {
   const before = $from.depth === 1 ? $from.node(0).maybeChild($from.index(0) - 1) : null;
 
-  if (before && LIST_NODE_NAMES.has(before.type.name) && $from.parent.type.name !== "codeBlock") {
-    return joinTextblockBackward(state, editor.view.dispatch);
-  }
-
-  return false;
+  return (
+    before !== null &&
+    LIST_NODE_NAMES.has(before.type.name) &&
+    $from.parent.type.name !== "codeBlock"
+  );
 }
 
 /**
  * Tiptap's default would instead nest the next item, or a whole list, under
  * this one at its old indent.
  */
-function deleteAcrossList(editor: Editor): boolean {
-  const { state } = editor;
+function deleteAcrossList(state: EditorState, dispatch?: (tr: Transaction) => void): boolean {
   const { $from, empty } = state.selection;
 
   if (!empty || !$from.parent.isTextblock || $from.depth === 0) return false;
@@ -1885,7 +1917,7 @@ function deleteAcrossList(editor: Editor): boolean {
 
   if (!listItemTypeAt($from) && !listItemTypeAt(next.$from)) return false;
 
-  return joinTextblockForward(state, editor.view.dispatch);
+  return joinTextblockForward(state, dispatch);
 }
 
 function listItemPrefix(item: ProseMirrorNode, empty: boolean): string {

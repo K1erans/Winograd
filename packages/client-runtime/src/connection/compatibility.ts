@@ -25,10 +25,7 @@ export function orchestrationProtocolCompatibilityError(
     ? new ConnectionBlockedError({
         reason: "unsupported",
         ...translatableDetail(
-          msg(
-            "This client is not supported by this server. Update your app or use a compatible release to connect to {host}.",
-            { host: descriptor.label },
-          ),
+          msg`This client is not supported by this server. Update your app or use a compatible release to connect to ${{ host: descriptor.label }}.`,
         ),
       })
     : new ConnectionBlockedError(
@@ -36,18 +33,14 @@ export function orchestrationProtocolCompatibilityError(
           ? {
               reason: "unsupported",
               ...translatableDetail(
-                msg("This client requires a newer server. Update Winograd on {host} to connect.", {
-                  host: descriptor.label,
-                }),
+                msg`This client requires a newer server. Update Winograd on ${{ host: descriptor.label }} to connect.`,
               ),
               serverUpdateRequired: true,
             }
           : {
               reason: "unsupported",
               ...translatableDetail(
-                msg("This client requires a newer server. Update Winograd on {host} to connect.", {
-                  host: descriptor.label,
-                }),
+                msg`This client requires a newer server. Update Winograd on ${{ host: descriptor.label }} to connect.`,
               ),
             },
       );

@@ -52,13 +52,13 @@ export const CodingConfirmationCard = memo(function CodingConfirmationCard(props
   const { route } = props;
 
   const reason = Match.value(route).pipe(
-    Match.when({ kind: "jev" }, ({ score }) =>
-      gt("Routed by Jev · {match} match · Asked once for each project", {
-        match: new Intl.NumberFormat(locale, { style: "percent" }).format(score),
-      }),
+    Match.when(
+      { kind: "jev" },
+      ({ score }) =>
+        gt`Routed by Jev · ${{ match: new Intl.NumberFormat(locale, { style: "percent" }).format(score) }} match · Asked once for each project`,
     ),
-    Match.when({ kind: "last_used" }, () => gt("Last-used project · Asked once for each project")),
-    Match.when({ kind: "picked" }, () => gt("Picked by you · Asked once for each project")),
+    Match.when({ kind: "last_used" }, () => gt`Last-used project · Asked once for each project`),
+    Match.when({ kind: "picked" }, () => gt`Picked by you · Asked once for each project`),
     Match.exhaustive,
   );
 
@@ -70,10 +70,7 @@ export const CodingConfirmationCard = memo(function CodingConfirmationCard(props
       >
         <div className="min-w-0 break-words">
           <p className="text-foreground">
-            {gt("Coding task in {project}? Agents will use {level}.", {
-              project: props.projectTitle ?? gt("this project"),
-              level: m(runtimeModeConfig[props.runtimeMode].label),
-            })}
+            {gt`Coding task in ${{ project: props.projectTitle ?? gt`this project` }}? Agents will use ${{ level: m(runtimeModeConfig[props.runtimeMode].label) }}.`}
           </p>
           <p className="text-xs text-muted-foreground">{reason}</p>
         </div>
@@ -84,15 +81,15 @@ export const CodingConfirmationCard = memo(function CodingConfirmationCard(props
             disabled={answering}
             onClick={() => void answer("chat")}
           >
-            {gt("Keep as chat")}
+            {gt`Keep as chat`}
           </Button>
           <Button size="sm" disabled={answering} onClick={() => void answer("start")}>
-            {gt("Start")}
+            {gt`Start`}
           </Button>
         </div>
       </div>
       <p role="status" className="text-xs text-muted-foreground">
-        {gt("Waiting for you before the agent starts")}
+        {gt`Waiting for you before the agent starts`}
       </p>
     </div>
   );

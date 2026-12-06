@@ -1,72 +1,71 @@
-import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import { mFallback, msg, type M, type Msg } from "gt-i18n";
 
 interface TurnVerb {
-  readonly working: string;
-  readonly worked: string;
-  readonly workedFor: (duration: string) => string;
+  readonly working: string | Msg;
+  readonly worked: string | Msg;
+  readonly workedFor: (duration: string) => string | Msg;
 }
 
 const TURN_VERBS: ReadonlyArray<TurnVerb> = [
   {
-    working: msg("Pondering", { $context: "agent turn status" }),
-    worked: msg("Pondered", { $context: "agent turn status" }),
-    workedFor: (duration) => msg("Pondered for {duration}", { duration }),
+    working: msg({ context: "agent turn status" })`Pondering`,
+    worked: msg({ context: "agent turn status" })`Pondered`,
+    workedFor: (duration) => msg`Pondered for ${{ duration }}`,
   },
   {
-    working: msg("Tinkering", { $context: "agent turn status" }),
-    worked: msg("Tinkered", { $context: "agent turn status" }),
-    workedFor: (duration) => msg("Tinkered for {duration}", { duration }),
+    working: msg({ context: "agent turn status" })`Tinkering`,
+    worked: msg({ context: "agent turn status" })`Tinkered`,
+    workedFor: (duration) => msg`Tinkered for ${{ duration }}`,
   },
   {
-    working: msg("Mulling", { $context: "agent turn status" }),
-    worked: msg("Mulled", { $context: "agent turn status" }),
-    workedFor: (duration) => msg("Mulled for {duration}", { duration }),
+    working: msg({ context: "agent turn status" })`Mulling`,
+    worked: msg({ context: "agent turn status" })`Mulled`,
+    workedFor: (duration) => msg`Mulled for ${{ duration }}`,
   },
   {
-    working: msg("Brewing", { $context: "agent turn status" }),
-    worked: msg("Brewed", { $context: "agent turn status" }),
-    workedFor: (duration) => msg("Brewed for {duration}", { duration }),
+    working: msg({ context: "agent turn status" })`Brewing`,
+    worked: msg({ context: "agent turn status" })`Brewed`,
+    workedFor: (duration) => msg`Brewed for ${{ duration }}`,
   },
   {
-    working: msg("Noodling", { $context: "agent turn status" }),
-    worked: msg("Noodled", { $context: "agent turn status" }),
-    workedFor: (duration) => msg("Noodled for {duration}", { duration }),
+    working: msg({ context: "agent turn status" })`Noodling`,
+    worked: msg({ context: "agent turn status" })`Noodled`,
+    workedFor: (duration) => msg`Noodled for ${{ duration }}`,
   },
   {
-    working: msg("Musing", { $context: "agent turn status" }),
-    worked: msg("Mused", { $context: "agent turn status" }),
-    workedFor: (duration) => msg("Mused for {duration}", { duration }),
+    working: msg({ context: "agent turn status" })`Musing`,
+    worked: msg({ context: "agent turn status" })`Mused`,
+    workedFor: (duration) => msg`Mused for ${{ duration }}`,
   },
   {
-    working: msg("Whittling", { $context: "agent turn status" }),
-    worked: msg("Whittled", { $context: "agent turn status" }),
-    workedFor: (duration) => msg("Whittled for {duration}", { duration }),
+    working: msg({ context: "agent turn status" })`Whittling`,
+    worked: msg({ context: "agent turn status" })`Whittled`,
+    workedFor: (duration) => msg`Whittled for ${{ duration }}`,
   },
   {
-    working: msg("Simmering", { $context: "agent turn status" }),
-    worked: msg("Simmered", { $context: "agent turn status" }),
-    workedFor: (duration) => msg("Simmered for {duration}", { duration }),
+    working: msg({ context: "agent turn status" })`Simmering`,
+    worked: msg({ context: "agent turn status" })`Simmered`,
+    workedFor: (duration) => msg`Simmered for ${{ duration }}`,
   },
   {
-    working: msg("Wrangling", { $context: "agent turn status" }),
-    worked: msg("Wrangled", { $context: "agent turn status" }),
-    workedFor: (duration) => msg("Wrangled for {duration}", { duration }),
+    working: msg({ context: "agent turn status" })`Wrangling`,
+    worked: msg({ context: "agent turn status" })`Wrangled`,
+    workedFor: (duration) => msg`Wrangled for ${{ duration }}`,
   },
   {
-    working: msg("Conjuring", { $context: "agent turn status" }),
-    worked: msg("Conjured", { $context: "agent turn status" }),
-    workedFor: (duration) => msg("Conjured for {duration}", { duration }),
+    working: msg({ context: "agent turn status" })`Conjuring`,
+    worked: msg({ context: "agent turn status" })`Conjured`,
+    workedFor: (duration) => msg`Conjured for ${{ duration }}`,
   },
   {
-    working: msg("Crafting", { $context: "agent turn status" }),
-    worked: msg("Crafted", { $context: "agent turn status" }),
-    workedFor: (duration) => msg("Crafted for {duration}", { duration }),
+    working: msg({ context: "agent turn status" })`Crafting`,
+    worked: msg({ context: "agent turn status" })`Crafted`,
+    workedFor: (duration) => msg`Crafted for ${{ duration }}`,
   },
   {
-    working: msg("Churning", { $context: "agent turn status" }),
-    worked: msg("Churned", { $context: "agent turn status" }),
-    workedFor: (duration) => msg("Churned for {duration}", { duration }),
+    working: msg({ context: "agent turn status" })`Churning`,
+    worked: msg({ context: "agent turn status" })`Churned`,
+    workedFor: (duration) => msg`Churned for ${{ duration }}`,
   },
 ];
 
@@ -79,14 +78,14 @@ function turnVerb(runId: string | null): TurnVerb {
   return TURN_VERBS[hash % TURN_VERBS.length]!;
 }
 
-export function workingTurnLabel(runId: string | null, resolve: MFunctionType = mFallback) {
+export function workingTurnLabel(runId: string | null, resolve: M = mFallback) {
   return resolve(turnVerb(runId).working);
 }
 
 export function workedTurnLabel(
   runId: string | null,
   duration: string | null,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ) {
   const verb = turnVerb(runId);
 

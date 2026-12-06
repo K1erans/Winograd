@@ -1,4 +1,8 @@
-import { type UserInputAttachmentAnswerPayload } from "@t3tools/contracts";
+import {
+  type OrchestrationV2TurnItem,
+  type OrchestrationV2UserInputQuestion,
+  type UserInputAttachmentAnswerPayload,
+} from "@t3tools/contracts";
 import { composerContextProviderTextForDisplay } from "@t3tools/shared/composerContextReferences";
 import { Predicate } from "effect";
 
@@ -6,14 +10,36 @@ function record(value: unknown) {
   return Predicate.isObject(value) ? value : undefined;
 }
 
-export function getQuestionAnswerText(value: unknown): string {
-  // Answers holding context chips are stored in provider form.
-  if (Predicate.isString(value)) return composerContextProviderTextForDisplay(value);
+type AnsweredQuestion = Pick<OrchestrationV2UserInputQuestion, "id" | "options">;
 
-  if (Array.isArray(value)) return value.map(getQuestionAnswerText).filter(Boolean).join(", ");
+export function userInputRequestQuestions(
+  item: OrchestrationV2TurnItem | undefined,
+): ReadonlyArray<AnsweredQuestion> | undefined {
+  return item?.type === "user_input_request" ? item.questions : undefined;
+}
+
+export function getQuestionAnswerText(
+  value: unknown,
+  question?: Pick<AnsweredQuestion, "options">,
+): string {
+  if (Predicate.isString(value)) {
+    // Options with an explicit value were submitted as that value, not their label.
+    const option = question?.options.find((candidate) => candidate.value === value);
+
+    // Answers holding context chips are stored in provider form.
+    return option ? option.label : composerContextProviderTextForDisplay(value);
+  }
+
+  if (Array.isArray(value)) {
+    return value
+      .map((entry) => getQuestionAnswerText(entry, question))
+      .filter(Boolean)
+      .join(", ");
+  }
+
   const nested = record(value);
 
-  return nested ? getQuestionAnswerText(nested.answers) : "";
+  return nested ? getQuestionAnswerText(nested.answers, question) : "";
 }
 
 export function getQuestionTextPreview(answer: UserInputAttachmentAnswerPayload): string {
@@ -23,8 +49,18 @@ export function getQuestionTextPreview(answer: UserInputAttachmentAnswerPayload)
     .join(" · ");
 }
 
-export function getQuestionAnswerPreview(answer: UserInputAttachmentAnswerPayload): string {
-  const answers = Object.values(answer.answers).map(getQuestionAnswerText).filter(Boolean);
+export function getQuestionAnswerPreview(
+  answer: UserInputAttachmentAnswerPayload,
+  questions?: ReadonlyArray<AnsweredQuestion>,
+): string {
+  const answers = Object.entries(answer.answers)
+    .map(([questionId, value]) =>
+      getQuestionAnswerText(
+        value,
+        questions?.find((question) => question.id === questionId),
+      ),
+    )
+    .filter(Boolean);
 
   const attachments = Object.values(answer.attachmentsByQuestionId)
     .flat()
@@ -43,7 +79,7 @@ export function getQuestionAnswerPreview(answer: UserInputAttachmentAnswerPayloa
 
 export function hasQuestionAnswer(answer: UserInputAttachmentAnswerPayload): boolean {
   return (
-    Object.values(answer.answers).some(getQuestionAnswerText) ||
+    Object.values(answer.answers).some((value) => getQuestionAnswerText(value)) ||
     Object.values(answer.attachmentsByQuestionId).some((attachments) => attachments.length > 0)
   );
 }

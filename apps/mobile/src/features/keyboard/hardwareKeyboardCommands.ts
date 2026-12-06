@@ -1,6 +1,8 @@
 import { EnvironmentId, ThreadId, type ThreadJumpKeybindingCommand } from "@t3tools/contracts";
-import { useEffect } from "react";
+import { use, useEffect } from "react";
 import { Predicate } from "effect";
+
+import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 
 export type HardwareKeyboardCommand =
   | ThreadJumpKeybindingCommand
@@ -28,8 +30,12 @@ export function useHardwareKeyboardCommand(
   command: HardwareKeyboardCommand | ReadonlyArray<HardwareKeyboardCommand>,
   handler: CommandHandler,
 ): void {
+  // A retained tab stays mounted while another is shown; the newest handler wins, so a hidden tab
+  // must not register.
+  const tabActive = use(NativeWorkspaceTabActivityContext)?.active ?? true;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers the handler in the module-level hardware keyboard command registry
   useEffect(() => {
+    if (!tabActive) return;
     const commands = Predicate.isString(command) ? [command] : command;
 
     for (const command of commands) {
@@ -52,7 +58,7 @@ export function useHardwareKeyboardCommand(
       registrationVersion += 1;
       registrationListeners.forEach((listener) => listener());
     };
-  }, [command, handler]);
+  }, [command, handler, tabActive]);
 }
 
 export function getRegisteredHardwareKeyboardCommands(): ReadonlySet<HardwareKeyboardCommand> {

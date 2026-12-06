@@ -5,7 +5,10 @@ import {
   issueTrackerBindings,
   issueTrackerSummary,
 } from "@t3tools/client-runtime/state/issue-trackers";
-import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import {
+  sourceControlClients,
+  sourceControlProviderSummary,
+} from "@t3tools/client-runtime/source-control-clients";
 import {
   AuthSettingsWriteScope,
   type EnvironmentId,
@@ -33,7 +36,6 @@ import { SettingsSection } from "./components/SettingsSection";
 import {
   SourceControlHostFieldsForm,
   SourceControlTokenForm,
-  sourceControlProviderSummary,
 } from "./components/SourceControlProvidersSection";
 import { AppSignInRow } from "./components/SourceControlSignInSection";
 import type { SettingsTarget } from "./settings-environment-filter";
@@ -108,7 +110,7 @@ export function SettingsSourceControlProviderRouteScreen({
     <DetailPage
       title={
         definition?.label ??
-        gt("Provider", { $context: "settings page of one source control provider" })
+        gt({ context: "settings page of one source control provider" })`Provider`
       }
     >
       {!environment || !definition ? (
@@ -124,8 +126,8 @@ export function SettingsSourceControlProviderRouteScreen({
           ) : null}
           {appSignIn ? (
             <SettingsSection
-              title={gt("Sign in", { $context: "settings section title" })}
-              footer={gt("A far higher API rate limit than a personal token or CLI login.")}
+              title={gt({ context: "settings section title" })`Sign in`}
+              footer={gt`A far higher API rate limit than a personal token or CLI login.`}
             >
               <AppSignInRow
                 environment={environment}
@@ -137,7 +139,7 @@ export function SettingsSourceControlProviderRouteScreen({
             </SettingsSection>
           ) : null}
           {!credentials && definition.settings ? (
-            <SettingsSection title={gt("Credentials")}>
+            <SettingsSection title={gt`Credentials`}>
               <SourceControlHostFieldsForm
                 environment={environment}
                 definition={definition}
@@ -151,8 +153,8 @@ export function SettingsSourceControlProviderRouteScreen({
             <SettingsSection
               title={
                 appSignIn
-                  ? gt("Or use your own credentials")
-                  : gt("Token", { $context: "access token field" })
+                  ? gt`Or use your own credentials`
+                  : gt({ context: "access token field" })`Token`
               }
             >
               <SourceControlTokenForm
@@ -203,7 +205,7 @@ export function SettingsIssueTrackerRouteScreen({
     environment?.serverConfig.environment.capabilities.issueTrackerAccounts === true;
 
   return (
-    <DetailPage title={tracker?.displayName ?? gt("Issue tracker")}>
+    <DetailPage title={tracker?.displayName ?? gt`Issue tracker`}>
       {!environment || !tracker ? (
         <Unavailable />
       ) : (
@@ -220,11 +222,8 @@ export function SettingsIssueTrackerRouteScreen({
           </SettingsSection>
           {usable && hasIssueTrackerTeams(tracker, issueTrackerBindings(query.data)) ? (
             <SettingsSection
-              title={gt("Projects")}
-              footer={gt(
-                "Pick one or more {tracker} {scope}s for each project. Their issues list beside the repository's own, and agents file new issues in the first one unless asked for another.",
-                { tracker: tracker.displayName, scope: tracker.scopeNoun },
-              )}
+              title={gt`Projects`}
+              footer={gt`Pick one or more ${{ tracker: tracker.displayName }} ${{ scope: tracker.scopeNoun }}s for each project. Their issues list beside the repository's own, and agents file new issues in the first one unless asked for another.`}
             >
               <IssueTrackerProjectRows
                 environmentId={environmentId}
@@ -238,10 +237,8 @@ export function SettingsIssueTrackerRouteScreen({
           ) : null}
           {canAddAccount ? (
             <SettingsSection
-              title={gt("Another account")}
-              footer={gt("Connect a second {tracker} workspace or user.", {
-                tracker: tracker.displayName,
-              })}
+              title={gt`Another account`}
+              footer={gt`Connect a second ${{ tracker: tracker.displayName }} workspace or user.`}
             >
               <IssueTrackerCredentialForm
                 environmentId={environmentId}

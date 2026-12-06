@@ -42,7 +42,8 @@ export function invalidate(kind: string, threadKey: string) {
 export type ThreadUndoStep =
   | { readonly action: "unsettle"; readonly restoreUnsettledAt?: string | null }
   | { readonly action: "unsnooze" }
-  | { readonly action: "pin"; readonly orderKey?: string }
+  /** `orderKey: null` restores a pin saved without a manual order; omitted pins at the top. */
+  | { readonly action: "pin"; readonly orderKey?: string | null }
   | { readonly action: "reorderActive"; readonly orderKey: string }
   | { readonly action: "snooze"; readonly snoozedUntil: string };
 
@@ -61,9 +62,7 @@ export function planThreadUndo(
   if (action === "snooze") return [{ action: "unsnooze" }];
 
   const pin: ThreadUndoStep =
-    thread?.pinOrderKey != null
-      ? { action: "pin", orderKey: thread.pinOrderKey }
-      : { action: "pin" };
+    thread != null ? { action: "pin", orderKey: thread.pinOrderKey ?? null } : { action: "pin" };
 
   // Pinning clears snooze on the server; restore it after restoring pin placement.
   const snooze =

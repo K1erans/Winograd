@@ -21,7 +21,7 @@ function ProjectRoutingApiKeyInput({ environmentId }: { readonly environmentId: 
       <SecretSourceInput
         id="project-routing-api-key"
         size="sm"
-        aria-label={gt("TypeSafe API key")}
+        aria-label={gt`TypeSafe API key`}
         environmentId={environmentId}
         value={isSecretReference(apiKey) ? apiKey : ""}
         configured={Predicate.isString(apiKey) && apiKey !== ""}
@@ -42,14 +42,12 @@ export function ProjectRoutingSettings() {
   const hasKey = isSecretReference(settings.apiKey) || settings.apiKey !== "";
 
   return (
-    <SettingsSection id="chat-routing" title={gt("Chat routing")}>
+    <SettingsSection id="chat-routing" title={gt`Chat routing`}>
       <SettingsRow
         serverScoped
         {...searchableSetting("project-routing")}
         settingKeys={["projectRouting"]}
-        description={gt(
-          "When you send a New chat, Jev, TypeSafe's decision model, picks the projects it is about and starts the thread there. Sends your message and a short description of each project (name, folder, recent thread titles and the start of its README) to TypeSafe.",
-        )}
+        description={gt`When you send a New chat, Jev, TypeSafe's decision model, picks the projects it is about and starts the thread there. Sends your message and a short description of each project (name, folder, recent thread titles and the start of its README) to TypeSafe.`}
         control={
           <ScopedSwitch
             settingKeys={["projectRouting"]}
@@ -57,7 +55,7 @@ export function ProjectRoutingSettings() {
             onCheckedChange={(checked) =>
               updateSettings({ projectRouting: { enabled: Boolean(checked) } })
             }
-            aria-label={gt("Route chats to projects")}
+            aria-label={gt`Route chats to projects`}
           />
         }
       />
@@ -65,10 +63,10 @@ export function ProjectRoutingSettings() {
         serverScoped
         {...searchableSetting("project-routing-api-key")}
         settingKeys={["projectRouting"]}
-        description={gt("Used to ask Jev. Stored on this server; it is never shown again.")}
+        description={gt`Used to ask Jev. Stored on this server; it is never shown again.`}
         status={
           settings.enabled && !hasKey
-            ? gt("Add a key to start routing. Until then New chats are sent as plain chats.")
+            ? gt`Add a key to start routing. Until then New chats are sent as plain chats.`
             : undefined
         }
         control={

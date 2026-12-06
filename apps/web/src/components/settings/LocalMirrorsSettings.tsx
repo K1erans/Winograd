@@ -6,7 +6,7 @@ import {
 import { fileDisplayName } from "@t3tools/shared/path";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { T, useGT } from "gt-react";
+import { T, part, plural, useGT } from "gt-react";
 import {
   ArrowDownIcon,
   ArrowUpIcon,
@@ -89,14 +89,12 @@ export function LocalMirrorsSettings() {
   }, [bridge, tick]);
 
   if (!bridge) {
-    const desc = gt(
-      "Local Mirrors sync remote workspaces directly to your SSD without SSH. Open Winograd Desktop to configure mirror cache settings and diagnostics.",
-    );
+    const desc = gt`Local Mirrors sync remote workspaces directly to your SSD without SSH. Open Winograd Desktop to configure mirror cache settings and diagnostics.`;
 
     return (
       <SL.SettingsPageContainer>
         <SL.SettingsSection {...setting("local-mirrors-cache")}>
-          <SL.SettingsRow title={gt("Available in Winograd Desktop")} description={desc} />
+          <SL.SettingsRow title={gt`Available in Winograd Desktop`} description={desc} />
         </SL.SettingsSection>
       </SL.SettingsPageContainer>
     );
@@ -135,24 +133,28 @@ export function LocalMirrorsSettings() {
     bridge.clearCache &&
     runBusy("clear", async () => {
       const r = await bridge.clearCache!({ includePinned: false });
-      const args = { count: r.removedCount + r.recycledCount, size: formatBytes(r.reclaimedBytes) };
+      const count = r.removedCount + r.recycledCount;
+      const size = formatBytes(r.reclaimedBytes);
 
-      const description = gt(
-        "{count, plural, one {Removed {count} entry ({size} reclaimed).} other {Removed {count} entries ({size} reclaimed).}}",
-        args,
-      );
+      const description = gt`${plural(
+        { count },
+        {
+          one: part`Removed ${{ count }} entry (${{ size }} reclaimed).`,
+          other: part`Removed ${{ count }} entries (${{ size }} reclaimed).`,
+        },
+      )}`;
 
-      toastManager.add({ type: "success", title: gt("Cleared Local Mirror cache"), description });
+      toastManager.add({ type: "success", title: gt`Cleared Local Mirror cache`, description });
     });
 
   const onCopyDiag = () =>
     diag &&
     void writeTextToClipboard(JSON.stringify({ piiRedacted: true, ...diag }, null, 2)).then(
-      () => toastManager.add({ type: "success", title: gt("Copied Diagnostics") }),
+      () => toastManager.add({ type: "success", title: gt`Copied Diagnostics` }),
       () =>
         toastManager.add({
           type: "error",
-          title: gt("Failed to copy diagnostics to the clipboard."),
+          title: gt`Failed to copy diagnostics to the clipboard.`,
         }),
     );
 
@@ -160,53 +162,43 @@ export function LocalMirrorsSettings() {
     diag?.totalSkippedLargeFiles ?? live.mirrors.reduce((n, m) => n + m.skippedLargeFiles, 0);
 
   const diagTiles: ReadonlyArray<readonly [string, string, boolean?]> = [
-    [gt("Wave 0 / Wave 1"), `${fmtMs(w?.wave0Ms)} / ${fmtMs(w?.wave1Ms)}`],
-    [gt("Wave 2 / Wave 3"), `${fmtMs(w?.wave2Ms)} / ${fmtMs(w?.wave3Ms)}`],
-    [gt("RTT (Last / Avg)"), `${fmtMs(diag?.lastRttMs)} / ${fmtMs(diag?.avgRttMs)}`],
-    [gt("Echoes absorbed"), String(diag?.echoesAbsorbed ?? 0)],
+    [gt`Wave 0 / Wave 1`, `${fmtMs(w?.wave0Ms)} / ${fmtMs(w?.wave1Ms)}`],
+    [gt`Wave 2 / Wave 3`, `${fmtMs(w?.wave2Ms)} / ${fmtMs(w?.wave3Ms)}`],
+    [gt`RTT (Last / Avg)`, `${fmtMs(diag?.lastRttMs)} / ${fmtMs(diag?.avgRttMs)}`],
+    [gt`Echoes absorbed`, String(diag?.echoesAbsorbed ?? 0)],
+    [gt`Watcher overflows`, String(diag?.watcherOverflows ?? 0), (diag?.watcherOverflows ?? 0) > 0],
+    [gt`Skipped > 10 MB`, String(skipN)],
     [
-      gt("Watcher overflows"),
-      String(diag?.watcherOverflows ?? 0),
-      (diag?.watcherOverflows ?? 0) > 0,
-    ],
-    [gt("Skipped > 10 MB"), String(skipN)],
-    [
-      gt("Active conflicts"),
+      gt`Active conflicts`,
       String(diag?.activeConflictCount ?? 0),
       (diag?.activeConflictCount ?? 0) > 0,
     ],
-    [gt("Ring buffer"), diag ? `${diag.entries.length}/${diag.capacity}` : "0/200"],
+    [gt`Ring buffer`, diag ? `${diag.entries.length}/${diag.capacity}` : "0/200"],
   ];
 
   const toggles = [
     [
       "localMirrorAutoEvict",
-      gt("Automatic eviction"),
-      gt(
-        "Automatically evict idle, unpinned mirrors using frequency and recency TTLs to stay under the cache cap.",
-      ),
+      gt`Automatic eviction`,
+      gt`Automatically evict idle, unpinned mirrors using frequency and recency TTLs to stay under the cache cap.`,
       s.localMirrorAutoEvict,
     ],
     [
       "localMirrorSweepSingleFilesOnQuit",
-      gt("Sweep single files on quit"),
-      gt("Clean up clean On-Demand Local Files when quitting Winograd Desktop."),
+      gt`Sweep single files on quit`,
+      gt`Clean up clean On-Demand Local Files when quitting Winograd Desktop.`,
       s.localMirrorSweepSingleFilesOnQuit,
     ],
     [
       "localMirrorPrewarmEnabled",
-      gt("Predictive pre-warming"),
-      gt(
-        "Silently pre-warm Wave 0+1 caches and worktree deltas in the background. Turn off on metered networks.",
-      ),
+      gt`Predictive pre-warming`,
+      gt`Silently pre-warm Wave 0+1 caches and worktree deltas in the background. Turn off on metered networks.`,
       s.localMirrorPrewarmEnabled,
     ],
     [
       "preferSshOpen",
-      gt("Prefer Open over SSH"),
-      gt(
-        "Use Open over SSH as the default action when an SSH route exists instead of Open Locally.",
-      ),
+      gt`Prefer Open over SSH`,
+      gt`Use Open over SSH as the default action when an SSH route exists instead of Open Locally.`,
       s.preferSshOpen,
     ],
   ] as const;
@@ -217,18 +209,23 @@ export function LocalMirrorsSettings() {
     stats?.freeDiskBytes != null && stats.effectiveCapBytes < stats.configuredCapBytes;
 
   const usageDesc = clamped
-    ? gt("Using {used} of {cap} effective cap (auto-clamped to 10% of {free} free disk).", {
-        used,
-        cap,
-        free: formatBytes(stats.freeDiskBytes!),
-      })
-    : gt("Using {used} of {cap} cache cap.", { used, cap });
+    ? gt`Using ${{ used }} of ${{ cap }} effective cap (auto-clamped to 10% of ${{ free: formatBytes(stats.freeDiskBytes!) }} free disk).`
+    : gt`Using ${{ used }} of ${{ cap }} cache cap.`;
 
   const usageStatus = stats
-    ? gt(
-        "{mirrors, plural, one {{mirrors} mirror} other {{mirrors} mirrors}} · {files, plural, one {{files} single file} other {{files} single files}} · {pinned} pinned",
-        { mirrors: stats.mirrorCount, files: stats.singleFileCount, pinned: stats.pinnedCount },
-      )
+    ? gt`${plural(
+        { mirrors: stats.mirrorCount },
+        {
+          one: part`${{ mirrors: stats.mirrorCount }} mirror`,
+          other: part`${{ mirrors: stats.mirrorCount }} mirrors`,
+        },
+      )} · ${plural(
+        { files: stats.singleFileCount },
+        {
+          one: part`${{ files: stats.singleFileCount }} single file`,
+          other: part`${{ files: stats.singleFileCount }} single files`,
+        },
+      )} · ${{ pinned: stats.pinnedCount }} pinned`
     : undefined;
 
   const onCap = (v: string | null) => {
@@ -239,9 +236,7 @@ export function LocalMirrorsSettings() {
     refresh();
   };
 
-  const capDesc = gt(
-    "Maximum local SSD space for synced mirrors. Always auto-clamped to at most 10% of free disk space.",
-  );
+  const capDesc = gt`Maximum local SSD space for synced mirrors. Always auto-clamped to at most 10% of free disk space.`;
 
   const clearBtn = (
     <Button
@@ -257,7 +252,7 @@ export function LocalMirrorsSettings() {
 
   const diagActions = (
     <div className="flex items-center gap-1.5">
-      <Button size="xs" variant="ghost" aria-label={gt("Refresh diagnostics")} onClick={refresh}>
+      <Button size="xs" variant="ghost" aria-label={gt`Refresh diagnostics`} onClick={refresh}>
         <RefreshCwIcon className="size-3.5" />
       </Button>
       <Button size="xs" variant="outline" disabled={diag === null} onClick={onCopyDiag}>
@@ -270,10 +265,10 @@ export function LocalMirrorsSettings() {
   return (
     <SL.SettingsPageContainer>
       <SL.SettingsSection {...setting("local-mirrors-cache")} headerAction={clearBtn}>
-        <SL.SettingsRow title={gt("Local disk usage")} description={usageDesc} status={usageStatus}>
+        <SL.SettingsRow title={gt`Local disk usage`} description={usageDesc} status={usageStatus}>
           <div
             role="progressbar"
-            aria-label={gt("Local Mirror cache usage")}
+            aria-label={gt`Local Mirror cache usage`}
             aria-valuemin={0}
             aria-valuemax={100}
             aria-valuenow={pct}
@@ -289,18 +284,18 @@ export function LocalMirrorsSettings() {
           </div>
         </SL.SettingsRow>
         <SL.SettingsRow
-          title={gt("Cache size cap")}
+          title={gt`Cache size cap`}
           description={capDesc}
           devicePreference
           control={
             <Select value={String(capGb * GIB)} onValueChange={onCap}>
-              <SelectTrigger aria-label={gt("Cache size cap")} size="sm">
-                <SelectValue>{gt("{gb} GB", { gb: capGb })}</SelectValue>
+              <SelectTrigger aria-label={gt`Cache size cap`} size="sm">
+                <SelectValue>{gt`${{ gb: capGb }} GB`}</SelectValue>
               </SelectTrigger>
               <SelectPopup>
                 {CAP_GBS.map((gb) => (
                   <SelectItem key={gb} value={String(gb * GIB)}>
-                    {gt("{gb} GB", { gb })}
+                    {gt`${{ gb }} GB`}
                   </SelectItem>
                 ))}
               </SelectPopup>
@@ -328,10 +323,8 @@ export function LocalMirrorsSettings() {
       <SL.SettingsSection {...setting("local-mirrors-list")}>
         {mirrors.length === 0 ? (
           <SL.SettingsRow
-            title={gt("No cached mirrors")}
-            description={gt(
-              "Open a remote workspace locally from any thread header to create a Local Mirror.",
-            )}
+            title={gt`No cached mirrors`}
+            description={gt`Open a remote workspace locally from any thread header to create a Local Mirror.`}
           />
         ) : (
           mirrors.map((e) => {
@@ -351,12 +344,17 @@ export function LocalMirrorsSettings() {
             };
 
             const onRm = () => runBusy(e.key, () => LM.removeLocalMirror(rmIn));
-            const pinAria = e.pinned ? gt("Unpin {name}", { name }) : gt("Pin {name}", { name });
+            const pinAria = e.pinned ? gt`Unpin ${{ name }}` : gt`Pin ${{ name }}`;
 
-            const st = gt("{size} · {opens, plural, one {{opens} open} other {{opens} opens}}", {
-              size: formatBytes(e.sizeBytes),
-              opens: e.openCount,
-            });
+            const size = formatBytes(e.sizeBytes);
+
+            const st = gt`${{ size }} · ${plural(
+              { opens: e.openCount },
+              {
+                one: part`${{ opens: e.openCount }} open`,
+                other: part`${{ opens: e.openCount }} opens`,
+              },
+            )}`;
 
             const title = (
               <span className="flex flex-wrap items-center gap-1.5">
@@ -366,7 +364,7 @@ export function LocalMirrorsSettings() {
                 </Badge>
                 {e.pinned && (
                   <Badge size="sm" variant="info">
-                    {gt("Pinned")}
+                    {gt`Pinned`}
                   </Badge>
                 )}
               </span>
@@ -377,7 +375,7 @@ export function LocalMirrorsSettings() {
                 <Button
                   size="xs"
                   variant="ghost"
-                  aria-label={gt("Reveal {name}", { name })}
+                  aria-label={gt`Reveal ${{ name }}`}
                   disabled={busy}
                   onClick={() => LM.revealLocalMirrorPath(e.localPath)}
                 >
@@ -400,7 +398,7 @@ export function LocalMirrorsSettings() {
                 <Button
                   size="xs"
                   variant="destructive-outline"
-                  aria-label={gt("Remove {name}", { name })}
+                  aria-label={gt`Remove ${{ name }}`}
                   disabled={busy}
                   onClick={onRm}
                 >
@@ -429,10 +427,8 @@ export function LocalMirrorsSettings() {
       <SL.SettingsSection {...setting("local-mirrors-skipped")}>
         {skippedRows.length === 0 ? (
           <SL.SettingsRow
-            title={gt("No skipped large files")}
-            description={gt(
-              "Files larger than 10 MB are skipped during bulk mirror sync and listed here for on-demand download.",
-            )}
+            title={gt`No skipped large files`}
+            description={gt`Files larger than 10 MB are skipped during bulk mirror sync and listed here for on-demand download.`}
           />
         ) : (
           skippedRows.map((file) => {
@@ -505,29 +501,25 @@ function FilterSettingsContent({ disabled }: { readonly disabled: boolean }) {
     [
       "includeGlobs",
       "project-local-mirror-include-globs",
-      gt("Include globs"),
-      gt(
-        "Re-include specific paths inside default excluded folders (for example, dist/public/**).",
-      ),
-      gt("Clear include globs"),
-      gt("Local Mirror include globs"),
-      gt("dist/public/**"),
+      gt`Include globs`,
+      gt`Re-include specific paths inside default excluded folders (for example, dist/public/**).`,
+      gt`Clear include globs`,
+      gt`Local Mirror include globs`,
+      gt`dist/public/**`,
     ],
     [
       "excludeGlobs",
       "project-local-mirror-exclude-globs",
-      gt("Exclude globs"),
-      gt(
-        "Skip additional heavy directories or file patterns during bulk Local Mirror sync (for example, datasets/** or *.parquet).",
-      ),
-      gt("Clear exclude globs"),
-      gt("Local Mirror exclude globs"),
-      gt("datasets/**"),
+      gt`Exclude globs`,
+      gt`Skip additional heavy directories or file patterns during bulk Local Mirror sync (for example, datasets/** or *.parquet).`,
+      gt`Clear exclude globs`,
+      gt`Local Mirror exclude globs`,
+      gt`datasets/**`,
     ],
   ] as const;
 
   return (
-    <SL.SettingsSection title={gt("Local Mirror filters")}>
+    <SL.SettingsSection title={gt`Local Mirror filters`}>
       <p className="px-3 py-2.5 text-xs text-muted-foreground sm:px-4">
         <T>
           Local Mirror syncs workspace files and dotfiles by default, skipping built-in heavy build
@@ -613,7 +605,7 @@ function FilterSettingsContent({ disabled }: { readonly disabled: boolean }) {
                         size="icon-xs"
                         variant="ghost-muted"
                         disabled={disabled}
-                        aria-label={gt("Remove {pattern}", { pattern: pat })}
+                        aria-label={gt`Remove ${{ pattern: pat }}`}
                         onClick={() => set(patterns.filter((x) => x !== pat))}
                       >
                         <XIcon aria-hidden="true" className="size-3" />
@@ -705,10 +697,10 @@ export function CustomOpenProfilesSettings() {
     if (Option.isNone(parsed))
       return setError(
         !name
-          ? gt("Enter a profile name.")
+          ? gt`Enter a profile name.`
           : !command
-            ? gt("Enter an executable name or path.")
-            : gt("Invalid profile settings."),
+            ? gt`Enter an executable name or path.`
+            : gt`Invalid profile settings.`,
       );
     const profile = parsed.value;
     save((l) =>
@@ -737,7 +729,7 @@ export function CustomOpenProfilesSettings() {
   return (
     <SL.SettingsSection
       id="custom-open-profiles"
-      title={gt("Custom terminals & editors")}
+      title={gt`Custom terminals & editors`}
       headerAction={addBtn}
     >
       <SL.SettingsRow
@@ -772,19 +764,23 @@ export function CustomOpenProfilesSettings() {
                   save((l) => l.filter((x) => x.id !== p.id))
                 );
 
-                const name = { name: p.name };
-
                 const actions = [
-                  [gt("Move {name} up", name), ArrowUpIcon, () => move(p.id, -1), idx === 0, false],
                   [
-                    gt("Move {name} down", name),
+                    gt`Move ${{ name: p.name }} up`,
+                    ArrowUpIcon,
+                    () => move(p.id, -1),
+                    idx === 0,
+                    false,
+                  ],
+                  [
+                    gt`Move ${{ name: p.name }} down`,
                     ArrowDownIcon,
                     () => move(p.id, 1),
                     idx === profiles.length - 1,
                     false,
                   ],
-                  [gt("Edit {name}", name), PencilIcon, onEdit, false, false],
-                  [gt("Delete {name}", name), Trash2Icon, onDel, false, true],
+                  [gt`Edit ${{ name: p.name }}`, PencilIcon, onEdit, false, false],
+                  [gt`Delete ${{ name: p.name }}`, Trash2Icon, onDel, false, true],
                 ] as const;
 
                 return (
@@ -830,7 +826,7 @@ export function CustomOpenProfilesSettings() {
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h4 className="text-xs font-medium text-foreground">
-                  {editing !== "add" ? <T>Edit profile</T> : gt("New profile")}
+                  {editing !== "add" ? <T>Edit profile</T> : gt`New profile`}
                 </h4>
                 {editing === "add" && (
                   <div className="flex flex-wrap items-center gap-1.5">
@@ -887,7 +883,7 @@ export function CustomOpenProfilesSettings() {
                 </div>
               </div>
               <div className="space-y-1.5">
-                <Label htmlFor={`${fid}-args`}>{gt("Arguments")}</Label>
+                <Label htmlFor={`${fid}-args`}>{gt`Arguments`}</Label>
                 <Textarea
                   id={`${fid}-args`}
                   size="sm"

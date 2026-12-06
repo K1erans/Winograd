@@ -70,6 +70,8 @@ export async function editPendingThreadMessage(message: QueuedThreadMessage): Pr
     if (message.runtimeMode) settings.runtimeMode = message.runtimeMode;
 
     if (message.interactionMode) settings.interactionMode = message.interactionMode;
+
+    if (message.freshContext) settings.freshContext = true;
     updateComposerDraftSettings(draftKey, settings);
     rollback = { snapshot, merged: getComposerDraftSnapshot(draftKey) };
     await flushComposerDrafts();

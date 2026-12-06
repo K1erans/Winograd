@@ -45,8 +45,8 @@ export function AddCodexAccountDialog({
   const providers = useAtomValue(serverEnvironment.providersValueAtom(environmentId));
   const update = useAtomCommand(serverEnvironment.updateSettings, "Add ChatGPT account");
 
-  const [name, setName] = useState(() =>
-    gt("Personal", { $context: "default name for a ChatGPT account" }),
+  const [name, setName] = useState(
+    () => gt({ context: "default name for a ChatGPT account" })`Personal`,
   );
 
   const displayName = `ChatGPT - ${name.trim()}`;
@@ -100,20 +100,15 @@ export function AddCodexAccountDialog({
     >
       <WizardPopup size="wide">
         <WizardHeader
-          title={instanceId ? displayName : gt("Add ChatGPT account")}
-          description={gt(
-            "Each account has its own Codex instance and sign-in. Choose the other account on the sign-in page.",
-          )}
+          title={instanceId ? displayName : gt`Add ChatGPT account`}
+          description={gt`Each account has its own Codex instance and sign-in. Choose the other account on the sign-in page.`}
         />
         <WizardPanel>
           {instanceId ? (
             provider?.setup ? (
               renderSetup(instanceId, provider)
             ) : (
-              <SettingsRow
-                title={gt("Codex runtime")}
-                description={gt("Preparing managed setup.")}
-              />
+              <SettingsRow title={gt`Codex runtime`} description={gt`Preparing managed setup.`} />
             )
           ) : (
             <form
@@ -125,15 +120,15 @@ export function AddCodexAccountDialog({
               }}
             >
               <SettingsRow
-                title={gt("Account name")}
-                description={gt("Shown in the provider list and model picker.")}
+                title={gt`Account name`}
+                description={gt`Shown in the provider list and model picker.`}
                 control={
                   <Input
-                    aria-label={gt("Account name")}
+                    aria-label={gt`Account name`}
                     value={name}
                     disabled={pending}
                     onChange={(event) => setName(event.target.value)}
-                    placeholder={gt("e.g. Personal or Work")}
+                    placeholder={gt`e.g. Personal or Work`}
                   />
                 }
               />
@@ -156,7 +151,7 @@ export function AddCodexAccountDialog({
                 form="add-codex-account"
                 disabled={pending || !name.trim() || !canManageProviders}
               >
-                {pending ? gt("Adding account…") : gt("Continue")}
+                {pending ? gt`Adding account…` : gt`Continue`}
               </Button>
             </>
           )}

@@ -1,6 +1,7 @@
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import * as SchemaTransformation from "effect/SchemaTransformation";
 import { parse as parseYaml } from "yaml";
 import { IssueTrackerKind, TrimmedNonEmptyString, type IssueTemplate } from "@t3tools/contracts";
 import { IssueTrackerError } from "@t3tools/source-control-core/server/IssueTracker";
@@ -9,11 +10,21 @@ import type * as Issues from "./issues.graphql.ts";
 import { toIssueTemplates } from "./gitHubIssueJson.ts";
 import { Predicate } from "effect";
 
-const Names = Schema.Union([Schema.String, Schema.Array(Schema.String)]);
+const YamlScalar = Schema.Union([Schema.String, Schema.Finite, Schema.Boolean]).pipe(
+  Schema.decodeTo(
+    Schema.String,
+    SchemaTransformation.transform({
+      decode: (value) => String(value),
+      encode: (value) => value,
+    }),
+  ),
+);
+
+const Names = Schema.Union([YamlScalar, Schema.Array(YamlScalar)]);
 
 const FormOption = Schema.Union([
-  Schema.String,
-  Schema.Struct({ label: Schema.String, required: Schema.optional(Schema.Boolean) }),
+  YamlScalar,
+  Schema.Struct({ label: YamlScalar, required: Schema.optional(Schema.Boolean) }),
 ]);
 
 const FormField = Schema.Struct({
@@ -23,8 +34,8 @@ const FormField = Schema.Struct({
     Schema.Struct({
       label: Schema.optional(Schema.String),
       description: Schema.optional(Schema.String),
-      value: Schema.optional(Schema.String),
-      placeholder: Schema.optional(Schema.String),
+      value: Schema.optional(YamlScalar),
+      placeholder: Schema.optional(YamlScalar),
       render: Schema.optional(Schema.String),
       multiple: Schema.optional(Schema.Boolean),
       default: Schema.optional(Schema.Union([Schema.Int, Schema.Array(Schema.Int)])),
@@ -142,7 +153,10 @@ export const readIssueTemplates = Effect.fnUntraced(function* (
 
     const parsed = yield* Effect.try({
       try: () => {
-        const document: unknown = parseYaml(text);
+        // Empty YAML keys parse as null; omit them on mappings so optional keys stay optional.
+        const document: unknown = parseYaml(text, function (this: unknown, _key, value) {
+          return !Array.isArray(this) && value === null ? undefined : value;
+        });
 
         if (isConfig) {
           return { config: decodeConfig(document ?? {}) };

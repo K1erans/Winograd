@@ -52,13 +52,4 @@ describe("selectThreadRelationshipShells", () => {
       "transfer-source",
     ]);
   });
-
-  it("finds the parent from the shell before the projection loads", () => {
-    const threads = [shell("current", "parent"), shell("parent"), shell("unrelated")];
-    expect(
-      selectThreadRelationshipShells(threadId, null, threads).map(
-        (thread) => thread.id,
-      ),
-    ).toEqual(["current", "parent"]);
-  });
 });

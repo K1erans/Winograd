@@ -16,10 +16,7 @@ import {
   EnvironmentAuthorizationError,
   type GitRunStackedActionResult,
 } from "@t3tools/contracts";
-import {
-  dedupeRemoteBranchesWithLocalMatches,
-  sanitizeFeatureBranchName,
-} from "@t3tools/shared/git";
+import { sanitizeFeatureBranchName } from "@t3tools/shared/git";
 import * as Cause from "effect/Cause";
 import { msg } from "gt-react-native";
 import { m } from "../i18n/messages";
@@ -274,31 +271,39 @@ export function useSelectedThreadGitActions(repository?: GitRepositoryTarget) {
   };
 
   const refreshSelectedThreadBranches = async (): Promise<ReadonlyArray<VcsRef> | null> => {
-    if (branchTarget.environmentId === null || branchTarget.cwd === null) return null;
+    const { environmentId, cwd } = branchTarget;
 
-    const result = await readRefs({
-      environmentId: branchTarget.environmentId,
-      input: { cwd: branchTarget.cwd, limit: 100, refresh: true },
-    });
+    if (environmentId === null || cwd === null) return null;
+    // Auto feature branch names must avoid every local ref, not just the first page.
+    const refs: VcsRef[] = [];
+    let cursor: number | null = 0;
 
-    if (AsyncResult.isFailure(result)) {
-      const error = Cause.squash(result.cause);
-      const message = errorDisplayMessage(error, m) ?? m(msg("Failed to refresh branches."));
-      setPendingConnectionError(message);
-      reportGitActionResult({
-        type: "error",
-        title: m(msg("Git action failed")),
-        description: message,
+    while (cursor !== null) {
+      const page = await readRefs({
+        environmentId,
+        input: { cwd, refKind: "local", limit: 100, cursor, refresh: cursor === 0 },
       });
 
-      return null;
+      if (AsyncResult.isFailure(page)) {
+        const error = Cause.squash(page.cause);
+        const message = errorDisplayMessage(error, m) ?? m(msg("Failed to refresh branches."));
+        setPendingConnectionError(message);
+        reportGitActionResult({
+          type: "error",
+          title: m(msg("Git action failed")),
+          description: message,
+        });
+
+        return null;
+      }
+
+      refs.push(...page.value.refs);
+      cursor = page.value.nextCursor;
     }
 
     setPendingConnectionError(null);
 
-    return dedupeRemoteBranchesWithLocalMatches(result.value.refs).filter(
-      (branch) => !branch.isRemote,
-    );
+    return refs;
   };
 
   const syncSelectedThreadBranchState = async (input: {
@@ -441,7 +446,7 @@ export function useSelectedThreadGitActions(repository?: GitRepositoryTarget) {
           title:
             result.value.status === "skipped_up_to_date"
               ? m(msg("Already up to date"))
-              : m(msg("Pulled latest on {branch}", { branch: result.value.refName })),
+              : m(msg`Pulled latest on ${{ branch: result.value.refName }}`),
         });
 
         return result;
@@ -467,6 +472,8 @@ export function useSelectedThreadGitActions(repository?: GitRepositoryTarget) {
         if (input.commitMessage) actionInput.commitMessage = input.commitMessage;
 
         if (input.featureBranch) actionInput.featureBranch = input.featureBranch;
+
+        if (input.expectedBranch !== undefined) actionInput.expectedBranch = input.expectedBranch;
 
         if (input.filePaths?.length) actionInput.filePaths = [...input.filePaths];
 

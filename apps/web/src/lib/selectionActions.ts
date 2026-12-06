@@ -167,9 +167,18 @@ export function observeSelectionActions({
   };
 
   const onKeyDown = (event: KeyboardEvent) => {
+    if (event.currentTarget === document && event.composedPath().includes(element)) return;
+
     if (isActionTarget(event.target) && event.key !== "Escape") return;
 
     if (event.key === "Escape") {
+      if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+
+      if (getActionElement?.()) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+
       dismiss();
     } else if (!pointerDown) {
       cancelPending();
@@ -203,6 +212,7 @@ export function observeSelectionActions({
   view.addEventListener("pointerup", onPointerUp);
   view.addEventListener("mouseup", onMouseUp);
   view.addEventListener("pointercancel", dismiss);
+  element.addEventListener("keydown", onKeyDown);
   document.addEventListener("keydown", onKeyDown);
   document.addEventListener("focusin", onFocusIn);
   element.addEventListener("contextmenu", onContextMenu, true);
@@ -231,6 +241,7 @@ export function observeSelectionActions({
       view.removeEventListener("pointerup", onPointerUp);
       view.removeEventListener("mouseup", onMouseUp);
       view.removeEventListener("pointercancel", dismiss);
+      element.removeEventListener("keydown", onKeyDown);
       document.removeEventListener("keydown", onKeyDown);
       document.removeEventListener("focusin", onFocusIn);
       element.removeEventListener("contextmenu", onContextMenu, true);

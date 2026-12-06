@@ -169,7 +169,7 @@ function materialize(
   value: Json,
   live: { readonly sessionId: string; readonly workspace: string; readonly turnKey: string },
 ): Json {
-  if (Predicate.isString(value)) return value.replaceAll("<workspace>", live.workspace);
+  if (Predicate.isString(value)) return value.replaceAll("<workspace>", () => live.workspace);
 
   if (isJsonArray(value)) return value.map((entry) => materialize(entry, live));
 

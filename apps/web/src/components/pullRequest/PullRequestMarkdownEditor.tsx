@@ -90,7 +90,7 @@ export function PullRequestMarkdownEditor({
       }}
     >
       <ToggleGroup
-        aria-label={gt("Markdown editor mode")}
+        aria-label={gt`Markdown editor mode`}
         variant="segmented"
         value={[preview ? "preview" : "write"]}
         disabled={saving}
@@ -152,7 +152,7 @@ export function PullRequestMarkdownEditor({
             onSave(draft);
           }}
         >
-          {saving ? gt("Saving...") : gt("Save")}
+          {saving ? gt`Saving...` : gt`Save`}
         </Button>
       </div>
     </div>

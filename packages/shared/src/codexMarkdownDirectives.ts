@@ -293,6 +293,10 @@ function transformCodexDirectives(node: MarkdownAstNode, source: string, insideL
   }
 }
 
+// Remark consumes one leading BOM and excludes it from AST offsets, so the
+// transform slices a once-stripped source and matches shift back past the BOM.
+const bomLength = (markdown: string) => (markdown.startsWith("\uFEFF") ? 1 : 0);
+
 function attachCodexDirectives(this: Processor) {
   const data = this.data();
   const micromarkExtensions = data.micromarkExtensions ?? (data.micromarkExtensions = []);
@@ -301,8 +305,9 @@ function attachCodexDirectives(this: Processor) {
   fromMarkdownExtensions.push(CODEX_DIRECTIVE_FROM_MARKDOWN);
 
   return (tree: Root, file: MarkdownFile) => {
+    const source = String(file.value);
     // SAFETY: MarkdownAstNode is a structural subset of the mdast Root remark hands transformers.
-    transformCodexDirectives(tree as MarkdownAstNode, String(file.value));
+    transformCodexDirectives(tree as MarkdownAstNode, source.slice(bomLength(source)));
   };
 }
 
@@ -325,9 +330,10 @@ interface DirectiveMatch {
   readonly labelRange?: readonly [start: number, end: number];
 }
 
-function collectDirectiveMatches(node: MarkdownAstNode, matches: DirectiveMatch[]): void {
-  const start = node.position?.start.offset;
-  const end = node.position?.end.offset;
+function collectDirectiveMatches(node: MarkdownAstNode, matches: DirectiveMatch[], shift: number) {
+  const at = (offset?: number) => (offset === undefined ? undefined : offset + shift);
+  const start = at(node.position?.start.offset);
+  const end = at(node.position?.end.offset);
 
   if (start !== undefined && end !== undefined) {
     if (node.data?.codexFileCitationMarkdown !== undefined) {
@@ -342,8 +348,8 @@ function collectDirectiveMatches(node: MarkdownAstNode, matches: DirectiveMatch[
       return;
     }
 
-    const labelStart = node.children?.[0]?.position?.start.offset;
-    const labelEnd = node.children?.at(-1)?.position?.end.offset;
+    const labelStart = at(node.children?.[0]?.position?.start.offset);
+    const labelEnd = at(node.children?.at(-1)?.position?.end.offset);
 
     if (node.data?.codexFollowUp && labelStart !== undefined && labelEnd !== undefined) {
       matches.push({ start, end, labelRange: [labelStart, labelEnd] });
@@ -352,20 +358,21 @@ function collectDirectiveMatches(node: MarkdownAstNode, matches: DirectiveMatch[
     }
   }
 
-  for (const child of node.children ?? []) collectDirectiveMatches(child, matches);
+  for (const child of node.children ?? []) collectDirectiveMatches(child, matches, shift);
 }
 
 function renderDirectiveMatches(
   markdown: string,
   replacementFor: (match: DirectiveMatch) => string | undefined,
+  renderLabel = (label: string) => label,
 ): string {
   const matches: DirectiveMatch[] = [];
-  collectDirectiveMatches(parseCodexMarkdown(markdown), matches);
+  collectDirectiveMatches(parseCodexMarkdown(markdown), matches, bomLength(markdown));
   let rendered = markdown;
 
   for (const match of matches.sort((left, right) => right.start - left.start)) {
     const replacement = match.labelRange
-      ? markdown.slice(...match.labelRange)
+      ? renderLabel(markdown.slice(...match.labelRange))
       : replacementFor(match);
 
     if (replacement !== undefined) {
@@ -384,7 +391,14 @@ export function renderCodexInlineDirectivesAsMarkdown(markdown: string): string 
     return markdown;
   }
 
-  return renderDirectiveMatches(markdown, (match) => match.markdown);
+  return renderDirectiveMatches(
+    markdown,
+    (match) => match.markdown,
+    (label) =>
+      label
+        .replace(/^( {0,3})#(?=#{0,5}(?:[ \t\r\n]|$))/, "$1\\#")
+        .replace(/^( {0,3})([-*_])(?=(?:[ \t]*\2){2,}[ \t]*$)/, "$1\\$2"),
+  );
 }
 
 export function renderCodexDirectivesForCopy(markdown: string): string {
@@ -413,7 +427,7 @@ export function splitCodexArtifactTemplateMarkdown(
   }
 
   const matches: DirectiveMatch[] = [];
-  collectDirectiveMatches(parseCodexMarkdown(markdown), matches);
+  collectDirectiveMatches(parseCodexMarkdown(markdown), matches, bomLength(markdown));
 
   const templates = matches
     .filter(

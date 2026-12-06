@@ -78,11 +78,13 @@ export function ConnectionDiagnosisDetails(props: {
             )}
           >
             {Match.value(hop.result).pipe(
-              Match.when("failed", (result) =>
-                gt("{mark}  {hop} · Failed", { mark: HOP_MARK[result], hop: hop.label }),
+              Match.when(
+                "failed",
+                (result) => gt`${{ mark: HOP_MARK[result] }}  ${{ hop: hop.label }} · Failed`,
               ),
-              Match.when("unchecked", (result) =>
-                gt("{mark}  {hop} · Not checked", { mark: HOP_MARK[result], hop: hop.label }),
+              Match.when(
+                "unchecked",
+                (result) => gt`${{ mark: HOP_MARK[result] }}  ${{ hop: hop.label }} · Not checked`,
               ),
               Match.orElse((result) => `${HOP_MARK[result]}  ${hop.label}`),
             )}
@@ -103,7 +105,7 @@ export function ConnectionDiagnosisDetails(props: {
         {diagnosis.facts.map(([label, value]) => `${label}: ${value}`).join("\n")}
       </Text>
       <Button
-        label={gt("Copy diagnostics")}
+        label={gt`Copy diagnostics`}
         icon="doc.on.doc"
         onPress={() => {
           copyTextWithHaptic(connectionDiagnosisText(props.hostLabel, diagnosis), {
@@ -113,7 +115,7 @@ export function ConnectionDiagnosisDetails(props: {
       />
       {moreInfoUrl ? (
         <Button
-          label={gt("More info")}
+          label={gt`More info`}
           icon="safari"
           tone="secondary"
           onPress={() => void tryOpenExternalUrl(moreInfoUrl)}

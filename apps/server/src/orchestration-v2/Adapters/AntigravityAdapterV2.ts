@@ -7,6 +7,8 @@ import {
 } from "@t3tools/contracts";
 import type { SelfInvocation } from "@t3tools/shared/nodeRuntime";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Clock from "effect/Clock";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -29,12 +31,14 @@ import {
   applyAntigravityAcpModelSelection,
   buildAntigravityPrompt,
   type AntigravityAcpRuntimeInput,
+  waitForAntigravityProfileMcpServers,
 } from "../../provider/acp/AntigravityAcpSupport.ts";
 import {
   ANTIGRAVITY_SUBAGENT_BATCH_TITLE,
   antigravitySubagentLaunches,
   describeAntigravitySubagentLaunches,
   readAntigravityChildrenAtWork,
+  readAntigravityDetachedChildrenAtWork,
   readAntigravityExecutedModel,
   readAntigravityPendingReply,
   readAntigravitySubagentTranscript,
@@ -45,10 +49,12 @@ import {
   antigravityApprovalOptions,
   antigravitySwarmAddChildSessionId,
   antigravitySwarmAddModel,
+  antigravityToolMayChangeOutlivingSubagents,
   antigravityToolOutlivesPrompt,
   antigravityCommandOutlivesPrompt,
   antigravitySubagentOutput,
   classifyAntigravitySubagentToolCall,
+  createAntigravityPromptSteerBoundary,
   extractAntigravityElicitationForm,
   extractAntigravityUserInputQuestion,
   createAntigravityReadRepair,
@@ -78,6 +84,7 @@ const AntigravityProviderCapabilitiesV2 = {
   tools: {
     ...AcpProviderCapabilitiesV2.tools,
     supportsMcpTools: true,
+    supportsBackgroundWait: true,
   },
   subagents: {
     ...AcpProviderCapabilitiesV2.subagents,
@@ -170,6 +177,9 @@ export function makeAntigravityAcpAdapterFlavor(
   const makeRuntime = Effect.fn("AntigravityAdapterV2.makeRuntime")(
     function* (input: AcpAdapterV2RuntimeInput) {
       const scope = yield* Scope.fork(yield* Effect.scope);
+      const spawnedAt = yield* Clock.currentTimeMillis;
+      let profileMcpChecked = profileDirectory === undefined;
+      let stopProfileMcpWait: Deferred.Deferred<void> | undefined;
 
       const runtime = yield* options
         .withProcess(
@@ -214,8 +224,46 @@ export function makeAntigravityAcpAdapterFlavor(
               }),
             ),
           ),
-        prompt: (payload, promptOptions) =>
-          Effect.sync(reads.reset).pipe(Effect.andThen(runtime.prompt(payload, promptOptions))),
+        prompt: Effect.fn("AntigravityAdapterV2.prompt")(function* (
+          payload: Parameters<typeof runtime.prompt>[0],
+          promptOptions?: Parameters<typeof runtime.prompt>[1],
+        ) {
+          if (!profileMcpChecked && profileDirectory !== undefined) {
+            const stopped = yield* Deferred.make<void>();
+            stopProfileMcpWait = stopped;
+
+            const ready = yield* waitForAntigravityProfileMcpServers(
+              profileDirectory,
+              spawnedAt,
+            ).pipe(
+              Effect.provideService(FileSystem.FileSystem, options.fileSystem),
+              Effect.provideService(Path.Path, options.path),
+              Effect.as(true),
+              Effect.raceFirst(Deferred.await(stopped).pipe(Effect.as(false))),
+              Effect.ensuring(Effect.sync(() => (stopProfileMcpWait = undefined))),
+            );
+
+            if (!ready) {
+              // Stop came before the prompt reached agy, so its cancel had nothing to target.
+              if (promptOptions?.dispatched) {
+                yield* Deferred.succeed(promptOptions.dispatched, undefined);
+              }
+
+              return { stopReason: "cancelled" as const };
+            }
+
+            profileMcpChecked = true;
+          }
+
+          reads.reset();
+
+          return yield* runtime.prompt(payload, promptOptions);
+        }),
+        cancel: Effect.suspend(() =>
+          stopProfileMcpWait === undefined
+            ? Effect.void
+            : Deferred.succeed(stopProfileMcpWait, undefined),
+        ).pipe(Effect.andThen(runtime.cancel)),
         handleSessionUpdate: (handler) => {
           projectUpdate = handler;
 
@@ -288,6 +336,7 @@ export function makeAntigravityAcpAdapterFlavor(
     preserveRuntimeOnSettledInterrupt: true,
     // `agy acp` reads a prompt sent mid-turn as a steer; cancel-and-restart killed its subagents.
     steersWithPrompt: antigravitySteersWithPrompt,
+    promptSteerBoundary: createAntigravityPromptSteerBoundary,
     applyModelSelection: Effect.fn("AntigravityAdapterV2.applyModelSelection")(function* ({
       runtime,
       modelSelection,
@@ -309,6 +358,7 @@ export function makeAntigravityAcpAdapterFlavor(
         readAntigravityClientTextFile({
           fileSystem: options.fileSystem,
           path: options.path,
+          cwd,
           allowedRoots: antigravityClientFileRoots(cwd),
           request,
         }),
@@ -341,14 +391,22 @@ export function makeAntigravityAcpAdapterFlavor(
   if (options.onSessionEvent !== undefined) flavor.onSessionEvent = options.onSessionEvent;
 
   if (profileDirectory !== undefined) {
-    flavor.watchPromptOutcome = (sessionId: string) =>
-      watchAntigravityPromptOutcome(profileDirectory, sessionId);
-    flavor.subagentsOutlivingPrompt = ({ sessionId, nativeTaskIds }) =>
-      readAntigravityChildrenAtWork({
-        profileDirectory,
-        rootSessionId: sessionId,
-        toolCallIds: nativeTaskIds,
-      });
+    flavor.watchPromptOutcome = (sessionId, turnStart) =>
+      watchAntigravityPromptOutcome(profileDirectory, sessionId, turnStart);
+    flavor.subagentsOutlivingPrompt = ({ sessionId, nativeTaskIds, childSessionIds }) =>
+      readAntigravityChildrenAtWork(
+        childSessionIds === undefined
+          ? { profileDirectory, rootSessionId: sessionId, toolCallIds: nativeTaskIds }
+          : {
+              profileDirectory,
+              rootSessionId: sessionId,
+              toolCallIds: nativeTaskIds,
+              childSessionIds,
+            },
+      );
+    flavor.toolMayChangeOutlivingSubagents = antigravityToolMayChangeOutlivingSubagents;
+    flavor.outlivingSubagentsAtWork = ({ sessionId }) =>
+      readAntigravityDetachedChildrenAtWork({ profileDirectory, rootSessionId: sessionId });
     flavor.readSubagentTranscript = ({
       sessionId,
       nativeTaskId,

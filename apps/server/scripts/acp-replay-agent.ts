@@ -139,7 +139,7 @@ function isJsonObject(value: Json | undefined): value is Schema.JsonObject {
 }
 
 function expandExpectedString(value: string): string {
-  return value.replaceAll("<workspace>", replayWorkspace);
+  return value.replaceAll("<workspace>", () => replayWorkspace);
 }
 
 function matchesExpected(expected: Json | undefined, actual: Json | undefined): boolean {

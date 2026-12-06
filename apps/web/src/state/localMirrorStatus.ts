@@ -254,22 +254,22 @@ export async function downloadSkippedLocalMirrorFile(i: {
   if (!res.ok) {
     toastManager.add({
       type: "error",
-      title: m(msg("Failed to download {path}", { path: i.relativePath })),
+      title: m(msg`Failed to download ${{ path: i.relativePath }}`),
       description: res.message,
     });
 
     return;
   }
 
-  announce(m(msg("Downloaded {path} into Local Mirror", { path: i.relativePath })));
+  announce(m(msg`Downloaded ${{ path: i.relativePath }} into Local Mirror`));
 
   const description = m(
-    msg("Saved into your Local Mirror ({size}).", { size: formatBytes(res.sizeBytes) }),
+    msg`Saved into your Local Mirror (${{ size: formatBytes(res.sizeBytes) }}).`,
   );
 
   toastManager.add({
     type: "success",
-    title: m(msg("Downloaded {path}", { path: i.relativePath })),
+    title: m(msg`Downloaded ${{ path: i.relativePath }}`),
     description,
   });
 }
@@ -297,10 +297,7 @@ export async function removeLocalMirror(i: {
 
         const msgDesc =
           edits > 0 && conflicts > 0
-            ? msg(
-                "Remove Local Mirror with {edits} unpushed edits and {conflicts} unresolved conflicts? Local changes will be permanently deleted.",
-                { edits, conflicts },
-              )
+            ? msg`Remove Local Mirror with ${{ edits }} unpushed edits and ${{ conflicts }} unresolved conflicts? Local changes will be permanently deleted.`
             : msg(
                 "This Local Mirror has unpushed local edits or unresolved conflicts. Removing it will permanently delete local changes. Remove anyway?",
               );
@@ -322,9 +319,7 @@ export async function removeLocalMirror(i: {
     } else await bridge.stopMirror({ ...id, removeFiles: true });
 
     const desc =
-      reclaimedBytes > 0
-        ? m(msg("Reclaimed {size}.", { size: formatBytes(reclaimedBytes) }))
-        : undefined;
+      reclaimedBytes > 0 ? m(msg`Reclaimed ${{ size: formatBytes(reclaimedBytes) }}.`) : undefined;
 
     toastManager.add({
       type: "success",

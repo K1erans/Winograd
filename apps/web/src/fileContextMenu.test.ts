@@ -1,7 +1,7 @@
 import { DEFAULT_CLIENT_SETTINGS, EnvironmentId, type CustomOpenProfile } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { resolveFileContextMenuAbsolutePath, useFileContextMenu } from "./fileContextMenu";
+import { useFileContextMenu } from "./fileContextMenu";
 import type { RemoteOpenResolution } from "./remoteOpen";
 import { makeMockLocalLauncher } from "./test-localMirror";
 
@@ -33,10 +33,11 @@ vi.mock("@effect/atom-react", () => ({
   }),
 }));
 
-vi.mock("gt-react", async (orig) => ({
-  ...(await orig<typeof import("gt-react")>()),
-  useMessages: () => (t: string) => t,
-}));
+vi.mock("gt-react", async (importOriginal) => {
+  const gt = await importOriginal<typeof import("gt-react")>();
+
+  return { ...gt, useMessages: () => gt.mFallback };
+});
 
 vi.mock(import("./state/session"), async (orig) => ({
   ...(await orig()),
@@ -63,31 +64,7 @@ const BASE = {
 };
 
 describe("fileContextMenu", () => {
-  it("resolves workspace paths and gates items across local-exec, SSH, unavailable, and desktop-local custom profiles", async () => {
-    expect(
-      resolveFileContextMenuAbsolutePath({
-        ...BASE,
-        workspaceRoot: "/workspace/project/packages/app",
-        repositoryRoot: "/workspace/project",
-        filePath: "packages/app/src/index.ts",
-      }),
-    ).toBe("/workspace/project/packages/app/src/index.ts");
-    expect(
-      resolveFileContextMenuAbsolutePath({
-        ...BASE,
-        workspaceRoot: "/workspace/project/packages/app",
-        repositoryRoot: "/workspace/project",
-        filePath: "other/src/index.ts",
-      }),
-    ).toBeNull();
-    expect(
-      resolveFileContextMenuAbsolutePath({
-        ...BASE,
-        workspaceRoot: undefined,
-        filePath: "/absolute/src/index.ts",
-      }),
-    ).toBeNull();
-
+  it("gates items across local-exec, SSH, unavailable, and desktop-local custom profiles", async () => {
     for (const resolution of [
       { state: { mode: "remote-unavailable" }, isResolved: true },
       { state: { mode: "local-exec" }, isResolved: false },

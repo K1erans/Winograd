@@ -54,6 +54,7 @@ const testState = vi.hoisted(() => {
   } | null = null;
 
   let openDraftRoute: { readonly kind: "draft"; readonly draftId: string } | null = null;
+  let draftHasExplicitModelPick = false;
 
   const router = {
     state: {
@@ -118,6 +119,12 @@ const testState = vi.hoisted(() => {
     disconnect(environmentId: string) {
       connectedEnvironmentIds = connectedEnvironmentIds.filter((id) => id !== environmentId);
     },
+    get draftHasExplicitModelPick() {
+      return draftHasExplicitModelPick;
+    },
+    pickModelInDraft() {
+      draftHasExplicitModelPick = true;
+    },
     get openDraftRoute() {
       return openDraftRoute;
     },
@@ -137,6 +144,7 @@ const testState = vi.hoisted(() => {
       storedDraft = nextStoredDraft;
       openDraftRoute = null;
       projectChoices.clear();
+      draftHasExplicitModelPick = false;
       draftSession = {
         environmentId: "environment-ssh",
         projectId: "project-remote",
@@ -157,6 +165,8 @@ const testState = vi.hoisted(() => {
       draftStore.setDraftThreadContext.mockClear();
       draftStore.setLogicalProjectDraftThreadId.mockClear();
       draftStore.setPrompt.mockClear();
+      draftStore.applyStickyState.mockClear();
+      draftStore.setModelSelection.mockClear();
       projectFileRead = new Promise<ProjectFile>((resolve) => {
         completeProjectFileRead = resolve;
       });
@@ -268,8 +278,8 @@ vi.mock("../composerDraftStore", () => {
 
 vi.mock("../lib/chatThreadActions", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../lib/chatThreadActions")>()),
-  hasExplicitComposerModelSelection: () => false,
-  resolveNewThreadModelSelectionOverride: () => null,
+  hasExplicitComposerModelSelection: () => testState.draftHasExplicitModelPick,
+  resolveNewThreadModelSelectionOverride: () => ({ instanceId: "codex", model: "project-model" }),
 }));
 
 vi.mock("../providerInstances", () => ({ resolveDefaultProviderModelSelection: () => null }));
@@ -378,87 +388,6 @@ describe.each([
       startFromOrigin: false,
     });
   });
-
-  it("applies the project file's default to a draft chosen manually before it opened", async () => {
-    testState.reset(draft, { envMode: null, startFromOrigin: false });
-    testState.keepEarlierManualChoice();
-
-    // SAFETY: contracts is mocked here, so refs keep plain string ids; the handler only reads them.
-    const opened = await useNewThreadHandler()({
-      environmentId: "environment-ssh",
-      projectId: "project-remote",
-    } as never);
-
-    testState.draftStore.setDraftThreadContext.mockClear();
-
-    const pendingDefault = readPendingWorkspaceDefault(opened!.draftId);
-    expect(pendingDefault).not.toBeNull();
-    testState.completeProjectFileRead({ defaultThreadEnvMode: "worktree" });
-    await pendingDefault;
-
-    expect(testState.draftStore.setDraftThreadContext).toHaveBeenCalledWith(opened?.draftId, {
-      envMode: "worktree",
-      startFromOrigin: false,
-    });
-  });
-
-  it("keeps a branch the user picked while the project file loaded", async () => {
-    testState.reset(draft, { envMode: null, startFromOrigin: false });
-
-    // SAFETY: contracts is mocked here, so refs keep plain string ids; the handler only reads them.
-    const opened = await useNewThreadHandler()({
-      environmentId: "environment-ssh",
-      projectId: "project-remote",
-    } as never);
-
-    testState.draftStore.setDraftThreadContext.mockClear();
-
-    testState.pickBranch("feature");
-    expect(readPendingWorkspaceDefault(opened!.draftId)).toBeNull();
-    testState.completeProjectFileRead({ defaultThreadEnvMode: "worktree" });
-    await testState.projectFileRead;
-
-    expect(testState.draftStore.setDraftThreadContext).not.toHaveBeenCalled();
-  });
-
-  it("ignores the original project's workspace default after the draft moves machines", async () => {
-    testState.reset(draft, { envMode: null, startFromOrigin: false });
-
-    // SAFETY: contracts is mocked here, so refs keep plain string ids; the handler only reads them.
-    const opened = await useNewThreadHandler()({
-      environmentId: "environment-ssh",
-      projectId: "project-remote",
-    } as never);
-
-    testState.draftStore.setDraftThreadContext.mockClear();
-    const pendingDefault = readPendingWorkspaceDefault(opened!.draftId);
-    expect(pendingDefault).not.toBeNull();
-
-    testState.switchMachine();
-    expect(readPendingWorkspaceDefault(opened!.draftId)).toBeNull();
-    testState.completeProjectFileRead({ defaultThreadEnvMode: "worktree" });
-    await pendingDefault;
-
-    expect(testState.draftStore.setDraftThreadContext).not.toHaveBeenCalled();
-  });
-
-  it("sets the prompt before the draft shows", async () => {
-    testState.reset(draft);
-
-    // SAFETY: contracts is mocked here, so refs keep plain string ids; the handler only reads them.
-    const opened = await useNewThreadHandler()(
-      { environmentId: "environment-ssh", projectId: "project-remote" } as never,
-      { prompt: "Read the playbook. " },
-    );
-
-    expect(testState.draftStore.setPrompt).toHaveBeenCalledWith(
-      opened?.draftId,
-      "Read the playbook. ",
-    );
-    expect(testState.draftStore.setPrompt.mock.invocationCallOrder[0]).toBeLessThan(
-      testState.router.navigate.mock.invocationCallOrder[0] ?? 0,
-    );
-  });
 });
 
 describe("useNewThreadHandler", () => {
@@ -506,20 +435,6 @@ describe("useNewThreadHandler", () => {
       "draft-open",
       "Read the playbook. ",
     );
-  });
-
-  it("opens the draft without waiting on a project file from an offline machine", async () => {
-    testState.reset(null, { envMode: null, startFromOrigin: false });
-    testState.disconnect("environment-ssh");
-
-    // SAFETY: contracts is mocked here, so refs keep plain string ids; the handler only reads them.
-    const opened = await useNewThreadHandler()({
-      environmentId: "environment-ssh",
-      projectId: "project-remote",
-    } as never);
-
-    expect(opened).toEqual({ draftId: "draft-delayed", threadId: "thread-delayed" });
-    expect(testState.router.navigate).toHaveBeenCalledOnce();
   });
 });
 

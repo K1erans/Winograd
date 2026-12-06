@@ -6,6 +6,7 @@ import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import type { DiffThemeName } from "~/lib/diffRendering";
 import { languageOfInfoString } from "~/composer-code-languages";
 import { getSyntaxHighlighterPromise } from "~/lib/syntaxHighlighting";
+import { subscribeToThemeSyntax } from "~/themePalette";
 import { highlighterLanguageOf } from "./chat/MarkdownCodeBlock.logic";
 
 interface HighlightedBlock {
@@ -58,7 +59,9 @@ export function composerCodeBlockHighlight(options: {
           key: composerCodeBlockHighlightKey,
 
           state: {
-            init: () => DecorationSet.empty,
+            // A swapped-in draft may hold fences already cached, which no tokenization repaints.
+            init: (_config, state) =>
+              buildDecorations(state, cache, options.resolveTheme(), DecorationSet.empty),
             apply(transaction, value, _oldState, newState) {
               const mapped = value.map(transaction.mapping, transaction.doc);
 
@@ -161,6 +164,7 @@ export function composerCodeBlockHighlight(options: {
             themeObserver.observe(document.documentElement, {
               attributeFilter: ["class"],
             });
+            const unsubscribeSyntax = subscribeToThemeSyntax(() => refresh(false));
 
             return {
               update: () => refresh(true),
@@ -168,6 +172,7 @@ export function composerCodeBlockHighlight(options: {
                 disposed = true;
                 clearTimeout(deferredRefresh);
                 themeObserver.disconnect();
+                unsubscribeSyntax();
               },
             };
           },
@@ -179,7 +184,7 @@ export function composerCodeBlockHighlight(options: {
 
 type Highlighter = Awaited<ReturnType<typeof getSyntaxHighlighterPromise>>;
 
-export function tokenizeBlock(
+function tokenizeBlock(
   highlighter: Highlighter,
   code: string,
   language: string,

@@ -358,7 +358,7 @@ const CI_VARIABLES = [
 ] as const;
 
 /** CI runs are not installs, so telemetry is off there unless `T3CODE_TELEMETRY_ENABLED` says otherwise. */
-export const isCiEnvironment = (env: Readonly<Record<string, string | undefined>>) =>
+const isCiEnvironment = (env: Readonly<Record<string, string | undefined>>) =>
   CI_VARIABLES.some((name) => {
     const value = env[name]?.trim().toLowerCase();
 
@@ -432,7 +432,10 @@ export const resolveSignalEndpoint = (
 
       if (url === undefined) return undefined;
 
-      return { url, export: t3.export, source: url === settingsUrl ? "settings" : "bootstrap" };
+      if (url !== settingsUrl) return { url, export: t3.export, source: "bootstrap" };
+
+      // A saved endpoint is not the operator's, so it does not get their T3CODE_OTLP_HEADERS.
+      return { url, export: { ...t3.export, headers: undefined }, source: "settings" };
     },
   });
 };

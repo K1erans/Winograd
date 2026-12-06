@@ -1015,6 +1015,22 @@ const startServer = Effect.fn("serverMetrics.startServer")(function* (
     }).pipe(Effect.ignore),
   );
 
+  // A server that dies during startup fails the wait at once, with its exit code.
+  const unlessExited = <A>(wait: Effect.Effect<A, MetricsError>, stage: string) =>
+    Effect.raceFirst(
+      wait,
+      child.exitCode.pipe(
+        Effect.map((code) => `code ${code}`),
+        Effect.catch((error) => Effect.succeed(String(error))),
+        Effect.flatMap((exit) =>
+          Effect.flatMap(
+            Ref.get(stderr),
+            (text) => new MetricsError({ message: `server exited (${exit}) ${stage}:\n${text}` }),
+          ),
+        ),
+      ),
+    );
+
   const readyMs = yield* http.get(`http://127.0.0.1:${port}/`).pipe(
     Effect.timeout(Duration.seconds(1)),
     // A seeded database or a loaded machine can keep startup past a minute.
@@ -1027,6 +1043,7 @@ const startServer = Effect.fn("serverMetrics.startServer")(function* (
         (text) => new MetricsError({ message: `server never answered:\n${text}` }),
       ),
     ),
+    (wait) => unlessExited(wait, "before it answered"),
   );
 
   // The server answers HTTP before it records its runtime state, and until then the CLI
@@ -1041,6 +1058,7 @@ const startServer = Effect.fn("serverMetrics.startServer")(function* (
           new MetricsError({ message: `server never recorded its runtime state:\n${text}` }),
       ),
     ),
+    (wait) => unlessExited(wait, "before it recorded its runtime state"),
   );
   const inspectorUrl = /ws:\/\/127\.0\.0\.1:\d+\/[\w-]+/.exec(yield* Ref.get(stderr))?.[0];
 

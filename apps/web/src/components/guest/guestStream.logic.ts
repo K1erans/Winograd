@@ -181,8 +181,8 @@ export function formatGuestExpiry(
   const minutes = Math.max(1, Math.floor(remainingMs / 60_000));
 
   return minutes >= 60
-    ? resolve(msg("{hours}h left", { hours: Math.floor(minutes / 60) }))
-    : resolve(msg("{minutes}m left", { minutes }));
+    ? resolve(msg`${{ hours: Math.floor(minutes / 60) }}h left`)
+    : resolve(msg`${{ minutes }}m left`);
 }
 
 /**
@@ -213,7 +213,7 @@ export function guestFilesProblem(
 ): string | null {
   if (files.length > GUEST_MESSAGE_MAX_ATTACHMENTS) {
     return resolve(
-      msg("Attach up to {count} files to a message.", { count: GUEST_MESSAGE_MAX_ATTACHMENTS }),
+      msg`Attach up to ${{ count: GUEST_MESSAGE_MAX_ATTACHMENTS }} files to a message.`,
     );
   }
 

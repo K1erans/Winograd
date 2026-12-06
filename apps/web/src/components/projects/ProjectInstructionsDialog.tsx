@@ -97,11 +97,9 @@ export function ProjectInstructionsDialog(props: {
           <Textarea
             id={textareaId}
             autoFocus
-            aria-label={gt("Project instructions")}
+            aria-label={gt`Project instructions`}
             className="min-h-72"
-            placeholder={gt(
-              "Think step by step and show reasoning for complex problems. Use specific examples.",
-            )}
+            placeholder={gt`Think step by step and show reasoning for complex problems. Use specific examples.`}
             value={value}
             disabled={saving}
             onChange={(event) => setValue(event.target.value)}

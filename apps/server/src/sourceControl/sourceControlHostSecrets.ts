@@ -86,7 +86,7 @@ const hostSettingsSchemas = new Map<string, HostSettingsSchema>(
 );
 
 /** Every secret provider reference held in any host kind's credential fields. */
-export function collectSourceControlHostSecretReferences(
+function collectSourceControlHostSecretReferences(
   hosts: SourceControlHostsSettings,
 ): ReadonlyArray<SecretReference> {
   return [...hostSettingsSchemas].flatMap(([kind, schema]) =>

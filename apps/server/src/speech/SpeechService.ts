@@ -154,6 +154,7 @@ export class SpeechService extends Context.Service<
     /** Uses catalog model files already on this machine, from a file or folder path. */
     readonly linkModels: (source: string) => Effect.Effect<SpeechModels, SpeechError>;
     readonly prepareModel: Effect.Effect<void, SpeechError>;
+    readonly unloadModel: () => Effect.Effect<void, SpeechError>;
     readonly transcribe: (
       pcmBytes: Uint8Array,
       options: SpeechTranscriptionOptions,
@@ -218,7 +219,6 @@ const make = Effect.gen(function* () {
 
   type ServiceActivityState =
     | { readonly phase: "Idle" }
-    | { readonly phase: "Downloading"; readonly transfer: DownloadTransfer }
     | {
         readonly phase: "InUse";
         readonly operation: string;
@@ -230,6 +230,8 @@ const make = Effect.gen(function* () {
 
   let modelSlot: ModelSlotState = { phase: "Unloaded" };
   let serviceActivity: ServiceActivityState = { phase: "Idle" };
+  // Separate from serviceActivity: installed models keep working while another downloads.
+  let activeDownload: DownloadTransfer | undefined;
   // Read through a call so awaits between checks don't leave TypeScript's narrowing stale.
   const serviceClosing = () => serviceActivity.phase === "Closing";
   let autoCpuModel: string | undefined;
@@ -366,6 +368,9 @@ const make = Effect.gen(function* () {
   ) {
     if (purpose === "recording" && now() < silenceRetryAt) return undefined;
 
+    // A model download already fetches Silero; avoid racing on the shared .part file.
+    if (purpose === "recording" && activeDownload) return yield* store.installedPath(SILERO_VAD);
+
     const path = yield* store.download(SILERO_VAD).pipe(
       Effect.timeout(purpose === "recording" ? "15 seconds" : "2 minutes"),
       Effect.orElseSucceed(() => undefined),
@@ -394,15 +399,12 @@ const make = Effect.gen(function* () {
 
     if (
       serviceActivity.phase === "Closing" ||
-      serviceActivity.phase === "InUse" ||
-      (serviceActivity.phase === "Downloading" && serviceActivity.transfer.modelId !== modelId)
+      (activeDownload ? activeDownload.modelId !== modelId : serviceActivity.phase === "InUse")
     ) {
       return yield* new SpeechBusyError({ operation: "model download" });
     }
 
-    if (serviceActivity.phase === "Downloading") {
-      return yield* Deferred.await(serviceActivity.transfer.fiber);
-    }
+    if (activeDownload) return yield* Deferred.await(activeDownload.fiber);
 
     const transfer: DownloadTransfer = {
       modelId,
@@ -411,8 +413,7 @@ const make = Effect.gen(function* () {
       fiber: Deferred.makeUnsafe<Fiber.Fiber<string, SpeechError>>(),
     };
 
-    const downloadState: ServiceActivityState = { phase: "Downloading", transfer };
-    serviceActivity = downloadState;
+    activeDownload = transfer;
 
     const fiber = yield* store
       .download(definition, {
@@ -433,8 +434,8 @@ const make = Effect.gen(function* () {
       );
 
     fiber.addObserver(() => {
-      if (serviceActivity !== downloadState) return;
-      serviceActivity = { phase: "Idle" };
+      if (activeDownload !== transfer) return;
+      activeDownload = undefined;
       scheduleUnload();
     });
     yield* Deferred.succeed(transfer.fiber, fiber);
@@ -551,7 +552,11 @@ const make = Effect.gen(function* () {
   const exclusive = <A, E, R>(
     operation: string,
     effect: Effect.Effect<A, E, R>,
-    options?: { readonly transcribing?: boolean },
+    options?: {
+      readonly transcribing?: boolean;
+      // Installed models stay usable while another model downloads.
+      readonly blockedByDownload?: () => boolean;
+    },
   ) =>
     Effect.uninterruptibleMask((restore) =>
       Effect.gen(function* () {
@@ -560,7 +565,10 @@ const make = Effect.gen(function* () {
           yield* Effect.promise(() => done);
         }
 
-        if (serviceActivity.phase !== "Idle") {
+        const blockedByDownload =
+          options?.blockedByDownload ?? (() => activeDownload !== undefined);
+
+        if (serviceActivity.phase !== "Idle" || blockedByDownload()) {
           return yield* new SpeechBusyError({ operation });
         }
 
@@ -650,6 +658,12 @@ const make = Effect.gen(function* () {
           ? "cpu"
           : "accelerated",
       modelUnloadTimeout: settings.speechModelUnloadTimeout,
+      modelLoadState:
+        serviceActivity.phase === "InUse"
+          ? "busy"
+          : modelSlot.phase === "Ready"
+            ? "loaded"
+            : "unloaded",
       gpuDevices,
     };
   });
@@ -666,10 +680,7 @@ const make = Effect.gen(function* () {
         Effect.all([store.isReady(definition), store.linkedFrom(definition)]).pipe(
           Effect.map(([ready, linkedFrom]): EnvironmentSpeechModel => {
             const operation =
-              serviceActivity.phase === "Downloading" &&
-              serviceActivity.transfer.modelId === definition.id
-                ? serviceActivity.transfer
-                : undefined;
+              activeDownload?.modelId === definition.id ? activeDownload : undefined;
 
             const model: Types.Mutable<EnvironmentSpeechModel> = {
               id: definition.id,
@@ -759,6 +770,7 @@ const make = Effect.gen(function* () {
             ),
           ),
         ),
+        { blockedByDownload: () => activeDownload?.modelId === selectedModel(settings).id },
       ),
     ),
   );
@@ -903,6 +915,7 @@ const make = Effect.gen(function* () {
             ),
           );
         }),
+        { blockedByDownload: () => activeDownload?.modelId === selectedModel(settings).id },
       );
     },
   );
@@ -996,6 +1009,8 @@ const make = Effect.gen(function* () {
     );
     const settings = yield* readSettings(operation);
     const definition = selectedModel(settings);
+
+    if (activeDownload?.modelId === definition.id) return yield* new SpeechBusyError({ operation });
     const language = effectiveSpeechLanguage(definition, options.speechLanguage);
     const dictionary = normalizeSpeechCustomWords(options.speechCustomWords);
     const customWords = dictionary.map(({ term }) => term);
@@ -1252,6 +1267,16 @@ const make = Effect.gen(function* () {
     status: freshStatus("status"),
     models: readModels,
     prepareModel,
+    unloadModel: Effect.fn("SpeechService.unloadModel")(() =>
+      exclusive(
+        "model unload",
+        requireSupported.pipe(
+          Effect.andThen(attempt("model unload", disposeModel)),
+          Effect.uninterruptible,
+        ),
+        { blockedByDownload: () => false },
+      ),
+    ),
     transcribe,
     startStream: Effect.fn("SpeechService.startStream")(function* (options) {
       const session = yield* Scope.fork(yield* Effect.scope);
@@ -1282,14 +1307,17 @@ const make = Effect.gen(function* () {
           yield* attempt("model selection", () => disposeModel());
           yield* writeSettings("model selection", { speechModelId: modelId });
         }),
+        { blockedByDownload: () => activeDownload?.modelId === modelId },
       ).pipe(Effect.andThen(modelsEffect)),
     ),
     cancelDownload: Effect.fn("SpeechService.cancelDownload")((modelId) =>
-      Effect.suspend(() =>
-        serviceActivity.phase === "Downloading" && serviceActivity.transfer.modelId === modelId
-          ? Deferred.await(serviceActivity.transfer.fiber).pipe(Effect.flatMap(Fiber.interrupt))
-          : Effect.void,
-      ).pipe(Effect.andThen(modelsEffect)),
+      Effect.suspend(() => {
+        const transfer = activeDownload;
+
+        return transfer?.modelId === modelId
+          ? Deferred.await(transfer.fiber).pipe(Effect.flatMap(Fiber.interrupt))
+          : Effect.void;
+      }).pipe(Effect.andThen(modelsEffect)),
     ),
     removeModel: Effect.fn("SpeechService.removeModel")((modelId) =>
       exclusive(

@@ -339,6 +339,18 @@ export const make = Effect.gen(function* () {
     return yield* error(operation, input.cwd, "No TanStack Source repository remote was found.");
   });
 
+  /** A checkout of the private companion still opens and finds its pull requests on the public repository. */
+  const resolvePullRequestTarget = (
+    operation: string,
+    input: Parameters<typeof resolveTarget>[1],
+  ) =>
+    resolveTarget(operation, input).pipe(
+      Effect.map((target): Target => ({
+        ...target,
+        repository: TanStackSource.pullRequestRepository(target.repository),
+      })),
+    );
+
   const toChangeRequest = (target: Target, pull: Json.SourcePullDetail): ChangeRequest => {
     const headRepository = pull.headRepo ?? target.repository;
     const headBranch = Json.headBranchName(pull.head);
@@ -393,7 +405,7 @@ export const make = Effect.gen(function* () {
 
     const target: Target = link
       ? { host: HOST, repository: link.repository }
-      : yield* resolveTarget("getChangeRequest", input);
+      : yield* resolvePullRequestTarget("getChangeRequest", input);
 
     const number = link ? link.number : Number(/^#?([1-9]\d*)$/u.exec(input.reference.trim())?.[1]);
 
@@ -413,7 +425,7 @@ export const make = Effect.gen(function* () {
     getChangeRequest: getPull,
     listChangeRequests: Effect.fn("TanStackSourceSourceControlProvider.listChangeRequests")(
       function* (input) {
-        const target = yield* resolveTarget("listChangeRequests", input);
+        const target = yield* resolvePullRequestTarget("listChangeRequests", input);
         const source = SourceControlProvider.sourceControlRefFromInput(input);
         const branch = SourceControlProvider.sourceBranch(input);
         const limit = input.limit ?? 20;
@@ -456,7 +468,7 @@ export const make = Effect.gen(function* () {
     privateChangeRequestRemote: Effect.fn(
       "TanStackSourceSourceControlProvider.privateChangeRequestRemote",
     )(function* (input) {
-      const target = yield* resolveTarget("privateChangeRequestRemote", input);
+      const target = yield* resolvePullRequestTarget("privateChangeRequestRemote", input);
 
       const companion = yield* read(
         "privateChangeRequestRemote",
@@ -469,7 +481,7 @@ export const make = Effect.gen(function* () {
     }),
     createChangeRequest: Effect.fn("TanStackSourceSourceControlProvider.createChangeRequest")(
       function* (input) {
-        const target = yield* resolveTarget(
+        const target = yield* resolvePullRequestTarget(
           "createChangeRequest",
           input.target?.repository
             ? { ...input, repository: input.target.repository }
@@ -480,7 +492,8 @@ export const make = Effect.gen(function* () {
 
         if (
           (source?.repository &&
-            source.repository.toLowerCase() !== target.repository.toLowerCase()) ||
+            TanStackSource.pullRequestRepository(source.repository).toLowerCase() !==
+              target.repository.toLowerCase()) ||
           (source?.owner &&
             source.owner.toLowerCase() !== target.repository.split("/")[0]?.toLowerCase())
         )
@@ -599,6 +612,8 @@ export const make = Effect.gen(function* () {
       function* (input) {
         const pull = yield* getPull(input);
 
+        // The checkout's own remote, as it is named: a companion checkout's remote must not be
+        // reused for a public pull request's branch.
         const target = yield* resolveTarget("checkoutChangeRequest", input).pipe(
           Effect.orElseSucceed(() => null),
         );

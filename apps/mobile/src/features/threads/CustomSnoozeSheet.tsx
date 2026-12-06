@@ -80,8 +80,8 @@ export function CustomSnoozeSheet(props: {
     if (!snoozedUntil) {
       setError(
         mode === "date"
-          ? gt("Choose a date and time in the future.")
-          : gt("Enter a positive duration."),
+          ? gt`Choose a date and time in the future.`
+          : gt`Enter a positive duration.`,
       );
 
       return;
@@ -125,7 +125,7 @@ export function CustomSnoozeSheet(props: {
                 modifiers={[padding({ all: 16 }), foregroundStyle(colors["--color-foreground"])]}
               >
                 <Picker
-                  label={gt("Snooze mode")}
+                  label={gt`Snooze mode`}
                   selection={mode}
                   onSelectionChange={(value: CustomSnoozeInput["mode"]) => {
                     setMode(value);
@@ -141,7 +141,7 @@ export function CustomSnoozeSheet(props: {
                 </Picker>
                 {mode === "date" ? (
                   <DatePicker
-                    title={gt("Snooze until")}
+                    title={gt`Snooze until`}
                     selection={date}
                     displayedComponents={["date", "hourAndMinute"]}
                     onDateChange={updateDate}
@@ -154,7 +154,7 @@ export function CustomSnoozeSheet(props: {
                 ) : (
                   <HStack spacing={0}>
                     <Picker
-                      label={gt("Duration amount")}
+                      label={gt`Duration amount`}
                       selection={amount}
                       onSelectionChange={(value: number) => {
                         setAmount(value);
@@ -177,7 +177,7 @@ export function CustomSnoozeSheet(props: {
                       ))}
                     </Picker>
                     <Picker
-                      label={gt("Duration unit")}
+                      label={gt`Duration unit`}
                       selection={unit}
                       onSelectionChange={(value: typeof unit) => {
                         setUnit(value);
@@ -238,11 +238,11 @@ function SnoozePopoverNavigation(props: {
         <View style={{ width: props.width, height: props.height }}>
           <StandaloneStack>
             <SheetHeader
-              title={gt("Custom snooze")}
+              title={gt`Custom snooze`}
               onCancel={props.onClose}
-              accessibilityLabel={gt("Cancel custom snooze")}
+              accessibilityLabel={gt`Cancel custom snooze`}
               confirm={{
-                label: gt("Snooze", { $context: "verb, confirm button" }),
+                label: gt({ context: "verb, confirm button" })`Snooze`,
                 onPress: props.onSubmit,
               }}
             />

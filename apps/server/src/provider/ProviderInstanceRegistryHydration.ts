@@ -93,66 +93,66 @@ export const deriveProviderInstanceConfigMap = (
   return merged;
 };
 
-export const DEV_REPLAY_INSTANCE_ID = ProviderInstanceId.make("devReplay");
+const DEV_REPLAY_INSTANCE_ID = ProviderInstanceId.make("devReplay");
 
 /**
  * Dev servers run from source keep a free ACP agent that replays recorded turns, so UI checks
  * need no paid model. Bundled servers, such as desktop dev, have no agent script and skip it.
  */
-export const seedDevReplayInstance = Effect.fn(
-  "ProviderInstanceRegistryHydration.seedDevReplayInstance",
-)(function* () {
-  const config = yield* ServerConfig.ServerConfig;
+const seedDevReplayInstance = Effect.fn("ProviderInstanceRegistryHydration.seedDevReplayInstance")(
+  function* () {
+    const config = yield* ServerConfig.ServerConfig;
 
-  if (config.devUrl === undefined) return;
-  const path = yield* Path.Path;
+    if (config.devUrl === undefined) return;
+    const path = yield* Path.Path;
 
-  const agentPath = yield* path.fromFileUrl(
-    new URL("../../scripts/dev-replay-agent.ts", import.meta.url),
-  );
+    const agentPath = yield* path.fromFileUrl(
+      new URL("../../scripts/dev-replay-agent.ts", import.meta.url),
+    );
 
-  if (!(yield* (yield* FileSystem.FileSystem).exists(agentPath))) return;
-  const commandPath = yield* HostProcess.ExecutablePath;
-  const serverSettings = yield* Settings.ServerSettingsService;
-  const existing = (yield* serverSettings.getSettings).providerInstances[DEV_REPLAY_INSTANCE_ID];
-  const existingConfig = existing?.config;
+    if (!(yield* (yield* FileSystem.FileSystem).exists(agentPath))) return;
+    const commandPath = yield* HostProcess.ExecutablePath;
+    const serverSettings = yield* Settings.ServerSettingsService;
+    const existing = (yield* serverSettings.getSettings).providerInstances[DEV_REPLAY_INSTANCE_ID];
+    const existingConfig = existing?.config;
 
-  // Rewritten only when stale: the node and checkout paths can move.
-  if (
-    Predicate.hasProperty(existingConfig, "commandPath") &&
-    existingConfig.commandPath === commandPath &&
-    Predicate.hasProperty(existingConfig, "commandArgs") &&
-    Array.isArray(existingConfig.commandArgs) &&
-    existingConfig.commandArgs[0] === agentPath
-  ) {
-    return;
-  }
+    // Rewritten only when stale: the node and checkout paths can move.
+    if (
+      Predicate.hasProperty(existingConfig, "commandPath") &&
+      existingConfig.commandPath === commandPath &&
+      Predicate.hasProperty(existingConfig, "commandArgs") &&
+      Array.isArray(existingConfig.commandArgs) &&
+      existingConfig.commandArgs[0] === agentPath
+    ) {
+      return;
+    }
 
-  // Keeps user edits, such as turning the provider off.
-  const instance: ProviderInstanceConfig = {
-    displayName: "Replay (dev)",
-    ...existing,
-    driver: ProviderDriverKind.make("acpRegistry"),
-    config: Object.assign({}, existingConfig, {
-      source: "local",
-      commandPath,
-      commandArgs: [agentPath],
-    }),
-  };
+    // Keeps user edits, such as turning the provider off.
+    const instance: ProviderInstanceConfig = {
+      displayName: "Replay (dev)",
+      ...existing,
+      driver: ProviderDriverKind.make("acpRegistry"),
+      config: Object.assign({}, existingConfig, {
+        source: "local",
+        commandPath,
+        commandArgs: [agentPath],
+      }),
+    };
 
-  yield* serverSettings.updateProviderInstance({
-    operation: "upsert",
-    instanceId: DEV_REPLAY_INSTANCE_ID,
-    instance,
-  });
-});
+    yield* serverSettings.updateProviderInstance({
+      operation: "upsert",
+      instanceId: DEV_REPLAY_INSTANCE_ID,
+      instance,
+    });
+  },
+);
 
 // A label is display-only, so only kind and config can change what a vault returns.
 const vaultConfigs = (settings: ServerSettings) =>
   Object.entries(settings.secretProviders).map(([id, { kind, config }]) => [id, kind, config]);
 
 // A host built earlier (for the ACP registry) lacks PortDiscovery; build this one fresh.
-export const providerHostLayer = Layer.fresh(ProviderHostLive.layer);
+const providerHostLayer = Layer.fresh(ProviderHostLive.layer);
 
 export const layerSettingsWatcher = (
   settingsChanges: Stream.Stream<ServerSettings>,

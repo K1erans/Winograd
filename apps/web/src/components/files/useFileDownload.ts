@@ -31,7 +31,7 @@ export function useFileDownload(environmentId: EnvironmentId | null) {
       const path = await filePath;
       const httpBaseUrl = readPreparedConnection(environmentId)?.httpBaseUrl;
 
-      if (!httpBaseUrl) throw new Error(gt("Reconnect to the environment and try again."));
+      if (!httpBaseUrl) throw new Error(gt`Reconnect to the environment and try again.`);
 
       const result = await createUrl({
         environmentId,
@@ -46,13 +46,13 @@ export function useFileDownload(environmentId: EnvironmentId | null) {
       if (Predicate.isTagged(result, "Failure")) throw squashAtomCommandFailure(result);
       const url = resolveAssetUrl(httpBaseUrl, result.value.relativeUrl);
 
-      if (!url) throw new Error(gt("The file could not be loaded. Try again."));
+      if (!url) throw new Error(gt`The file could not be loaded. Try again.`);
       await downloadMedia(url, path.split(/[\\/]/).at(-1) || path);
     })().catch((cause: unknown) =>
       toastManager.add({
         type: "error",
-        title: gt("Could not download file"),
-        description: thrownErrorMessage(cause, m) ?? gt("Please try again."),
+        title: gt`Could not download file`,
+        description: thrownErrorMessage(cause, m) ?? gt`Please try again.`,
       }),
     );
 }

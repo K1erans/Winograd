@@ -73,7 +73,7 @@ function endpointStatus(
 ) {
   if (url === "") {
     return {
-      label: resolve(msg("Off", { $context: "export disabled" })),
+      label: resolve(msg({ context: "export disabled" })`Off`),
       dot: "bg-muted-foreground/40",
     };
   }
@@ -88,11 +88,11 @@ function endpointStatus(
 
   return Match.value(result).pipe(
     Match.tag("Accepted", ({ latencyMs }) => ({
-      label: resolve(msg("Connected · {ms} ms", { ms: Math.round(latencyMs) })),
+      label: resolve(msg`Connected · ${{ ms: Math.round(latencyMs) }} ms`),
       dot: "bg-success",
     })),
     Match.tag("Rejected", ({ status }) => ({
-      label: resolve(msg("Rejected · HTTP {status}", { status })),
+      label: resolve(msg`Rejected · HTTP ${{ status }}`),
       dot: "bg-destructive",
     })),
     Match.tag("Unreachable", ({ timedOut }) => ({
@@ -109,9 +109,9 @@ export function TelemetryExportSettings() {
 
   if (scope.kind !== "environment" || !environment) {
     return (
-      <SettingsSection title={gt("OpenTelemetry export")} id="telemetry-export">
+      <SettingsSection title={gt`OpenTelemetry export`} id="telemetry-export">
         <SettingsScopeNotice target="environment">
-          {gt("Choose one environment to configure its telemetry exports.")}
+          {gt`Choose one environment to configure its telemetry exports.`}
         </SettingsScopeNotice>
       </SettingsSection>
     );
@@ -192,7 +192,7 @@ function TelemetryExportForm() {
   }, [canCheck]);
 
   return (
-    <SettingsSection title={gt("OpenTelemetry export")} id="telemetry-export">
+    <SettingsSection title={gt`OpenTelemetry export`} id="telemetry-export">
       <form
         className="grid gap-4 px-4 py-4 sm:px-5"
         onSubmit={async (event) => {
@@ -217,7 +217,7 @@ function TelemetryExportForm() {
 
           if (Predicate.isTagged(result, "Success")) {
             setDraft({});
-            setMessage(gt("Saved. Restart the server to apply."));
+            setMessage(gt`Saved. Restart the server to apply.`);
           }
         }}
       >
@@ -230,12 +230,8 @@ function TelemetryExportForm() {
         {!canEdit && (
           <p className="text-xs text-muted-foreground">
             {environment
-              ? gt("This connection lacks permission to change settings on {environment}.", {
-                  environment: environment.label,
-                })
-              : gt(
-                  "This connection lacks permission to change settings on the selected environment.",
-                )}
+              ? gt`This connection lacks permission to change settings on ${{ environment: environment.label }}.`
+              : gt`This connection lacks permission to change settings on the selected environment.`}
           </p>
         )}
         {SIGNALS.map((descriptor) => {
@@ -266,7 +262,7 @@ function TelemetryExportForm() {
                   size="sm"
                   type="url"
                   pattern="[Hh][Tt][Tt][Pp][Ss]?://.*"
-                  title={gt("Enter an HTTP or HTTPS endpoint, or leave empty to disable export.")}
+                  title={gt`Enter an HTTP or HTTPS endpoint, or leave empty to disable export.`}
                   placeholder={`http://localhost:4318/v1/${signal}`}
                   value={values[key]}
                   disabled={saving || !canEdit}
@@ -316,9 +312,9 @@ function TelemetryExportForm() {
                       </T>
                     )
                   ) : running?.[key] ? (
-                    gt("Running: {url}", { url: running[key] })
+                    gt`Running: ${{ url: running[key] }}`
                   ) : (
-                    gt("Running: Disabled")
+                    gt`Running: Disabled`
                   )}
                 </p>
               )}
@@ -353,7 +349,7 @@ function TelemetryExportForm() {
               <T>Discard</T>
             </Button>
             <Button type="submit" size="xs" disabled={!changed || saving || !canEdit}>
-              {saving ? gt("Saving…") : gt("Save")}
+              {saving ? gt`Saving…` : gt`Save`}
             </Button>
           </div>
         </div>

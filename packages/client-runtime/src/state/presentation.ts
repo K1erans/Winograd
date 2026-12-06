@@ -132,6 +132,10 @@ export function createEnvironmentPresentationAtoms<E>(input: {
     }).pipe(Atom.withLabel(`environment-presentation:${environmentId}`)),
   );
 
+  const connectionPhaseAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get) => get(presentationAtom(environmentId))?.connection.phase),
+  );
+
   let previous: ReadonlyMap<EnvironmentId, EnvironmentPresentation> = new Map();
 
   const presentationsAtom = Atom.make((get) => {
@@ -225,6 +229,7 @@ export function createEnvironmentPresentationAtoms<E>(input: {
 
   return {
     presentationAtom,
+    connectionPhaseAtom,
     presentationsAtom,
     serverConfigsAtom,
     providersByEnvironmentAtom,

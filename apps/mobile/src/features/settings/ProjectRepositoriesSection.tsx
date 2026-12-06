@@ -14,7 +14,7 @@ import {
   type ProjectTrackedFolder,
   type WorkspaceFolderState,
 } from "@t3tools/contracts";
-import { msg, T, useGT, useMessages } from "gt-react-native";
+import { msg, T, useGT, useMessages, type Msg } from "gt-react-native";
 import { useState } from "react";
 import { Pressable } from "react-native";
 
@@ -30,10 +30,10 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { SettingsSection } from "./components/SettingsSection";
 import { Predicate } from "effect";
 
-const FOLDER_STATE_LABELS: Record<WorkspaceFolderState, string> = {
+const FOLDER_STATE_LABELS: Record<WorkspaceFolderState, string | Msg> = {
   git: msg("Git repository"),
-  plain: msg("Folder", { $context: "a plain folder that is not a Git repository" }),
-  missing: msg("Missing", { $context: "folder state: not found on disk" }),
+  plain: msg({ context: "a plain folder that is not a Git repository" })`Folder`,
+  missing: msg({ context: "folder state: not found on disk" })`Missing`,
 };
 
 /** Tracked folders are paths on one environment, so each checkout gets its own section. */
@@ -101,8 +101,8 @@ export function ProjectRepositoriesSection(props: {
       if (!isAtomCommandInterrupted(result)) {
         const error = squashAtomCommandFailure(result);
         Dialog.alert(
-          gt("Failed to update repositories"),
-          error instanceof Error ? error.message : gt("An error occurred."),
+          gt`Failed to update repositories`,
+          error instanceof Error ? error.message : gt`An error occurred.`,
         );
       }
 
@@ -114,11 +114,9 @@ export function ProjectRepositoriesSection(props: {
 
   const remove = (folder: ProjectTrackedFolder) =>
     Dialog.confirm({
-      title: gt("Remove folder"),
-      message: gt("Agents in this project stop working in {name}. Files on disk are not touched.", {
-        name: folder.name,
-      }),
-      confirmText: gt("Remove", { $context: "verb, removes a folder from the project" }),
+      title: gt`Remove folder`,
+      message: gt`Agents in this project stop working in ${{ name: folder.name }}. Files on disk are not touched.`,
+      confirmText: gt({ context: "verb, removes a folder from the project" })`Remove`,
       destructive: true,
       onConfirm: () => void save({ untrack: folder.path }),
     });
@@ -128,8 +126,8 @@ export function ProjectRepositoriesSection(props: {
 
     if (next === null) {
       Dialog.alert(
-        gt("Too many folders"),
-        gt("A project can cover up to {max} folders.", { max: PROJECT_TRACKED_FOLDERS_MAX }),
+        gt`Too many folders`,
+        gt`A project can cover up to ${{ max: PROJECT_TRACKED_FOLDERS_MAX }} folders.`,
       );
 
       return;
@@ -142,9 +140,7 @@ export function ProjectRepositoriesSection(props: {
     return (
       <SettingsSection
         title={props.title}
-        footer={gt(
-          "Repositories inside this project's folder are part of it as soon as they are there.",
-        )}
+        footer={gt`Repositories inside this project's folder are part of it as soon as they are there.`}
       >
         {null}
       </SettingsSection>
@@ -176,7 +172,7 @@ export function ProjectRepositoriesSection(props: {
             folder.discovered === true ? undefined : (
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel={gt("Remove {name} from the project", { name: folder.name })}
+                accessibilityLabel={gt`Remove ${{ name: folder.name }} from the project`}
                 disabled={!canEdit || isBusy}
                 onPress={() => remove(folder)}
                 className="rounded-full border border-border bg-card px-3 py-1.5 disabled:opacity-40"
@@ -193,8 +189,8 @@ export function ProjectRepositoriesSection(props: {
         <ListActionRow
           key={folder.path}
           icon="plus"
-          label={gt("Add {name}", { name: folder.name })}
-          description={gt("Listed in the workspace file · {path}", { path: folder.path })}
+          label={gt`Add ${{ name: folder.name }}`}
+          description={gt`Listed in the workspace file · ${{ path: folder.path }}`}
           disabled={!canEdit || isBusy}
           onPress={() => add(folder)}
         />

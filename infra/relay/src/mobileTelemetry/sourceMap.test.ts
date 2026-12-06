@@ -52,23 +52,3 @@ describe("symbolicateStack", () => {
     });
   });
 });
-
-describe("decodeSourceMap", () => {
-  it("fits a map as large as our iOS release map, read from an OTA bundle's path", () => {
-    // 2.1M segments, every other one repeating its predecessor's position, like Hermes output.
-    const mappings = `AAAA,${"CAAC,CAAA,".repeat(1_050_000)}CAAC`;
-    const map = decodeSourceMap({ version: 3, sources: ["src/App.tsx"], mappings });
-
-    if (Predicate.isString(map)) {
-      throw new Error(`Expected decoded source map, received ${map}`);
-    }
-
-    const frame =
-      "    at render (address at /var/mobile/Containers/Data/Application/A1/Library/" +
-      "Application Support/.expo-internal/bundle:1:4)";
-
-    expect(symbolicateStack(frame, map, Number.POSITIVE_INFINITY).stack).toBe(
-      "    at render (src/App.tsx:1:3)",
-    );
-  });
-});

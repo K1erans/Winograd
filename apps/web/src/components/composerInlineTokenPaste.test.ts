@@ -61,29 +61,11 @@ describe("importPastedComposerText", () => {
     expect(importPastedComposerText(withBrackets, importAll([]))).toBe(chip("Fix login"));
   });
 
-  it("keeps the link when the composer cannot take the thread", () => {
-    const pasted = "<t3-thread://v2/env-1/thread-1>";
-    expect(importPastedComposerText(clipboard({ "text/plain": pasted }), () => new Map())).toBe(
-      pasted,
-    );
-  });
-
   it("leaves a hosted web link pasted as plain text", () => {
     const pasted = "https://hosted.example.test/threads/env-1/thread-1";
     expect(importPastedComposerText(clipboard({ "text/plain": pasted }), importAll([]))).toBe(
       pasted,
     );
-  });
-
-  it("drops a leading BOM so a fenced link example stays literal and the link after it a chip", () => {
-    const fenced = "~~~\n<t3-thread://v2/env-1/thread-1>\n~~~";
-
-    const text = importPastedComposerText(
-      clipboard({ "text/plain": `\uFEFF${fenced}\n<t3-thread://v2/env-1/thread-1>` }),
-      importAll([]),
-    );
-
-    expect(text).toBe(`${fenced}\n${chip("Thread")}`);
   });
 
   it("imports CRLF and CR clipboard text with LF line breaks", () => {

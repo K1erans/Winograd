@@ -209,7 +209,14 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
         const matching = await readRefs(
           {
             environmentId,
-            input: { cwd, query: branch.slice(0, 256), cursor, includeMatchingRemoteRefs: true },
+            input: {
+              cwd,
+              query: branch.slice(0, 256),
+              cursor,
+              includeMatchingRemoteRefs: true,
+              // Only a refresh confirms a base created outside Winograd since the last listing.
+              refresh: cursor === undefined,
+            },
           },
           call,
         );
@@ -462,12 +469,12 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
 
   const autoEnvironmentLabel = automaticEnvironment
     ? draftThread?.loadBalancedEnvironmentId
-      ? gt("Auto balance")
+      ? gt`Auto balance`
       : loadBalancing.pending
-        ? gt("Checking machines…")
+        ? gt`Checking machines…`
         : loadBalancing.failed
-          ? gt("Auto balance unavailable")
-          : gt("Auto balance")
+          ? gt`Auto balance unavailable`
+          : gt`Auto balance`
     : undefined;
 
   const onEnvironmentChange = (nextEnvironmentId: EnvironmentId) => {
@@ -578,6 +585,7 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
         if (nextPrompt !== prompt) setPrompt(draftId, nextPrompt);
       }
 
+      const moved = changesProject(currentDraft, projectRef);
       carryRouteState(currentDraft, target.environmentId);
 
       if (activeProjectIsScratch) {
@@ -596,7 +604,7 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
         });
       }
 
-      seedDraftModelSelection(draftId, projectRef);
+      if (moved) seedDraftModelSelection(draftId, projectRef);
     };
 
     const finish = () => {

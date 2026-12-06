@@ -8,11 +8,13 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import {
+  GitRefName,
   NonNegativeInt,
   requireSettingsSecretLiteral,
   SettingsSecretUnresolvedError,
   SourceControlProviderKind,
   TrimmedNonEmptyString,
+  trimAsciiWhitespace,
   type ServerSettings,
   type SourceControlProviderAuth,
   type SourceControlProviderInfo,
@@ -310,7 +312,7 @@ const RawBitbucketRepositorySchema = Schema.Struct({
   mainbranch: Schema.optional(
     Schema.NullOr(
       Schema.Struct({
-        name: TrimmedNonEmptyString,
+        name: GitRefName,
       }),
     ),
   ),
@@ -322,7 +324,7 @@ const RawBitbucketBranchingModelSchema = Schema.Struct({
       branch: Schema.optional(
         Schema.NullOr(
           Schema.Struct({
-            name: Schema.optional(TrimmedNonEmptyString),
+            name: Schema.optional(GitRefName),
           }),
         ),
       ),
@@ -476,7 +478,7 @@ function requireRepositoryLocator(
 
 function parseBitbucketRemoteUrl(remoteUrl: string): BitbucketRepositoryLocator | null {
   const trimmed = remoteUrl.trim();
-  const scpMatch = /^[a-zA-Z0-9._-]+@[^:/]+:(.+)$/.exec(trimmed);
+  const scpMatch = /^[^-@/\\:\s][^/\\:\s]*@[^@:/]+:(.+)$/.exec(trimmed);
 
   if (scpMatch?.[1]) {
     return parseBitbucketRepositorySlug(scpMatch[1]);
@@ -516,7 +518,7 @@ function defaultChangeRequestTargetBranch(input: {
     return repositoryMainBranch;
   }
 
-  const developmentBranch = development.branch?.name?.trim() ?? development.name?.trim() ?? "";
+  const developmentBranch = trimAsciiWhitespace(development.branch?.name ?? development.name ?? "");
 
   if (developmentBranch.length === 0 || developmentBranch === "null") {
     return repositoryMainBranch;

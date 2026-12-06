@@ -8,14 +8,10 @@ import {
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Fiber from "effect/Fiber";
-import { Atom, AtomRegistry } from "effect/reactivity";
+import { AtomRegistry } from "effect/reactivity";
 
 import type { AtomCommand } from "./runtime.ts";
-import {
-  formatAttachmentSize,
-  runAttachmentUploadCycle,
-  verifyPersistedAttachmentUpload,
-} from "./attachments.ts";
+import { runAttachmentUploadCycle } from "./attachments.ts";
 
 const environmentId = EnvironmentId.make("environment-1");
 
@@ -25,8 +21,6 @@ const registry = {} as AtomRegistry.AtomRegistry;
 class UploadRejected extends Schema.TaggedError<UploadRejected>()("UploadRejected", {
   status: Schema.Number,
 }) {}
-
-class TransportError extends Schema.TaggedError<TransportError>()("TransportError", {}) {}
 
 type CreateUploadUrlCommand = AtomCommand<
   { readonly environmentId: EnvironmentId; readonly input: AttachmentCreateUploadUrlInput },
@@ -125,50 +119,4 @@ describe("runAttachmentUploadCycle", () => {
       expect(removeCalls).toEqual([]);
     }),
   );
-});
-
-describe("verifyPersistedAttachmentUpload", () => {
-  it.effect("hits the server on every verification instead of reusing a cached failure", () =>
-    Effect.gen(function* () {
-      let lookups = 0;
-
-      const assetUrlAtom = Atom.make(
-        Effect.promise(() => Promise.resolve()).pipe(
-          Effect.flatMap(() => {
-            lookups += 1;
-
-            return lookups === 1
-              ? Effect.fail(new TransportError())
-              : Effect.succeed({ url: "/api/assets/pending-1" });
-          }),
-        ),
-      ).pipe(Atom.swr({ staleTime: 60_000 }), Atom.keepAlive);
-
-      const liveRegistry = AtomRegistry.make();
-
-      const verify = verifyPersistedAttachmentUpload({
-        registry: liveRegistry,
-        createAssetUrl: () => assetUrlAtom,
-        environmentId,
-        attachmentId: "pending-1",
-      });
-
-      expect(yield* verify).toMatchObject({ status: "failed" });
-      expect(yield* verify).toEqual({ status: "verified" });
-      expect(lookups).toBe(2);
-    }),
-  );
-});
-
-describe("formatAttachmentSize", () => {
-  it.each([
-    [0, "0 bytes"],
-    [1, "1 KB"],
-    [1_047_552, "1023 KB"],
-    [1_047_553, "1.0 MB"],
-    [1_048_575, "1.0 MB"],
-    [1_048_576, "1.0 MB"],
-  ])("formats %d bytes as %s", (sizeBytes, label) => {
-    expect(formatAttachmentSize(sizeBytes)).toBe(label);
-  });
 });

@@ -51,7 +51,7 @@ export function useScheduledTaskDestinationLabel(
 
   if (environmentId === null || threadId === null) return m(NEW_THREAD_DESTINATION_LABEL);
 
-  return thread?.title.trim() || m(msg("Thread {id}", { id: threadId }));
+  return thread?.title.trim() || m(msg`Thread ${{ id: threadId }}`);
 }
 
 /** The form draft lives in an atom, so it survives while its native picker routes are on top. */

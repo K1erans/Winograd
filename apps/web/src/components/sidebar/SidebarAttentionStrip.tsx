@@ -12,9 +12,9 @@ const BADGE_CLASS_NAME = {
 } as const;
 
 const DOT_WORD = {
-  attention: msg("needs you", { $context: "project status in the sidebar attention strip" }),
-  failed: msg("failed", { $context: "project status in the sidebar attention strip" }),
-  unread: msg("done", { $context: "project status in the sidebar attention strip" }),
+  attention: msg({ context: "project status in the sidebar attention strip" })`needs you`,
+  failed: msg({ context: "project status in the sidebar attention strip" })`failed`,
+  unread: msg({ context: "project status in the sidebar attention strip" })`done`,
 } as const;
 
 export interface SidebarAttentionProject {
@@ -42,18 +42,14 @@ export function SidebarAttentionStrip(props: {
     <div
       data-testid="sidebar-attention-strip"
       role="group"
-      aria-label={gt("Projects that need a look")}
+      aria-label={gt`Projects that need a look`}
       className="flex min-w-0 items-center gap-0.5 overflow-hidden px-2 pt-1"
     >
       <span className="me-1 shrink-0 text-2xs text-sidebar-muted-foreground">
-        {gt("Needs a look")}
+        {gt`Needs a look`}
       </span>
       {props.projects.map((entry) => {
-        const label = gt("{project}, {status}: {thread}", {
-          project: entry.projectName,
-          status: m(DOT_WORD[entry.dot]),
-          thread: entry.threadTitle,
-        });
+        const label = gt`${{ project: entry.projectName }}, ${{ status: m(DOT_WORD[entry.dot]) }}: ${{ thread: entry.threadTitle }}`;
 
         return (
           <SharedTooltipTrigger

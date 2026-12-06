@@ -61,7 +61,7 @@ const foldRequest = async (
     throw new AndroidFoldError({
       message: Option.isSome(errorBody)
         ? errorBody.value.error
-        : m(msg("Fold command failed ({status}).", { status: response.status })),
+        : m(msg`Fold command failed (${{ status: response.status }}).`),
       status: response.status,
     });
   }

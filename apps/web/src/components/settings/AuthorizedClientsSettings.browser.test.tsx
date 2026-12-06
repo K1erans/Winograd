@@ -1,9 +1,11 @@
 import {
+  AuthStandardClientScopes,
   EnvironmentId,
   managedCapabilityDenial,
   type ManagedPolicySummary,
 } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
+import { userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { render } from "../../../test/render";
@@ -16,6 +18,7 @@ const state = vi.hoisted(() => ({
   // SAFETY: widens the empty initial value to the type the test assigns later.
   primaryEnvironmentId: null as string | null,
   policies: new Map<string, unknown>(),
+  createPairingCredential: vi.fn(),
 }));
 
 vi.mock(import("../../state/environments"), async (original) => ({
@@ -39,7 +42,12 @@ vi.mock(import("../../state/entities"), async (original) => ({
 vi.mock(import("../../state/use-atom-command"), async (original) => ({
   ...(await original()),
   // SAFETY: test double; the code under test only calls what this stub implements.
-  useAtomCommand: (() => vi.fn()) as never,
+  useAtomCommand: (() => state.createPairingCredential) as never,
+}));
+
+vi.mock(import("~/state/session"), async (original) => ({
+  ...(await original()),
+  readEnvironmentScope: (() => true) as never,
 }));
 
 const remoteClientsOff: ManagedPolicySummary = {
@@ -76,11 +84,30 @@ describe("AuthorizedClientsHeaderAction", () => {
     await expect.element(screen.getByRole("button", { name: "Create link" })).toBeDisabled();
   });
 
-  it("leaves pairing open on an unmanaged service when the primary is managed", async () => {
-    setup([[localId, remoteClientsOff]]);
-    await using screen = await renderHeader(serviceId);
+  it("creates the link when Enter is pressed in the client label field", async () => {
+    setup([]);
+    state.createPairingCredential.mockReset();
+    state.createPairingCredential.mockReturnValue(new Promise(() => {}));
 
-    await expect.element(screen.getByRole("button", { name: "Create link" })).toBeEnabled();
-    expect(screen.getByRole("group", { name: denial }).query()).toBeNull();
+    await using screen = await render(
+      <AuthorizedClientsHeaderAction
+        environmentId={localId}
+        onPairingLinkCreated={() => {}}
+        clientSessions={null}
+        isRevokingOtherClients={false}
+        onRevokeOtherClients={() => {}}
+        delegatableScopes={[...AuthStandardClientScopes]}
+      />,
+    );
+
+    await screen.getByRole("button", { name: "Create link" }).click();
+    const label = screen.getByPlaceholder("e.g. Living room iPad");
+    await expect.element(label).toHaveFocus();
+    await userEvent.keyboard("iPad{Enter}");
+
+    await vi.waitFor(() => expect(state.createPairingCredential).toHaveBeenCalledTimes(1));
+    expect(state.createPairingCredential).toHaveBeenCalledWith(
+      expect.objectContaining({ input: expect.objectContaining({ label: "iPad" }) }),
+    );
   });
 });

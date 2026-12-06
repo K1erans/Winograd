@@ -81,6 +81,7 @@ interface SerializedFile {
   readonly t: readonly SerializedRecord[];
   readonly mr: number;
   readonly mt?: readonly number[];
+  readonly fi?: string;
   readonly o: number;
   readonly gl: number;
   readonly gh: number;
@@ -145,32 +146,24 @@ function serializeFile(entry: CachedFile, tables: InternTables): SerializedFile 
           : ([] as const)),
   ];
 
-  return entry.malformedRecords.length === 0
-    ? {
-        s: entry.size,
-        m: entry.mtimeMs,
-        p: entry.provider,
-        r: entry.records.map(serializeRecord),
-        t: entry.tailRecords.map(serializeRecord),
-        mr: entry.malformedRecords.length,
-        o: entry.position.resumeOffset,
-        gl: entry.position.guardLength,
-        gh: entry.position.guardHash,
-        cs: entry.position.state,
-      }
-    : {
-        s: entry.size,
-        m: entry.mtimeMs,
-        p: entry.provider,
-        r: entry.records.map(serializeRecord),
-        t: entry.tailRecords.map(serializeRecord),
-        mr: entry.malformedRecords.length,
-        mt: entry.malformedRecords,
-        o: entry.position.resumeOffset,
-        gl: entry.position.guardLength,
-        gh: entry.position.guardHash,
-        cs: entry.position.state,
-      };
+  const serialized: Types.Mutable<SerializedFile> = {
+    s: entry.size,
+    m: entry.mtimeMs,
+    p: entry.provider,
+    r: entry.records.map(serializeRecord),
+    t: entry.tailRecords.map(serializeRecord),
+    mr: entry.malformedRecords.length,
+    o: entry.position.resumeOffset,
+    gl: entry.position.guardLength,
+    gh: entry.position.guardHash,
+    cs: entry.position.state,
+  };
+
+  if (entry.malformedRecords.length > 0) serialized.mt = entry.malformedRecords;
+
+  if (entry.position.fileId !== undefined) serialized.fi = entry.position.fileId;
+
+  return serialized;
 }
 
 /** Top-level fields saved beside the files, such as the sources the files were read from. */
@@ -251,28 +244,32 @@ export function decodeScanCache(
     provider: UsageProviderKind,
   ): UsageRecord[] | null => {
     const records: UsageRecord[] = [];
+    const isClaude = provider === "claude";
+    const isLegacyGrok = provider === "grok" && version < 17;
+    const supportsUnresolvedTier = version >= 7;
 
-    for (const row of rows) {
+    for (let i = 0; i < rows.length; i++) {
+      const row = rows[i];
+
       if (!isRecordArray(row) || row.length < 11) return null;
 
       // SAFETY: each field is checked below before the record is kept; a bad row rejects its file.
-      const [
-        timestampMs,
-        modelIndex,
-        sessionIndex,
-        uncached,
-        cached,
-        cacheCreation,
-        output,
-        reasoning,
-        dedupeKey,
-        reportedCostUsd,
-        speedIndex,
-        rateModelIndex,
-        unresolvedServiceTierTurnId,
-        cacheCreation1h = 0,
-        modelCalls = 1,
-      ] = row as SerializedRecord;
+      const fields = row as SerializedRecord;
+      const timestampMs = fields[0];
+      const modelIndex = fields[1];
+      const sessionIndex = fields[2];
+      const uncached = fields[3];
+      const cached = fields[4];
+      const cacheCreation = fields[5];
+      const output = fields[6];
+      const reasoning = fields[7];
+      const dedupeKey = fields[8];
+      const reportedCostUsd = fields[9];
+      const speedIndex = fields[10];
+      const rateModelIndex = fields[11];
+      const unresolvedServiceTierTurnId = fields[12];
+      const cacheCreation1h = fields.length > 13 && fields[13] !== undefined ? fields[13] : 0;
+      const modelCalls = fields.length > 14 && fields[14] !== undefined ? fields[14] : 1;
 
       const speed = Predicate.isNumber(speedIndex) ? SPEEDS[speedIndex] : undefined;
 
@@ -284,15 +281,21 @@ export function decodeScanCache(
         !Number.isFinite(timestampMs) ||
         model === undefined ||
         (unresolvedServiceTierTurnId != null && !Predicate.isString(unresolvedServiceTierTurnId)) ||
+        !Predicate.isNumber(cacheCreation1h) ||
         !Number.isFinite(cacheCreation1h) ||
         !Predicate.isNumber(modelCalls) ||
         !Number.isFinite(modelCalls) ||
         modelCalls < 0 ||
         (rateModelIndex != null && rateModel === undefined) ||
+        typeof uncached !== "number" ||
         !Number.isFinite(uncached) ||
+        typeof cached !== "number" ||
         !Number.isFinite(cached) ||
+        typeof cacheCreation !== "number" ||
         !Number.isFinite(cacheCreation) ||
+        typeof output !== "number" ||
         !Number.isFinite(output) ||
+        typeof reasoning !== "number" ||
         !Number.isFinite(reasoning) ||
         speed === undefined
       ) {
@@ -301,7 +304,7 @@ export function decodeScanCache(
 
       // Unchanged and deleted transcripts may only exist in the cache, so the
       // parser cannot remove their previously saved local placeholders.
-      if (provider === "claude" && model === CLAUDE_SYNTHETIC_MODEL) continue;
+      if (isClaude && model === CLAUDE_SYNTHETIC_MODEL) continue;
 
       const calls = Math.trunc(modelCalls);
 
@@ -322,8 +325,7 @@ export function decodeScanCache(
         dedupeKey: !Predicate.isString(dedupeKey)
           ? null
           : // Saved copies of moved transcripts must still match the re-parsed v17 key.
-            provider === "grok" &&
-              version < 17 &&
+            isLegacyGrok &&
               dedupeKey.endsWith(`:${model}`) &&
               !dedupeKey.endsWith(`:${timestampMs}:${model}`)
             ? `${dedupeKey.slice(0, -model.length)}${timestampMs}:${model}`
@@ -336,7 +338,7 @@ export function decodeScanCache(
 
       if (calls > 1) record.modelCalls = calls;
 
-      if (version >= 7 && unresolvedServiceTierTurnId != null) {
+      if (supportsUnresolvedTier && unresolvedServiceTierTurnId != null) {
         record.unresolvedServiceTierTurnId = unresolvedServiceTierTurnId;
       }
 
@@ -426,6 +428,7 @@ export function decodeScanCache(
       malformedRecords: malformedRecords ?? [],
       position: resumable
         ? {
+            ...(typeof entry.fi === "string" ? { fileId: entry.fi } : {}),
             resumeOffset: entry.o,
             guardLength: entry.gl,
             guardHash: entry.gh,
@@ -451,19 +454,6 @@ function makeStateValidators(
       ] as const;
     }),
   );
-}
-
-export function pruneScanCache(cache: ScanCache, retentionCutoffMs: number): number {
-  let removed = 0;
-
-  for (const [path, entry] of cache) {
-    if (entry.mtimeMs < retentionCutoffMs) {
-      cache.delete(path);
-      removed += 1;
-    }
-  }
-
-  return removed;
 }
 
 /** Pass only newline-terminated records: an unterminated tail can still change, so the aggregator merges it per scan. */

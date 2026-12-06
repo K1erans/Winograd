@@ -5,7 +5,12 @@ import { readWorkflowPane } from "../components/workflows/workflowPane.logic";
 import { WorkflowsPage, type WorkflowsSearch } from "../components/workflows/WorkflowsPage";
 import { Predicate, type Types } from "effect";
 
-const sliceParam = (value: string) => value.slice(0, splitsSurrogatePair(value, 200) ? 199 : 200);
+const sliceParam = (value: unknown) => {
+  if (!Predicate.isString(value)) return undefined;
+  const sliced = value.slice(0, splitsSurrogatePair(value, 200) ? 199 : 200);
+
+  return sliced.trim() ? sliced : undefined;
+};
 
 /** The address values this route reads, still unparsed. */
 interface WorkflowsSearchInput {
@@ -13,23 +18,32 @@ interface WorkflowsSearchInput {
   readonly run?: unknown;
   readonly pane?: unknown;
   readonly tab?: unknown;
+  readonly view?: unknown;
+  readonly detail?: unknown;
   readonly definitions?: unknown;
   readonly file?: unknown;
 }
 
 function validateWorkflowsSearch(raw: WorkflowsSearchInput): WorkflowsSearch {
-  const search: Types.Mutable<WorkflowsSearch> = {};
-
-  if (Predicate.isString(raw.env) && raw.env) search.env = sliceParam(raw.env);
-
-  if (Predicate.isString(raw.run) && raw.run) search.run = sliceParam(raw.run);
   const pane = readWorkflowPane(raw.pane, raw.tab);
-  search.pane = pane.pane;
-  search.tab = pane.tab;
+
+  const search: Types.Mutable<WorkflowsSearch> = {
+    // Always set so a number or blank in the URL cannot fall through from the unvalidated search.
+    env: sliceParam(raw.env),
+    run: sliceParam(raw.run),
+    pane: pane.pane,
+    tab: pane.tab,
+    // Kept whole: a cut name would open, and save over, a different file.
+    file: Predicate.isString(raw.file) && raw.file.trim() ? raw.file : undefined,
+  };
+
+  if (raw.view === "queue") {
+    search.view = "queue";
+
+    if (raw.detail === "run") search.detail = "run";
+  }
 
   if (raw.definitions === true || raw.definitions === "true") search.definitions = true;
-
-  if (Predicate.isString(raw.file) && raw.file) search.file = sliceParam(raw.file);
 
   return search;
 }

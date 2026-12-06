@@ -39,6 +39,17 @@ const isGitMetadataName = (segment: string) => {
   return name === ".GIT" || name === "GIT~1";
 };
 
+// Windows' native realpath fails with UNKNOWN on some FUSE drives (rclone over WinFsp)
+// whose files open fine; Node's JS realpath walks the path with lstat and resolves them.
+const realpathWithFallback = (target: string) =>
+  NodeFSP.realpath(target).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT" || error.code === "ENOTDIR") throw error;
+
+    return new Promise<string>((resolve, reject) =>
+      NodeFS.realpath(target, (cause, resolved) => (cause ? reject(cause) : resolve(resolved))),
+    );
+  });
+
 export class WorkspaceFileSystemOperationError extends Schema.TaggedError<WorkspaceFileSystemOperationError>()(
   "WorkspaceFileSystemOperationError",
   {
@@ -303,7 +314,7 @@ export const make = Effect.gen(function* () {
       const absolutePath = isNetworkPath(hostPath) ? path.resolve(hostPath) : hostPath;
 
       const realTargetPath = yield* Effect.tryPromise({
-        try: () => NodeFSP.realpath(absolutePath),
+        try: () => realpathWithFallback(absolutePath),
         catch: (cause) =>
           new WorkspaceFileSystemOperationError({
             workspaceRoot: input.cwd,
@@ -331,7 +342,7 @@ export const make = Effect.gen(function* () {
     });
 
     const realWorkspaceRoot = yield* Effect.tryPromise({
-      try: () => NodeFSP.realpath(path.resolve(input.cwd)),
+      try: () => realpathWithFallback(path.resolve(input.cwd)),
       catch: (cause) =>
         new WorkspaceFileSystemOperationError({
           workspaceRoot: input.cwd,
@@ -363,7 +374,7 @@ export const make = Effect.gen(function* () {
           try {
             return {
               realTargetPath: path.join(
-                await NodeFSP.realpath(candidate),
+                await realpathWithFallback(candidate),
                 path.relative(candidate, target.absolutePath),
               ),
               exists: candidate === target.absolutePath,
@@ -536,15 +547,17 @@ export const make = Effect.gen(function* () {
             catch: binaryFileError,
           });
 
+          const byteLength = truncated ? stat.size : offset;
+
           return target.outsideRoot
             ? {
                 relativePath: target.relativePath,
                 contents,
-                byteLength: stat.size,
+                byteLength,
                 truncated,
                 readOnly: true,
               }
-            : { relativePath: target.relativePath, contents, byteLength: stat.size, truncated };
+            : { relativePath: target.relativePath, contents, byteLength, truncated };
         }),
       (handle) =>
         handle === null

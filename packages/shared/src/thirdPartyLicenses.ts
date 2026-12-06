@@ -1,5 +1,5 @@
 import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 import { Predicate } from "effect";
 
 export interface ThirdPartyLicenseEntry {
@@ -33,11 +33,9 @@ function isHttpUrl(value: unknown): value is string {
   }
 }
 
-function decodeEntry<T>(value: T, index: number, resolve: MFunctionType): ThirdPartyLicenseEntry {
+function decodeEntry<T>(value: T, index: number, resolve: M): ThirdPartyLicenseEntry {
   if (!Predicate.isObject(value)) {
-    throw new Error(
-      resolve(msg("License entry {number} is not an object.", { number: String(index + 1) })),
-    );
+    throw new Error(resolve(msg`License entry ${{ number: String(index + 1) }} is not an object.`));
   }
 
   if (
@@ -51,7 +49,7 @@ function decodeEntry<T>(value: T, index: number, resolve: MFunctionType): ThirdP
     (value.version !== null && !Predicate.isString(value.version))
   ) {
     throw new Error(
-      resolve(msg("License entry {number} has an invalid shape.", { number: String(index + 1) })),
+      resolve(msg`License entry ${{ number: String(index + 1) }} has an invalid shape.`),
     );
   }
 
@@ -68,7 +66,7 @@ function decodeEntry<T>(value: T, index: number, resolve: MFunctionType): ThirdP
 
 export function decodeThirdPartyLicenseManifest<T>(
   value: T,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): ThirdPartyLicenseManifest {
   if (!Predicate.isObject(value) || value.schemaVersion !== 1 || !Array.isArray(value.entries)) {
     throw new Error(resolve(msg("The open-source license manifest has an unsupported format.")));
@@ -82,7 +80,7 @@ export function decodeThirdPartyLicenseManifest<T>(
 
     if (entryKeys.has(key)) {
       throw new Error(
-        resolve(msg("The open-source license manifest contains a duplicate entry: {key}", { key })),
+        resolve(msg`The open-source license manifest contains a duplicate entry: ${{ key }}`),
       );
     }
 
@@ -98,6 +96,7 @@ export function decodeThirdPartyLicenseManifest<T>(
 export function filterThirdPartyLicenseEntries(
   entries: ReadonlyArray<ThirdPartyLicenseEntry>,
   query: string,
+  resolve: M = mFallback,
 ): ReadonlyArray<ThirdPartyLicenseEntry> {
   const terms = query
     .trim()
@@ -108,7 +107,13 @@ export function filterThirdPartyLicenseEntries(
   if (terms.length === 0) return entries;
 
   return entries.filter((entry) => {
-    const searchable = [entry.name, entry.version, entry.license, ...entry.bundles]
+    const searchable = [
+      entry.name,
+      entry.version,
+      entry.license,
+      ...entry.bundles,
+      formatLicenseBundles(entry.bundles, resolve),
+    ]
       .filter((value): value is string => value !== null)
       .join(" ")
       .toLowerCase();
@@ -130,7 +135,7 @@ const BUNDLE_LABELS: ReadonlyMap<string, string> = new Map([
 
 export function formatLicenseBundles(
   bundles: ReadonlyArray<string>,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): string {
   return bundles
     .map((bundle) => {

@@ -12,6 +12,7 @@ import packageJson from "./package.json" with { type: "json" };
 import { WeightedShardSequencer } from "./src/testUtils/weightedShardSequencer.ts";
 
 // NSIS install time tracks file count, not bytes.
+import { cliAssets } from "../../scripts/lib/cli-assets.ts";
 import {
   isExternalCliDependency,
   shouldBundleCliDependency,
@@ -150,8 +151,8 @@ const packConfig: PackUserConfig = {
   },
 };
 
-// SEA can only resolve built-ins; keep dynamic imports inside each emitted module.
-if (packExecutable) packConfig.outputOptions = { codeSplitting: false };
+// The SEA main can only resolve built-ins; bin.ts serves the CLI's chunks from SEA assets.
+if (packBootstrap) packConfig.outputOptions = { codeSplitting: false };
 
 if (packMode === "1") {
   const exe: Exclude<NonNullable<PackUserConfig["exe"]>, boolean> = {
@@ -162,7 +163,7 @@ if (packMode === "1") {
       useCodeCache: false,
       // The bootstrap loads the embedded CLI with require(esm).
       execArgv: ["--require-module"],
-      assets: { "binMain.mjs": NodePath.join(cliAssetDir, "binMain.mjs") },
+      assets: cliAssets(cliAssetDir),
     },
   };
 

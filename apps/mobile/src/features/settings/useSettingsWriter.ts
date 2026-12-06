@@ -41,17 +41,14 @@ export function useSettingsWriter() {
 
         const error = squashAtomCommandFailure(result);
 
-        return gt("{environment}: {error}", {
-          environment: label,
-          error: error instanceof Error ? error.message : String(error),
-        });
+        return gt`${{ environment: label }}: ${{ error: error instanceof Error ? error.message : String(error) }}`;
       }),
     );
 
     const failures = outcomes.filter((outcome) => outcome !== null);
 
     if (failures.length > 0) {
-      Dialog.alert(gt("Could not save settings"), failures.join("\n\n"));
+      Dialog.alert(gt`Could not save settings`, failures.join("\n\n"));
     }
   };
 }

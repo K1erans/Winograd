@@ -27,7 +27,7 @@ export function SidebarNavMenu(props: {
   const gt = useGT();
 
   return (
-    <nav aria-label={gt("Sidebar menu")} className="flex flex-col gap-px">
+    <nav aria-label={gt`Sidebar menu`} className="flex flex-col gap-px">
       <SharedTooltipTrigger
         side="right"
         label={props.newThread.tooltip}
@@ -42,7 +42,7 @@ export function SidebarNavMenu(props: {
         }
       >
         <PlusIcon aria-hidden className={ICON_CLASS_NAME} />
-        <span className="min-w-0 flex-1 truncate">{gt("New", { $context: "new thread" })}</span>
+        <span className="min-w-0 flex-1 truncate">{gt({ context: "new thread" })`New`}</span>
         {props.newThread.shortcutLabel ? <Kbd>{props.newThread.shortcutLabel}</Kbd> : null}
       </SharedTooltipTrigger>
       <button
@@ -53,9 +53,7 @@ export function SidebarNavMenu(props: {
         className={cn(ROW_CLASS_NAME, props.projectsActive && "bg-sidebar-row-selected")}
       >
         <FoldersIcon aria-hidden className={ICON_CLASS_NAME} />
-        <span className="min-w-0 flex-1 truncate">
-          {gt("Projects", { $context: "sidebar menu" })}
-        </span>
+        <span className="min-w-0 flex-1 truncate">{gt({ context: "sidebar menu" })`Projects`}</span>
       </button>
       <button
         type="button"
@@ -66,7 +64,7 @@ export function SidebarNavMenu(props: {
       >
         <ClockIcon aria-hidden className={ICON_CLASS_NAME} />
         <span className="min-w-0 flex-1 truncate">
-          {gt("Scheduled", { $context: "sidebar menu" })}
+          {gt({ context: "sidebar menu" })`Scheduled`}
         </span>
       </button>
     </nav>

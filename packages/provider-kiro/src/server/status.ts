@@ -352,7 +352,7 @@ interface MutableKiroAgentChoice {
  * opening a session. The template reads no workspace, so a project's
  * `.kiro/agents` are not offered.
  */
-export function kiroAgentDescriptor(
+function kiroAgentDescriptor(
   template: KiroConfigTemplateInput,
 ): ProviderOptionDescriptor | undefined {
   const decoded = Option.getOrUndefined(decodeKiroConfigTemplate(template));

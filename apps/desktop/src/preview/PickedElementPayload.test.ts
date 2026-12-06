@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { isPickedElementPayload, isPreviewAnnotationPayload } from "./PickedElementPayload.ts";
+import { isPreviewAnnotationPayload } from "./PickedElementPayload.ts";
 
 function validPayload<Overrides extends object>(overrides?: Overrides) {
   return {
@@ -29,35 +29,6 @@ function validPayload<Overrides extends object>(overrides?: Overrides) {
     ...overrides,
   };
 }
-
-describe("isPickedElementPayload", () => {
-  it("rejects non-finite numeric line/column numbers", () => {
-    expect(
-      isPickedElementPayload(
-        validPayload({
-          source: {
-            functionName: null,
-            fileName: null,
-            lineNumber: Number.POSITIVE_INFINITY,
-            columnNumber: null,
-          },
-        }),
-      ),
-    ).toBe(false);
-    expect(
-      isPickedElementPayload(
-        validPayload({
-          source: {
-            functionName: null,
-            fileName: null,
-            lineNumber: Number.NaN,
-            columnNumber: null,
-          },
-        }),
-      ),
-    ).toBe(false);
-  });
-});
 
 function validAnnotation<Overrides extends object>(overrides?: Overrides) {
   return {

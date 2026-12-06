@@ -12,7 +12,7 @@ import { createCanvasFrameSink, type DeviceFrameSink } from "./frame.ts";
 import { type DeviceHubAccess, withDeviceHubQuery } from "./hubAccess.ts";
 import type { DevicePlatform } from "@t3tools/contracts";
 import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 import { Predicate, Match } from "effect";
 
 export type DeviceStreamStatus = "connecting" | "streaming" | "error";
@@ -89,8 +89,7 @@ const decodeLeaseEnd = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Struct({ reason: Schema.String })),
 );
 
-const leaseEnded = (reason: string, resolve: MFunctionType) =>
-  resolve(msg("Device lease ended: {reason}", { reason }));
+const leaseEnded = (reason: string, resolve: M) => resolve(msg`Device lease ended: ${{ reason }}`);
 
 const decodeTransportLocked = Schema.decodeUnknownOption(
   Schema.Struct({
@@ -482,7 +481,7 @@ export function createDeviceStreamClient(
   target: DeviceStreamTarget,
   output: HTMLCanvasElement | DeviceFrameSink,
   events: DeviceStreamEvents,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): DeviceStreamClient {
   const { access, platform, deviceId } = target;
   const sink = "present" in output ? output : createCanvasFrameSink(output);
@@ -757,7 +756,7 @@ export function createDeviceStreamClient(
 
     if (!support.supported) {
       if (platform === "android")
-        fail(resolve(msg("This browser cannot decode {codec}.", { codec: config.codec })));
+        fail(resolve(msg`This browser cannot decode ${{ codec: config.codec }}.`));
 
       return false;
     }
@@ -770,7 +769,7 @@ export function createDeviceStreamClient(
     } catch (cause) {
       if (platform === "android")
         // SAFETY: VideoDecoder construction and configure() only throw DOMException or TypeError.
-        fail(resolve(msg("Video decoder: {message}", { message: (cause as Error).message })));
+        fail(resolve(msg`Video decoder: ${{ message: (cause as Error).message }}`));
 
       return false;
     }
@@ -958,18 +957,14 @@ export function createDeviceStreamClient(
                   setStatus(
                     "error",
                     resolve(
-                      msg("This browser cannot decode this device's {codec} stream.", {
-                        codec: avcCodecString(chunk.payload),
-                      }),
+                      msg`This browser cannot decode this device's ${{ codec: avcCodecString(chunk.payload) }} stream.`,
                     ),
                   );
                 else if (target.videoOnly)
                   setStatus(
                     "error",
                     resolve(
-                      msg("This browser cannot decode the Duo panel's {codec} stream.", {
-                        codec: avcCodecString(chunk.payload),
-                      }),
+                      msg`This browser cannot decode the Duo panel's ${{ codec: avcCodecString(chunk.payload) }} stream.`,
                     ),
                   );
                 else fallBackToMjpeg();
@@ -1259,9 +1254,7 @@ export function createDeviceStreamClient(
         if (mjpegIfWebRtcStalls && response.status !== 409) return webRtcToMjpeg();
 
         return retry(
-          resolve(
-            msg("Device stream offer failed ({status}). Retrying…", { status: response.status }),
-          ),
+          resolve(msg`Device stream offer failed (${{ status: response.status }}). Retrying…`),
         );
       }
 
@@ -1474,7 +1467,7 @@ export function createDeviceStreamClient(
       if (event.code === 4001)
         return fail(
           leaseEnded(
-            event.reason || resolve(msg("ended", { $context: "device lease end reason" })),
+            event.reason || resolve(msg({ context: "device lease end reason" })`ended`),
             resolve,
           ),
         );

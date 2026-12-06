@@ -9,6 +9,17 @@ export interface MarkdownImageDisplaySize {
   readonly height: number;
 }
 
+const SVG_ABSOLUTE_UNIT_TO_PX: Readonly<Record<string, number>> = {
+  "": 1,
+  px: 1,
+  in: 96,
+  cm: 96 / 2.54,
+  mm: 96 / 25.4,
+  q: 96 / 101.6,
+  pt: 96 / 72,
+  pc: 16,
+};
+
 /** SVG percentages need a viewport; use the intrinsic viewBox in that case. */
 type SvgProps = JsxAST["props"];
 
@@ -16,9 +27,15 @@ export function resolveSvgImageSize(props: SvgProps) {
   const dimension = (value: SvgProps[string]) => {
     if (Predicate.isNumber(value)) return value;
 
-    if (!Predicate.isString(value) || !/^\s*\d+(?:\.\d+)?(?:px)?\s*$/.test(value)) return NaN;
+    if (!Predicate.isString(value)) return NaN;
 
-    return Number.parseFloat(value);
+    const match = /^\s*(\+?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?)(px|in|cm|mm|q|pt|pc)?\s*$/i.exec(
+      value,
+    );
+
+    if (!match) return NaN;
+
+    return Number.parseFloat(match[1]!) * SVG_ABSOLUTE_UNIT_TO_PX[(match[2] ?? "").toLowerCase()]!;
   };
 
   const width = dimension(props.width);
@@ -41,8 +58,16 @@ export function resolveSvgImageSize(props: SvgProps) {
     viewBox[3]! <= 0
   )
     return null;
+  const viewBoxWidth = viewBox[2]!;
+  const viewBoxHeight = viewBox[3]!;
 
-  return { width: viewBox[2]!, height: viewBox[3]! };
+  if (Number.isFinite(width) && width > 0)
+    return { width, height: (width * viewBoxHeight) / viewBoxWidth };
+
+  if (Number.isFinite(height) && height > 0)
+    return { width: (height * viewBoxWidth) / viewBoxHeight, height };
+
+  return { width: viewBoxWidth, height: viewBoxHeight };
 }
 
 export function resolveMarkdownImageDisplaySize(input: {

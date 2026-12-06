@@ -10,6 +10,7 @@ import {
   pairVsCodeThemes,
   parseVsCodeThemeFile,
   resolveThemeLabelCollisions,
+  truncateThemeName,
 } from "./vscodeThemeImport";
 import { Predicate } from "effect";
 import type * as Schema from "effect/Schema";
@@ -28,6 +29,7 @@ const MAX_THEMES_PER_EXTENSION = 40;
 const MAX_INCLUDE_DEPTH = 8;
 const MAX_PACKAGE_PATH_LENGTH = 1_024;
 const MAX_COLOR_VALUE_LENGTH = 128;
+const MAX_TOKEN_COLOR_RULES = 2_000;
 const MAX_RESOLVED_THEME_FILES = MAX_THEMES_PER_EXTENSION * MAX_INCLUDE_DEPTH;
 
 const SUPPORTED_LICENSES = new Set([
@@ -69,6 +71,7 @@ const USED_WORKBENCH_COLORS = new Set([
   "errorForeground",
   "focusBorder",
   "foreground",
+  "input.background",
   "input.border",
   "input.placeholderForeground",
   "list.activeSelectionBackground",
@@ -114,7 +117,12 @@ export type OpenVsxThemeSearchOptions = {
   sortBy?: OpenVsxThemeSort;
 };
 
-type SanitizedThemeObject = { include?: string; colors: Record<string, string> };
+interface SanitizedThemeObject {
+  include?: string;
+  colors: Record<string, string>;
+  /** Inline TextMate rules, or the package path of a separate TextMate theme holding them. */
+  tokenColors?: ReadonlyArray<Schema.Json> | string;
+}
 
 function isRecord(value: Schema.Json | undefined): value is Schema.JsonObject {
   return Predicate.isObject(value);
@@ -373,7 +381,7 @@ function parseJsoncObject(source: string, description: string): Schema.JsonObjec
   const value: Schema.Json | undefined = parse(source, errors, { allowTrailingComma: true });
 
   if (errors.length > 0 || !isRecord(value))
-    throw new Error(m(msg("{description} is not valid JSON.", { description })));
+    throw new Error(m(msg`${{ description }} is not valid JSON.`));
 
   return value;
 }
@@ -393,7 +401,65 @@ function sanitizeThemeObject(value: Schema.JsonObject): SanitizedThemeObject {
     }
   }
 
-  return Predicate.isString(value.include) ? { include: value.include, colors } : { colors };
+  const sanitized: SanitizedThemeObject = { colors };
+
+  if (Predicate.isString(value.include)) sanitized.include = value.include;
+
+  if (Array.isArray(value.tokenColors)) {
+    sanitized.tokenColors = value.tokenColors.slice(0, MAX_TOKEN_COLOR_RULES);
+  } else if (Predicate.isString(value.tokenColors) && value.tokenColors.trim()) {
+    sanitized.tokenColors = value.tokenColors;
+  }
+
+  return sanitized;
+}
+
+function plistValue(element: Element): Schema.Json | undefined {
+  const children = [...element.children];
+
+  switch (element.tagName) {
+    case "dict": {
+      const entries: Record<string, Schema.Json> = {};
+
+      for (let index = 0; index + 1 < children.length; index += 2) {
+        const key = children[index]!;
+        const entry = key.tagName === "key" ? plistValue(children[index + 1]!) : undefined;
+
+        if (entry !== undefined) entries[key.textContent ?? ""] = entry;
+      }
+
+      return entries;
+    }
+
+    case "array":
+      return children.flatMap((child) => {
+        const entry = plistValue(child);
+
+        return entry === undefined ? [] : [entry];
+      });
+    case "string":
+      return element.textContent ?? "";
+    default:
+      return undefined;
+  }
+}
+
+function parseTextMateTokenColors(source: string): ReadonlyArray<Schema.Json> {
+  const document = new DOMParser().parseFromString(source, "application/xml");
+
+  const root = document.querySelector("parsererror")
+    ? null
+    : document.documentElement.tagName === "plist"
+      ? document.documentElement.firstElementChild
+      : null;
+
+  const theme = root ? plistValue(root) : null;
+
+  if (!isRecord(theme) || !Array.isArray(theme.settings)) {
+    throw new Error("not a TextMate theme");
+  }
+
+  return theme.settings.slice(0, MAX_TOKEN_COLOR_RULES);
 }
 
 function normalizePackagePath(path: string, relativeTo = "extension/"): string {
@@ -563,17 +629,14 @@ async function readZipText(
   // SAFETY: JSZip objects carry these internal fields at runtime; each is optional and checked.
   const file = zip.file(path) as InspectableZipObject | null;
 
-  if (!file)
-    throw new Error(
-      m(msg("{description} is missing from the extension package.", { description })),
-    );
+  if (!file) throw new Error(m(msg`${{ description }} is missing from the extension package.`));
 
   if (!Predicate.isNumber(file._data?.uncompressedSize) || !file.internalStream) {
-    throw new Error(m(msg("{description} has unreadable size metadata.", { description })));
+    throw new Error(m(msg`${{ description }} has unreadable size metadata.`));
   }
 
   if (file._data.uncompressedSize > MAX_THEME_BYTES) {
-    throw new Error(m(msg("{description} is too large.", { description })));
+    throw new Error(m(msg`${{ description }} is too large.`));
   }
 
   return new Promise((resolve, reject) => {
@@ -601,7 +664,7 @@ async function readZipText(
           settled = true;
           stream.pause();
           cleanup();
-          reject(new Error(m(msg("{description} is too large.", { description }))));
+          reject(new Error(m(msg`${{ description }} is too large.`)));
 
           return;
         }
@@ -636,6 +699,7 @@ async function loadThemeObject(
   zip: JSZip,
   path: string,
   cache: Map<string, SanitizedThemeObject>,
+  textMateCache: Map<string, ReadonlyArray<Schema.Json>>,
   budget: { files: number },
   ancestors: ReadonlySet<string> = new Set(),
   signal?: AbortSignal,
@@ -659,6 +723,40 @@ async function loadThemeObject(
     parseJsoncObject(await readZipText(zip, path, path, signal), path),
   );
 
+  if (Predicate.isString(value.tokenColors)) {
+    const tokenColorsPath = normalizePackagePath(value.tokenColors, path);
+    let tokenColors = textMateCache.get(tokenColorsPath);
+
+    if (!tokenColors) {
+      budget.files += 1;
+
+      if (budget.files > MAX_RESOLVED_THEME_FILES) {
+        throw new Error(m(msg("That extension references too many theme files.")));
+      }
+
+      tokenColors = parseTextMateTokenColors(
+        await readZipText(zip, tokenColorsPath, tokenColorsPath, signal),
+      );
+      textMateCache.set(tokenColorsPath, tokenColors);
+    }
+
+    value.tokenColors = tokenColors;
+
+    // VS Code turns a token file's unscoped rule into this file's editor foreground.
+    const defaultForeground = tokenColors.findLast(
+      (rule) => isRecord(rule) && !rule.scope && isRecord(rule.settings),
+    );
+
+    const foreground =
+      isRecord(defaultForeground) && isRecord(defaultForeground.settings)
+        ? defaultForeground.settings.foreground
+        : undefined;
+
+    if (Predicate.isString(foreground) && foreground.length <= MAX_COLOR_VALUE_LENGTH) {
+      value.colors = { ...value.colors, "editor.foreground": foreground };
+    }
+  }
+
   if (!Predicate.isString(value.include)) {
     cache.set(path, value);
 
@@ -668,12 +766,25 @@ async function loadThemeObject(
   const includePath = normalizePackagePath(value.include, path);
   const nextAncestors = new Set(ancestors);
   nextAncestors.add(path);
-  const base = await loadThemeObject(zip, includePath, cache, budget, nextAncestors, signal);
+
+  const base = await loadThemeObject(
+    zip,
+    includePath,
+    cache,
+    textMateCache,
+    budget,
+    nextAncestors,
+    signal,
+  );
 
   const resolved = {
     ...base,
     ...value,
     colors: { ...base.colors, ...value.colors },
+    // Later rules win ties, so the including theme's rules follow its base's.
+    tokenColors: [base.tokenColors, value.tokenColors].flatMap((rules) =>
+      rules === undefined || Predicate.isString(rules) ? [] : rules,
+    ),
   };
 
   cache.set(path, resolved);
@@ -852,6 +963,7 @@ export async function importOpenVsxThemeExtension(
   const parsed: Array<{ theme: ThemeDefinition; sourceName: string; sourcePath: string }> = [];
   const failures: string[] = [];
   const themeCache = new Map<string, SanitizedThemeObject>();
+  const textMateCache = new Map<string, ReadonlyArray<Schema.Json>>();
   const themeBudget = { files: 0 };
 
   for (const contribution of contributions) {
@@ -869,6 +981,7 @@ export async function importOpenVsxThemeExtension(
         zip,
         path,
         themeCache,
+        textMateCache,
         themeBudget,
         new Set(),
         signal,
@@ -937,7 +1050,7 @@ export async function importOpenVsxThemeExtension(
 
   const collection = {
     id: extension.collectionId,
-    label: extension.name.slice(0, 48),
+    label: truncateThemeName(extension.name).trim() || extension.collectionId.slice(0, 48),
   };
 
   return themes.map((theme) => ({ ...theme, collection }));

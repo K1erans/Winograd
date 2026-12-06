@@ -196,6 +196,14 @@ function providerLogPath(directory: string, prefix: string, threadSegment: strin
   return NodePath.join(directory, `${prefix}${threadSegment}.log`);
 }
 
+export function providerThreadLogPath(providerEventLogPath: string, threadId: string): string {
+  return providerLogPath(
+    NodePath.dirname(providerEventLogPath),
+    providerLogPrefix(providerEventLogPath),
+    resolveThreadSegment(threadId),
+  );
+}
+
 export function shouldPersistProviderEvent<Event>(
   stream: EventNdjsonStream,
   event: Event,
@@ -454,7 +462,7 @@ export function boundProviderEventForLogging<Event>(event: Event): Event | Provi
   return summarizeProviderEvent(event);
 }
 
-export const writeBatchedMessages = Effect.fnUntraced(function* (
+const writeBatchedMessages = Effect.fnUntraced(function* (
   sink: AsyncFileSink,
   records: ReadonlyArray<PendingRecord>,
   maxBytes: number,

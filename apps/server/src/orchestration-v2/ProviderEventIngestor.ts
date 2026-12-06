@@ -750,6 +750,7 @@ export const layer: Layer.Layer<
 
               if (
                 item?.type !== "user_message" ||
+                item.runId !== input.event.runId ||
                 item.status === input.event.status ||
                 (item.status !== "pending" && item.status !== "completed")
               ) {
@@ -920,16 +921,26 @@ export const layer: Layer.Layer<
             }
 
             if (input.writeIfRunCurrent === undefined) {
+              const update = events[0];
+
+              const writeInput: Types.Mutable<Parameters<typeof eventSink.write>[0]> = {
+                guardPendingUserInputCancellations: true,
+                events,
+              };
+
+              if (input.commandId !== undefined) writeInput.commandId = input.commandId;
+
+              if (
+                input.event.type === "steer.updated" &&
+                input.event.status === "completed" &&
+                input.event.atPromptStart &&
+                update?.type === "turn-item.updated"
+              ) {
+                writeInput.moveTurnItemToEnd = update.payload.id;
+              }
+
               return yield* eventSink
-                .write(
-                  input.commandId === undefined
-                    ? { guardPendingUserInputCancellations: true, events }
-                    : {
-                        guardPendingUserInputCancellations: true,
-                        commandId: input.commandId,
-                        events,
-                      },
-                )
+                .write(writeInput)
                 .pipe(retryLockTimeout, Effect.mapError(mapWriteError));
             }
 

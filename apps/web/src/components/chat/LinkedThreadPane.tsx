@@ -4,7 +4,7 @@ import type { ScopedThreadRef } from "@t3tools/contracts";
 import { Match } from "effect";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { EyeIcon, PlugIcon } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useEffect, useEffectEvent, useState, type ReactNode } from "react";
 
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { type LinkedThreadSurface, linkedThreadTitle } from "../../linkedThreadSurface";
@@ -59,8 +59,8 @@ function LinkedThreadComposer(props: {
               </ReadOnlyComposerLead>
               <ReadOnlyComposerStatus role="status">
                 {props.working
-                  ? gt("On {label} via {via} · Working", { label, via })
-                  : gt("On {label} via {via}", { label, via })}
+                  ? gt`On ${{ label }} via ${{ via }} · Working`
+                  : gt`On ${{ label }} via ${{ via }}`}
               </ReadOnlyComposerStatus>
             </ReadOnlyComposerBar>
           </div>
@@ -69,6 +69,9 @@ function LinkedThreadComposer(props: {
     </div>
   );
 }
+
+/** Environments an unasked connect was tried for; a failed one waits for the button after that. */
+const autoConnectTried = new Set<string>();
 
 const NO_ATTACHMENT_URLS: ReadonlyMap<string, string> = new Map();
 const noAttachmentUrls = () => NO_ATTACHMENT_URLS;
@@ -87,11 +90,13 @@ export function LinkedThread(props: {
   readonly visible: boolean;
   /** What sits above the timeline on the main screen; a tab already names the thread. */
   readonly renderHeader?: (title: string) => ReactNode;
+  /** Connect once without being asked; what it cannot do alone is left to the button. */
+  readonly autoConnect?: boolean;
 }) {
   const { surface, panelRef } = props;
   const gt = useGT();
   const m = useMessages();
-  const via = useEnvironment(surface.viaEnvironmentId)?.label ?? gt("this environment");
+  const via = useEnvironment(surface.viaEnvironmentId)?.label ?? gt`this environment`;
   const { view, error, retry } = useLinkedThreadView(panelRef, surface, props.visible);
   const [turnItemSource] = useState(() => linkedThreadItemSource(surface));
   const label = surface.label;
@@ -100,14 +105,23 @@ export function LinkedThread(props: {
   const connectState = connection.state;
   const connecting = connectState.phase === "connecting";
 
+  const autoConnect = useEffectEvent(() => {
+    if (props.autoConnect !== true || autoConnectTried.has(surface.environmentId)) return;
+    autoConnectTried.add(surface.environmentId);
+    void connection.connect({ unasked: true });
+  });
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pairing starts a network exchange with another machine, once when a moved thread opens
+  useEffect(() => autoConnect(), []);
+
   const connect = async () => {
     const outcome = await connection.connect();
 
     if (outcome.type === "connected") {
       toastManager.add({
         type: "success",
-        title: gt("Connected to {label}", { label }),
-        description: gt("This device is paired with it and can use its threads."),
+        title: gt`Connected to ${{ label }}`,
+        description: gt`This device is paired with it and can use its threads.`,
       });
     }
   };
@@ -117,23 +131,21 @@ export function LinkedThread(props: {
       id: "connecting",
       variant: "info",
       icon: <Spinner size="sm" />,
-      title: gt("Connecting to {label}…", { label }),
+      title: gt`Connecting to ${{ label }}…`,
     })),
     Match.when({ phase: "unreachable" }, (unreachable): ComposerBannerStackItem => ({
       id: "unreachable",
       variant: "warning",
       icon: <PlugIcon />,
-      title: gt("{label} is not reachable from this device", { label: unreachable.label }),
-      description: gt(
-        "Join a network it is on, such as its Tailscale network, and try again. You can keep reading here.",
-      ),
+      title: gt`${{ label: unreachable.label }} is not reachable from this device`,
+      description: gt`Join a network it is on, such as its Tailscale network, and try again. You can keep reading here.`,
     })),
     Match.when({ phase: "manual" }, (manual): ComposerBannerStackItem => ({
       id: "manual",
       variant: "info",
       icon: <PlugIcon />,
-      title: gt("{label} needs a pairing code", { label: manual.prefill.label }),
-      description: gt("Create one on it, then add it to this device as an environment."),
+      title: gt`${{ label: manual.prefill.label }} needs a pairing code`,
+      description: gt`Create one on it, then add it to this device as an environment.`,
       actions: (
         <Button size="xs" variant="ghost" onClick={() => connection.addWithCode(manual.prefill)}>
           <T>Enter code</T>
@@ -165,7 +177,7 @@ export function LinkedThread(props: {
   // A file or visual lives on the linked environment, which this client has no way to ask.
   const renderHtmlRender = useStableCallback(() => (
     <p className="chat-content-lane text-xs text-muted-foreground">
-      {gt("Open this thread on {label} to see this visual.", { label })}
+      {gt`Open this thread on ${{ label }} to see this visual.`}
     </p>
   ));
 
@@ -177,7 +189,7 @@ export function LinkedThread(props: {
       : {
           hasMoreHistory: true,
           loading: view.history.loading,
-          error: view.history.failed ? gt("Could not load earlier turns. Try again.") : null,
+          error: view.history.failed ? gt`Could not load earlier turns. Try again.` : null,
           onLoadEarlier: view.loadEarlier,
         };
 
@@ -258,7 +270,7 @@ export function LinkedThread(props: {
       {props.renderHeader?.(
         linkedThreadTitle(
           { title: projection?.thread.title || surface.title },
-          gt("Thread on {label}", { label }),
+          gt`Thread on ${{ label }}`,
         ),
       )}
       {props.renderHeader ? <WorkspaceFrame>{body}</WorkspaceFrame> : body}

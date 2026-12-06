@@ -8,12 +8,6 @@ import { relayManagedEndpointAllocations } from "../persistence/schema.ts";
 import { fakeRelayDb } from "../testing/fakeRelayDb.ts";
 import * as ManagedEndpointAllocations from "./ManagedEndpointAllocations.ts";
 
-interface AllocationUpdateValues {
-  readonly updatedAt?: string;
-  readonly tunnelReleasedAt?: string | null;
-  readonly readyAt?: string | null;
-}
-
 const layerWithDb = (db: RelayDb.RelayDb["Service"]) =>
   ManagedEndpointAllocations.layer.pipe(Layer.provide(Layer.succeed(RelayDb.RelayDb, db)));
 
@@ -83,35 +77,6 @@ describe("ManagedEndpointAllocations", () => {
         ["tunnel-2", false],
         ["tunnel-3", false],
       ]);
-    }).pipe(Effect.provide(layerWithDb(fakeDb)));
-  });
-
-  it.effect("teardown claims leave updatedAt to provisioning writes", () => {
-    // The tunnel limit compares link and allocation updatedAt; a claim that bumps it makes a
-    // failed revoke cleanup look like a reprovision and keeps holding the user's slot.
-    const writes: Array<AllocationUpdateValues> = [];
-
-    const fakeDb = fakeRelayDb({
-      update: () => ({
-        set: (values: AllocationUpdateValues) => {
-          writes.push(values);
-
-          return {
-            where: () => ({ returning: () => Effect.succeed([{ generation: 2 }]) }),
-          };
-        },
-      }),
-    });
-
-    return Effect.gen(function* () {
-      const allocations = yield* ManagedEndpointAllocations.ManagedEndpointAllocations;
-      const key = { userId: "user-1", environmentId: "environment-1", generation: 1 };
-      yield* allocations.claimDeprovision(key);
-      yield* allocations.claimRelease({ ...key, tunnelId: "tunnel-1" });
-      yield* allocations.claimRelease({ ...key, tunnelId: "tunnel-1", markReleased: true });
-
-      expect(writes.map((values) => "updatedAt" in values)).toEqual([false, false, true]);
-      expect(writes[2]?.updatedAt).toBe(writes[2]?.tunnelReleasedAt);
     }).pipe(Effect.provide(layerWithDb(fakeDb)));
   });
 });

@@ -809,7 +809,6 @@ export const recordCursorAgentSdkReplayTranscript = Effect.fn(
               : { cwd: input.cwd, interactionMode, override: input.runtimePolicyOverride },
           ),
           threadId,
-          mcpSession: undefined,
           platform: yield* HostProcess.Platform,
         }
       : {
@@ -821,7 +820,6 @@ export const recordCursorAgentSdkReplayTranscript = Effect.fn(
               : { cwd: input.cwd, interactionMode, override: input.runtimePolicyOverride },
           ),
           threadId,
-          mcpSession: undefined,
           platform: yield* HostProcess.Platform,
         },
   );

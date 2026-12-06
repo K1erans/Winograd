@@ -317,8 +317,8 @@ function ScheduledTasksPageContent() {
                     type="text"
                     role="searchbox"
                     value={query}
-                    placeholder={gt("Search tasks")}
-                    aria-label={gt("Search tasks")}
+                    placeholder={gt`Search tasks`}
+                    aria-label={gt`Search tasks`}
                     onChange={(event) => setQuery(event.target.value)}
                     onKeyDown={(event) => {
                       if (event.key === "Escape") setQuery("");
@@ -331,7 +331,7 @@ function ScheduledTasksPageContent() {
                       <Button
                         size="icon-sm"
                         variant={status === "all" ? "ghost-muted" : "secondary"}
-                        aria-label={gt("Filter tasks")}
+                        aria-label={gt`Filter tasks`}
                       />
                     }
                   >
@@ -362,7 +362,7 @@ function ScheduledTasksPageContent() {
                 <Menu>
                   <MenuTrigger
                     render={
-                      <Button size="icon-sm" variant="ghost-muted" aria-label={gt("Sort tasks")} />
+                      <Button size="icon-sm" variant="ghost-muted" aria-label={gt`Sort tasks`} />
                     }
                   >
                     <ArrowUpDownIcon />
@@ -449,7 +449,7 @@ function ScheduledTaskListItem({ entry, onEdit }: { entry: TaskEntry; onEdit: ()
     if (busy || !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) return;
 
     if (action === "delete") {
-      const message = `${gt('Delete "{title}"?', { title: task.title })}\n${gt("This cannot be undone.")}`;
+      const message = `${gt`Delete "${{ title: task.title }}"?`}\n${gt`This cannot be undone.`}`;
 
       const confirmed =
         (await requestConfirmDialog(message, { variant: "destructive" })) ??
@@ -475,7 +475,7 @@ function ScheduledTaskListItem({ entry, onEdit }: { entry: TaskEntry; onEdit: ()
       toastManager.add(
         stackedThreadToast({
           type: "error",
-          title: gt("Could not update scheduled task"),
+          title: gt`Could not update scheduled task`,
           description: String(squashAtomCommandFailure(result)),
         }),
       );
@@ -522,7 +522,7 @@ function ScheduledTaskListItem({ entry, onEdit }: { entry: TaskEntry; onEdit: ()
           className="relative z-10 mt-0.5"
           checked={task.enabled}
           disabled={busy || !canOperate}
-          aria-label={gt("Enable {title}", { title: task.title })}
+          aria-label={gt`Enable ${{ title: task.title }}`}
           onCheckedChange={() => void act("toggle")}
         />
       </div>
@@ -548,7 +548,7 @@ function ScheduledTaskListItem({ entry, onEdit }: { entry: TaskEntry; onEdit: ()
                 variant="ghost-muted"
                 className="relative z-10 -me-1.5"
                 disabled={busy || !canOperate}
-                aria-label={gt("Actions for {title}", { title: task.title })}
+                aria-label={gt`Actions for ${{ title: task.title }}`}
               />
             }
           >
@@ -582,11 +582,11 @@ function ScheduledTaskTiming({ task }: { task: ScheduledTask }) {
 
   if (task.blockedByPolicy !== undefined) return task.blockedByPolicy;
 
-  if (!task.enabled) return gt("Paused");
+  if (!task.enabled) return gt`Paused`;
 
-  if (task.schedule.type === "webhook") return gt("Listening");
+  if (task.schedule.type === "webhook") return gt`Listening`;
 
-  if (!task.nextRunAt) return gt("Not scheduled");
+  if (!task.nextRunAt) return gt`Not scheduled`;
 
   return (
     <T>
@@ -601,7 +601,7 @@ function ScheduledTaskRunBadge({ status }: { status: ScheduledTask["lastRunStatu
   if (status === "failed") {
     return (
       <Badge variant="error" size="sm">
-        {gt("Failed", { $context: "scheduled task run status" })}
+        {gt({ context: "scheduled task run status" })`Failed`}
       </Badge>
     );
   }
@@ -609,7 +609,7 @@ function ScheduledTaskRunBadge({ status }: { status: ScheduledTask["lastRunStatu
   if (status === "running") {
     return (
       <Badge variant="info" size="sm">
-        {gt("Running", { $context: "scheduled task run status" })}
+        {gt({ context: "scheduled task run status" })`Running`}
       </Badge>
     );
   }
@@ -623,7 +623,7 @@ function ScheduledTaskListSkeleton() {
   const gt = useGT();
 
   return (
-    <div role="status" aria-label={gt("Loading scheduled tasks…")} className="flex flex-col gap-1">
+    <div role="status" aria-label={gt`Loading scheduled tasks…`} className="flex flex-col gap-1">
       {SKELETON_ROWS.map((row) => (
         <div key={row} aria-hidden className="flex items-center gap-4 p-3">
           <Skeleton variant="block" className="size-10" />

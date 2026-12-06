@@ -27,11 +27,7 @@ import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
 import type * as RpcSession from "../rpc/session.ts";
 import { EMPTY_SHELL_STATE, type EnvironmentShellState } from "./shell.ts";
-import {
-  createThreadFamilyAtoms,
-  threadFamilyRead,
-  threadFamilyRowsMissingFromShell,
-} from "./threadFamilies.ts";
+import { createThreadFamilyAtoms, threadFamilyRead } from "./threadFamilies.ts";
 
 type FakeRpcMethods = {
   readonly [Method in keyof WsRpcProtocolClient]?: (...args: never) => object;
@@ -43,39 +39,6 @@ const fakeRpcClient = (methods: FakeRpcMethods) => methods as WsRpcProtocolClien
 // SAFETY: partial shell row with only the id and title the family rows read.
 const row = (id: string, title = id) =>
   ({ id: ThreadId.make(id), title }) as OrchestrationV2ThreadShell;
-
-describe("threadFamilyRowsMissingFromShell", () => {
-  it("adds only the rows the shell left out, once, with shell rows winning", () => {
-    const missing = threadFamilyRowsMissingFromShell({
-      shellThreads: [row("parent"), row("live", "live from shell")],
-      families: [
-        { snapshotSequence: 4, threads: [row("live", "stale family copy"), row("idle")] },
-        { snapshotSequence: 4, threads: [row("idle"), row("other")] },
-      ],
-      removedAt: new Map(),
-    });
-
-    expect(missing.map((thread) => thread.id)).toEqual(["idle", "other"]);
-  });
-
-  it("drops a family copy read before the shell removed that thread", () => {
-    const missing = threadFamilyRowsMissingFromShell({
-      shellThreads: [],
-      families: [
-        {
-          snapshotSequence: 5,
-          threads: [row("archived-after-read"), row("removed-before-read")],
-        },
-      ],
-      removedAt: new Map([
-        [ThreadId.make("archived-after-read"), 7],
-        [ThreadId.make("removed-before-read"), 3],
-      ]),
-    });
-
-    expect(missing.map((thread) => thread.id)).toEqual(["removed-before-read"]);
-  });
-});
 
 const TARGET = new PrimaryConnectionTarget({
   environmentId: EnvironmentId.make("environment-family"),

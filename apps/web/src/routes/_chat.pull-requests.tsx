@@ -1,17 +1,26 @@
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
-import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts";
 import { createFileRoute } from "@tanstack/react-router";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 
-import { type PullRequestListSort } from "../components/pullRequest/pullRequestListPreferences";
+import {
+  boundPullRequestFilterText,
+  type PullRequestListSort,
+} from "../components/pullRequest/pullRequestListPreferences";
 import { SORT_OPTIONS } from "../components/pullRequest/pullRequestListOptions";
 import { type PullRequestsSearch } from "../components/pullRequest/usePullRequestListView";
 import { PullRequestsPage } from "../components/pullRequest/PullRequestsPage";
-import { Predicate, type Types } from "effect";
+import { Predicate } from "effect";
 
 const MAX_SEARCH_LABEL_CANDIDATES = 100;
+const decodeEnvironmentId = Schema.decodeUnknownOption(EnvironmentId);
+const decodeProjectId = Schema.decodeUnknownOption(ProjectId);
 
-function sliceSearchText(value: string) {
-  return value.slice(0, splitsSurrogatePair(value, 200) ? 199 : 200);
+function searchString(value: unknown, maxLength: number) {
+  if (!Predicate.isString(value)) return undefined;
+  const trimmed = value.trim();
+
+  return trimmed ? trimmed.slice(0, maxLength) : undefined;
 }
 
 /** The address values this route reads, still unparsed. */
@@ -36,7 +45,9 @@ interface PullRequestsSearchInput {
   readonly labels?: unknown;
 }
 
-function pullRequestSearchLabels(raw: PullRequestsSearchInput["labels"]): PullRequestsSearch["labels"] {
+function pullRequestSearchLabels(
+  raw: PullRequestsSearchInput["labels"],
+): PullRequestsSearch["labels"] {
   const values = (Array.isArray(raw) ? raw : Predicate.isString(raw) ? [raw] : []).slice(
     0,
     MAX_SEARCH_LABEL_CANDIDATES,
@@ -47,7 +58,7 @@ function pullRequestSearchLabels(raw: PullRequestsSearchInput["labels"]): PullRe
 
   for (const rawValue of values) {
     if (!Predicate.isString(rawValue)) continue;
-    const value = sliceSearchText(rawValue.trim());
+    const value = boundPullRequestFilterText(rawValue.trim());
     const key = value.toLowerCase();
 
     if (value.length === 0 || seen.has(key)) continue;
@@ -61,78 +72,49 @@ function pullRequestSearchLabels(raw: PullRequestsSearchInput["labels"]): PullRe
 }
 
 function validatePullRequestsSearch(raw: PullRequestsSearchInput): PullRequestsSearch {
-  const involvement =
-    raw.involvement === "reviewing" || raw.involvement === "authored" ? raw.involvement : "all";
-
-  const state =
-    raw.state === "closed" || raw.state === "merged" || raw.state === "all" ? raw.state : "open";
-
-  const search: Types.Mutable<PullRequestsSearch> = Predicate.isString(raw.selectedUrl)
-    ? { selectedUrl: raw.selectedUrl.slice(0, 4096), involvement, state }
-    : { involvement, state };
-
-  if (SORT_OPTIONS.some((option) => option.value === raw.sort)) {
-    // SAFETY: the check above matched raw.sort against SORT_OPTIONS, whose values are PullRequestListSort.
-    search.sort = raw.sort as PullRequestListSort;
-  }
-
-  if (Predicate.isString(raw.repository) && raw.repository) {
-    search.repository = raw.repository.slice(0, 200);
-  }
-
-  if (Predicate.isNumber(raw.number) && Number.isInteger(raw.number) && raw.number > 0) {
-    search.number = raw.number;
-  }
-
-  if (Predicate.isString(raw.projectId) && raw.projectId) {
-    // SAFETY: route ids are opaque strings; the page treats an unknown id as unmatched.
-    search.projectId = raw.projectId as ProjectId;
-  }
-
-  if (Predicate.isString(raw.environmentId) && raw.environmentId) {
-    // SAFETY: route ids are opaque strings; the page treats an unknown id as unmatched.
-    search.environmentId = raw.environmentId as EnvironmentId;
-  }
-
-  if (Predicate.isString(raw.host) && raw.host) search.host = raw.host.slice(0, 200);
-
-  if (Predicate.isString(raw.selectedProjectId) && raw.selectedProjectId) {
-    // SAFETY: route ids are opaque strings; the page treats an unknown id as unmatched.
-    search.selectedProjectId = raw.selectedProjectId as ProjectId;
-  }
-
-  if (Predicate.isString(raw.selectedHost) && raw.selectedHost) {
-    search.selectedHost = raw.selectedHost.slice(0, 200);
-  }
-
-  if (Predicate.isString(raw.selectedEnvironmentId) && raw.selectedEnvironmentId) {
-    // SAFETY: route ids are opaque strings; the page treats an unknown id as unmatched.
-    search.selectedEnvironmentId = raw.selectedEnvironmentId as EnvironmentId;
-  }
-
-  // Always include free-text keys to override numeric values in the parent route's unvalidated search.
-  search.q = Predicate.isString(raw.q) && raw.q ? sliceSearchText(raw.q) : undefined;
-
-  if (raw.draft === "only" || raw.draft === "hide") search.draft = raw.draft;
-
-  if (
-    raw.review === "approved" ||
-    raw.review === "changes-requested" ||
-    raw.review === "review-required" ||
-    raw.review === "none"
-  ) {
-    search.review = raw.review;
-  }
-
-  if (raw.checks === "passing" || raw.checks === "failing") search.checks = raw.checks;
-
-  search.author = Predicate.isString(raw.author)
-    ? sliceSearchText(raw.author.trim()) || undefined
-    : undefined;
-
-  search.labels = pullRequestSearchLabels(raw.labels);
-
-  return search;
+  // Include every optional key as explicit undefined when invalid so raw parent search values do
+  // not survive the router's search merge.
+  return {
+    selectedUrl: searchString(raw.selectedUrl, 4096),
+    involvement:
+      raw.involvement === "reviewing" || raw.involvement === "authored" ? raw.involvement : "all",
+    state:
+      raw.state === "closed" || raw.state === "merged" || raw.state === "all" ? raw.state : "open",
+    sort: SORT_OPTIONS.some((option) => option.value === raw.sort)
+      ? // SAFETY: the check above matched raw.sort against SORT_OPTIONS, whose values are PullRequestListSort.
+        (raw.sort as PullRequestListSort)
+      : undefined,
+    repository: searchString(raw.repository, 200),
+    number:
+      Predicate.isNumber(raw.number) && Number.isInteger(raw.number) && raw.number > 0
+        ? raw.number
+        : undefined,
+    projectId: Option.getOrUndefined(decodeProjectId(raw.projectId)),
+    environmentId: Option.getOrUndefined(decodeEnvironmentId(raw.environmentId)),
+    host: Predicate.isString(raw.host)
+      ? boundPullRequestFilterText(raw.host.trim()) || undefined
+      : undefined,
+    selectedProjectId: Option.getOrUndefined(decodeProjectId(raw.selectedProjectId)),
+    selectedHost: searchString(raw.selectedHost, 200),
+    selectedEnvironmentId: Option.getOrUndefined(decodeEnvironmentId(raw.selectedEnvironmentId)),
+    q:
+      Predicate.isString(raw.q) && raw.q
+        ? boundPullRequestFilterText(raw.q) || undefined
+        : undefined,
+    draft: raw.draft === "only" || raw.draft === "hide" ? raw.draft : undefined,
+    review:
+      raw.review === "approved" ||
+      raw.review === "changes-requested" ||
+      raw.review === "review-required" ||
+      raw.review === "none"
+        ? raw.review
+        : undefined,
+    checks: raw.checks === "passing" || raw.checks === "failing" ? raw.checks : undefined,
+    author: Predicate.isString(raw.author)
+      ? boundPullRequestFilterText(raw.author.trim()) || undefined
+      : undefined,
+    labels: pullRequestSearchLabels(raw.labels),
+  };
 }
 
 export const Route = createFileRoute("/_chat/pull-requests")({

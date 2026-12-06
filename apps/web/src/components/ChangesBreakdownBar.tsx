@@ -1,5 +1,5 @@
 import type { EnvironmentId, PullRequestChangeBreakdown } from "@t3tools/contracts";
-import { revisionedQuery } from "~/state/revisionedQuery";
+import { revisionedQuery } from "@t3tools/client-runtime/state/revisionedQuery";
 import { T, useGT } from "gt-react";
 import { useState } from "react";
 
@@ -59,7 +59,7 @@ export function ChangesBreakdownBar({
       <button
         type="button"
         aria-expanded={expanded}
-        aria-label={expanded ? gt("Hide line breakdown") : gt("Show line breakdown")}
+        aria-label={expanded ? gt`Hide line breakdown` : gt`Show line breakdown`}
         className="flex w-full cursor-pointer items-center rounded-sm py-1 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
         onClick={() => setExpanded((value) => !value)}
       >

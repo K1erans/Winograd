@@ -12,7 +12,7 @@ export function useThreadKindLabel(kind: ThreadKind | null) {
 
   if (kind === null) return null;
 
-  return kind === "work" ? gt("Work thread") : gt("Discussion");
+  return kind === "work" ? gt`Work thread` : gt`Discussion`;
 }
 
 export function ThreadKindIcon(props: { kind: ThreadKind; className?: string }) {

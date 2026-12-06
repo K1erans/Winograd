@@ -24,6 +24,7 @@ import {
   isStorableFaviconDataUrl,
   isValidFaviconCapturedAt,
   migratePersistedBrowserFaviconState,
+  readPersistedBrowserFaviconState,
 } from "./browserFaviconLogic";
 import { useComposerDraftStore } from "./composerDraftStore";
 import { createMemoryStorage, type StateStorage } from "./lib/storage";
@@ -83,7 +84,7 @@ function addPendingFavicon(
   );
 }
 
-export function resolveBrowserFaviconStorage(): StateStorage {
+function resolveBrowserFaviconStorage(): StateStorage {
   const fallback = createMemoryStorage();
   const shadowedNames = new Set<string>();
   let primary: Storage;
@@ -182,11 +183,12 @@ export const useBrowserFaviconStore = create<BrowserFaviconStoreState>()(
       storage: createJSONStorage(resolveBrowserFaviconStorage),
       partialize: (state) => ({ byKey: state.byKey }),
       // SAFETY: createJSONStorage hands migrate the JSON.parse output of the stored state.
-      migrate: (persistedState) => migratePersistedBrowserFaviconState(persistedState as Schema.Json),
+      migrate: (persistedState) =>
+        migratePersistedBrowserFaviconState(persistedState as Schema.Json),
       merge: (persistedState, currentState) => ({
         ...currentState,
         // SAFETY: persist merges the stored or migrated state, which is JSON-shaped either way.
-        ...migratePersistedBrowserFaviconState(persistedState as Schema.Json | undefined),
+        ...readPersistedBrowserFaviconState(persistedState as Schema.Json | undefined),
       }),
     },
   ),
@@ -216,7 +218,7 @@ function readThreadProjectRef(threadRef: ScopedThreadRef): ScopedProjectRef | nu
   return draft ? scopeProjectRef(draft.environmentId, draft.projectId) : null;
 }
 
-export function recordFaviconForProject(
+function recordFaviconForProject(
   projectRef: ScopedProjectRef,
   favicon: DesktopPreviewFavicon,
   environmentHostname: string | null,
@@ -347,7 +349,7 @@ export function useFaviconForThreadUrl(threadRef: ScopedThreadRef, url: string):
  * A capture waiting for its thread's project still shows on that thread, and wins
  * over an older stored capture for the same origin.
  */
-export function lookupFaviconForThread(
+function lookupFaviconForThread(
   state: Pick<BrowserFaviconStoreState, "byKey" | "pendingByThreadKey">,
   threadKey: string,
   projectRef: ScopedProjectRef | null,
@@ -361,15 +363,6 @@ export function lookupFaviconForThread(
   if (pending && (!stored || pending.capturedAt > stored.capturedAt)) return pending.dataUrl;
 
   return stored?.dataUrl ?? null;
-}
-
-export function lookupFavicon(
-  byKey: Record<string, BrowserFaviconEntry>,
-  projectRef: ScopedProjectRef | null,
-  url: string,
-  environmentHostname: string | null,
-): string | null {
-  return lookupFaviconEntry(byKey, projectRef, url, environmentHostname)?.dataUrl ?? null;
 }
 
 function lookupFaviconEntry(

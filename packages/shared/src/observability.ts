@@ -404,7 +404,7 @@ function truncateNestedValue(value: Schema.Json): Schema.Json {
 }
 
 /** Clones only when clamping; never mutates attributes shared with other tracers. */
-export function truncateTraceAttributes(attributes: TraceAttributes): TraceAttributes {
+function truncateTraceAttributes(attributes: TraceAttributes): TraceAttributes {
   let truncated: Record<string, Schema.Json> | undefined;
 
   for (const [key, value] of Object.entries(attributes)) {

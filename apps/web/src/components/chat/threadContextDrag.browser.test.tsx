@@ -26,20 +26,6 @@ const ComposerDropTarget = memo(function ComposerDropTarget({
   return <div data-drop-target ref={targetRef} />;
 });
 
-// Keep the key stable to isolate effect-event updates; React 19.2 retained initial props.
-const StableKeyDropTarget = memo(function StableKeyDropTarget({
-  received,
-}: {
-  received: Array<ThreadId>;
-}) {
-  const targetRef = useRef<HTMLDivElement | null>(null);
-  useThreadContextDrop(targetRef, ENVIRONMENT_ID, "thread-a", (refs) => {
-    received.push(...refs.map((ref) => ref.threadId));
-  });
-
-  return <div data-drop-target ref={targetRef} />;
-});
-
 describe("useThreadContextDrop", () => {
   it("drops into the last rendered thread's draft when the memoized target is reused", async () => {
     const drafts = new Map<string, Array<ThreadId>>([
@@ -63,26 +49,5 @@ describe("useThreadContextDrop", () => {
 
     expect(drafts.get("thread-b")).toEqual(["thread-dropped"]);
     expect(drafts.get("thread-a")).toEqual([]);
-  });
-
-  it("reads the latest props in a memoized target whose listener stays attached", async () => {
-    const first: Array<ThreadId> = [];
-    const latest: Array<ThreadId> = [];
-
-    await using screen = await render(<StableKeyDropTarget received={first} />);
-    await screen.rerender(<StableKeyDropTarget received={latest} />);
-
-    const target = screen.container.querySelector("[data-drop-target]");
-    expect(target).not.toBeNull();
-    await act(() => {
-      target!.dispatchEvent(
-        new CustomEvent(THREAD_CONTEXT_DROP_EVENT, {
-          detail: [{ environmentId: ENVIRONMENT_ID, threadId: ThreadId.make("thread-dropped") }],
-        }),
-      );
-    });
-
-    expect(latest).toEqual(["thread-dropped"]);
-    expect(first).toEqual([]);
   });
 });

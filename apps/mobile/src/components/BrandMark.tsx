@@ -10,9 +10,9 @@ import { Match } from "effect";
 const appVariant = Constants.expoConfig?.extra?.appVariant;
 
 const DEFAULT_STAGE_LABEL = Match.value(appVariant).pipe(
-  Match.when("development", () => msg("Dev", { $context: "app release stage badge" })),
-  Match.when("preview", () => msg("Preview", { $context: "app release stage badge" })),
-  Match.orElse(() => msg("Beta", { $context: "app release stage badge" })),
+  Match.when("development", () => msg({ context: "app release stage badge" })`Dev`),
+  Match.when("preview", () => msg({ context: "app release stage badge" })`Preview`),
+  Match.orElse(() => msg({ context: "app release stage badge" })`Beta`),
 );
 
 export function BrandMark(props: { readonly compact?: boolean; readonly stageLabel?: string }) {

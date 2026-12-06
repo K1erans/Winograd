@@ -20,6 +20,10 @@ type OpenFold = { start: number; openTagEnd: number; open: boolean };
 
 const parser = unified().use(remarkParse);
 const DETAILS_TAG = /^<(\/?)details\b/i;
+
+const ATTRIBUTE =
+  /([^\t\n\f\r <>/][^\t\n\f\r <>/=]*)(?:[\t\n\f\r ]*=[\t\n\f\r ]*(?:"[^"]*"|'[^']*'|[^\t\n\f\r >]+))?/g;
+
 const SUMMARY = /^\s*<summary\b[^>]*>([\s\S]*?)<\/summary\s*>/i;
 
 /**
@@ -60,12 +64,13 @@ export function splitMarkdownDetails(
 
       if (details[1] !== "/") {
         if (depth === 0) {
-          // Quoted values are blanked so `title="is open"` does not count as the attribute.
-          const attributes = tag[0].replace(/"[^"]*"|'[^']*'/g, '""');
+          const attributes = tag[0].slice(details[0].length).matchAll(ATTRIBUTE);
           current = {
             start,
             openTagEnd: start + tag[0].length,
-            open: /\sopen\b/i.test(attributes),
+            open: Array.from(attributes).some(
+              (attribute) => attribute[1]!.toLowerCase() === "open",
+            ),
           };
         }
 
@@ -107,7 +112,7 @@ export function splitMarkdownDetails(
     segments.push({
       kind: "details",
       summary:
-        label || resolve(msg("Details", { $context: "fallback summary of a collapsed section" })),
+        label || resolve(msg({ context: "fallback summary of a collapsed section" })`Details`),
       body,
       open: fold.open,
       sourceOffset: fold.start,

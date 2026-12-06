@@ -13,7 +13,7 @@ import {
   resolveProviderSkillSourceKind,
   resolveProviderSkillsForCwd,
 } from "@t3tools/client-runtime/providerSkills";
-import { msg, T, useGT, useMessages } from "gt-react";
+import { msg, T, useGT, useMessages, type Msg } from "gt-react";
 
 import { useEnvironmentSettings, useUpdateEnvironmentSettings } from "../../hooks/useSettings";
 import { cn } from "../../lib/utils";
@@ -37,12 +37,12 @@ import {
 } from "./SkillsSettings.logic";
 import { SettingsPageContainer, SettingsSection } from "./settingsLayout";
 
-const SKILL_SOURCE_LABELS: Readonly<Record<ProviderSkillSourceKind, string | null>> = {
-  app: msg("Plugin", { $context: "where a skill comes from" }),
-  repo: msg("Repository", { $context: "where a skill comes from" }),
-  project: msg("Project", { $context: "where a skill comes from" }),
-  personal: msg("Personal", { $context: "where a skill comes from" }),
-  system: msg("Built in", { $context: "where a skill comes from" }),
+const SKILL_SOURCE_LABELS: Readonly<Record<ProviderSkillSourceKind, string | Msg | null>> = {
+  app: msg({ context: "where a skill comes from" })`Plugin`,
+  repo: msg({ context: "where a skill comes from" })`Repository`,
+  project: msg({ context: "where a skill comes from" })`Project`,
+  personal: msg({ context: "where a skill comes from" })`Personal`,
+  system: msg({ context: "where a skill comes from" })`Built in`,
   other: null,
 };
 
@@ -61,7 +61,7 @@ export function SkillsSettingsPanel() {
     return (
       <SettingsPageContainer>
         <p className="px-3 text-sm text-muted-foreground sm:px-4">
-          {gt("Connect an environment to manage its skills.")}
+          {gt`Connect an environment to manage its skills.`}
         </p>
       </SettingsPageContainer>
     );
@@ -114,7 +114,7 @@ function EnvironmentSkillsSettings({
   if (environment.serverConfig?.environment.capabilities.skillToggles !== true) {
     return (
       <p className="px-3 text-sm text-muted-foreground sm:px-4">
-        {gt("This server can't turn skills off yet. Update it to manage skills here.")}
+        {gt`This server can't turn skills off yet. Update it to manage skills here.`}
       </p>
     );
   }
@@ -163,7 +163,7 @@ function EnvironmentSkillsSettings({
         );
       })}
       {groups.length === 0 ? (
-        <p className="px-3 text-sm text-muted-foreground sm:px-4">{gt("No skills found.")}</p>
+        <p className="px-3 text-sm text-muted-foreground sm:px-4">{gt`No skills found.`}</p>
       ) : null}
       {groups.map(({ entry, rows }) => (
         <SkillsInstanceGroup
@@ -232,7 +232,7 @@ function SkillsInstanceGroup({
     >
       {!supportsToggles ? (
         <p className="px-3 py-3 text-xs text-muted-foreground sm:px-4">
-          {gt("Skills can't be turned off for {provider} here.", { provider: displayName })}
+          {gt`Skills can't be turned off for ${{ provider: displayName }} here.`}
         </p>
       ) : (
         skills.map((skill) => {
@@ -254,11 +254,9 @@ function SkillsInstanceGroup({
                 }
               }}
             >
-              <Toggle value="inherit">
-                {inherited ? gt("Inherit (on)") : gt("Inherit (off)")}
-              </Toggle>
-              <Toggle value="on">{gt("On", { $context: "skill setting" })}</Toggle>
-              <Toggle value="off">{gt("Off", { $context: "skill setting" })}</Toggle>
+              <Toggle value="inherit">{inherited ? gt`Inherit (on)` : gt`Inherit (off)`}</Toggle>
+              <Toggle value="on">{gt({ context: "skill setting" })`On`}</Toggle>
+              <Toggle value="off">{gt({ context: "skill setting" })`Off`}</Toggle>
             </ToggleGroup>
           ) : (
             <Switch
@@ -298,7 +296,7 @@ function SkillsInstanceGroup({
                 )}
                 {skill.enabled ? null : (
                   <p className="text-xs text-muted-foreground">
-                    {gt("Turned off in the provider's own settings.")}
+                    {gt`Turned off in the provider's own settings.`}
                   </p>
                 )}
               </div>

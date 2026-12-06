@@ -16,10 +16,19 @@ export type ThreadHistoryLoadEarlierResult = Data.TaggedEnum<{
 
 export const ThreadHistoryLoadEarlierResult = Data.taggedEnum<ThreadHistoryLoadEarlierResult>();
 
+/** How a load may leave or fill a gap in the timeline. Only a client that draws gaps asks. */
+export type ThreadHistoryRangeRequest = {
+  /** With a target: take the page around it when it is far back, leaving a gap. */
+  readonly detach?: boolean;
+  /** Load the newest unloaded rows of the gap before this row. */
+  readonly gapSeamItemId?: string;
+};
+
 export type ThreadHistoryHandler = {
   readonly loadEarlier: (
     throughEntryId?: string,
     workAnchorId?: string,
+    range?: ThreadHistoryRangeRequest,
   ) => Effect.Effect<ThreadHistoryLoadEarlierResult>;
   readonly reconcilePendingWork: () => Effect.Effect<void>;
 };
@@ -44,6 +53,7 @@ export class ThreadHistoryController extends Context.Service<
       threadId: ThreadId,
       throughEntryId?: string,
       workAnchorId?: string,
+      range?: ThreadHistoryRangeRequest,
     ) => Effect.Effect<ThreadHistoryLoadEarlierResult>;
     readonly reconcilePendingWork: (
       environmentId: EnvironmentId,
@@ -94,7 +104,7 @@ export const layer: Layer.Layer<ThreadHistoryController> = Layer.effect(
         });
       }),
       loadEarlier: Effect.fn("ThreadHistoryController.loadEarlier")(
-        function (environmentId, threadId, throughEntryId, workAnchorId) {
+        function (environmentId, threadId, throughEntryId, workAnchorId, range) {
           return Ref.get(handlers).pipe(
             Effect.flatMap((current) => {
               const handler = current.get(threadKey({ environmentId, threadId }));
@@ -103,7 +113,7 @@ export const layer: Layer.Layer<ThreadHistoryController> = Layer.effect(
                 return Effect.succeed(ThreadHistoryLoadEarlierResult.noop());
               }
 
-              return handler.loadEarlier(throughEntryId, workAnchorId);
+              return handler.loadEarlier(throughEntryId, workAnchorId, range);
             }),
           );
         },

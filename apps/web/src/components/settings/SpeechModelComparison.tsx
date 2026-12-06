@@ -1,6 +1,7 @@
 import type { EnvironmentSpeechModel, SpeechBenchmarkTier } from "@t3tools/contracts";
 import { T, useLocale, Var } from "gt-react";
 
+import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { compareLanguageLabels, languageLabel } from "./SpeechLanguageSelect";
 
 const commonLanguages = [
@@ -62,6 +63,7 @@ export function ModelBenchmarks({
   facts: readonly string[];
 }) {
   const locale = useLocale();
+  const decimal = new Intl.NumberFormat(useFormattingLocale(), { maximumFractionDigits: 2 });
   const data = model.benchmark;
   const seconds = tier === undefined ? undefined : data?.secondsPer30s[tier];
 
@@ -86,7 +88,7 @@ export function ModelBenchmarks({
                 <strong className="font-medium text-foreground">
                   <Var>{score.grade}</Var>
                 </strong>{" "}
-                (<Var>{score.errorPercent}</Var>% error)
+                (<Var>{decimal.format(score.errorPercent)}</Var>% error)
               </T>
             ) : (
               <T>
@@ -106,7 +108,7 @@ export function ModelBenchmarks({
             <T>
               Speed:{" "}
               <strong className="font-medium text-foreground">
-                <Var>{Number(seconds.toFixed(2))}</Var> s
+                <Var>{decimal.format(seconds)}</Var> s
               </strong>{" "}
               / 30 s
             </T>

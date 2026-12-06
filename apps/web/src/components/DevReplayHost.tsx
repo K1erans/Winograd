@@ -53,13 +53,11 @@ export function DevReplayHost() {
     const model = scenario ?? scenarios[0]?.slug;
 
     if (environmentId === null || project === undefined || model === undefined) {
-      throw new Error(
-        gt("Replay needs a dev server with a project and the Replay (dev) provider."),
-      );
+      throw new Error(gt`Replay needs a dev server with a project and the Replay (dev) provider.`);
     }
 
     if (!scenarios.some((candidate) => candidate.slug === model)) {
-      throw new Error(gt('Unknown replay scenario "{model}".', { model }));
+      throw new Error(gt`Unknown replay scenario "${{ model }}".`);
     }
 
     const threadId = newThreadId();
@@ -132,7 +130,7 @@ export function DevReplayHost() {
     replay(scenario).catch((cause: unknown) =>
       toastManager.add({
         type: "error",
-        title: gt("Replay failed"),
+        title: gt`Replay failed`,
         description: thrownErrorMessage(cause, m) ?? String(cause),
       }),
     );

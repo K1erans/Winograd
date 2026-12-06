@@ -28,6 +28,7 @@ import {
   FeedbackNotRequestedError,
   MAX_REPORTS_OUTSIDE_TURNS_PER_HOUR,
   MAX_REPORTS_PER_TURN,
+  REPEAT_REPORT_WINDOW_HOURS,
   FeedbackOffError,
   type FeedbackReport,
   FeedbackStorageError,
@@ -54,6 +55,8 @@ export interface UnpromptedReport {
   readonly source: FeedbackSource;
   readonly threadId: ThreadId | null;
   readonly runId: RunId | null;
+  /** The closed code of the subject tool's latest failed call in this thread, when it has one. */
+  readonly errorCode: string | undefined;
 }
 
 export class FeedbackStore extends Context.Service<
@@ -156,14 +159,34 @@ const make = Effect.gen(function* () {
     return (row?.count ?? 0) >= MAX_REPORTS_OUTSIDE_TURNS_PER_HOUR ? ("hour" as const) : undefined;
   });
 
+  /** Whether this machine already sent an unprompted report of this problem in the window. */
+  const alreadySent = Effect.fn("FeedbackStore.alreadySent")(function* (
+    subject: string,
+    errorCode: string | null,
+  ) {
+    const since = DateTime.formatIso(
+      DateTime.subtract(yield* DateTime.now, { hours: REPEAT_REPORT_WINDOW_HOURS }),
+    );
+
+    const [row] = yield* sql<{ readonly found: number }>`
+      SELECT 1 AS found FROM agent_feedback
+      WHERE subject = ${subject} AND error_code IS ${errorCode}
+        AND user_requested = 0 AND sent = 1 AND created_at > ${since}
+      LIMIT 1`;
+
+    return row !== undefined;
+  });
+
   /**
    * Inserts a report under the settings lock, so a switch to Off is wholly before or after it: a
    * read cannot return the mode an update is replacing. An unprompted report takes `lock` inside
-   * it for its limit; a requested one is called under `answering`.
+   * it for its limit; a requested one is called under `answering`. Answers whether to send it:
+   * false for an unprompted repeat, which is stored as not sent.
    */
   const insert = Effect.fn("FeedbackStore.insert")(function* (
     report: Omit<FeedbackReport, "sent">,
     runId: RunId | null,
+    errorCode: string | null = null,
   ) {
     const traceJson = yield* encodeTrace(report.trace).pipe(Effect.mapError(storageError));
 
@@ -178,6 +201,7 @@ const make = Effect.gen(function* () {
 
           // Last before the insert: the mode can change while a card waits.
           yield* allowedBy(mode, report.userRequested, report.source);
+          const send = report.userRequested || !(yield* alreadySent(report.subject, errorCode));
           yield* sql`INSERT INTO agent_feedback ${sql.insert({
             id: report.id,
             thread_id: report.threadId,
@@ -191,12 +215,15 @@ const make = Effect.gen(function* () {
             user_requested: report.userRequested ? 1 : 0,
             trace: traceJson,
             source: report.source,
+            error_code: errorCode,
             sent: 0,
           })}`;
+
+          return send;
         }),
       );
 
-    yield* settings
+    return yield* settings
       .withSettingsSnapshot(({ agentFeedback: { mode } }) =>
         report.userRequested ? write(mode) : lock.withPermit(write(mode)),
       )
@@ -217,6 +244,7 @@ const make = Effect.gen(function* () {
     source,
     threadId,
     runId,
+    errorCode,
   }: UnpromptedReport) {
     const report = {
       ...preview,
@@ -227,7 +255,7 @@ const make = Effect.gen(function* () {
       createdAt: DateTime.formatIso(yield* DateTime.now),
     };
 
-    yield* insert(report, runId);
+    yield* insert(report, runId, errorCode ?? null);
 
     return { ...report, sent: false };
   });

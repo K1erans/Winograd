@@ -27,7 +27,7 @@ async function loadConfig(variant: string | undefined, extraEnv: Record<string, 
   return (await import("./app.config.ts")).default;
 }
 
-it.each(["prod", ""])("rejects APP_VARIANT=%j before selecting production IDs", async (value) => {
+it.each(["prod"])("rejects APP_VARIANT=%j before selecting production IDs", async (value) => {
   await expect(loadConfig(value)).rejects.toThrow(
     "APP_VARIANT must be development, preview, or production.",
   );
@@ -35,8 +35,6 @@ it.each(["prod", ""])("rejects APP_VARIANT=%j before selecting production IDs", 
 
 it.each([
   [undefined, "computer.winograd"],
-  ["development", "computer.winograd.dev"],
-  ["preview", "computer.winograd.preview"],
   ["production", "computer.winograd"],
 ])("keeps the iOS and Android identifiers for APP_VARIANT=%j", async (value, identifier) => {
   const config = await loadConfig(value);

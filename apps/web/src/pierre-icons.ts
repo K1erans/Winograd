@@ -292,17 +292,24 @@ export function resolvePierreIconForEntry(
   mimeType?: string,
 ): PierreIconResolution | null {
   if (kind === "directory") return null;
-  const icon = completeIconResolver.resolveIcon("file-tree-icon-file", pathValue);
+  const icon = resolveFileIcon(pathValue);
 
   if (icon?.name === "file-tree-builtin-image" && icon.token === undefined)
     return { ...icon, token: "image" };
 
   return icon?.token === "default" && mimeType
-    ? completeIconResolver.resolveIcon(
-        "file-tree-icon-file",
-        fileIconPathForMimeType(pathValue, mimeType),
-      )
+    ? resolveFileIcon(fileIconPathForMimeType(pathValue, mimeType))
     : icon;
+}
+
+function resolveFileIcon(pathValue: string) {
+  const icon = completeIconResolver.resolveIcon("file-tree-icon-file", pathValue);
+  // @pierre/trees reads extensions from plain objects, so `.constructor` resolves to Object.prototype.
+  const token: unknown = icon?.token;
+
+  return token === undefined || typeof token === "string"
+    ? icon
+    : completeIconResolver.resolveIcon("file-tree-icon-file", "file");
 }
 
 const DOCUMENT_CHIP_KINDS = new Map<string, ContextChipAccentKind>([

@@ -16,6 +16,7 @@ import {
   type ServerSettingsPatch,
 } from "@t3tools/contracts";
 import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
+import { resolveServerBackgroundActivitySettings } from "@t3tools/shared/backgroundActivitySettings";
 import {
   clearProjectSettingsOverrides,
   resolveProjectSettings,
@@ -211,6 +212,17 @@ export function resolveScopedSettingsTargets(
   );
 }
 
+export function scopedSettingsTargetMember(
+  scope: ResolvedSettingsScope,
+  target: Pick<ScopedSettingsTarget, "environmentId" | "projectId">,
+) {
+  if (scope.kind !== "project" && scope.kind !== "checkout") return undefined;
+
+  return scope.members.find(
+    (member) => member.environmentId === target.environmentId && member.id === target.projectId,
+  );
+}
+
 export function scopedSettingsAreMixed(
   targets: readonly Pick<ScopedSettingsTarget, "settings">[],
   keys: readonly (keyof ServerSettings)[],
@@ -359,14 +371,19 @@ export function planScopedSettingsPatch(
               const next = new Map<string, unknown>(Object.entries(current));
 
               for (const [key, value] of Object.entries<unknown>(serverPatch)) {
-                if (key === "worktreeCleanup" && serverPatch.worktreeCleanup?.mode === "custom") {
-                  next.set(key, {
-                    mode: "custom",
-                    rules: {
-                      ...resolveWorktreeCleanup(settings, projectId),
-                      ...serverPatch.worktreeCleanup.rules,
-                    },
-                  });
+                if (key === "worktreeCleanup" && serverPatch.worktreeCleanup != null) {
+                  next.set(
+                    key,
+                    serverPatch.worktreeCleanup.mode === "custom"
+                      ? {
+                          mode: "custom",
+                          rules: {
+                            ...resolveWorktreeCleanup(settings, projectId),
+                            ...serverPatch.worktreeCleanup.rules,
+                          },
+                        }
+                      : { mode: "off" },
+                  );
                   continue;
                 }
 
@@ -465,7 +482,7 @@ export function planScopedSettingsPatch(
                 ),
               )
             : scope.kind === "environment"
-              ? m(msg("Connect {environment} to save this setting.", { environment: scope.label }))
+              ? m(msg`Connect ${{ environment: scope.label }} to save this setting.`)
               : m(msg("Connect an environment to save this setting."));
 
   return { clientPatch, hasClientWrite, serverWrites, unavailableReason };
@@ -588,16 +605,39 @@ function writeWasDropped<V, B, S>(value: V, before: B, saved: S): boolean {
 function droppedSettingKeys(write: ScopedServerWrite, saved: ServerSettings | undefined) {
   if (saved === undefined) return [];
 
-  return Object.entries(write.patch).flatMap(([key, value]) =>
+  return Object.entries(write.patch).flatMap(([key, value]) => {
+    if (key === "backgroundActivity" && write.patch.backgroundActivity !== undefined) {
+      // Servers normalize this object, so compare effective values rather than the raw patch.
+      const before = resolveServerBackgroundActivitySettings(write.previous);
+
+      const expected = resolveServerBackgroundActivitySettings(
+        applyServerSettingsPatch(write.previous, {
+          backgroundActivity: write.patch.backgroundActivity,
+        }),
+      );
+
+      const after = resolveServerBackgroundActivitySettings(saved);
+      // SAFETY: Object.keys of a resolved settings object yields exactly its own keys.
+      const fields = Object.keys(before) as Array<keyof typeof before>;
+
+      return fields.some(
+        (field) =>
+          !Equal.equals(expected[field], before[field]) &&
+          Equal.equals(after[field], before[field]),
+      )
+        ? [key]
+        : [];
+    }
+
     // SAFETY: write.patch is a ServerSettingsPatch, so its keys are ServerSettings keys.
-    writeWasDropped(
+    return writeWasDropped(
       value,
       write.previous[key as keyof ServerSettings],
       saved[key as keyof ServerSettings],
     )
       ? [key]
-      : [],
-  );
+      : [];
+  });
 }
 
 type ScopedSettingsPlan = ReturnType<typeof planScopedSettingsPatch>;

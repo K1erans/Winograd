@@ -16,6 +16,7 @@ type ThreadHistoryPageQuery = {
   cursor: string;
   compactIds: string;
   deferWork?: string;
+  detach?: string;
   view?: "conversation" | "activity" | "work";
   throughEntryId?: string;
 };
@@ -27,14 +28,17 @@ export const fetchEnvironmentThreadHistoryPage = Effect.fn(
   readonly threadId: ThreadId;
   readonly cursor: string;
   readonly throughEntryId?: string | undefined;
-  readonly view?: "conversation" | "activity" | "work" | undefined;
+  readonly view?: "work" | undefined;
+  readonly detach?: boolean | undefined;
   readonly signer: Option.Option<ManagedRelay.ManagedRelayDpopSigner["Service"]>;
   readonly remoteAuthorization?: Option.Option<RemoteEnvironmentAuthorization["Service"]>;
   readonly timeoutMs?: number;
 }) {
   const query: ThreadHistoryPageQuery = { cursor: input.cursor, compactIds: "1" };
 
-  if (input.throughEntryId === undefined) query.deferWork = "1";
+  if (input.view === undefined) query.deferWork = "1";
+
+  if (input.detach === true) query.detach = "1";
 
   if (input.view !== undefined) query.view = input.view;
 

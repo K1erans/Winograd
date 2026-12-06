@@ -1,4 +1,4 @@
-import { msg, useGT, useMessages } from "gt-react-native";
+import { msg, useGT, useMessages, type Msg } from "gt-react-native";
 import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
 import * as Dialog from "../../components/ui/Dialog";
 import { useAtomValue } from "@effect/atom-react";
@@ -20,12 +20,12 @@ import { Predicate } from "effect";
 
 const options: ReadonlyArray<{
   value: PullRequestRoutingPermission;
-  label: string;
+  label: string | Msg;
   description: string;
 }> = [
   {
     value: "off",
-    label: msg("Off", { $context: "pull request routing permission" }),
+    label: msg({ context: "pull request routing permission" })`Off`,
     description: msg("Keep source control requests on this environment."),
   },
   {
@@ -55,7 +55,7 @@ export function PullRequestRoutingSettings() {
 
   return (
     <View className="mt-5 gap-3">
-      <SettingsSection title={gt("Pull request routing")}>
+      <SettingsSection title={gt`Pull request routing`}>
         {[...catalog.entries.values()].map((entry) => {
           const environmentId = entry.target.environmentId;
           const selected = pullRequestRoutingPermissionFor(entry, permissions);
@@ -67,9 +67,7 @@ export function PullRequestRoutingSettings() {
             <View key={environmentId}>
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel={gt("{environment} pull request routing", {
-                  environment: entry.target.label,
-                })}
+                accessibilityLabel={gt`${{ environment: entry.target.label }} pull request routing`}
                 accessibilityState={{ expanded: expanded === environmentId }}
                 className="flex-row items-center gap-3 p-4"
                 onPress={() => setExpanded(expanded === environmentId ? null : environmentId)}
@@ -106,8 +104,8 @@ export function PullRequestRoutingSettings() {
 
                           if (Predicate.isTagged(result, "Failure"))
                             Dialog.alert(
-                              gt("Could not save pull request routing permission"),
-                              gt("Try again before leaving this screen."),
+                              gt`Could not save pull request routing permission`,
+                              gt`Try again before leaving this screen.`,
                             );
                         });
                       }}
@@ -119,9 +117,7 @@ export function PullRequestRoutingSettings() {
         })}
       </SettingsSection>
       <Text className="px-2 text-sm text-foreground-muted">
-        {gt(
-          "Choose environments you trust to share PR data and use each other's source control access. Enable both environments. This applies only to this client.",
-        )}
+        {gt`Choose environments you trust to share PR data and use each other's source control access. Enable both environments. This applies only to this client.`}
       </Text>
     </View>
   );

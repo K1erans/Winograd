@@ -9,7 +9,8 @@ import { PullRequestLabelDot } from "../pull-requests/PullRequestLabelDot";
 import { PullRequestAvatar } from "../pull-requests/PullRequestPresentation";
 import { pullRequestLabelColor } from "../pull-requests/pullRequestList";
 import { IssueCandidatesSheet } from "./IssueCandidatesSheet";
-import { issueListFiltersAtom, unofferedIssueFilters } from "./issueListFilters";
+import { unofferedIssueFilters } from "@t3tools/client-runtime/issue-list";
+import { issueListFiltersAtom } from "./issueListFilters";
 
 const matches = (needle: string, ...fields: ReadonlyArray<string | null | undefined>) =>
   needle.length === 0 || fields.some((field) => field?.toLowerCase().includes(needle));
@@ -83,7 +84,7 @@ export function IssueFilterSearchScreen({
 
   return (
     <IssueCandidatesSheet
-      title={labels ? gt("Filter by label") : gt("Filter by assignee")}
+      title={labels ? gt`Filter by label` : gt`Filter by assignee`}
       noun={labels ? "labels" : "people"}
       query={query}
       onQueryChange={setQuery}

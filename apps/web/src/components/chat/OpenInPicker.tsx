@@ -246,7 +246,7 @@ export const OpenInPicker = memo(function OpenInPicker({
     });
 
     if (Predicate.isTagged(r, "Success") && action === "copy-local-path")
-      announce(gt("Copied local path"));
+      announce(gt`Copied local path`);
   };
 
   const openFavoriteEditorShortcutLabel = shortcutLabelForCommand(
@@ -277,31 +277,29 @@ export const OpenInPicker = memo(function OpenInPicker({
 
   const primaryLabel = isPanel
     ? primaryOption
-      ? gt("Open in {editor}", { editor: primaryOption.label })
-      : gt("Open in editor")
-    : gt("Open", { $context: "verb, opens the project in the preferred editor" });
+      ? gt`Open in ${{ editor: primaryOption.label }}`
+      : gt`Open in editor`
+    : gt({ context: "verb, opens the project in the preferred editor" })`Open`;
 
   const localUnavail =
     mode.kind === "unavailable" && mode.reason === "server-upgrade-required"
       ? environmentLabel !== null
-        ? gt("Update Winograd server on {environment} to enable Open Locally", {
-            environment: environmentLabel,
-          })
-        : gt("Update Winograd server to enable Open Locally")
+        ? gt`Update Winograd server on ${{ environment: environmentLabel }} to enable Open Locally`
+        : gt`Update Winograd server to enable Open Locally`
       : mode.kind === "unavailable" && mode.reason === "desktop-required"
-        ? gt("Open Locally requires Winograd Desktop")
+        ? gt`Open Locally requires Winograd Desktop`
         : null;
 
   const unavailableReason =
     localUnavail ??
     (mode.kind === "unavailable" && mode.reason === "no-route"
       ? environmentLabel !== null
-        ? gt("No SSH route to {environment}", { environment: environmentLabel })
-        : gt("No SSH route to this machine")
+        ? gt`No SSH route to ${{ environment: environmentLabel }}`
+        : gt`No SSH route to this machine`
       : mode.kind === "remote-ssh" && !hasTargets
         ? environmentLabel !== null
-          ? gt("Open from a computer to edit on {environment}", { environment: environmentLabel })
-          : gt("Open from a computer to edit on this machine")
+          ? gt`Open from a computer to edit on ${{ environment: environmentLabel }}`
+          : gt`Open from a computer to edit on this machine`
         : null);
 
   const density = presentation === "menu" ? "touch" : "default";
@@ -391,7 +389,7 @@ export const OpenInPicker = memo(function OpenInPicker({
                   onClick={() => void runAux("copy-local-path")}
                 >
                   <CopyIcon aria-hidden="true" className="text-muted-foreground" />
-                  <MenuItemLabel>{gt("Copy Local Path")}</MenuItemLabel>
+                  <MenuItemLabel>{gt`Copy Local Path`}</MenuItemLabel>
                 </MenuItem>
               )}
             </>
@@ -414,10 +412,8 @@ export const OpenInPicker = memo(function OpenInPicker({
           {mode.kind === "remote-ssh" && !remoteHintSeen && (
             <MenuItem density={presentation === "menu" ? "touch" : "default"} disabled>
               {environmentLabel !== null
-                ? gt("Opens over SSH. Needs your key on {environment}", {
-                    environment: environmentLabel,
-                  })
-                : gt("Opens over SSH. Needs your key on this machine")}
+                ? gt`Opens over SSH. Needs your key on ${{ environment: environmentLabel }}`
+                : gt`Opens over SSH. Needs your key on this machine`}
             </MenuItem>
           )}
         </>
@@ -465,7 +461,7 @@ export const OpenInPicker = memo(function OpenInPicker({
     );
   }
 
-  const primaryControlLabel = compact ? gt("Open file in preferred editor") : primaryLabel;
+  const primaryControlLabel = compact ? gt`Open file in preferred editor` : primaryLabel;
 
   const primaryControl = (
     <ThreadDetailsControl
@@ -492,7 +488,7 @@ export const OpenInPicker = memo(function OpenInPicker({
           );
 
         void openInEditor(preferredEditor).then((opened) => {
-          if (opened) announce(gt("Opened in {editor}", { editor: label }));
+          if (opened) announce(gt`Opened in ${{ editor: label }}`);
         });
       }}
     >
@@ -522,7 +518,7 @@ export const OpenInPicker = memo(function OpenInPicker({
 
   const actionGroup = (
     <ActionGroup
-      aria-label={gt("Open in editor")}
+      aria-label={gt`Open in editor`}
       role="group"
       onPointerEnter={handlePrewarmHover}
       onFocus={handlePrewarmHover}
@@ -543,7 +539,7 @@ export const OpenInPicker = memo(function OpenInPicker({
               disabled={isHostEditorDenied}
               render={
                 <ThreadDetailsControl
-                  aria-label={gt("Choose editor")}
+                  aria-label={gt`Choose editor`}
                   data-toolbar-control=""
                   size={isPanel ? "sm" : "icon-xs"}
                   variant={isPanel ? "ghost" : "outline"}

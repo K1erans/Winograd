@@ -61,9 +61,7 @@ export class OpenInEnvironmentRequiredError extends Schema.TaggedError<OpenInEnv
 ) {
   override get message() {
     return m(
-      msg("Cannot open {targetPath} because no environment is selected.", {
-        targetPath: this.targetPath,
-      }),
+      msg`Cannot open ${{ targetPath: this.targetPath }} because no environment is selected.`,
     );
   }
 }
@@ -88,12 +86,8 @@ export class OpenInDispatchUnavailableError extends Schema.TaggedError<OpenInDis
         "Update Winograd server on this environment to enable Open Locally.",
       ),
       "desktop-required": msg("Open Locally requires Winograd Desktop."),
-      unresolved: msg("Cannot open {targetPath} before the environment connection is resolved.", {
-        targetPath,
-      }),
-      "no-route": msg("Cannot open {targetPath} because no open route is available.", {
-        targetPath,
-      }),
+      unresolved: msg`Cannot open ${{ targetPath }} before the environment connection is resolved.`,
+      "no-route": msg`Cannot open ${{ targetPath }} because no open route is available.`,
     } as const;
 
     return m(msgs[this.reason]);
@@ -113,8 +107,8 @@ export class OpenInDispatchFailedError extends Schema.TaggedError<OpenInDispatch
 
     const fb =
       editor === undefined
-        ? msg("Failed to open {targetPath}.", { targetPath })
-        : msg("Failed to open {targetPath} in {editor}.", { targetPath, editor });
+        ? msg`Failed to open ${{ targetPath }}.`
+        : msg`Failed to open ${{ targetPath }} in ${{ editor }}.`;
 
     return detail ?? m(fb);
   }
@@ -176,15 +170,14 @@ export interface OpenInDispatchExecutor<ServerError = unknown> {
 
 export const formatLaunchGateProgressDescription = (p: C.DesktopLocalMirrorOpenProgress) => {
   const seconds = p.etaMs !== null && p.etaMs > 0 ? Math.max(1, Math.round(p.etaMs / 1000)) : null;
-  const c = { completed: p.completedFiles, total: p.totalFiles };
 
   return m(
     p.totalFiles > 0 && seconds !== null
-      ? msg("{completed} / {total} files · ~{seconds}s remaining", { ...c, seconds })
+      ? msg`${{ completed: p.completedFiles }} / ${{ total: p.totalFiles }} files · ~${{ seconds }}s remaining`
       : seconds !== null
-        ? msg("~{seconds}s remaining", { seconds })
+        ? msg`~${{ seconds }}s remaining`
         : p.totalFiles > 0
-          ? msg("{completed} / {total} files", c)
+          ? msg`${{ completed: p.completedFiles }} / ${{ total: p.totalFiles }} files`
           : msg("Preparing workspace files…"),
   );
 };
@@ -347,7 +340,7 @@ async function materializeRemoteTarget<ServerError>(
       return failDispatch(
         req.targetPath,
         editor,
-        m(msg("Cannot determine workspace-relative path for {path}.", { path: parsedPath })),
+        m(msg`Cannot determine workspace-relative path for ${{ path: parsedPath }}.`),
       );
 
     const res = await mirror.materializeFile({

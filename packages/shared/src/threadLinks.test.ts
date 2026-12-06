@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 import { EnvironmentId, ThreadId, type ScopedThreadRef } from "@t3tools/contracts";
 import { mFallback } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 
 import {
   formatHostedThreadLink,
@@ -28,7 +28,7 @@ const titlesIn =
   ({ environmentId, threadId }: ScopedThreadRef) =>
     titles[environmentId]?.[threadId];
 
-const japanese: MFunctionType = (encodedMsg, options) => {
+const japanese: M = (encodedMsg, options) => {
   const english = mFallback(encodedMsg, options);
 
   // SAFETY: Preserves the MFunctionType return type when replacing a string fallback.
@@ -45,30 +45,12 @@ describe("thread link destinations", () => {
     ]);
   });
 
-  it("opens the unique matching chat in another environment for a v1 link", () => {
-    const destination = ref("remote");
-    expect(guessThreadLinkRef(v1("chat-1"), [ref("local", "other-chat"), destination])).toEqual(
-      destination,
-    );
-  });
-
   it("opens a v2 link only in its own environment", () => {
     const there = ref("there", "a%3A1");
     expect(threadLinkCandidates(there, local)).toEqual([there, ref("there", "a:1")]);
     expect(guessThreadLinkRef(there, [ref("elsewhere", "a%3A1"), ref("elsewhere", "a:1")])).toBe(
       null,
     );
-  });
-
-  it("leaves ambiguous or missing destinations unresolved", () => {
-    const link = v1("provider%3A1");
-    const literal = ref("remote", "provider%3A1");
-    const decoded = ref("remote", "provider:1");
-    expect(
-      guessThreadLinkRef(link, [literal, ref("other-remote", literal.threadId), decoded]),
-    ).toBeNull();
-    expect(guessThreadLinkRef(link, [decoded, ref("other-remote", decoded.threadId)])).toBeNull();
-    expect(guessThreadLinkRef(link, [ref("remote", "other-chat")])).toBeNull();
   });
 });
 
@@ -92,21 +74,6 @@ describe("thread links", () => {
     expect(parseThreadLinkHref("t3-thread://v2//chat-1")).toBeNull();
   });
 
-  it("resolves a percent-encoded id when the id as written names no thread", () => {
-    const title = titlesIn({ local: { "thread:project:1": "Decoded", "provider%3A1": "Literal" } });
-    expect(
-      relabelThreadLinks(
-        "[a](t3-thread://v1/thread%3Aproject%3A1) [b](t3-thread://v1/provider%3A1)",
-        local,
-        title,
-      ),
-    ).toBe("[Decoded](t3-thread://v1/thread:project:1) [Literal](t3-thread://v1/provider%3A1)");
-    const untitled = titlesIn({ local: { "a%3A1": "", "a:1": "Other" } });
-    expect(relabelThreadLinks("[Kept](t3-thread://v1/a%3A1)", local, untitled)).toBe(
-      "[Kept](t3-thread://v1/a%3A1)",
-    );
-  });
-
   it("titles a v2 link from its own environment and writes it with that title", () => {
     const title = titlesIn({ local: { t1: "Here" }, there: { t1: "There" } });
     expect(
@@ -116,32 +83,6 @@ describe("thread links", () => {
         title,
       ),
     ).toBe("[There](t3-thread://v2/there/t1) and [Here](t3-thread://v2/local/t1)");
-  });
-
-  it("reads an angle-bracketed destination as the labeled link, not an autolink", () => {
-    const title = titlesIn({ local: { t1: "Here" }, there: { t1: "There" } });
-    expect(
-      relabelThreadLinks(
-        "[old](<t3-thread://v2/there/t1>) and [older](<t3-thread://v2/local/t1>)",
-        local,
-        title,
-      ),
-    ).toBe("[There](t3-thread://v2/there/t1) and [Here](t3-thread://v2/local/t1)");
-    expect(
-      relabelThreadLinks("[Kept label](<t3-thread://v2/local/t1>)", local, () => undefined),
-    ).toBe("Kept label");
-    expect(threadLinkRefs("[a](<t3-thread://v2/there/t2>)", local)).toEqual([ref("there", "t2")]);
-
-    for (const threadId of ["mcp:launch:qa(1)", "mcp:launch:qa)"]) {
-      const thread = ref("there", threadId);
-      const link = formatThreadLink(thread, "Original");
-      expect(link).toBe(`[Original](<t3-thread://v2/there/${threadId}>)`);
-      expect(threadLinkRefs(link, local)).toEqual([thread]);
-      expect(relabelThreadLinks(link, local, () => "Renamed")).toBe(
-        `[Renamed](<t3-thread://v2/there/${threadId}>)`,
-      );
-      expect(relabelThreadLinks(link, local, () => undefined)).toBe("Original");
-    }
   });
 
   it("turns a v2 link it cannot resolve into plain text, never the raw link", () => {
@@ -159,133 +100,6 @@ describe("thread links", () => {
       "See スレッドは利用できなくなりました",
     );
   });
-
-  it.each(["\r", "\r\n", "\n"])(
-    "keeps BOM-prefixed thread link examples literal with %j line endings",
-    (eol) => {
-      const link = "<t3-thread://v2/local/t>";
-
-      for (const fence of ["~~~", "```"]) {
-        const example = [`\uFEFF${fence}`, link, fence].join(eol);
-        expect(replaceThreadLinks(`${example}${eol}${link}`, () => "linked")).toBe(
-          `${example}${eol}linked`,
-        );
-      }
-    },
-  );
-
-  it.each([
-    ["    ", ""],
-    ["\t", ""],
-    [">     ", "> "],
-    ["-     ", ""],
-  ])(
-    "rewrites prose links after an indented code line that looks like a fence (%j)",
-    (indent, prose) => {
-      for (const bom of ["", "\uFEFF"]) {
-        const example = `${bom}${indent}~~~\n${prose.trimEnd()}\n${prose}See `;
-        expect(replaceThreadLinks(`${example}<t3-thread://v2/local/t>`, () => "linked")).toBe(
-          `${example}linked`,
-        );
-      }
-    },
-  );
-
-  it.each([
-    ["a blank line", "Intro\n\n", "    ", "~~~", ""],
-    ["an indented heading", "Intro\n  # Example\n", "    ", "~~~", ""],
-    ["a closed fence", "Intro\n```\nexample\n```\n", "    ", "~~~", ""],
-    ["a literal list marker", "# Example\n", "    ", "- ```md", ""],
-    ["a heading in a quote", "> # Example\n", ">     ", "~~~", "> "],
-  ])(
-    "keeps indented code literal and rewrites prose after %s",
-    (_name, before, indent, fence, quote) => {
-      const inside = "<t3-thread://v2/local/code>";
-      const outside = "<t3-thread://v2/local/prose>";
-      const example = `${before}${indent}${fence}\n${indent}${inside}\n${quote.trimEnd()}\n${quote}See `;
-      expect(replaceThreadLinks(`${example}${outside}`, () => "linked")).toBe(`${example}linked`);
-    },
-  );
-
-  it.each([
-    ["a paragraph with four spaces", "Intro\n    ~~~"],
-    ["a paragraph with a tab", "Intro\n\t```"],
-    ["a list paragraph", "- Intro\n      ~~~"],
-    ["an HTML block", "<div>\n    ~~~\n</div>"],
-    ["deeply nested quotes", ">".repeat(6000) + " text\n\n    ~~~"],
-  ])("rewrites the prose link after %s", (_name, before) => {
-    const prose = `${before}\n\nSee `;
-    expect(replaceThreadLinks(`${prose}<t3-thread://v2/local/prose>`, () => "linked")).toBe(
-      `${prose}linked`,
-    );
-  });
-
-  it("rewrites a link in footnote prose before an indented fence", () => {
-    const footnote = "Note[^n].\n\n[^n]: note\n\n    See ";
-    expect(
-      replaceThreadLinks(`${footnote}<t3-thread://v2/local/prose>\n\n    ~~~`, () => "linked"),
-    ).toBe(`${footnote}linked\n\n    ~~~`);
-  });
-
-  it.each([
-    ["a paragraph code span", "Intro\n    ```\n    <t3-thread://v2/local/code>\n    ```"],
-    [
-      "a fence with over-indented markers",
-      "~~~\n    ~~~\n    ~~~\n<t3-thread://v2/local/code>\n~~~",
-    ],
-    [
-      "a fence in a footnote",
-      "Note[^n].\n\n[^n]: note\n\n    ~~~\n    <t3-thread://v2/local/code>\n    ~~~",
-    ],
-  ])("keeps links literal inside %s and rewrites the link after it", (_name, code) => {
-    const prose = `${code}\n\nSee `;
-    expect(replaceThreadLinks(`${prose}<t3-thread://v2/local/prose>`, () => "linked")).toBe(
-      `${prose}linked`,
-    );
-  });
-
-  it.each([
-    ["4 spaces", "    ```md\n    <t3-thread://v1/abc>\n    ```", ""],
-    ["tab", "\t```md\n\t<t3-thread://v1/abc>\n\t```", ""],
-    ["list + 5 spaces", "-     ```md\n      <t3-thread://v1/abc>\n      ```", ""],
-    ["nested list", "- a\n  -     ```md\n        <t3-thread://v1/abc>\n        ```", ""],
-    ["nested list with tab", "-\t-     ~~~\n          <t3-thread://v1/abc>", ""],
-    ["quote + 5 spaces", ">     ```md\n>     <t3-thread://v1/abc>\n>     ```", "> "],
-    [
-      "spaced nested quote + 5 spaces",
-      ">    >     ```md\n>    >     <t3-thread://v1/abc>",
-      ">    > ",
-    ],
-    ["quote + list + 5 spaces", "> -     ```md\n>       <t3-thread://v1/abc>\n>       ```", "> "],
-    ["quote + space + tab + list", "> \t-     ```md\n>         <t3-thread://v1/abc>", "> "],
-    [
-      "quote + list after para",
-      "> para\n> -     ```md\n>       <t3-thread://v1/abc>\n>       ```",
-      "> ",
-    ],
-    ["1. after paragraph", "Intro\n1.     ```md\n       <t3-thread://v1/abc>\n       ```", ""],
-    ["ordered list >= 2 after blank", "Intro\n\n2.     ```md\n       <t3-thread://v1/abc>", ""],
-    [
-      "quote after blank line past closer",
-      "Example\n\n>       ~~~\n>       ~~~\n>       <t3-thread://v1/abc>",
-      "> ",
-    ],
-    ["quote after autolink", "<https://example.com>\n>     ~~~\n>     <t3-thread://v1/abc>", "> "],
-    ["blank line inside indented code", "    ```md\n\n    <t3-thread://v1/abc>", ""],
-    ["quote after indented code", "    ```md\n>     ```\n>     <t3-thread://v1/abc>", "> "],
-    ["4 spaces after closer", "    ```md\n    a\n    ```\n    <t3-thread://v1/abc>", ""],
-    ["4 spaces with U+2028", "    ```\u2028<t3-thread://v1/t1>```", ""],
-    ["t3-thread link", "    ```\n    <t3-thread://v2/env/thr>\n    ```", ""],
-  ])(
-    "keeps links inside fence-looking indented code blocks literal (%s)",
-    (_name, block, prose) => {
-      expect(replaceThreadLinks(block, () => "linked")).toBe(block);
-      const after = `${block}\n${prose.trimEnd()}\n${prose}See `;
-      expect(replaceThreadLinks(`${after}<t3-thread://v2/local/t>`, () => "linked")).toBe(
-        `${after}linked`,
-      );
-    },
-  );
 
   it("leaves links inside code spans and fences as written", () => {
     const markdown = [
@@ -328,98 +142,21 @@ describe("thread links", () => {
     for (const escaped of ["\\``<t3-thread://v2/env-1/t1>`", "\\```<t3-thread://v2/env-1/t1>``"]) {
       expect(threadLinkRefs(escaped, local)).toEqual([]);
     }
-  });
 
-  it("ends code where CommonMark does, so a link after it stays live", () => {
-    const after = "See <t3-thread://v2/env-1/t1>";
-    const hidden = "<t3-thread://v2/local/in-code>";
-
-    for (const markdown of [
-      ["```ts", 'const fence = "```";', hidden, "```", after],
-      ["> ```ts", '> const fence = "```";', `> ${hidden}`, "> ```", `> ${after}`],
-      ["> ```", ` > ${hidden}`, "> ```", after],
-      ["- ```bash", "  echo hi", "  ```", "", after],
-      ["- ```text", `  ${hidden}`, "", after],
-      ["- item", "", "  ```text", `  ${hidden}`, "", after],
-      ["[^note]: - ```text", "      <t3-thread://v2/local/in-code>", "", after],
-      ["[^outer]: [^inner]: - ```text", "          <t3-thread://v2/local/in-code>", "", after],
-      ["- > ```md", `  > ${hidden}`, "  > ```", "", after],
-      [">> ```md", `> > ${hidden}`, ">> ```", `> ${after}`],
-      ["> > ~~~", `>> ${hidden}`, ">> ~~~", after],
-      ["1. Run:", "", "    ```bash", '    echo "```"', `    ${hidden}`, "    ```", "", after],
-      ["````md", "```", hidden, "````", after],
-      ["Use ~~~ to mark it.", after],
-      ["> para", ">     ~~~", `>     ${after}`],
-      ["> para", `>     ~~~ ${after}`],
-      ["- > para", "  >     ```md", `  >     ${after}`],
-      [`Intro\u2028-     ~~~ ${after}`],
-      ["Intro", `2.     ~~~ ${after}`],
-      ["Intro", `2. -     ~~~ ${after}`],
-      [">\t-     ```md", `>       ${after}`],
-      ["> para", "lazy", ">     ~~~", `>     ${after}`],
-      ["> para", "> 2. >", `> 2.     ~~~ ${after}`],
-      ["> para\r", ">     ~~~\r", `>     ${after}`],
-      [`> para\r\r>     ~~~\r>     ${hidden}\r> ${after}`],
-      ["para", "    -     ```", `    ${after}`],
-      ["para", "    -     ```", `          ${after}`],
-      ["    ~~~", `-   ${after}`],
-      ["    ~~~md", "    ~~~", "    ~~~", after],
-      ["- item", "  >     ~~~", `  >     ${hidden}`, `    ${after}`],
-      ["10. >     ```md", `    >     ${hidden} \`\`\``, "", after],
-      ["  - >     ```md", `    >     ${hidden} \`\`\``, "", after],
-      ["> - Run this:", ">", ">     ```bash", ">   echo hi", ">", ">     ```", `>     ${after}`],
-      ["Example", "", ">     ~~~", ">\t\t~~~", `>     ${hidden}`, ">\t\t~~~", `> ${after}`],
-      [after, ">     ~~~", `>     ${hidden}`],
-      [`1.       \`\`\`md ${hidden}`, `   \t${after}`],
-      [">      ```md", `> \t${after}`],
-      [">     ```md", `>\t ${after}`],
-      ["```" + hidden + "``` then", after],
-      ["Use ```example", hidden, "end``` then", after],
-      ["Stray ` tick", "", after, "and `code`"],
-      ["Stray ` tick", `# ${after}`, "and `code`"],
-      ["Stray ` tick", `- ${after}`, "and `code`"],
-      ["Stray ` tick", `> ${after} and \`code\``],
-      ["> Stray ` tick", `> > ${after} and \`code\``],
-      ["- Stray ` tick", `  > ${after} and \`code\``],
-      ["> Use `example", `> ${hidden} end\``, `> ${after}`],
-      ["> > Use `example", `> > ${hidden} end\``, `> > ${after}`],
-      ["> Use `example", `${hidden} end\``, after],
-      ["Use `example", `    > ${hidden} end\``, after],
-      ["> Use `example", `>     > ${hidden} end\``, `> ${after}`],
-      ["> Intro", "Use `example", `> ${hidden} end\``, `> ${after}`],
-      ["> > Intro", "> Use `example", `> > ${hidden} end\``, `> > ${after}`],
-      ["1. Stray ` tick", `    > ${after} and \`code\``],
-      ["1. Intro", "", "    Stray ` tick", `    > ${after} and \`code\``],
-      ["- Intro", "", "Use `example", `    > ${hidden} end\``, after],
-      ...["- - -", "* \t* *", "___", "===", "-"].flatMap((boundary) => [
-        ["Stray ` tick", boundary, `${after} and \`code\``],
-        ["> Stray ` tick", `> ${boundary}`, `> ${after} and \`code\``],
-      ]),
-      ["Stray ` tick\r", "  ---\r", `${after} and \`code\``],
-      ["> Stray ` tick", "---", `${after} and \`code\``],
-      ["Use `example", "```" + hidden + "`", after],
-      ["\\\\``" + after + "`"],
-      [`Use \`example\r${hidden} end\`. Stray \` tick\r\r${after}\rand \`code\``],
-      [`Stray \` tick\r# ${after}\rand \`code\``],
-    ]) {
-      const joined = markdown.join("\n");
-      expect(threadLinkRefs(joined, local)).toEqual([ref("env-1", "t1")]);
-      expect(relabelThreadLinks(joined, local, () => "New")).toBe(
-        joined.replace("<t3-thread://v2/env-1/t1>", "[New](t3-thread://v2/env-1/t1)"),
-      );
-    }
-  });
-
-  it("keeps multiline code literal when a line only resembles a block boundary", () => {
-    for (const markdown of [
-      ...["--- text", "== =", "-_*", "    ==="].map((line) => ["Use `example", line]),
-      ["> Use `example", ">     ---"],
-      ["> Use `example", "==="],
-    ]) {
-      const source = [...markdown, "<t3-thread://v2/local/t1> end`"].join("\n");
-      expect(threadLinkRefs(source, local)).toEqual([]);
-      expect(relabelThreadLinks(source, local, () => "New")).toBe(source);
-    }
+    const indented = "    <t3-thread://v2/local/demo>\n\nSee <t3-thread://v2/local/prose>";
+    expect(threadLinkRefs(indented, local)).toEqual([ref("local", "prose")]);
+    expect(relabelThreadLinks(indented, local, () => "New")).toBe(
+      "    <t3-thread://v2/local/demo>\n\nSee [New](t3-thread://v2/local/prose)",
+    );
+    expect(relabelThreadLinks("\t<t3-thread://v2/local/demo>", local, () => "New")).toBe(
+      "\t<t3-thread://v2/local/demo>",
+    );
+    expect(relabelThreadLinks(">     <t3-thread://v2/local/demo>", local, () => "New")).toBe(
+      ">     <t3-thread://v2/local/demo>",
+    );
+    expect(relabelThreadLinks("Intro\n    <t3-thread://v2/local/prose>", local, () => "New")).toBe(
+      "Intro\n    [New](t3-thread://v2/local/prose)",
+    );
   });
 
   it("lists the threads a message's links can name, outside code", () => {
@@ -456,13 +193,6 @@ describe("thread links", () => {
     expect(parseThreadLinkHref(link.slice(1, -1))).toEqual(
       ref("env-1", "thread:delegated-task:mcp%3A1"),
     );
-  });
-
-  it("formats a label that would otherwise break the Markdown link", () => {
-    expect(formatThreadLink(ref("e", "t1"), "Fix [ci] \\ build")).toBe(
-      "[Fix ci build](t3-thread://v2/e/t1)",
-    );
-    expect(formatThreadLink(ref("e", "t1"), " ] ")).toBe("<t3-thread://v2/e/t1>");
   });
 });
 

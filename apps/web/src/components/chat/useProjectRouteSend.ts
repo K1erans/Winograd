@@ -1,4 +1,4 @@
-import { msg } from "gt-react";
+import { msg, part, plural } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m } from "~/i18n/messages";
 import {
@@ -95,7 +95,7 @@ const NOTICE_DESCRIPTIONS = {
   missingKey: msg("Add a TypeSafe API key in Settings → Chat to route chats with Jev."),
   keyRejected: msg("TypeSafe rejected the API key. Check it in Settings → Chat."),
   unavailable: msg("Jev couldn't pick a project in time."),
-} satisfies Record<ProjectRouteNotice, ReturnType<typeof msg>>;
+} satisfies Record<ProjectRouteNotice, string>;
 
 /** Why Jev did not decide: the message went to a chat, or to the project named by `startedIn`. */
 export function notifyProjectRouteNotice(notice: ProjectRouteNotice, startedIn: string | null) {
@@ -105,7 +105,7 @@ export function notifyProjectRouteNotice(notice: ProjectRouteNotice, startedIn: 
       title:
         startedIn === null
           ? m(msg("Sent as a chat"))
-          : m(msg("Started in {project}", { project: startedIn })),
+          : m(msg`Started in ${{ project: startedIn }}`),
       description: m(NOTICE_DESCRIPTIONS[notice]),
     }),
   );
@@ -278,7 +278,7 @@ export function useProjectRouteSend(input: ProjectRouteSendInput) {
               context?.records.map((record) => record.contextId) ?? [],
             ]),
             model: projectTitle,
-            failureTitle: m(msg("Could not start in {project}", { project: projectTitle })),
+            failureTitle: m(msg`Could not start in ${{ project: projectTitle }}`),
             uncertainSubmissions: uncertainSubmissionsRef.current,
             start: (targetThreadId) => {
               used.push(targetThreadId);
@@ -361,10 +361,13 @@ export function useProjectRouteSend(input: ProjectRouteSendInput) {
           stackedThreadToast({
             type: "success",
             title: m(
-              msg(
-                "{count, plural, one {Jev also started it in {count} other project} other {Jev also started it in {count} other projects}}",
+              msg`${plural(
                 { count: alsoStarted },
-              ),
+                {
+                  one: part`Jev also started it in ${{ count: alsoStarted }} other project`,
+                  other: part`Jev also started it in ${{ count: alsoStarted }} other projects`,
+                },
+              )}`,
             ),
           }),
         );

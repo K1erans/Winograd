@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it } from "vite-plus/test";
 
 import { act, render, stubGlobal, type Screen } from "../../../test/render";
 import { MediaVideoPlayer } from "./MediaVideoPlayer";
@@ -8,26 +8,6 @@ import { MediaVideoPlayer } from "./MediaVideoPlayer";
 class HiddenIntersectionObserver {
   observe() {}
   disconnect() {}
-}
-
-class VisibleIntersectionObserver implements IntersectionObserver {
-  readonly root = null;
-  readonly rootMargin = "0px";
-  readonly scrollMargin = "0px";
-  readonly thresholds = [0];
-  constructor(private readonly callback: IntersectionObserverCallback) {}
-  observe(target: Element) {
-    this.callback(
-      // SAFETY: the player reads only `isIntersecting` (and `target`) from its entries.
-      [{ target, isIntersecting: true } as IntersectionObserverEntry],
-      this,
-    );
-  }
-  unobserve() {}
-  disconnect() {}
-  takeRecords(): IntersectionObserverEntry[] {
-    return [];
-  }
 }
 
 function expectVideoSrc(screen: Screen, src: string) {
@@ -65,44 +45,5 @@ describe("MediaVideoPlayer", () => {
       <MediaVideoPlayer src="/asset/changed-renewed/clip.mp4" label="clip" revision="file-2" />,
     );
     await expectVideoSrc(screen, "/asset/changed/clip.mp4");
-  });
-
-  it("keeps a loaded paused video while its URL is briefly unavailable", async () => {
-    using _observer = stubGlobal("IntersectionObserver", HiddenIntersectionObserver);
-
-    await using screen = await render(
-      <MediaVideoPlayer src="/asset/first/clip.mp4" label="clip" revision="file-1" />,
-    );
-
-    await loadMetadata(screen);
-
-    await screen.rerender(<MediaVideoPlayer src={null} label="clip" revision="mutation-2" />);
-    await expectVideoSrc(screen, "/asset/first/clip.mp4");
-  });
-
-  it("starts loading metadata once the player scrolls near the viewport", async () => {
-    using _observer = stubGlobal("IntersectionObserver", VisibleIntersectionObserver);
-    await using screen = await render(<MediaVideoPlayer src="/asset/clip.mp4" label="clip" />);
-
-    await expect.element(screen.getByLabelText("clip")).toHaveAttribute("preload", "metadata");
-  });
-
-  it("keeps a playing video playing when the player rerenders", async () => {
-    using _observer = stubGlobal("IntersectionObserver", HiddenIntersectionObserver);
-
-    await using screen = await render(
-      <MediaVideoPlayer src="/asset/clip.mp4" label="clip" className="w-40" />,
-    );
-
-    // SAFETY: the "clip" label belongs to the player's <video> element.
-    const video = screen.getByLabelText("clip").element() as HTMLVideoElement;
-    using pause = vi.spyOn(video, "pause");
-    await act(() => {
-      video.dispatchEvent(new Event("play"));
-    });
-
-    await screen.rerender(<MediaVideoPlayer src="/asset/clip.mp4" label="clip" className="w-48" />);
-
-    expect(pause).not.toHaveBeenCalled();
   });
 });

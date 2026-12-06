@@ -101,7 +101,7 @@ export function IssueAssigneesScreen({ route }: StaticScreenProps<IssueParams>) 
 
   return (
     <IssueCandidatesSheet
-      title={gt("Assignees")}
+      title={gt`Assignees`}
       noun="people"
       query={query}
       onQueryChange={setQuery}
@@ -119,7 +119,7 @@ export function IssueAssigneesScreen({ route }: StaticScreenProps<IssueParams>) 
       allowed={allowed}
       notice={
         detail && !allowed
-          ? (access?.blocked ?? gt("Changing assignees needs triage access on this tracker."))
+          ? (access?.blocked ?? gt`Changing assignees needs triage access on this tracker.`)
           : null
       }
       pending={(result.isPending && !result.data) || view.pending}

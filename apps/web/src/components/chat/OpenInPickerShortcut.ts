@@ -100,7 +100,7 @@ export function useOpenFavoriteEditorShortcut({
           })
           .then((result) => {
             if (Predicate.isTagged(result, "Success"))
-              announce(m(msg("Opened in {editor}", { editor: profile.name })));
+              announce(m(msg`Opened in ${{ editor: profile.name }}`));
           });
 
         return;
@@ -118,7 +118,7 @@ export function useOpenFavoriteEditorShortcut({
         })
         .then((result) => {
           if (Predicate.isTagged(result, "Success"))
-            announce(m(msg("Opened in {editor}", { editor: label })));
+            announce(m(msg`Opened in ${{ editor: label }}`));
         });
     };
 

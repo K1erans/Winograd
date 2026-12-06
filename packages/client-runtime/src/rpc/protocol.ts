@@ -1,8 +1,9 @@
-import { WsRpcGroup } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import { RpcClient } from "effect/rpc";
 
-export const buildWsRpcProtocolClient = RpcClient.make(WsRpcGroup);
+import { WsRpcClientGroup } from "./clientGroup.ts";
+
+export const buildWsRpcProtocolClient = RpcClient.make(WsRpcClientGroup);
 
 type RpcClientFactory = typeof buildWsRpcProtocolClient;
 

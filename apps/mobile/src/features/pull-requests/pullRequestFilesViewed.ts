@@ -13,7 +13,7 @@ export interface ViewedState {
 
 /** The pressed states the server's read has not caught up with yet. */
 export function viewedOverlay(presses: Readonly<Record<string, ViewedPress>>, reads: number) {
-  const overlay: Record<string, boolean> = {};
+  const overlay: Record<string, boolean> = Object.create(null);
 
   for (const [path, press] of Object.entries(presses))
     if (press.awaitingReadAfter === undefined || press.awaitingReadAfter === reads)

@@ -71,7 +71,6 @@ const TEXT_GENERATION_FALLBACK_DRIVERS = [
   "codex",
   "claudeAgent",
   "cursor",
-  "grok",
   "muse",
   "pi",
   "opencode",
@@ -88,7 +87,10 @@ export function fallbackTextGenerationModelSelection(
 
   // The thread default's custom model wins on its instance; the driver default still serves when that model is unusable.
   const selectionsFor = (instanceId: ProviderInstanceId, driver: ProviderDriverKind) => {
-    const config = providerInstances[instanceId]?.config;
+    const instance = providerInstances[instanceId];
+
+    if (instance && instance.driver !== driver) return [];
+    const config = instance?.config;
     const driverDefault = { instanceId, model: defaultTextGenerationModel(driver) };
 
     return threadDefault?.instanceId === instanceId &&
@@ -501,6 +503,7 @@ export function applyServerSettingsPatch(
     sourceControlHosts: sourceControlHostsPatch,
     usagePriceOverrides: usagePriceOverridesPatch,
     usageModelAliases: usageModelAliasesPatch,
+    mcpServers: mcpServersPatch,
     // Entry replacement: deepMerge would keep keys the client meant to clear.
     projectSettingsOverrides: projectSettingsOverridesPatch,
     projectAgentBrowserAccessOverrides: _legacyBrowserAccess,
@@ -777,6 +780,16 @@ export function applyServerSettingsPatch(
       current.usageModelAliases,
       usageModelAliasesPatch,
     );
+  }
+
+  // Each server is replaced whole: deepMerge would mix a stdio and an http
+  // transport, or keep a variable the client removed.
+  if (mcpServersPatch !== undefined) {
+    nextWithReplacementsBase.mcpServers = mergeSettingsEntries(current.mcpServers, mcpServersPatch);
+  }
+
+  if (patch.disabledSkills !== undefined) {
+    nextWithReplacementsBase.disabledSkills = patch.disabledSkills;
   }
 
   if (patch.sourceControlWriterModelSelection !== undefined) {

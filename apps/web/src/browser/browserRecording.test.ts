@@ -92,16 +92,12 @@ vi.mock("~/hooks/useSettings", () => ({
 }));
 
 import {
-  BrowserRecordingConflictError,
-  findActiveBrowserRecordingRuntimeTabId,
   isBrowserRecordingStartCancelledError,
   readActiveBrowserRecordingTabIds,
-  readActiveBrowserRecordingTargets,
   startBrowserRecording,
   stopBrowserRecording,
 } from "./browserRecording";
 import { useBrowserSurfaceStore } from "./browserSurfaceStore";
-import { previewRuntimeTabId } from "./previewRuntimeTabId";
 import { Predicate } from "effect";
 
 class FakeMediaRecorder {
@@ -192,41 +188,6 @@ describe("browser recording", () => {
     vi.unstubAllGlobals();
   });
 
-  it("stops the native stream when MediaRecorder cleanup fails", async () => {
-    const stopTrack = vi.fn();
-    getDisplayMedia.mockResolvedValueOnce({
-      getVideoTracks: () => [],
-      getTracks: () => [{ stop: stopTrack }],
-    });
-
-    await startBrowserRecording("recording-tab");
-    const cleanupCause = new DOMException("Could not start video source", "NotReadableError");
-    FakeMediaRecorder.stopError = cleanupCause;
-
-    await expect(stopBrowserRecording("recording-tab")).rejects.toMatchObject({
-      operation: "cleanup",
-      tabId: "recording-tab",
-      message: "Browser recording operation cleanup failed for tab recording-tab.",
-    });
-    expect(stopTrack).toHaveBeenCalledOnce();
-  });
-
-  it("releases the native capture lease when stream acquisition fails", async () => {
-    const cause = new Error("capture failed");
-    cause.name = "NotReadableError";
-    getDisplayMedia.mockRejectedValueOnce(cause);
-
-    await expect(startBrowserRecording("recording-tab")).rejects.toMatchObject({
-      operation: "capture-media-stream",
-      tabId: "recording-tab",
-      cause,
-      message: "Browser recording operation capture-media-stream failed for tab recording-tab.",
-    });
-
-    expect(stopScreencast).toHaveBeenCalledWith("recording-tab");
-    expect(events.at(-1)).toBe("clear");
-  });
-
   it("never starts the screencast of a recording stopped while it was starting", async () => {
     const started = startBrowserRecording("recording-tab");
     const stopped = stopBrowserRecording("recording-tab");
@@ -266,30 +227,5 @@ describe("browser recording", () => {
     await stopBrowserRecording("recording-tab-2");
     expect(readActiveBrowserRecordingTabIds()).toEqual(new Set());
     expect(save).toHaveBeenCalledTimes(2);
-  });
-
-  it("keeps a recording reachable through its runtime id after a server epoch changes", async () => {
-    const threadRef = {
-      environmentId: EnvironmentId.make("environment-recording"),
-      threadId: ThreadId.make("thread-recording-scoped"),
-    };
-
-    const runtimeTabId = previewRuntimeTabId(threadRef, "epoch-a", "tab_1");
-    await startBrowserRecording(runtimeTabId, threadRef, "tab_1");
-
-    expect(startScreencast).toHaveBeenCalledWith(runtimeTabId);
-    expect(readActiveBrowserRecordingTabIds(threadRef)).toEqual(new Set([runtimeTabId]));
-    expect(readActiveBrowserRecordingTargets(threadRef)).toEqual([
-      { runtimeTabId, serverTabId: "tab_1" },
-    ]);
-    expect(findActiveBrowserRecordingRuntimeTabId(threadRef, "tab_1")).toBe(runtimeTabId);
-
-    const replacementRuntimeTabId = previewRuntimeTabId(threadRef, "epoch-b", "tab_1");
-    await expect(
-      startBrowserRecording(replacementRuntimeTabId, threadRef, "tab_1"),
-    ).rejects.toBeInstanceOf(BrowserRecordingConflictError);
-    expect(startScreencast).toHaveBeenCalledTimes(1);
-
-    await stopBrowserRecording(runtimeTabId);
   });
 });

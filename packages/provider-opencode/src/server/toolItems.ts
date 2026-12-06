@@ -1,5 +1,6 @@
 import type { ToolStateCompleted } from "@opencode-ai/sdk/v2";
 import type { OrchestrationV2TurnItem } from "@t3tools/contracts";
+import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import * as Predicate from "effect/Predicate";
 import type * as Schema from "effect/Schema";
 import type * as Types from "effect/Types";
@@ -45,6 +46,14 @@ type TurnItemOfType<T extends OrchestrationV2TurnItem["type"]> = Extract<
   OrchestrationV2TurnItem,
   { type: T }
 >;
+
+const searchPreview = (output: string) =>
+  output.slice(
+    0,
+    splitsSurrogatePair(output, SEARCH_PREVIEW_MAX_CHARS)
+      ? SEARCH_PREVIEW_MAX_CHARS - 1
+      : SEARCH_PREVIEW_MAX_CHARS,
+  );
 
 type ToolItemBase = Omit<
   Extract<OrchestrationV2TurnItem, { type: "dynamic_tool" }>,
@@ -112,6 +121,22 @@ function recordString(
   }
 
   return undefined;
+}
+
+// Native apply_patch takes only patch text; the changed paths arrive in completed metadata.
+function applyPatchChanges(metadata: OpenCodeToolFields | undefined) {
+  const files = metadata?.["files"];
+
+  return (Array.isArray(files) ? files : []).flatMap((file: unknown) => {
+    if (!Predicate.isObject(file)) return [];
+    const operation = recordString(file, "type")?.trim();
+    const path = recordString(file, "filePath")?.trim();
+
+    if (operation === undefined || path === undefined) return [];
+    const movePath = recordString(file, "movePath")?.trim();
+
+    return [movePath ? { operation, path: movePath, oldPath: path } : { operation, path }];
+  });
 }
 
 function recordText(input: OpenCodeToolFields, ...keys: ReadonlyArray<string>) {
@@ -400,10 +425,15 @@ export function openCodeToolTurnItem(
         recordString(tool.completedMetadata, "diff", "patch") ??
         (base.status === "failed" && output?.trim() ? output : undefined);
 
+      const files = tool.name === "apply_patch" ? applyPatchChanges(tool.completedMetadata) : [];
+      // Clients read the diff of a lone add or delete change as raw file contents.
+      const lone = files.length === 1 && ["add", "delete"].includes(files[0]?.operation ?? "");
+      const changes = lone ? [] : files;
+
       const item: Types.Mutable<TurnItemOfType<"file_change">> = {
         ...base,
         type: "file_change",
-        fileName: recordString(input, "filePath", "path", "file") ?? tool.name,
+        fileName: recordString(input, "filePath", "path", "file") ?? files[0]?.path ?? tool.name,
       };
 
       if (oldStr !== undefined) item.oldStr = oldStr;
@@ -412,18 +442,25 @@ export function openCodeToolTurnItem(
 
       if (diffStr !== undefined) item.diffStr = diffStr;
 
+      if (changes.length > 0) item.changes = changes;
+
       return item;
     }
 
     case "file_search": {
-      const pattern = recordString(input, "pattern", "query", "path", "filePath");
-      const searchRoot = (recordString(input, "path", "filePath") ?? pattern)?.trim();
+      const query = recordString(input, "pattern", "query");
+      const path = recordString(input, "path", "filePath");
+      const pattern = query ?? path;
+      const searchRoot = (path ?? pattern)?.trim();
+      // Glob lists paths, and a filename like `rules:12:strict.ts` reads as a grep match.
+      const isListing = tool.name.toLowerCase().includes("glob");
 
       const item: Types.Mutable<TurnItemOfType<"file_search">> = {
         ...base,
         title:
-          formatSearchToolLabel(pattern === undefined ? { input } : { input, pattern }) ??
-          base.title,
+          formatSearchToolLabel(
+            isListing && query !== undefined ? { globPattern: query, path } : { input, pattern },
+          ) ?? base.title,
         type: "file_search",
       };
 
@@ -431,8 +468,8 @@ export function openCodeToolTurnItem(
 
       if (output?.trim() && searchRoot !== undefined) {
         item.results = [
-          ...(parseGrepOutput(output, searchRoot) ?? [
-            { fileName: searchRoot, preview: output.slice(0, SEARCH_PREVIEW_MAX_CHARS) },
+          ...((isListing ? undefined : parseGrepOutput(output, searchRoot)) ?? [
+            { fileName: searchRoot, preview: searchPreview(output) },
           ]),
         ];
       }
@@ -448,7 +485,7 @@ export function openCodeToolTurnItem(
       if (pattern !== undefined) item.patterns = [pattern];
 
       if (output?.trim()) {
-        const snippet = output.slice(0, SEARCH_PREVIEW_MAX_CHARS);
+        const snippet = searchPreview(output);
         item.results = [url === undefined ? { snippet } : { url, snippet }];
       }
 

@@ -11,7 +11,7 @@ import {
   type ServerSettings,
 } from "@t3tools/contracts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
-import { msg } from "gt-react";
+import { msg, type Msg } from "gt-react";
 import { m, type MessageResolver } from "~/i18n/messages";
 import {
   type LucideIcon,
@@ -23,10 +23,10 @@ import {
 
 export const runtimeModeConfig: Record<
   RuntimeMode,
-  { label: string; description: string; icon: LucideIcon }
+  { label: string | Msg; description: string; icon: LucideIcon }
 > = {
   "approval-required": {
-    label: msg("Supervised", { $context: "permission mode, agent asks before acting" }),
+    label: msg({ context: "permission mode, agent asks before acting" })`Supervised`,
     description: msg("Ask before commands and file changes."),
     icon: LockIcon,
   },
@@ -36,7 +36,7 @@ export const runtimeModeConfig: Record<
     icon: PenLineIcon,
   },
   auto: {
-    label: msg("Auto", { $context: "permission mode, provider approves routine actions" }),
+    label: msg({ context: "permission mode, provider approves routine actions" })`Auto`,
     description: msg("Supported providers approve routine actions; others still ask."),
     icon: ShieldCheckIcon,
   },
@@ -159,10 +159,7 @@ export function runtimeModeDenial(
   }
 
   return resolve(
-    msg("{organization} limits threads to {mode}.", {
-      organization: managedPolicy!.organization,
-      mode: resolve(runtimeModeConfig[ceiling].label),
-    }),
+    msg`${{ organization: managedPolicy!.organization }} limits threads to ${{ mode: resolve(runtimeModeConfig[ceiling].label) }}.`,
   );
 }
 

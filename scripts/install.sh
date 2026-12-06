@@ -386,7 +386,8 @@ fi
 first_wino="$(command -v wino 2>/dev/null | tr -s / || true)"
 case "$first_wino" in "" | "${bin_dir}/wino") first_wino= ;; esac
 if [ -n "$first_wino" ]; then
-  printf '  Another wino at %s runs first, so run %s%s/wino%s to use this one.\n\n' "$first_wino" "$bold" "$bin_dir" "$reset"
+  shown="$(printf '%sx' "${bin_dir}/wino" | sed "s/'/'\\\\''/g")"
+  printf "  Another wino at %s runs first, so run %s'%s'%s to use this one.\\n\\n" "$first_wino" "$bold" "${shown%x}" "$reset"
 else
   case ":${PATH}:" in
     *":${bin_dir}:"* | *":${bin_dir}/:"*) printf '  Run %swino%s to use Winograd here, or %swino up%s to use it from your other devices.\n\n' "$bold" "$reset" "$bold" "$reset" ;;

@@ -323,7 +323,7 @@ export const createManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(
   const nativeGeneration = yield* createCodexTextGeneration(
     config,
     undefined,
-    models,
+    snapshot.getSnapshot,
     resolveRuntime,
   );
 

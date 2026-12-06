@@ -128,9 +128,7 @@ export function getProviderStatusMessage(
 
   if (!status.installed && hasProviderSetup(status)) {
     return resolve(
-      msg("Open provider setup to install {provider} on this environment.", {
-        provider: formatProviderDriverKindLabel(status.driver),
-      }),
+      msg`Open provider setup to install ${{ provider: formatProviderDriverKindLabel(status.driver) }} on this environment.`,
     );
   }
 
@@ -146,11 +144,9 @@ export function getProviderStatusMessage(
 
   return Match.value(status.status).pipe(
     Match.when("ready", () => resolve(msg("No models are available for this provider."))),
-    Match.when("error", () =>
-      resolve(msg("{provider} provider is unavailable.", { provider: providerName })),
-    ),
+    Match.when("error", () => resolve(msg`${{ provider: providerName }} provider is unavailable.`)),
     Match.orElse(() =>
-      resolve(msg("{provider} provider has limited availability.", { provider: providerName })),
+      resolve(msg`${{ provider: providerName }} provider has limited availability.`),
     ),
   );
 }
@@ -198,18 +194,12 @@ export const ProviderStatusBanner = memo(function ProviderStatusBanner({
   const incompatible = getIncompatibleVersion(status);
 
   const title = isUnauthenticated
-    ? gt("{provider} is unauthenticated", { provider: providerName })
+    ? gt`${{ provider: providerName }} is unauthenticated`
     : incompatible
       ? incompatible.status === "broken"
-        ? gt("{provider} {version} is known to be broken", {
-            provider: providerName,
-            version: status.version ?? "",
-          })
-        : gt("{provider} {version} is unsupported", {
-            provider: providerName,
-            version: status.version ?? "",
-          })
-      : gt("{provider} provider status", { provider: providerName });
+        ? gt`${{ provider: providerName }} ${{ version: status.version ?? "" }} is known to be broken`
+        : gt`${{ provider: providerName }} ${{ version: status.version ?? "" }} is unsupported`
+      : gt`${{ provider: providerName }} provider status`;
 
   const message = incompatible?.message ?? getProviderStatusMessage(status, messages);
 
@@ -242,14 +232,14 @@ export const ProviderStatusBanner = memo(function ProviderStatusBanner({
                 </InlineButton>
               ) : null}
               <Button
-                aria-label={gt("Refresh {provider} provider status", { provider: providerName })}
+                aria-label={gt`Refresh ${{ provider: providerName }} provider status`}
                 disabled={!canRefresh || isRefreshing}
                 onClick={() => void refresh()}
                 size="xs"
                 variant="outline"
               >
                 <RefreshIcon />
-                {isRefreshing ? gt("Refreshing...") : gt("Refresh")}
+                {isRefreshing ? gt`Refreshing...` : gt`Refresh`}
               </Button>
             </div>
           </div>
@@ -257,18 +247,13 @@ export const ProviderStatusBanner = memo(function ProviderStatusBanner({
         <AlertAction>
           <Button
             aria-label={Match.value(status.status).pipe(
-              Match.when("error", () =>
-                gt("Dismiss {provider} provider error", { provider: providerName }),
+              Match.when("error", () => gt`Dismiss ${{ provider: providerName }} provider error`),
+              Match.when(
+                "warning",
+                () => gt`Dismiss ${{ provider: providerName }} provider warning`,
               ),
-              Match.when("warning", () =>
-                gt("Dismiss {provider} provider warning", { provider: providerName }),
-              ),
-              Match.when("ready", () =>
-                gt("Dismiss {provider} provider ready", { provider: providerName }),
-              ),
-              Match.orElse(() =>
-                gt("Dismiss {provider} provider disabled", { provider: providerName }),
-              ),
+              Match.when("ready", () => gt`Dismiss ${{ provider: providerName }} provider ready`),
+              Match.orElse(() => gt`Dismiss ${{ provider: providerName }} provider disabled`),
             )}
             onClick={onDismiss}
             size="icon-xs"

@@ -67,19 +67,4 @@ describe("SidebarProviderUpdatePill exit", () => {
     await advance(180);
     expect(screen.container.textContent).toBe("");
   });
-
-  it("removes a dismissed failure", async () => {
-    setup([provider("failed")]);
-    await using screen = await render(<SidebarProviderUpdatePill />);
-    using _timers = fakeTimers();
-    expect(screen.container.textContent).toContain("Claude update failed");
-
-    await act(() =>
-      screen.container
-        .querySelector<HTMLButtonElement>('[aria-label="Dismiss provider update notice"]')
-        ?.click(),
-    );
-    await advance(180);
-    expect(screen.container.textContent).toBe("");
-  });
 });

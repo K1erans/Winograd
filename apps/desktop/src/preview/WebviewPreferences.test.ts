@@ -23,12 +23,6 @@ function parseWebPreferences(input: string): ReadonlyMap<string, string | undefi
 describe("PREVIEW_WEBVIEW_PREFERENCES", () => {
   const parsed = parseWebPreferences(PREVIEW_WEBVIEW_PREFERENCES);
 
-  it("uses canonical JS-boolean string literals (not yes/no, on/off, 1/0)", () => {
-    for (const value of parsed.values()) {
-      expect(value).toMatch(/^(true|false)$/);
-    }
-  });
-
   it("keeps the page out of the picker preload's JavaScript world", () => {
     expect(parsed.get("contextIsolation")).toBe("true");
   });

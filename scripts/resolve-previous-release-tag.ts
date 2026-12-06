@@ -119,7 +119,7 @@ const comparePrereleaseIdentifiers = (left: string, right: string): number => {
     return 1;
   }
 
-  return left.localeCompare(right);
+  return String.Order(left, right);
 };
 
 const compareStableVersions = (left: StableVersion, right: StableVersion): number => {

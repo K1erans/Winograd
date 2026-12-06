@@ -122,7 +122,6 @@ const operationOf = (method: string, path: string, query: ReplayFields, body: Re
 
   if (session !== null) {
     const [, sessionID, rest = ""] = session;
-
     // The client sends absent optional fields as `null`; recordings omit them.
     const fields = Object.entries(fieldsOf(body)).filter(([, value]) => value !== null);
 
@@ -170,6 +169,13 @@ const operationOf = (method: string, path: string, query: ReplayFields, body: Re
     }
 
     if (method === "GET" && rest === "/message") return { type: "message.list", input };
+    const message = /^\/message\/([^/]+)$/.exec(rest);
+
+    if (method === "GET" && message !== null) {
+      const messageID = decodeURIComponent(message[1] ?? "");
+
+      return { type: "session.message.get", input: { ...input, messageID } };
+    }
 
     if (method === "GET" && rest === "/permission") return { type: "permission.list", input };
 

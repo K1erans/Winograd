@@ -1,4 +1,5 @@
 import type { DeviceHubAccess } from "@t3tools/client-runtime/device/hub-access";
+import { isMarked } from "@t3tools/client-runtime/errors";
 import type { DevicePlatform } from "@t3tools/contracts";
 import type { PlatformOSType } from "react-native";
 import { Predicate } from "effect";
@@ -76,13 +77,12 @@ export function deviceStreamMessage(data: string) {
       (message.status === "connecting" ||
         message.status === "streaming" ||
         message.status === "error") &&
-      (!("detail" in message) || Predicate.isString(message.detail))
+      (!("detail" in message) || isMarked(message.detail))
     ) {
       return {
         type: message.type,
         status: message.status,
-        detail:
-          "detail" in message && Predicate.isString(message.detail) ? message.detail : undefined,
+        detail: "detail" in message && isMarked(message.detail) ? message.detail : undefined,
       } as const;
     }
   } catch {}

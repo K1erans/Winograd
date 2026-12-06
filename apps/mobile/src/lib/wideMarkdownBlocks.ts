@@ -21,8 +21,8 @@ function stripBlockquotePrefixes(line: string): string {
   return content;
 }
 
-function hasIndentedCodeBlock(text: string): boolean {
-  return text.split("\n").some((rawLine) => {
+function hasIndentedCodeBlock(lines: ReadonlyArray<string>): boolean {
+  return lines.some((rawLine) => {
     const line = stripBlockquotePrefixes(rawLine);
     let column = 0;
     let index = 0;
@@ -44,14 +44,10 @@ function hasIndentedCodeBlock(text: string): boolean {
   });
 }
 
-function hasBlockquote(text: string): boolean {
-  return text.split("\n").some((line) => BLOCKQUOTE_PREFIX.test(line));
-}
-
-function hasOrderedListItem(text: string): boolean {
+function hasOrderedListItem(lines: ReadonlyArray<string>): boolean {
   let previousNonEmptyLine: string | null = null;
 
-  for (const rawLine of text.split("\n")) {
+  for (const rawLine of lines) {
     const line = stripBlockquotePrefixes(rawLine);
 
     if (ORDERED_LIST_ITEM.test(line)) {
@@ -61,7 +57,9 @@ function hasOrderedListItem(text: string): boolean {
     const nestedMatch = INDENTED_ORDERED_LIST_ITEM.exec(line);
 
     const parentMatch =
-      previousNonEmptyLine === null ? null : ANY_LIST_ITEM.exec(previousNonEmptyLine);
+      nestedMatch === null || previousNonEmptyLine === null
+        ? null
+        : ANY_LIST_ITEM.exec(previousNonEmptyLine);
 
     if (
       nestedMatch?.[1] !== undefined &&
@@ -97,15 +95,17 @@ export function hasWideMarkdownBlock(
     return true;
   }
 
-  if (options.includeBlockquotes === true && hasBlockquote(text)) {
+  const lines = text.split("\n");
+
+  if (options.includeBlockquotes === true && lines.some((line) => BLOCKQUOTE_PREFIX.test(line))) {
     return true;
   }
 
-  if (hasIndentedCodeBlock(text)) {
+  if (hasIndentedCodeBlock(lines)) {
     return true;
   }
 
-  if (options.includeOrderedLists !== false && hasOrderedListItem(text)) {
+  if (options.includeOrderedLists !== false && hasOrderedListItem(lines)) {
     return true;
   }
 
@@ -113,5 +113,5 @@ export function hasWideMarkdownBlock(
     return false;
   }
 
-  return text.split("\n").some(isTableDelimiterRow);
+  return lines.some(isTableDelimiterRow);
 }

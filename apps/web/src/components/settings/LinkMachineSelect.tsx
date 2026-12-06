@@ -50,7 +50,7 @@ export function LinkMachineBadge({ machine }: { readonly machine: LinkableMachin
 
   return (
     <Badge variant="outline" size="sm">
-      {machine.connectOnly ? T3_CONNECT_NAME : gt("Not connected")}
+      {machine.connectOnly ? T3_CONNECT_NAME : gt`Not connected`}
     </Badge>
   );
 }
@@ -96,11 +96,11 @@ export function LinkMachineSelect({
         <SelectTrigger aria-labelledby={labelId}>
           <SelectValue>
             {(selected: string | null) => {
-              if (selected === ANOTHER_ADDRESS) return gt("Another address…");
+              if (selected === ANOTHER_ADDRESS) return gt`Another address…`;
               const machine = machines.find((candidate) => candidate.environmentId === selected);
 
               return machine === undefined ? (
-                gt("Choose a machine")
+                gt`Choose a machine`
               ) : (
                 <MachineName machine={machine} />
               );

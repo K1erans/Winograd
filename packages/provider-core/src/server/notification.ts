@@ -183,11 +183,13 @@ export function backgroundWorkNotification(
 
   if (first === undefined) return null;
   const outcome = combinedOutcome(reports.map((report) => report.outcome));
+  const command = rest.length === 0 && first.kind === "command" ? first.label?.trim() : undefined;
 
   return {
     source: reportsSource([first, ...rest]),
     outcome,
     summary: reportsSummary([first, ...rest]),
+    ...(command && command !== reportLabel(command) ? { detail: command } : {}),
   };
 }
 

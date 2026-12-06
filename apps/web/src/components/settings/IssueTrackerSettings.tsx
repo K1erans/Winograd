@@ -55,7 +55,7 @@ const TRACKER_ICONS = new Map<string, TrackerIcon>([
 export function IssueTrackerSettings({ environmentId }: { readonly environmentId: EnvironmentId }) {
   const gt = useGT();
   const searchableSetting = useSearchableSetting();
-  const title = gt("Issue trackers");
+  const title = gt`Issue trackers`;
 
   const query = useEnvironmentQuery(
     issueTrackerEnvironment.connections({ environmentId, input: {} }),
@@ -82,7 +82,7 @@ export function IssueTrackerSettings({ environmentId }: { readonly environmentId
     return (
       <SettingsSection id={searchableSetting("issue-trackers").id} title={title}>
         <SettingsRow
-          title={gt("Could not load issue trackers")}
+          title={gt`Could not load issue trackers`}
           description={query.error}
           control={
             <Button size="xs" variant="outline" onClick={query.refresh}>
@@ -162,7 +162,7 @@ function TrackerRow({
     if (token !== null && missing !== undefined) {
       setFailure({
         adding: addAccount,
-        text: gt("Enter the {field} first.", { field: missing.label.toLowerCase() }),
+        text: gt`Enter the ${{ field: missing.label.toLowerCase() }} first.`,
       });
 
       return false;
@@ -196,7 +196,7 @@ function TrackerRow({
     const error = squashAtomCommandFailure(result);
     setFailure({
       adding: addAccount,
-      text: issueTrackerConnectFailure(error) ?? gt("The request failed."),
+      text: issueTrackerConnectFailure(error) ?? gt`The request failed.`,
     });
 
     return false;
@@ -240,7 +240,7 @@ function TrackerRow({
           variant="ghost-muted"
           onClick={() => setIsExpanded((open) => !open)}
           aria-expanded={isExpanded}
-          aria-label={gt("Toggle {tracker} details", { tracker: tracker.displayName })}
+          aria-label={gt`Toggle ${{ tracker: tracker.displayName }} details`}
         >
           <ChevronDownIcon
             className={cn("size-3.5 transition-transform", isExpanded && "rotate-180")}
@@ -304,7 +304,7 @@ function TrackerRow({
                         size="icon-sm"
                         variant="ghost-destructive"
                         onClick={() => void submit(null)}
-                        aria-label={gt("Disconnect {tracker}", { tracker: tracker.displayName })}
+                        aria-label={gt`Disconnect ${{ tracker: tracker.displayName }}`}
                       >
                         <XIcon className="size-3.5" />
                       </Button>
@@ -392,11 +392,8 @@ function ProjectBindings({
   return (
     <>
       <SettingsRow
-        title={gt("Projects")}
-        description={gt(
-          "Pick one or more {tracker} {scope}s for each project. Their issues list beside the repository's own, and agents file new issues in the first one unless asked for another.",
-          { tracker: tracker.displayName, scope: tracker.scopeNoun },
-        )}
+        title={gt`Projects`}
+        description={gt`Pick one or more ${{ tracker: tracker.displayName }} ${{ scope: tracker.scopeNoun }}s for each project. Their issues list beside the repository's own, and agents file new issues in the first one unless asked for another.`}
       />
       {projects.map((project) => {
         // A project bound to another tracker or account keeps that binding; this picker shows it unbound.
@@ -415,17 +412,13 @@ function ProjectBindings({
                 onValueChange={(next) => void change(project.id, next)}
               >
                 <SelectTrigger
-                  aria-label={gt("{tracker} {scope} for {project}", {
-                    tracker: tracker.displayName,
-                    scope: tracker.scopeNoun,
-                    project: project.title,
-                  })}
+                  aria-label={gt`${{ tracker: tracker.displayName }} ${{ scope: tracker.scopeNoun }} for ${{ project: project.title }}`}
                   className="w-full @min-[32rem]/settings-row:w-56"
                   size="sm"
                 >
                   <SelectValue>
                     {value.length === 0
-                      ? gt("Not bound")
+                      ? gt`Not bound`
                       : value
                           .map(
                             (key) => tracker.scopes.find((scope) => scope.key === key)?.name ?? key,
@@ -509,10 +502,8 @@ function AddAccountRow({
   if (!adding) {
     return (
       <SettingsRow
-        title={gt("Another account")}
-        description={gt("Connect a second {tracker} workspace or user.", {
-          tracker: tracker.displayName,
-        })}
+        title={gt`Another account`}
+        description={gt`Connect a second ${{ tracker: tracker.displayName }} workspace or user.`}
         control={
           <Button type="button" size="xs" variant="outline" onClick={() => setAdding(true)}>
             <PlusIcon className="size-3.5" />
@@ -535,7 +526,7 @@ function AddAccountRow({
         title={<label htmlFor={inputId}>{tracker.credential.label}</label>}
         description={
           <>
-            {gt("For the new {tracker} account.", { tracker: tracker.displayName })}
+            {gt`For the new ${{ tracker: tracker.displayName }} account.`}
             {failure ? <span className="block text-destructive">{failure}</span> : null}
           </>
         }

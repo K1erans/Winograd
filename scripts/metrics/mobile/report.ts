@@ -54,6 +54,9 @@ const Step = Schema.Struct({
   jsMaxFrameMs: Schema.NullOr(Schema.Number),
   uiDroppedPct: Schema.NullOr(Schema.Number),
   uiMaxFrameMs: Schema.NullOr(Schema.Number),
+  /** Rendered frames reported by Android's native deadline counters. */
+  nativeDroppedPct: Schema.optional(Schema.Number),
+  nativeFrameCount: Schema.optional(Schema.Number),
   /** Composer key to the next JS frame, for typing steps. */
   keyP50Ms: Schema.NullOr(Schema.Number),
   keyP90Ms: Schema.NullOr(Schema.Number),
@@ -106,7 +109,14 @@ export const MobileMetrics = Schema.Struct({
 export type MobileMetrics = typeof MobileMetrics.Type;
 
 /** Settings that change what shared metrics measure. */
-export const WORKLOAD_KEYS = ["cases", "rounds", "longTurns", "device", "build"] as const;
+export const WORKLOAD_KEYS = [
+  "cases",
+  "rounds",
+  "longTurns",
+  "device",
+  "build",
+  "platform",
+] as const;
 
 /** Settings that change timing without changing the workload. */
 export const PROBE_KEYS = ["renders"] as const;
@@ -217,6 +227,7 @@ const NUMERIC = [
   "jsMaxFrameMs",
   "uiDroppedPct",
   "uiMaxFrameMs",
+  "nativeDroppedPct",
   "keyP50Ms",
   "keyP90Ms",
 ] as const;
@@ -349,8 +360,8 @@ export function summaryTable(metrics: MobileMetrics) {
   if (keys.length > 0) {
     lines.push(
       "",
-      "| case | step | visit | n | content p50 | content p90 | settled p50 | settled p90 | commits p50 | commit ms p50 | JS dropped % p50 | JS max frame p50 | UI dropped % p50 | key p50 |",
-      "| :-- | :-- | :-- | --: | --: | --: | --: | --: | --: | --: | --: | --: | --: | --: |",
+      "| case | step | visit | n | content p50 | content p90 | settled p50 | settled p90 | commits p50 | commit ms p50 | JS dropped % p50 | JS max frame p50 | UI dropped % p50 | Android dropped % p50 | key p50 |",
+      "| :-- | :-- | :-- | --: | --: | --: | --: | --: | --: | --: | --: | --: | --: | --: | --: |",
     );
 
     for (const key of keys) {
@@ -361,9 +372,11 @@ export function summaryTable(metrics: MobileMetrics) {
         (entry) => entry.case === name && entry.step === step && entry.visit === visit,
       );
 
-      const pick = (field: (typeof NUMERIC)[number]) => present(rows.map((entry) => entry[field]));
+      const pick = (field: (typeof NUMERIC)[number]) =>
+        present(rows.map((entry) => entry[field] ?? null));
+
       lines.push(
-        `| ${name} | ${step} | ${visit === "step" ? "" : visit} | ${rows.length} | ${cell(median(pick("contentMs")))} | ${cell(percentile(pick("contentMs"), 90))} | ${cell(median(pick("settledMs")))} | ${cell(percentile(pick("settledMs"), 90))} | ${cell(median(pick("commits")))} | ${cell(median(pick("commitMs")))} | ${cell(median(pick("jsDroppedPct")), 1)} | ${cell(median(pick("jsMaxFrameMs")))} | ${cell(median(pick("uiDroppedPct")), 1)} | ${cell(median(pick("keyP50Ms")), 1)} |`,
+        `| ${name} | ${step} | ${visit === "step" ? "" : visit} | ${rows.length} | ${cell(median(pick("contentMs")))} | ${cell(percentile(pick("contentMs"), 90))} | ${cell(median(pick("settledMs")))} | ${cell(percentile(pick("settledMs"), 90))} | ${cell(median(pick("commits")))} | ${cell(median(pick("commitMs")))} | ${cell(median(pick("jsDroppedPct")), 1)} | ${cell(median(pick("jsMaxFrameMs")))} | ${cell(median(pick("uiDroppedPct")), 1)} | ${cell(median(pick("nativeDroppedPct")), 1)} | ${cell(median(pick("keyP50Ms")), 1)} |`,
       );
     }
   }

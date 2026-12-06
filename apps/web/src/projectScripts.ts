@@ -4,8 +4,8 @@ import {
   type KeybindingCommand,
   type ProjectId,
   type ProjectScript,
+  type ServerSettings,
 } from "@t3tools/contracts";
-import type { UnifiedSettings } from "@t3tools/contracts/settings";
 import { resolveProjectScripts } from "@t3tools/shared/projectScripts";
 import * as Schema from "effect/Schema";
 import type { Mutable } from "effect/Types";
@@ -103,7 +103,7 @@ export function projectScriptIdFromCommand(command: string): string | null {
 
 /** Shortcuts are keyed by script id per environment, so new ids must avoid every project's. */
 export function projectScriptIdsInEnvironment(
-  settings: UnifiedSettings,
+  settings: ServerSettings,
   environmentProjects: ReadonlyArray<{ id: ProjectId; scripts: readonly ProjectScript[] }>,
 ): string[] {
   return [

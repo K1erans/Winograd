@@ -15,6 +15,8 @@ export interface CdpRelayTarget {
     sessionId: string | undefined,
     /** The extra session that sent it, such as a viewer's; the main connection has none. */
     owner?: string,
+    /** Marks the frame-tree snapshot boundary before the host finishes the command. */
+    received?: () => void,
   ) => Promise<CdpValue | undefined>;
   readonly sessionDetached?: (owner: string) => void;
   /** Whether a page session, by owner as `send` names it, gets the page's screencast frames. */
@@ -107,14 +109,56 @@ export function createCdpRelayConnection(
   close: () => void,
 ): CdpRelayConnection {
   let closed = false;
+  let initialized = false;
+  let initialization: Promise<void> | undefined;
+  let releaseInitialization: (() => void) | undefined;
+  let initialEvents: Array<string> | undefined;
+  let initialEventSize = 0;
+
+  const closeRelay = () => {
+    closed = true;
+    initialEvents = undefined;
+    initialEventSize = 0;
+    releaseInitialization?.();
+    releaseInitialization = undefined;
+    close();
+  };
+
+  const finishInitialization = () => {
+    const pending = initialEvents;
+    initialized = true;
+    initialEvents = undefined;
+    initialEventSize = 0;
+
+    if (!closed) for (const message of pending ?? []) write(message);
+    releaseInitialization?.();
+    releaseInitialization = undefined;
+    initialization = undefined;
+  };
 
   const send = (message: CdpParams) => {
-    if (closed) return;
+    if (closed) return false;
 
     if (fitsPayloadBudget(message)) {
-      write(JSON.stringify(message));
+      const encoded = JSON.stringify(message);
 
-      return;
+      // Playwright installs renderer listeners after its first frame-tree reply. Other
+      // sessions can consume events immediately, including viewers and raw CDP callers.
+      if (
+        initialEvents !== undefined &&
+        message["sessionId"] === PAGE_SESSION_ID &&
+        Predicate.isString(message["method"]) &&
+        /^(?:(?:Page|Runtime)\.|Target\.(?:attachedToTarget|detachedFromTarget)$)/.test(
+          message["method"],
+        )
+      ) {
+        initialEventSize += encoded.length;
+
+        if (initialEventSize > MAX_CDP_PAYLOAD_SIZE) closeRelay();
+        else initialEvents.push(encoded);
+      } else write(encoded);
+
+      return !closed;
     }
 
     // An error reply fails only that command. A dropped event would leave
@@ -132,11 +176,12 @@ export function createCdpRelayConnection(
         ),
       );
 
-      return;
+      return false;
     }
 
-    closed = true;
-    close();
+    closeRelay();
+
+    return false;
   };
 
   let attached = false;
@@ -269,7 +314,7 @@ export function createCdpRelayConnection(
 
   let runtimeReset: Promise<unknown> | undefined;
 
-  const pageCommand = (command: CdpCommand) => {
+  const pageCommand = (command: CdpCommand, received?: () => void) => {
     const child = sessions.get(command.sessionId!) === "page" ? undefined : command.sessionId;
 
     const owner =
@@ -310,6 +355,21 @@ export function createCdpRelayConnection(
       releaseHeldFramesWithoutHolders();
     }
 
+    // A frame can load after the snapshot while Playwright's empty world script waits for the reply.
+    if (
+      command.sessionId === PAGE_SESSION_ID &&
+      command.method === "Page.addScriptToEvaluateOnNewDocument" &&
+      command.params?.["source"] === "" &&
+      Predicate.isString(command.params["worldName"])
+    ) {
+      return target.send(
+        command.method,
+        { ...command.params, runImmediately: true },
+        undefined,
+        owner,
+      );
+    }
+
     // The shared debugger keeps Runtime enabled after an earlier connection, and a repeated
     // enable reports no existing contexts; Playwright waits for them, so reset once per connection.
     if (command.method === "Runtime.enable" && child === undefined) {
@@ -320,7 +380,9 @@ export function createCdpRelayConnection(
       );
     }
 
-    return target.send(command.method, command.params ?? {}, child, owner);
+    return received === undefined
+      ? target.send(command.method, command.params ?? {}, child, owner)
+      : target.send(command.method, command.params ?? {}, child, owner, received);
   };
 
   return {
@@ -336,10 +398,41 @@ export function createCdpRelayConnection(
 
       if (!isCommand(command)) return;
 
-      const result =
+      const initializesPage =
+        !initialized &&
+        initialization === undefined &&
+        command.sessionId === PAGE_SESSION_ID &&
+        command.method === "Page.getFrameTree";
+
+      if (initializesPage)
+        initialization = new Promise<void>((resolve) => {
+          releaseInitialization = resolve;
+        });
+
+      const run = () =>
         command.sessionId === undefined || sessions.get(command.sessionId) === "browser"
           ? browserCommand(command)
-          : pageCommand(command);
+          : pageCommand(
+              command,
+              initializesPage
+                ? () => {
+                    if (!closed) initialEvents = [];
+                  }
+                : undefined,
+            );
+
+      const result =
+        initialization !== undefined &&
+        !initializesPage &&
+        command.sessionId === PAGE_SESSION_ID &&
+        // Crash detection must work even when the renderer never returns its frame tree.
+        command.method !== "Inspector.enable"
+          ? initialization.then(() => {
+              if (closed) throw new Error("The preview relay closed during initialization.");
+
+              return run();
+            })
+          : run();
 
       const route = command.sessionId === undefined ? {} : { sessionId: command.sessionId };
       // Reply as commands finish so slow commands cannot block later replies.
@@ -351,11 +444,16 @@ export function createCdpRelayConnection(
                 (value as { [ANNOUNCE]: CdpParams })[ANNOUNCE]
               : undefined;
 
-          send({ id: command.id, result: announce ? {} : (value ?? {}), ...route });
+          const sent = send({ id: command.id, result: announce ? {} : (value ?? {}), ...route });
+
+          if (initializesPage) {
+            if (sent) finishInitialization();
+            else if (!closed) closeRelay();
+          }
 
           if (announce) send(announce);
         },
-        (cause: unknown) =>
+        (cause: unknown) => {
           send({
             id: command.id,
             error: {
@@ -363,7 +461,10 @@ export function createCdpRelayConnection(
               message: cause instanceof Error ? cause.message : String(cause),
             },
             ...route,
-          }),
+          });
+
+          if (initializesPage && !closed) closeRelay();
+        },
       );
     },
     event: (method, params, sessionId) => {

@@ -8,7 +8,7 @@ import { Predicate } from "effect";
 import { unknownRecord } from "./clientPolicy.ts";
 
 type Field =
-  | { readonly kind: "text" }
+  | { readonly kind: "text"; readonly allowsEmpty: boolean }
   | { readonly kind: "number"; readonly integer: boolean }
   | { readonly kind: "boolean" }
   | { readonly kind: "choice"; readonly values: ReadonlySet<string> }
@@ -31,6 +31,7 @@ interface SchemaProperty {
   readonly items?: unknown;
   readonly minItems?: unknown;
   readonly maxItems?: unknown;
+  readonly minLength?: unknown;
 }
 
 /** A form as the user answers it, and the elicitation response their answers make. */
@@ -65,7 +66,32 @@ function choiceOptions<T>(
   if (!Array.isArray(entries) || entries.length === 0) return undefined;
   const options = entries.map(toOption);
 
-  return options.every((option) => option !== undefined) ? options : undefined;
+  return options.every((option) => option !== undefined) ? distinctLabels(options) : undefined;
+}
+
+function hasDistinctLabels(options: ReadonlyArray<Option>): boolean {
+  return new Set(options.map((option) => option.label)).size === options.length;
+}
+
+function quotedLabel(option: Option): Option {
+  const label = JSON.stringify(option.value);
+  const description = option.description === option.label ? label : option.description;
+
+  return { ...option, label, description };
+}
+
+/** Colliding labels show their quoted values; quote every value if those still collide. */
+function distinctLabels(options: Option[]): Option[] {
+  if (hasDistinctLabels(options)) return options;
+  const counts = new Map<string, number>();
+
+  for (const { label } of options) counts.set(label, (counts.get(label) ?? 0) + 1);
+
+  const relabeled = options.map((option) =>
+    counts.get(option.label) === 1 ? option : quotedLabel(option),
+  );
+
+  return hasDistinctLabels(relabeled) ? relabeled : options.map(quotedLabel);
 }
 
 function enumOptions<T>(entries: T): Option[] | undefined {
@@ -95,11 +121,12 @@ function enumOptions<T>(entries: T): Option[] | undefined {
 /** Titled entries (`oneOf` on strings, `anyOf` on array items) carry a title for their `const`. */
 function titledOption<E>(entry: E): Option | undefined {
   const option = unknownRecord(entry);
-  const label = text(option?.title) ?? text(option?.const);
 
-  return Predicate.isString(option?.const) && label !== undefined
-    ? { label, description: text(option.description) ?? label, value: option.const }
-    : undefined;
+  if (!Predicate.isString(option?.const)) return undefined;
+
+  const label = text(option.title) ?? text(option.const) ?? JSON.stringify(option.const);
+
+  return { label, description: text(option.description) ?? label, value: option.const };
 }
 
 function parseField(
@@ -109,7 +136,9 @@ function parseField(
     case "string": {
       // ACP treats a null `enum` or `oneOf` like an omitted one.
       if ((property.enum ?? property.oneOf ?? undefined) === undefined) {
-        return { field: { kind: "text" }, options: [] };
+        const allowsEmpty = !(typeof property.minLength === "number" && property.minLength > 0);
+
+        return { field: { kind: "text", allowsEmpty }, options: [] };
       }
 
       const options = Array.isArray(property.oneOf)
@@ -173,7 +202,10 @@ function typedAnswer<A>(
 ): EffectAcpSchema.ElicitationContentValue | undefined {
   switch (field.kind) {
     case "text":
-      return Predicate.isString(answer) ? answer : undefined;
+      // The client answers a skipped optional text question with "".
+      return Predicate.isString(answer) && (answer !== "" || field.allowsEmpty)
+        ? answer
+        : undefined;
     case "boolean":
       if (Predicate.isBoolean(answer)) return answer;
 
@@ -323,6 +355,10 @@ export function parseElicitationForm<S>(
 
     if (kind === "multiChoice") entry = { ...entry, multiSelect: true };
 
+    if (field?.kind === "multiChoice" && field.minItems > 1) {
+      entry = { ...entry, minSelections: field.minItems };
+    }
+
     // An empty selection answers "none" unless the schema demands a choice.
     if (field?.kind === "multiChoice" && field.minItems > 0 && required.has(id)) {
       entry = { ...entry, required: true };
@@ -342,6 +378,7 @@ export function parseElicitationForm<S>(
         const answer = Object.hasOwn(answers, id) ? answers[id] : undefined;
         const typed = answer === undefined ? undefined : typedAnswer(field, answer);
         const companionId = companions.get(id);
+        const companion = companionId === undefined ? undefined : fields.get(companionId);
 
         if (typed !== undefined) entries.push([id, typed]);
         else if (
@@ -351,8 +388,10 @@ export function parseElicitationForm<S>(
           answer.trim() !== ""
         ) {
           entries.push([id, answer]);
-        } else if (companionId !== undefined && Predicate.isString(answer)) {
-          entries.push([companionId, answer]);
+        } else if (companionId !== undefined && companion !== undefined) {
+          const companionAnswer = typedAnswer(companion, answer);
+
+          if (companionAnswer !== undefined) entries.push([companionId, companionAnswer]);
         } else if (required.has(id)) return undefined;
       }
 

@@ -13,7 +13,11 @@ declare global {
 }
 
 // The page fills in the request's own command and project ids.
-const { cause: _cause, ...launchError } = Schema.encodeSync(OrchestrationV2ThreadLaunchError)(
+const {
+  cause: _cause,
+  threadIdTaken: _threadIdTaken,
+  ...launchError
+} = Schema.encodeSync(OrchestrationV2ThreadLaunchError)(
   new OrchestrationV2ThreadLaunchError({
     commandId: CommandId.make("pending-command"),
     projectId: ProjectId.make("pending-project"),

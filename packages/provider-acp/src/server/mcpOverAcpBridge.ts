@@ -225,52 +225,54 @@ export const createAcpMcpOverAcpBridge = Effect.fn("AcpMcpOverAcpBridge.make")(f
   ): Effect.fn.Return<AcpSchema.DisconnectMcpResponse, AcpMcpOverAcpError> {
     const connection = yield* connectionFor(request.connectionId);
     connections.delete(request.connectionId);
-    const sessionId = connection.sessionId;
+    yield* Effect.gen(function* () {
+      // An in-flight initialize may still issue the session ID, so read it after negotiation.
+      const sessionId = connection.sessionId;
 
-    if (sessionId !== null) {
-      yield* Effect.gen(function* () {
-        const headers = new Headers({
-          authorization: options.authorization,
-          "mcp-session-id": sessionId,
+      if (sessionId === null) return;
+
+      const headers = new Headers({
+        authorization: options.authorization,
+        "mcp-session-id": sessionId,
+      });
+
+      if (connection.protocolVersion !== null) {
+        headers.set("mcp-protocol-version", connection.protocolVersion);
+      }
+
+      const response = yield* Effect.tryPromise({
+        try: (signal) =>
+          fetchImplementation(options.endpoint, {
+            method: "DELETE",
+            signal,
+            headers,
+          }),
+        catch: bridgeError,
+      });
+
+      if (!response.ok && response.status !== 404) {
+        return yield* new AcpMcpOverAcpError({
+          message: `Winograd MCP endpoint rejected disconnect with HTTP ${response.status}.`,
         });
+      }
 
-        if (connection.protocolVersion !== null) {
-          headers.set("mcp-protocol-version", connection.protocolVersion);
-        }
-
-        const response = yield* Effect.tryPromise({
-          try: (signal) =>
-            fetchImplementation(options.endpoint, {
-              method: "DELETE",
-              signal,
-              headers,
-            }),
-          catch: bridgeError,
-        });
-
-        if (!response.ok && response.status !== 404) {
-          return yield* new AcpMcpOverAcpError({
-            message: `Winograd MCP endpoint rejected disconnect with HTTP ${response.status}.`,
-          });
-        }
-
-        yield* Effect.promise(
-          () => response.body?.cancel().catch(() => undefined) ?? Promise.resolve(),
-        );
-      }).pipe(
-        Effect.timeoutOrElse({
-          duration: DISCONNECT_TIMEOUT,
-          orElse: () =>
-            Effect.fail(
-              new AcpMcpOverAcpError({
-                message: "Winograd MCP endpoint did not answer disconnect.",
-              }),
-            ),
-        }),
-        // Restore a session that failed to close, so a retry or dispose can close it.
-        Effect.onError(() => Effect.sync(() => connections.set(request.connectionId, connection))),
+      yield* Effect.promise(
+        () => response.body?.cancel().catch(() => undefined) ?? Promise.resolve(),
       );
-    }
+    }).pipe(
+      (close) => untilNegotiated(connection, close),
+      Effect.timeoutOrElse({
+        duration: DISCONNECT_TIMEOUT,
+        orElse: () =>
+          Effect.fail(
+            new AcpMcpOverAcpError({
+              message: "Winograd MCP endpoint did not answer disconnect.",
+            }),
+          ),
+      }),
+      // Restore a session that failed to close, so a retry or dispose can close it.
+      Effect.onError(() => Effect.sync(() => connections.set(request.connectionId, connection))),
+    );
 
     return {};
   });

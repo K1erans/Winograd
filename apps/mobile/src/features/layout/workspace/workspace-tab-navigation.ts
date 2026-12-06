@@ -329,7 +329,7 @@ export function workspaceTabNavigationState<
     const settings = settingsNavigationState(
       state,
       page,
-      undefined,
+      page && state.routes.find((route) => route.name === page)?.params,
       page === selections.settings ? selections.settingsKey : undefined,
     );
 

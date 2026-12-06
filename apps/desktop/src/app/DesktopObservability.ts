@@ -68,7 +68,6 @@ export class DesktopBackendOutputLogFactory extends Context.Service<
 >()("@t3tools/desktop/app/DesktopObservability/DesktopBackendOutputLogFactory") {}
 
 const textEncoder = new TextEncoder();
-const textDecoder = new TextDecoder();
 
 export type DesktopLogAnnotations = Record<string, unknown>;
 
@@ -154,6 +153,8 @@ interface BackendOutputSession {
   readonly startDetails: string;
   readonly chunks: ReadonlyArray<BufferedBackendOutputChunk>;
   readonly byteLength: number;
+  // Continuation bytes still to drop at a trimmed stream's start, up to a whole character's tail.
+  readonly orphanBytes: Readonly<Record<"stdout" | "stderr", number>>;
 }
 
 function appendBoundedOutputChunk(
@@ -171,6 +172,9 @@ function appendBoundedOutputChunk(
       : chunk.slice();
 
   const chunks = [...session.chunks, { streamName, chunk: retainedChunk, offset: 0 }];
+  const trimmedStreams = new Set<"stdout" | "stderr">();
+
+  if (retainedChunk.byteLength < chunk.byteLength) trimmedStreams.add(streamName);
   let byteLength = session.byteLength + retainedChunk.byteLength;
   let overflow = Math.max(0, byteLength - DESKTOP_BACKEND_OUTPUT_BUFFER_MAX_BYTES);
   let firstRetainedIndex = 0;
@@ -179,6 +183,7 @@ function appendBoundedOutputChunk(
     const first = chunks[firstRetainedIndex];
 
     if (!first) break;
+    trimmedStreams.add(first.streamName);
     const retainedByteLength = first.chunk.byteLength - first.offset;
 
     if (retainedByteLength <= overflow) {
@@ -203,15 +208,43 @@ function appendBoundedOutputChunk(
 
   for (let index = firstRetainedIndex; index < firstRetainedIndex + excessChunks; index += 1) {
     const chunk = chunks[index];
-    byteLength -= chunk ? chunk.chunk.byteLength - chunk.offset : 0;
+
+    if (!chunk) continue;
+    trimmedStreams.add(chunk.streamName);
+    byteLength -= chunk.chunk.byteLength - chunk.offset;
   }
 
   firstRetainedIndex += excessChunks;
 
+  const orphanBytes = { ...session.orphanBytes };
+
+  for (const trimmedStream of trimmedStreams) orphanBytes[trimmedStream] = 3;
+  const retained = chunks.slice(firstRetainedIndex);
+
+  for (const [index, output] of retained.entries()) {
+    if (orphanBytes.stdout === 0 && orphanBytes.stderr === 0) break;
+    let offset = output.offset;
+
+    while (orphanBytes[output.streamName] > 0 && offset < output.chunk.byteLength) {
+      if (((output.chunk[offset] ?? 0) & 0xc0) !== 0x80) {
+        orphanBytes[output.streamName] = 0;
+        break;
+      }
+
+      offset += 1;
+      orphanBytes[output.streamName] -= 1;
+    }
+
+    if (offset === output.offset) continue;
+    byteLength -= offset - output.offset;
+    retained[index] = { ...output, offset };
+  }
+
   return {
     ...session,
-    chunks: chunks.slice(firstRetainedIndex),
+    chunks: retained,
     byteLength,
+    orphanBytes,
   };
 }
 
@@ -281,7 +314,9 @@ export const makeRotatingLogFileWriter = Effect.fn("makeRotatingLogFileWriter")(
     }
   });
 
-  const rotate = Effect.gen(function* () {
+  const staged = `${input.filePath}.rotating`;
+
+  const publishStaged = Effect.gen(function* () {
     yield* fileSystem.remove(withSuffix(maxFiles), { force: true }).pipe(Effect.ignore);
 
     for (let index = maxFiles - 1; index >= 1; index -= 1) {
@@ -293,12 +328,20 @@ export const makeRotatingLogFileWriter = Effect.fn("makeRotatingLogFileWriter")(
       }
     }
 
-    const currentExists = yield* fileSystem
-      .exists(input.filePath)
-      .pipe(Effect.orElseSucceed(() => false));
+    yield* fileSystem.rename(staged, withSuffix(1));
+  });
 
-    if (currentExists) {
-      yield* fileSystem.rename(input.filePath, withSuffix(1));
+  const rotate = Effect.gen(function* () {
+    const exists = (filePath: string) =>
+      fileSystem.exists(filePath).pipe(Effect.orElseSucceed(() => false));
+
+    // A log left staged by an interrupted rotation becomes a backup first.
+    if (yield* exists(staged)) yield* publishStaged;
+
+    // Move the active log aside before touching backups: while it cannot move, none is aged out.
+    if (yield* exists(input.filePath)) {
+      yield* fileSystem.rename(input.filePath, staged);
+      yield* publishStaged;
     }
 
     yield* Ref.set(currentSize, 0);
@@ -492,6 +535,7 @@ const makeBackendOutputLog = (
       const writeFailure = Effect.fn("desktop.observability.backendOutput.writeFailure")(function* (
         session: BackendOutputSession,
         details: string,
+        terminal: boolean,
       ) {
         yield* writeBackendChildLogRecord(logFile, {
           message: "backend child process failure output start",
@@ -504,8 +548,16 @@ const makeBackendOutputLog = (
             details: session.startDetails,
           },
         });
+        // Pipe reads can split a UTF-8 character, so each stream decodes across its chunks.
+        // A snapshot leaves a trailing partial character for the next read to complete.
+        const decoders = { stdout: new TextDecoder(), stderr: new TextDecoder() };
 
-        for (const output of session.chunks) {
+        const lastIndex = {
+          stdout: session.chunks.findLastIndex((output) => output.streamName === "stdout"),
+          stderr: session.chunks.findLastIndex((output) => output.streamName === "stderr"),
+        };
+
+        for (const [index, output] of session.chunks.entries()) {
           yield* writeBackendChildLogRecord(logFile, {
             message: "backend child process output",
             level: output.streamName === "stderr" ? "ERROR" : "INFO",
@@ -514,7 +566,9 @@ const makeBackendOutputLog = (
               runId: session.runId,
               instanceId: id,
               stream: output.streamName,
-              text: textDecoder.decode(output.chunk.subarray(output.offset)),
+              text: decoders[output.streamName].decode(output.chunk.subarray(output.offset), {
+                stream: !terminal || index !== lastIndex[output.streamName],
+              }),
             },
           });
         }
@@ -544,6 +598,7 @@ const makeBackendOutputLog = (
               startDetails: sanitizeLogValue(details),
               chunks: [],
               byteLength: 0,
+              orphanBytes: { stdout: 0, stderr: 0 },
             }),
           );
         }),
@@ -563,7 +618,7 @@ const makeBackendOutputLog = (
           const session = yield* Ref.get(sessionRef);
 
           if (Option.isSome(session)) {
-            yield* writeFailure(session.value, details);
+            yield* writeFailure(session.value, details, false);
           }
         }),
         persistFailure: Effect.fn("desktop.observability.backendOutput.persistFailure")(function* ({
@@ -572,7 +627,7 @@ const makeBackendOutputLog = (
           const session = yield* Ref.modify(sessionRef, (current) => [current, Option.none()]);
 
           if (Option.isNone(session)) return;
-          yield* writeFailure(session.value, details);
+          yield* writeFailure(session.value, details, true);
         }),
         discardSession: Ref.set(sessionRef, Option.none()),
       } satisfies DesktopBackendOutputLog;

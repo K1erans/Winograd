@@ -31,9 +31,13 @@ const encodeEnvelope = Schema.encodeEffect(
  * `yieldToHost` defaults to a zero-delay timer.
  */
 export function makeStoredShellSnapshotEncoder(
-  options: { readonly yieldToHost?: Effect.Effect<void> } = {},
+  options: {
+    readonly rowsPerChunk?: number;
+    readonly yieldToHost?: Effect.Effect<void>;
+  } = {},
 ) {
   const yieldToHost = options.yieldToHost ?? yieldToHostTimer;
+  const rowsPerChunk = options.rowsPerChunk ?? ROWS_PER_CHUNK;
   const encodedRows = new WeakMap<OrchestrationV2ThreadShellJson, unknown>();
 
   return Effect.fnUntraced(function* (stored: typeof StoredOrchestrationShellSnapshot.Type) {
@@ -63,7 +67,7 @@ export function makeStoredShellSnapshotEncoder(
           if (encodedRows.has(row)) continue;
           misses.push(row);
 
-          if (misses.length === ROWS_PER_CHUNK) {
+          if (misses.length >= rowsPerChunk) {
             yield* encodeMisses(misses);
             misses = [];
           }

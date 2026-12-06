@@ -7,7 +7,7 @@ const checkout = vi.hoisted(() => ({
   // SAFETY: an empty seed widened to the values tests assign later.
   worktreePath: null as string | null,
   // SAFETY: an empty seed widened to the values tests assign later.
-  branches: [] as Array<{ name: string; worktreePath: string | null }>,
+  branches: [] as Array<{ name: string; worktreePath: string | null; current?: boolean }>,
 }));
 
 vi.mock("@react-navigation/native", () => ({

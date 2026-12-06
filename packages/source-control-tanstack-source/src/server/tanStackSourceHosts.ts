@@ -29,7 +29,7 @@ export function tanStackSourceRepositoryPath(path: string): string | null {
     : null;
 }
 
-/** Source serves git over HTTPS only, at `https://<host>/@<owner>/<repo>.git`. */
+/** Source serves git over HTTPS only, at `https://<host>/@<owner>/<repo>.git`, with or without the `@`. */
 export function parseTanStackSourceRemote(
   url: string,
 ): { readonly host: TanStackSourceHost; readonly repository: string } | null {
@@ -38,7 +38,7 @@ export function parseTanStackSourceRemote(
   if (parsed === null || (parsed.protocol !== "https:" && parsed.protocol !== "http:")) return null;
   const host = tanStackSourceHost(parsed.hostname);
 
-  if (host === null || !parsed.pathname.startsWith("/@")) return null;
+  if (host === null) return null;
   const repository = tanStackSourceRepositoryPath(parsed.pathname);
 
   return repository === null ? null : { host, repository };

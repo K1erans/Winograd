@@ -27,7 +27,7 @@ interface PersistedTerminalUiStateStoreState {
   terminalStateByThreadKey?: Record<string, ThreadTerminalUiState>;
 }
 
-export function migratePersistedTerminalUiStateStoreState(
+function migratePersistedTerminalUiStateStoreState(
   persistedState: PersistedTerminalUiStateStoreState | null,
   _version: number,
 ): PersistedTerminalUiStateStoreState {

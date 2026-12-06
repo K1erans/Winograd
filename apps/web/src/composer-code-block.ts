@@ -23,7 +23,7 @@ function outdentLine(line: string): string {
 
 function indentLines(lines: ReadonlyArray<string>, direction: "in" | "out"): string[] {
   return lines.map((line) => {
-    if (direction === "in") return line.length === 0 ? line : `${CODE_BLOCK_INDENT}${line}`;
+    if (direction === "in") return /^\r?$/.test(line) ? line : `${CODE_BLOCK_INDENT}${line}`;
 
     return outdentLine(line);
   });
@@ -92,7 +92,8 @@ export function exitCodeBlockOnTrailingBlankLines(view: EditorView): boolean {
   if (!empty || $from.parent.type.spec.code !== true) return false;
 
   if ($from.parentOffset !== $from.parent.content.size) return false;
-  const trailing = /\n[ \t]*\n[ \t]*$/.exec($from.parent.textContent);
+  // A closing fence's attr owns only the LF of a CRLF, so its CR stays at the end of the code.
+  const trailing = /(\r?\n[ \t]*\r?\n[ \t]*)\r?$/.exec($from.parent.textContent);
 
   if (!trailing) return false;
   const above = $from.node(-1);
@@ -102,7 +103,8 @@ export function exitCodeBlockOnTrailingBlankLines(view: EditorView): boolean {
 
   if (!exitType || !exitBlock || !above.canReplaceWith(after, after, exitType)) return false;
 
-  const transaction = view.state.tr.delete($from.pos - trailing[0].length, $from.pos);
+  const blankStart = $from.pos - trailing[0].length;
+  const transaction = view.state.tr.delete(blankStart, blankStart + trailing[1]!.length);
 
   // Close the fence on exit so following prose is not read as code.
   if (!$from.parent.attrs.close) {

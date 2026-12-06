@@ -41,7 +41,7 @@ export function managedSettingReason(
 
   return policy === undefined
     ? undefined
-    : resolve(msg("Managed by {organization}.", { organization: policy.organization }));
+    : resolve(msg`Managed by ${{ organization: policy.organization }}.`);
 }
 
 export function resolveMobileSettingsTargets(

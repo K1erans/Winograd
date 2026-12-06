@@ -78,7 +78,8 @@ function watchInteraction(resume: () => void): () => void {
 }
 
 export function useLiveRefresh(
-  refresh: (() => void) | null,
+  /** Returns `false` when it skipped the read, so the skip starts no cooldown. */
+  refresh: (() => boolean | void) | null,
   options: {
     readonly enabled?: boolean;
     readonly key?: string;
@@ -100,9 +101,7 @@ export function useLiveRefresh(
   } = options;
 
   const runRefresh = useEffectEvent((viewId: string, now: number) => {
-    if (refresh === null) return;
-    lastRefreshedAtByView.set(viewId, now);
-    refresh();
+    if (refresh !== null && refresh() !== false) lastRefreshedAtByView.set(viewId, now);
   });
 
   const fallbackViewId = useId();
@@ -121,7 +120,10 @@ export function useLiveRefresh(
       const lastRefreshedAt = lastRefreshedAtByView.get(viewId);
 
       if (lastRefreshedAt === undefined) {
-        lastRefreshedAtByView.set(viewId, now);
+        // A refreshOnShow view's first read may have been skipped; seeding here would fake one.
+        if (refreshOnShow) {
+          if (visible()) read(now);
+        } else lastRefreshedAtByView.set(viewId, now);
 
         return;
       }

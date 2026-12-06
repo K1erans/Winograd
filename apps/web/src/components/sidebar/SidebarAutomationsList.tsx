@@ -96,7 +96,7 @@ function SidebarAutomationsList(props: {
     return (
       <div className="flex flex-col items-center gap-2 px-2 py-6 text-center text-xs text-muted-foreground/60">
         <ZapIcon aria-hidden className="size-4" />
-        <span>{props.loading ? gt("Loading automations…") : gt("No automations")}</span>
+        <span>{props.loading ? gt`Loading automations…` : gt`No automations`}</span>
         {props.loading ? null : props.emptyAction}
       </div>
     );
@@ -113,7 +113,7 @@ function SidebarAutomationsList(props: {
     "webhook",
   ]).map((bucket) => ({
     key: bucket.key,
-    label: bucket.key === "webhook" ? gt("Webhooks") : gt("Schedules"),
+    label: bucket.key === "webhook" ? gt`Webhooks` : gt`Schedules`,
     entries: bucket.threads,
   }));
 
@@ -199,9 +199,9 @@ function SidebarAutomationsList(props: {
                         ) : null}
                         <span className="shrink-0 text-xs tabular-nums text-sidebar-muted-foreground">
                           {!entry.task.enabled
-                            ? gt("Paused")
+                            ? gt`Paused`
                             : next
-                              ? gt("in {duration}", { duration: next })
+                              ? gt`in ${{ duration: next }}`
                               : null}
                         </span>
                       </SharedTooltipTrigger>
@@ -242,7 +242,7 @@ export function SidebarAutomations(props: {
           onClick={() => void navigate({ to: "/settings/scheduled-tasks" })}
           className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-sidebar-border px-2.5 py-1 text-2xs font-medium text-sidebar-muted-foreground transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
         >
-          {gt("Manage scheduled tasks")}
+          {gt`Manage scheduled tasks`}
         </button>
       }
     />

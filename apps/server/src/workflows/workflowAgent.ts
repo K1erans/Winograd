@@ -146,11 +146,13 @@ export const settleTurn = Effect.fn("workflow.agent.settle")(function* ({
     const limit = Duration.millis(watch.timeoutMs);
     const left = startedAt + watch.timeoutMs - (yield* Clock.currentTimeMillis);
 
-    const result = yield* resultOf(watch.quietMs).pipe(
-      Effect.timeoutOption(Duration.millis(Math.max(0, left))),
-    );
+    if (left > 0) {
+      const result = yield* resultOf(watch.quietMs).pipe(
+        Effect.timeoutOption(Duration.millis(left)),
+      );
 
-    if (Option.isSome(result)) return result.value;
+      if (Option.isSome(result)) return result.value;
+    }
 
     // A stop that still fails pauses the run, so resuming tries the stop again. A step that
     // returns its failure says the turn may still be running.
@@ -166,19 +168,24 @@ export const settleTurn = Effect.fn("workflow.agent.settle")(function* ({
 
     if (stop === "ended") {
       // The turn ended before it could be stopped, maybe long ago, as a run that resumes late
-      // finds it. What it left is the answer when it is one.
-      const ended = yield* resultOf(undefined);
+      // finds it. What it left is the answer when it is one, read in bounded time: the read can
+      // follow a restart continuation that is still running.
+      const read = yield* resultOf(undefined).pipe(Effect.timeoutOption("5 seconds"));
 
-      if (ended.ending !== "completed" || !watch.owesOutput || ended.output !== undefined) {
-        return ended;
+      if (Option.isSome(read)) {
+        const ended = read.value;
+
+        if (ended.ending !== "completed" || !watch.owesOutput || ended.output !== undefined) {
+          return ended;
+        }
+
+        // Stopping the later turn it may answer from could stop someone else's.
+        return {
+          ending: "stopped" as const,
+          detail: `${late}: its turn ended without its result, and the agent may still be at work on its thread`,
+          reply: "",
+        };
       }
-
-      // Stopping the later turn it may answer from could stop someone else's.
-      return {
-        ending: "stopped" as const,
-        detail: `${late}: its turn ended without its result, and the agent may still be at work on its thread`,
-        reply: "",
-      };
     }
 
     return {

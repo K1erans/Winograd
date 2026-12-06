@@ -2,7 +2,7 @@ import { sourceControlClients } from "@t3tools/client-runtime/source-control-cli
 import { useAtomCommand } from "~/state/use-atom-command";
 import type { EnvironmentId, PullRequestDetailView, PullRequestRef } from "@t3tools/contracts";
 import { SendIcon } from "lucide-react";
-import { msg, T, useGT } from "gt-react";
+import { msg, T, useGT, select } from "gt-react";
 import { useEffect, useState, type RefObject } from "react";
 
 import { m } from "~/i18n/messages";
@@ -17,7 +17,7 @@ import {
   PullRequestMarkdownTextarea,
   pullRequestCompletionScope,
 } from "./PullRequestMarkdownTextarea";
-import { pullRequestReviewKey } from "./pullRequestReviewStore";
+import { pullRequestReviewKey, usePullRequestReviewStore } from "./pullRequestReviewStore";
 import { useInlineActionConfirm } from "./useInlineActionConfirm";
 
 import { changeRequestTermKind } from "./changeRequestTerm";
@@ -49,7 +49,12 @@ export function PullRequestCommentForm({
   onClose: () => void;
 }) {
   const gt = useGT();
-  const [body, setBody] = useState("");
+  const reviewKey = pullRequestReviewKey(reference);
+  // Kept outside the form, which unmounts when the user leaves the pull request.
+  const body = usePullRequestReviewStore((store) => store.commentBodies[reviewKey] ?? "");
+  const setCommentBody = usePullRequestReviewStore((store) => store.setCommentBody);
+  const clearCommentBody = usePullRequestReviewStore((store) => store.clearCommentBody);
+  const setBody = (next: string) => setCommentBody(reviewKey, next);
   const [submitting, setSubmitting] = useState<"comment" | "close" | "reopen" | null>(null);
   const locked = submitting !== null || actionPending;
 
@@ -73,7 +78,7 @@ export function PullRequestCommentForm({
     reportFailure: false,
   });
 
-  const inlineConfirm = useInlineActionConfirm(pullRequestReviewKey(reference));
+  const inlineConfirm = useInlineActionConfirm(reviewKey);
 
   const followUpAction =
     detail.state === "open" &&
@@ -96,7 +101,7 @@ export function PullRequestCommentForm({
       const result = await onCommentAction(trimmed, action);
 
       if (result.commentPosted) {
-        setBody("");
+        clearCommentBody(reviewKey, text);
         onClose();
       }
 
@@ -120,7 +125,7 @@ export function PullRequestCommentForm({
       return;
     }
 
-    setBody("");
+    clearCommentBody(reviewKey, text);
     setSubmitting(null);
     onClose();
     onCommented();
@@ -142,13 +147,15 @@ export function PullRequestCommentForm({
         readOnly={speech.freezesEditor}
         value={body}
         rows={3}
-        placeholder={gt("Leave a comment")}
-        aria-label={gt(
-          "Comment on this {term, select, mr {merge request} cr {change request} other {pull request}}",
+        placeholder={gt`Leave a comment`}
+        aria-label={gt`Comment on this ${select(
+          { term: changeRequestTermKind(sourceControlClients.get(detail.provider).changeRequest) },
           {
-            term: changeRequestTermKind(sourceControlClients.get(detail.provider).changeRequest),
+            mr: "merge request",
+            cr: "change request",
+            other: "pull request",
           },
-        )}
+        )}`}
         onValueChange={setBody}
         onKeyDown={(event) => {
           if (event.nativeEvent.isComposing || event.keyCode === 229) return;
@@ -190,16 +197,16 @@ export function PullRequestCommentForm({
                 </span>
                 <span className="col-start-1 row-start-1">
                   {submitting === "close"
-                    ? gt("Closing...")
+                    ? gt`Closing...`
                     : inlineConfirm.isArmed("close")
-                      ? gt("Confirm close?")
-                      : gt("Close with comment")}
+                      ? gt`Confirm close?`
+                      : gt`Close with comment`}
                 </span>
               </span>
             ) : submitting === "reopen" ? (
-              gt("Reopening...")
+              gt`Reopening...`
             ) : (
-              gt("Reopen with comment")
+              gt`Reopen with comment`
             )}
           </Button>
         )}
@@ -211,8 +218,8 @@ export function PullRequestCommentForm({
         >
           <SendIcon className="size-3.5" />
           {submitting === "comment"
-            ? gt("Posting...")
-            : gt("Comment", { $context: "verb, submit button" })}
+            ? gt`Posting...`
+            : gt({ context: "verb, submit button" })`Comment`}
         </Button>
       </div>
     </div>

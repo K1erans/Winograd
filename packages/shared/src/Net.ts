@@ -35,6 +35,12 @@ const isErrnoExceptionWithCode = (
   Predicate.hasProperty(cause, "code") &&
   Predicate.isString(cause.code);
 
+const isOptionalIpv6ProbeHost = (host: string): boolean => {
+  const normalized = normalizeHostname(host);
+
+  return normalized === "::1" || normalized === "::";
+};
+
 const closeServer = (server: NodeNet.Server) => {
   try {
     server.close();
@@ -82,7 +88,10 @@ export const make = () => {
         const code = isErrnoExceptionWithCode(cause) ? cause.code : "UNKNOWN";
 
         // Missing IPv6 addresses or kernel support do not mean the port is occupied.
-        if (code === "EADDRNOTAVAIL" || code === "EAFNOSUPPORT") {
+        if (
+          (code === "EADDRNOTAVAIL" || code === "EAFNOSUPPORT") &&
+          isOptionalIpv6ProbeHost(host)
+        ) {
           settle(Effect.succeed(true));
 
           return;
@@ -168,8 +177,12 @@ export const make = () => {
     port: number,
     host: string | undefined,
   ): Effect.fn.Return<boolean> {
-    if (host === undefined || listensOnLoopback(host)) {
+    if (host === undefined || isWildcardHost(host) || host === "") {
       return yield* isPortAvailableOnLoopback(port);
+    }
+
+    if (listensOnLoopback(host) && !(yield* isPortAvailableOnLoopback(port))) {
+      return false;
     }
 
     if (yield* hasListenerOnHost(port, host)) {
@@ -219,11 +232,12 @@ export const make = () => {
     isPortAvailableOnLoopback,
     hasListenerOnHost,
     reserveLoopbackPort,
-    findAvailablePort: Effect.fn("Net.findAvailablePort")(function* (preferred, host) {
+    findAvailablePort: Effect.fn("Net.findAvailablePort")(function* (preferred, rawHost) {
+      // Node resolves a bracketed IPv6 literal like "[::1]" through DNS and fails.
+      const host = rawHost === undefined ? undefined : normalizeHostname(rawHost);
+
       const wildcardHost =
-        host !== undefined && (host === "" || isWildcardHost(host))
-          ? normalizeHostname(host)
-          : undefined;
+        host !== undefined && (host === "" || isWildcardHost(host)) ? host : undefined;
 
       if (
         preferred > 0 &&
@@ -234,7 +248,7 @@ export const make = () => {
       }
 
       if (wildcardHost === undefined) {
-        return yield* reserveLoopbackPort(listensOnLoopback(host) ? undefined : host);
+        return yield* reserveLoopbackPort(host);
       }
 
       // A wildcard bind can succeed while another address family owns the localhost port.

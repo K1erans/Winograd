@@ -226,6 +226,7 @@ const basicAuthorization = (password: string | Redacted.Redacted) => {
 };
 
 const MESSAGE_LIST_URL = /\/api\/session\/[^/?#]+\/message(?:[?#]|$)/;
+const MESSAGE_GET_URL = /\/api\/session\/[^/?#]+\/message\/[^/?#]+(?:[?#]|$)/;
 
 /** Reads only the page's shape; each message stays opaque for the real schema to judge. */
 const MessagePage = Schema.fromJsonString(
@@ -237,6 +238,15 @@ const MessagePage = Schema.fromJsonString(
 const decodePage = Schema.decodeUnknownOption(MessagePage);
 const encodePage = Schema.encodeSync(MessagePage);
 
+const MessageEnvelope = Schema.fromJsonString(
+  Schema.StructWithRest(Schema.Struct({ data: Schema.Unknown }), [
+    Schema.Record(Schema.String, Schema.Unknown),
+  ]),
+);
+
+const decodeMessage = Schema.decodeUnknownOption(MessageEnvelope);
+const encodeMessage = Schema.encodeSync(MessageEnvelope);
+
 const CompactionWithRecent = Schema.Struct({
   type: Schema.Literal("compaction"),
   status: Schema.Literals(["running", "completed"]),
@@ -245,6 +255,11 @@ const CompactionWithRecent = Schema.Struct({
 
 const isCompactionWithRecent = Schema.is(CompactionWithRecent);
 const isLegacyMetadata = Schema.is(Schema.Struct({ recent: Schema.String }));
+
+const fillCompactionRecent = <Message>(message: Message) =>
+  isCompactionWithRecent(message) && !("recent" in message)
+    ? { ...message, recent: isLegacyMetadata(message.metadata) ? message.metadata.recent : "" }
+    : message;
 
 /**
  * OpenCode 2.1 dropped a compaction's `recent`, which the bundled 2.0.28 schema requires.
@@ -257,39 +272,34 @@ const fillCompactionRecents = HttpClient.transformResponse(
   ) {
     const response = yield* pending;
     const { request } = response;
+    const list = MESSAGE_LIST_URL.test(request.url);
 
     if (
       request.method !== "GET" ||
       response.status !== 200 ||
-      !MESSAGE_LIST_URL.test(request.url)
+      (!list && !MESSAGE_GET_URL.test(request.url))
     ) {
       return response;
     }
 
     const text = yield* response.text;
-    const page = decodePage(text);
+
+    const filled = list
+      ? Option.map(decodePage(text), (page) =>
+          encodePage({ ...page, data: page.data.map(fillCompactionRecent) }),
+        )
+      : Option.map(decodeMessage(text), (envelope) =>
+          encodeMessage({ ...envelope, data: fillCompactionRecent(envelope.data) }),
+        );
 
     // The response caches its body, so the untouched one still decodes downstream.
-    if (Option.isNone(page)) return response;
-
-    const filled = encodePage({
-      ...page.value,
-      data: page.value.data.map((message) =>
-        isCompactionWithRecent(message) && !("recent" in message)
-          ? {
-              ...message,
-              recent: isLegacyMetadata(message.metadata) ? message.metadata.recent : "",
-            }
-          : message,
-      ),
-    });
-
+    if (Option.isNone(filled)) return response;
     // The filled body is longer than the one the server measured.
     const { "content-length": _, ...headers } = response.headers;
 
     return HttpClientResponse.fromWeb(
       request,
-      new Response(filled, { status: response.status, headers }),
+      new Response(filled.value, { status: response.status, headers }),
     );
   }),
 );

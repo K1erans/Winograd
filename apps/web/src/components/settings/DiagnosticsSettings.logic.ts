@@ -1,4 +1,4 @@
-import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
+const processNameGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
 export function formatDiagnosticsDuration(value: number): string {
   const milliseconds = Math.round(value);
@@ -22,7 +22,7 @@ export function formatShortProcessName(command: string): string {
   const name = formatProcessName(command);
 
   if (name.length <= 42) return name;
+  const end = processNameGraphemes.segment(name).containing(39)?.index ?? 39;
 
-  // Never end on the first half of an emoji.
-  return `${name.slice(0, splitsSurrogatePair(name, 39) ? 38 : 39)}...`;
+  return `${name.slice(0, end)}...`;
 }

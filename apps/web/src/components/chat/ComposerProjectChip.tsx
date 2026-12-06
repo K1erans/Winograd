@@ -85,25 +85,25 @@ export const ComposerProjectChip = memo(function ComposerProjectChip(props: {
   const fallback = routable.find((project) => project.id === fallbackId);
 
   const label = pending
-    ? gt("Routing…")
+    ? gt`Routing…`
     : chosen
       ? chosen.title
       : value === "chat"
-        ? gt("No project")
-        : gt("Auto", { $context: "project choice, the app picks where the message starts" });
+        ? gt`No project`
+        : gt({ context: "project choice, the app picks where the message starts" })`Auto`;
 
   const Icon = chosen ? FolderIcon : value === "chat" ? MessageCircleIcon : RouteIcon;
 
   const autoTooltip = jevRoutes
-    ? gt("Jev picks the projects this message is about.")
+    ? gt`Jev picks the projects this message is about.`
     : fallback
-      ? gt("Starts in {project}, the project you used last.", { project: fallback.title })
-      : gt("Sends as a chat.");
+      ? gt`Starts in ${{ project: fallback.title }}, the project you used last.`
+      : gt`Sends as a chat.`;
 
   const tooltip = chosen
-    ? gt("Starts in {project}.", { project: chosen.title })
+    ? gt`Starts in ${{ project: chosen.title }}.`
     : value === "chat"
-      ? gt("Sends as a chat, without a project.")
+      ? gt`Sends as a chat, without a project.`
       : autoTooltip;
 
   return (
@@ -115,7 +115,7 @@ export const ComposerProjectChip = memo(function ComposerProjectChip(props: {
               render={
                 <ComposerControl
                   size="xs"
-                  aria-label={gt("Project: {choice}", { choice: label })}
+                  aria-label={gt`Project: ${{ choice: label }}`}
                   aria-busy={pending || undefined}
                   disabled={pending}
                   data-chat-composer-project-chip="true"
@@ -131,7 +131,7 @@ export const ComposerProjectChip = memo(function ComposerProjectChip(props: {
       </Tooltip>
       <MenuPopup align="start" {...composerFloatingLayerProps}>
         <MenuRadioGroup
-          aria-label={gt("Project")}
+          aria-label={gt`Project`}
           value={value}
           onValueChange={(next) => {
             if (next === value) return;
@@ -149,13 +149,13 @@ export const ComposerProjectChip = memo(function ComposerProjectChip(props: {
         >
           <MenuRadioItem value="auto" closeOnClick>
             <span className="flex min-w-0 items-center gap-2">
-              <span className="min-w-0 flex-1 truncate">{gt("Auto")}</span>
+              <span className="min-w-0 flex-1 truncate">{gt`Auto`}</span>
               <MenuRadioItemIndicator />
             </span>
           </MenuRadioItem>
           <MenuRadioItem value="chat" closeOnClick>
             <span className="flex min-w-0 items-center gap-2">
-              <span className="min-w-0 flex-1 truncate">{gt("No project")}</span>
+              <span className="min-w-0 flex-1 truncate">{gt`No project`}</span>
               <MenuRadioItemIndicator />
             </span>
           </MenuRadioItem>

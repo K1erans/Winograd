@@ -119,7 +119,7 @@ export function ResizableSplit(props: {
         aria-valuenow={Math.round(ratio * 100)}
         aria-valuemin={MIN_RATIO * 100}
         aria-valuemax={MAX_RATIO * 100}
-        aria-valuetext={gt("{percent}% above", { percent: Math.round(ratio * 100) })}
+        aria-valuetext={gt`${{ percent: Math.round(ratio * 100) }}% above`}
         tabIndex={0}
         className="group/resizable relative z-10 h-px shrink-0 cursor-row-resize touch-none bg-border outline-none select-none before:absolute before:inset-x-0 before:-top-1.5 before:h-3"
         onKeyDown={onKeyDown}

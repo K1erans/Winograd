@@ -175,7 +175,7 @@ function SubagentMetadata(props: {
     messages,
   );
 
-  const branchLabel = messages(msg("Branch", { $context: "field label" }));
+  const branchLabel = messages(msg({ context: "field label" })`Branch`);
   const effort = formatSubagentEffort({ modelSlug, modelSelection: selection, provider });
 
   return (

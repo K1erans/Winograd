@@ -22,7 +22,7 @@ function describeUnavailableInstance(
 
   // An unavailable instance (a driver this build lacks or the policy leaves out) says why instead.
   if ((!entry.enabled && entry.isAvailable) || entry.status === "disabled") {
-    return resolve(msg("{label}: Disabled in settings.", { label }));
+    return resolve(msg`${{ label }}: Disabled in settings.`);
   }
 
   if (entry.status === "ready" && entry.isAvailable) {
@@ -34,18 +34,18 @@ function describeUnavailableInstance(
   if (message) {
     return resolve(
       Match.value(entry.status).pipe(
-        Match.when("error", () => msg("{label}: Unavailable. {message}", { label, message })),
-        Match.when("warning", () => msg("{label}: Limited. {message}", { label, message })),
-        Match.orElse(() => msg("{label}: Not ready. {message}", { label, message })),
+        Match.when("error", () => msg`${{ label }}: Unavailable. ${{ message }}`),
+        Match.when("warning", () => msg`${{ label }}: Limited. ${{ message }}`),
+        Match.orElse(() => msg`${{ label }}: Not ready. ${{ message }}`),
       ),
     );
   }
 
   return resolve(
     Match.value(entry.status).pipe(
-      Match.when("error", () => msg("{label}: Unavailable.", { label })),
-      Match.when("warning", () => msg("{label}: Limited.", { label })),
-      Match.orElse(() => msg("{label}: Not ready.", { label })),
+      Match.when("error", () => msg`${{ label }}: Unavailable.`),
+      Match.when("warning", () => msg`${{ label }}: Limited.`),
+      Match.orElse(() => msg`${{ label }}: Not ready.`),
     ),
   );
 }

@@ -119,7 +119,7 @@ function formatElapsedSeconds(
 
   if (elapsed < 2) return null;
 
-  return resolve(msg("Running for {elapsed}s", { elapsed: String(elapsed) }));
+  return resolve(msg`Running for ${{ elapsed: String(elapsed) }}s`);
 }
 
 /** Checkout progress and the selected thread's own Git result. */

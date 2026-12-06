@@ -7,7 +7,7 @@ import {
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
 } from "@t3tools/contracts";
 import { Predicate } from "effect";
-import { T, useGT, useMessages } from "gt-react";
+import { T, part, plural, useGT, useMessages } from "gt-react";
 import {
   FileTextIcon,
   FolderIcon,
@@ -23,6 +23,7 @@ import {
 import { type ChangeEvent, useId, useRef, useState } from "react";
 
 import { requestConfirmDialog } from "../../confirmDialog";
+import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { uploadFileToEnvironment } from "../../lib/attachmentUploadQueue";
 import { useEnvironment } from "../../state/environments";
 import { useFilesystemReadAccess } from "../../state/filesystem";
@@ -76,6 +77,7 @@ export function ProjectContextCard(props: {
 }) {
   const gt = useGT();
   const messages = useMessages();
+  const locale = useFormattingLocale();
   const environment = useEnvironment(props.environmentId);
   const access = useFilesystemReadAccess(props.environmentId);
   const filesInput = useRef<HTMLInputElement>(null);
@@ -113,11 +115,14 @@ export function ProjectContextCard(props: {
 
     if (tooLarge.length > 0) {
       reportError(
-        gt("Some files were skipped"),
-        gt("{count, plural, one {{count} file is} other {{count} files are}} over {limit}.", {
-          count: tooLarge.length,
-          limit: formatAttachmentSize(PROVIDER_SEND_TURN_MAX_FILE_BYTES, messages),
-        }),
+        gt`Some files were skipped`,
+        gt`${plural(
+          { count: tooLarge.length },
+          {
+            one: part`${{ count: tooLarge.length }} file is`,
+            other: part`${{ count: tooLarge.length }} files are`,
+          },
+        )} over ${{ limit: formatAttachmentSize(PROVIDER_SEND_TURN_MAX_FILE_BYTES, messages, locale) }}.`,
       );
     }
 
@@ -162,7 +167,7 @@ export function ProjectContextCard(props: {
 
     if (failed.length > 0) {
       reportError(
-        gt("Some files did not upload"),
+        gt`Some files did not upload`,
         failed.slice(0, 5).join(", ") + (failed.length > 5 ? "…" : ""),
       );
     }
@@ -179,8 +184,8 @@ export function ProjectContextCard(props: {
     const confirmed =
       (await requestConfirmDialog(
         entry.kind === "link"
-          ? gt("Unlink {name}? The folder itself stays where it is.", { name: entry.name })
-          : gt("Remove {name} from this project's context?", { name: entry.name }),
+          ? gt`Unlink ${{ name: entry.name }}? The folder itself stays where it is.`
+          : gt`Remove ${{ name: entry.name }} from this project's context?`,
         { variant: "destructive" },
       )) ?? true;
 
@@ -259,9 +264,13 @@ export function ProjectContextCard(props: {
       <div className="border-t px-2 py-2">
         {uploading > 0 ? (
           <p role="status" className="px-2 py-1.5 text-sm text-muted-foreground">
-            {gt("Uploading {count, plural, one {{count} file} other {{count} files}}…", {
-              count: uploading,
-            })}
+            {gt`Uploading ${plural(
+              { count: uploading },
+              {
+                one: part`${{ count: uploading }} file`,
+                other: part`${{ count: uploading }} files`,
+              },
+            )}…`}
           </p>
         ) : null}
         {list.error ? (
@@ -292,17 +301,17 @@ export function ProjectContextCard(props: {
                     <span className="block truncate text-sm">{entry.name}</span>
                     <span className="block truncate text-xs text-muted-foreground">
                       {entry.kind === "link"
-                        ? (entry.target ?? gt("Linked folder"))
+                        ? (entry.target ?? gt`Linked folder`)
                         : entry.sizeBytes === undefined
                           ? null
-                          : formatAttachmentSize(entry.sizeBytes, messages)}
+                          : formatAttachmentSize(entry.sizeBytes, messages, locale)}
                     </span>
                   </span>
                   <span className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100">
                     <Button
                       variant="ghost"
                       size="icon-xs"
-                      aria-label={gt("Remove {name}", { name: entry.name })}
+                      aria-label={gt`Remove ${{ name: entry.name }}`}
                       onClick={() => void removeEntry(entry)}
                     >
                       <XIcon />
@@ -315,7 +324,7 @@ export function ProjectContextCard(props: {
         )}
       </div>
       <p className="border-t px-4 py-2 text-xs text-muted-foreground">
-        {gt("Stored on {machine}", { machine: environment?.label ?? gt("this project's machine") })}
+        {gt`Stored on ${{ machine: environment?.label ?? gt`this project's machine` }}`}
       </p>
 
       {dialog === "text" ? (
@@ -448,7 +457,7 @@ function AddTextContentDialog(props: {
               <Input
                 id={titleId}
                 autoFocus
-                placeholder={gt("Name your content")}
+                placeholder={gt`Name your content`}
                 value={title}
                 onChange={(event) => setTitle(event.target.value)}
               />
@@ -460,7 +469,7 @@ function AddTextContentDialog(props: {
               <Textarea
                 id={contentsId}
                 className="min-h-64"
-                placeholder={gt("Type or paste in content…")}
+                placeholder={gt`Type or paste in content…`}
                 value={contents}
                 onChange={(event) => setContents(event.target.value)}
               />
@@ -537,7 +546,7 @@ function AddGitHubDialog(props: {
                 font="mono"
                 autoComplete="off"
                 spellCheck={false}
-                placeholder={gt("owner/repository or URL")}
+                placeholder={gt`owner/repository or URL`}
                 value={repository}
                 onChange={(event) => setRepository(event.target.value)}
               />

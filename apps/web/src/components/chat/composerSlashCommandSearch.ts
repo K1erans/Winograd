@@ -49,14 +49,17 @@ function scoreSlashCommandItem(item: SlashSearchItem, query: string): number | n
   }
 
   const primaryValue =
-    item.type === "slash-command" ? item.command.toLowerCase() : item.command.name.toLowerCase();
+    item.type === "slash-command"
+      ? item.command.toLowerCase()
+      : item.command.name.normalize("NFC").toLowerCase();
 
-  const description = item.description.toLowerCase();
+  const description = item.description.normalize("NFC").toLowerCase();
+  const commandQuery = query.normalize("NFC");
 
   const scores = [
     scoreQueryMatch({
       value: primaryValue,
-      query,
+      query: commandQuery,
       exactBase: 0,
       prefixBase: 2,
       boundaryBase: 4,
@@ -66,7 +69,7 @@ function scoreSlashCommandItem(item: SlashSearchItem, query: string): number | n
     }),
     scoreQueryMatch({
       value: description,
-      query,
+      query: commandQuery,
       exactBase: 20,
       prefixBase: 22,
       boundaryBase: 24,

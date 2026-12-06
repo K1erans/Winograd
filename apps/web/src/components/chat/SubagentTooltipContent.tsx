@@ -194,14 +194,14 @@ export function SubagentTooltipContent(props: {
         >
           <StatusIcon aria-hidden className="size-3 shrink-0" />
           {Match.value(props.status).pipe(
-            Match.when("idle", () => gt("idle", { $context: "subagent status" })),
-            Match.when("pending", () => gt("pending", { $context: "subagent status" })),
-            Match.when("running", () => gt("running", { $context: "subagent status" })),
-            Match.when("waiting", () => gt("waiting", { $context: "subagent status" })),
-            Match.when("completed", () => gt("completed", { $context: "subagent status" })),
-            Match.when("failed", () => gt("failed", { $context: "subagent status" })),
-            Match.when("cancelled", () => gt("cancelled", { $context: "subagent status" })),
-            Match.when("interrupted", () => gt("interrupted", { $context: "subagent status" })),
+            Match.when("idle", () => gt({ context: "subagent status" })`idle`),
+            Match.when("pending", () => gt({ context: "subagent status" })`pending`),
+            Match.when("running", () => gt({ context: "subagent status" })`running`),
+            Match.when("waiting", () => gt({ context: "subagent status" })`waiting`),
+            Match.when("completed", () => gt({ context: "subagent status" })`completed`),
+            Match.when("failed", () => gt({ context: "subagent status" })`failed`),
+            Match.when("cancelled", () => gt({ context: "subagent status" })`cancelled`),
+            Match.when("interrupted", () => gt({ context: "subagent status" })`interrupted`),
             Match.orElse((status) => String(status).replaceAll("_", " ")),
           )}
         </span>

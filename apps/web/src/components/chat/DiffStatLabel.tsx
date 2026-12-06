@@ -2,7 +2,7 @@ import { useGT } from "gt-react";
 import { memo } from "react";
 import { cn } from "~/lib/utils";
 
-export function formatCompactDiffCount(value: number): string {
+function formatCompactDiffCount(value: number): string {
   if (value < 1000) return String(value);
 
   if (value < 999_500) {
@@ -34,7 +34,7 @@ export const DiffStatLabel = memo(function DiffStatLabel(props: {
   return (
     <span
       role="group"
-      aria-label={gt("{additions} additions, {deletions} deletions", { additions, deletions })}
+      aria-label={gt`${{ additions }} additions, ${{ deletions }} deletions`}
       className={cn(
         layout === "inline"
           ? "inline-flex items-center gap-1 tabular-nums align-middle"

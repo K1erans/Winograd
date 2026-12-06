@@ -54,7 +54,7 @@ export function PermissionContinueButton({
 
   return (
     <Button {...props} disabled={!ready || busy}>
-      {children ?? gt("Continue")}
+      {children ?? gt`Continue`}
     </Button>
   );
 }

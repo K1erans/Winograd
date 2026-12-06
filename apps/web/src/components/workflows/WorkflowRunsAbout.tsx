@@ -12,7 +12,7 @@ import { serverEnvironment } from "../../state/server";
 import { useWorkflowEnvironmentIds } from "./useWorkflowEnvironmentIds";
 import { WorkflowChip, WorkflowStateWord } from "./WorkflowRunFeed";
 
-/** The workflow runs whose subject is `item`, on that item's own view. */
+/** The workflow runs about `item` or that touched it, on that item's own view. */
 export function WorkflowRunsAbout({
   environmentId,
   item,
@@ -32,7 +32,7 @@ export function WorkflowRunsAbout({
 
   return (
     <section className="mt-3 space-y-1">
-      <h3 className="text-xs font-medium text-muted-foreground">{gt("Workflow runs")}</h3>
+      <h3 className="text-xs font-medium text-muted-foreground">{gt`Workflow runs`}</h3>
       <ul className="space-y-0.5">
         {nodes.map((node) => {
           const question = node.questions[0];

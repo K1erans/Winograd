@@ -47,9 +47,7 @@ export function formatContextWindowCompactionMessage(
 ): string {
   if (Predicate.isNumber(autoCompactThreshold) && autoCompactThreshold > 0) {
     return resolve(
-      msg("Compacts automatically at about {tokens} tokens.", {
-        tokens: autoCompactThreshold.toLocaleString(locale),
-      }),
+      msg`Compacts automatically at about ${{ tokens: autoCompactThreshold.toLocaleString(locale) }} tokens.`,
     );
   }
 
