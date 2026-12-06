@@ -118,6 +118,7 @@ export interface ServerProviderPresentation {
   readonly reportsContextWindow?: boolean;
   readonly supportedRuntimeModes?: ReadonlyArray<RuntimeMode>;
   readonly supportsConversationRollback?: boolean;
+  readonly supportsSkillToggles?: boolean | undefined;
 }
 
 export type ServerProviderDraft = Omit<ServerProvider, "instanceId" | "driver">;
@@ -387,6 +388,10 @@ export function buildServerProvider(input: {
       ...draft,
       supportsConversationRollback: input.presentation.supportsConversationRollback,
     };
+  }
+
+  if (input.presentation.supportsSkillToggles === true) {
+    draft = { ...draft, supportsSkillToggles: true };
   }
 
   if (input.presentation.badgeLabel) {

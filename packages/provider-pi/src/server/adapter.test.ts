@@ -60,7 +60,7 @@ import {
 } from "./adapter.ts";
 import { createPiRpcConnection, type PiRpcRecord, type PiRpcValue } from "./rpc.ts";
 import { loadMcpBridge } from "./mcpBridge.testkit.ts";
-import { PI_T3_SERVICE_TIER_COMMAND } from "./mcpExtensionSource.ts";
+import { PI_T3_DISABLED_SKILLS_COMMAND, PI_T3_SERVICE_TIER_COMMAND } from "./mcpExtensionSource.ts";
 import { turnItemOutputText } from "../../../client-runtime/src/work-log/itemDetail.ts";
 import { Predicate, Match } from "effect";
 
@@ -204,6 +204,10 @@ interface FakePi {
   }) => void;
   /** T3 extension's service tier as each prompt was sent; Pi resets it with each session. */
   readonly promptServiceTiers: ReadonlyArray<string | null>;
+  /** Skills the listing reports, as `get_commands` returns them. */
+  readonly setCommands: (commands: ReadonlyArray<PiRpcValue>) => void;
+  /** Arguments of every /t3-disabled-skills command, in order. */
+  readonly disabledSkillCommands: ReadonlyArray<string>;
   /** Pi reloads extensions without the adapter seeing it, e.g. a user extension's ctx.newSession(). */
   readonly reloadExtensions: (newSessionFile?: string) => void;
   /** Pi before 0.99 acknowledges prompts without a disposition. */
@@ -273,9 +277,12 @@ const makeFakePiWithResponses = Effect.fnUntraced(function* (
   const promptModels: Array<string> = [];
   const promptServiceTiers: Array<string | null> = [];
   let serviceTier: string | null = null;
+  let commands: ReadonlyArray<PiRpcValue> = [];
+  const disabledSkillCommands: Array<string> = [];
   let promptDisposition = true;
   let currentModel = "default";
   const serviceTierCommand = `/${PI_T3_SERVICE_TIER_COMMAND}`;
+  const disabledSkillsCommand = `/${PI_T3_DISABLED_SKILLS_COMMAND}`;
 
   const emit = (record: PiRpcRecord, chunkBytes?: number) =>
     Effect.gen(function* () {
@@ -351,7 +358,17 @@ const makeFakePiWithResponses = Effect.fnUntraced(function* (
         thinkingLevel = String(record["level"]);
 
         return base;
+      case "get_commands":
+        return { ...base, data: { commands } };
       case "prompt":
+        if (String(record["message"]).startsWith(disabledSkillsCommand)) {
+          disabledSkillCommands.push(
+            String(record["message"]).slice(disabledSkillsCommand.length).trim(),
+          );
+
+          return promptDisposition ? { ...base, data: { disposition: "handled" } } : base;
+        }
+
         if (String(record["message"]).startsWith(serviceTierCommand)) {
           serviceTier = String(record["message"]).slice(serviceTierCommand.length).trim() || null;
 
@@ -453,7 +470,8 @@ const makeFakePiWithResponses = Effect.fnUntraced(function* (
 
         if (
           record["type"] === "prompt" &&
-          !String(record["message"]).startsWith(serviceTierCommand)
+          !String(record["message"]).startsWith(serviceTierCommand) &&
+          !String(record["message"]).startsWith(disabledSkillsCommand)
         ) {
           promptThinkingLevels.push(thinkingLevel);
           promptModels.push(currentModel);
@@ -538,6 +556,10 @@ const makeFakePiWithResponses = Effect.fnUntraced(function* (
       thinkingLevel = change.thinking ?? thinkingLevel;
     },
     promptServiceTiers,
+    setCommands: (value) => {
+      commands = value;
+    },
+    disabledSkillCommands,
     reloadExtensions: (newSessionFile) => {
       serviceTier = null;
 
@@ -735,6 +757,7 @@ const startTurn = Effect.fnUntraced(function* (
   runOrdinal = 1,
   threadId = THREAD_ID,
   continuation = false,
+  turnPolicy = runtimePolicy,
 ) {
   const appThread = yield* makeAppThread(model, threadId);
   const runId = RunId.make(`run:${threadId}:${runOrdinal}`);
@@ -755,7 +778,7 @@ const startTurn = Effect.fnUntraced(function* (
       creationSource: continuation ? "provider" : "web",
     },
     modelSelection: selection ?? modelSelection(model),
-    runtimePolicy,
+    runtimePolicy: turnPolicy,
   });
 });
 
@@ -2432,6 +2455,120 @@ describe("PiAdapterV2", () => {
       }
 
       assert.equal(itemIds.size, 4);
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect(
+    "opens Pi with only the skills that are not turned off, and with no skill flags otherwise",
+    () =>
+      Effect.gen(function* () {
+        const skill = (name: string) => ({
+          name: `skill:${name}`,
+          source: "skill",
+          sourceInfo: { path: `/skills/${name}/SKILL.md` },
+        });
+
+        const session = yield* makeFakePi;
+        const discovery = yield* makeFakePi;
+        discovery.setCommands([
+          skill("alpha"),
+          skill("beta"),
+          { name: "hello", source: "extension" },
+        ]);
+
+        // Discovery runs ephemeral; keep its replies apart from the session's stdout.
+        const adapter = yield* makePiAdapterV2({
+          instanceId: PI_INSTANCE_ID,
+          settings: { enabled: true, binaryPath: "pi", launchArgs: "", customModels: [] },
+          environment: {},
+        }).pipe(
+          Effect.provideService(
+            ChildProcessSpawner.ChildProcessSpawner,
+            ChildProcessSpawner.make((command) =>
+              ChildProcess.isStandardCommand(command) && command.args.includes("--no-session")
+                ? discovery.spawner.spawn(command)
+                : session.spawner.spawn(command),
+            ),
+          ),
+        );
+
+        const open = (disabledSkills?: ReadonlyArray<string>) =>
+          adapter.openSession({
+            threadId: THREAD_ID,
+            providerSessionId: SESSION_ID,
+            modelSelection: modelSelection("default"),
+            runtimePolicy:
+              disabledSkills === undefined
+                ? runtimePolicy
+                : ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+                    ...runtimePolicy,
+                    disabledSkills,
+                  }),
+          });
+
+        yield* open();
+        assert.notInclude(session.lastSpawn().args, "--no-skills");
+        assert.notInclude(session.lastSpawn().args, "--skill");
+        assert.lengthOf(discovery.allRequests(), 0);
+
+        yield* open(["beta"]);
+        const args = session.lastSpawn().args;
+        assert.deepEqual(args.slice(args.indexOf("--no-skills")).slice(0, 3), [
+          "--no-skills",
+          "--skill",
+          "/skills/alpha/SKILL.md",
+        ]);
+        assert.isTrue(args.includes("--extension"));
+      }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect("tells the extension which skills are turned off before each turn that needs it", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeFakePi;
+      const { runtime, takeEvent } = yield* openRuntime(fake);
+
+      const providerThread = yield* runtime.ensureThread({
+        threadId: THREAD_ID,
+        modelSelection: modelSelection("default"),
+        runtimePolicy,
+      });
+
+      const turn = (disabledSkills: ReadonlyArray<string> | undefined, ordinal: number) =>
+        Effect.gen(function* () {
+          yield* startTurn(
+            runtime,
+            providerThread,
+            "default",
+            [],
+            "Hello $a",
+            undefined,
+            ordinal,
+            THREAD_ID,
+            false,
+            disabledSkills === undefined
+              ? runtimePolicy
+              : ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+                  ...runtimePolicy,
+                  disabledSkills,
+                }),
+          );
+
+          while (String((yield* fake.takeRequest("prompt"))["message"]).startsWith("/")) {}
+
+          yield* fake.emit({ type: "agent_start" });
+          yield* fake.emit({ type: "agent_end", messages: [], willRetry: false });
+          yield* fake.emit({ type: "agent_settled" });
+          yield* takeEvent((event) => event.type === "turn.terminal");
+        });
+
+      yield* turn(undefined, 1);
+      assert.deepEqual(fake.disabledSkillCommands, []);
+
+      yield* turn(["a", "b"], 2);
+      yield* turn(["a", "b"], 3);
+      yield* turn(undefined, 4);
+      yield* turn(undefined, 5);
+      assert.deepEqual(fake.disabledSkillCommands, ['["a","b"]', '["a","b"]', "[]"]);
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 

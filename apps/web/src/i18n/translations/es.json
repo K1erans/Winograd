@@ -13098,5 +13098,21 @@
   "c1a213397c0262e3": "Aún no hay tareas programadas",
   "b575bb665281ee2f": "Empieza con una plantilla de abajo o crea una tú mismo.",
   "f5989c53ed3ea9e9": "Empezar con una plantilla",
-  "c8e9ab0cddc6190e": "Configurar manualmente"
+  "c8e9ab0cddc6190e": "Configurar manualmente",
+  "b24085c3022c553d": "Plugin",
+  "b0d851dc03203e65": "Repositorio",
+  "5397021eedd72379": "Proyecto",
+  "51cf228a583c52f6": "Personal",
+  "1737d1daed479ba8": "Integrada",
+  "28a956b242912654": "Conecta un entorno para gestionar sus skills.",
+  "d192585447349afb": "Este servidor aún no puede desactivar skills. Actualízalo para gestionarlas aquí.",
+  "1c2f899f6eb7aa4b": "No se encontraron skills.",
+  "99aeb05b57012e40": "Aquí no se pueden desactivar las skills de {provider}.",
+  "2140b5aba8faeb4a": "Heredar (activado)",
+  "1b8bc258c9835c3a": "Heredar (desactivado)",
+  "fa3098ca286865ee": "Activado",
+  "9513a4676ab5380a": "Desactivado",
+  "662b05984395fb9a": "Desactivada en los ajustes del propio proveedor.",
+  "428ad938d3767e7c": "Las skills que desactives desaparecen del cuadro de mensaje al instante y no llegan al agente en las sesiones que inicie T3. Los agentes de sesiones que ya están en curso conservan sus skills hasta que la sesión se reinicie, y la CLI del proveedor fuera de T3 no se ve afectada.",
+  "f6185c067ab87408": "desactivar activar ocultar agente skills plugins comandos de barra cuadro de mensaje proveedor por proyecto anular heredar"
 }

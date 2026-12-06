@@ -5,6 +5,7 @@ import {
   OrchestrationV2AppThread,
   ProjectId,
   ProviderInstanceId,
+  resolveDisabledSkills,
   RuntimeMode,
   ThreadId,
 } from "@t3tools/contracts";
@@ -148,7 +149,8 @@ export const layerFromProjectStore: Layer.Layer<
     const workspaceFolders = yield* WorkspaceFolders.WorkspaceFolders;
     const providerInstances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
     // The same ceiling the orchestrator enforces, fixed for the server's life.
-    const { managedPolicy } = yield* ServerSettings.ServerSettingsService;
+    const serverSettings = yield* ServerSettings.ServerSettingsService;
+    const { managedPolicy } = serverSettings;
     const maxRuntimeMode = managedPolicy?.limits?.maxRuntimeMode;
 
     return RuntimePolicyV2.of({
@@ -201,6 +203,23 @@ export const layerFromProjectStore: Layer.Layer<
             ),
           );
 
+        const settings = yield* serverSettings.getSettings.pipe(
+          Effect.mapError(
+            (cause) =>
+              new RuntimePolicyResolveError({
+                projectId: input.thread.projectId,
+                providerInstanceId: input.modelSelection.instanceId,
+                cause,
+              }),
+          ),
+        );
+
+        const disabledSkills = resolveDisabledSkills(
+          settings,
+          input.thread.projectId,
+          input.modelSelection.instanceId,
+        );
+
         const policy: Types.Mutable<ProviderAdapter.ProviderAdapterV2RuntimePolicy> = {
           runtimeMode: providerRuntimeMode(input.thread.runtimeMode, supportedRuntimeModes),
           interactionMode: input.thread.interactionMode,
@@ -208,6 +227,8 @@ export const layerFromProjectStore: Layer.Layer<
         };
 
         if (maxRuntimeMode !== undefined) policy.maxRuntimeMode = maxRuntimeMode;
+
+        if (disabledSkills.length > 0) policy.disabledSkills = disabledSkills;
 
         if (workspace !== undefined && workspace.folders.length > 0) policy.workspace = workspace;
 

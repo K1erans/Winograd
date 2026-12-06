@@ -12,6 +12,7 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import {
+  buildServerProvider,
   isCommandMissingCause,
   ProviderProbeOutputLimitError,
   resolveProviderProbeTimeoutMs,
@@ -101,6 +102,23 @@ describe("providerModelsFromSettings", () => {
 
     expect(models.map((model) => model.slug)).toEqual(["claude-opus-4-8", "opus"]);
     expect(models[1]?.isCustom).toBe(true);
+  });
+});
+
+describe("buildServerProvider skill toggles", () => {
+  const snapshot = (supportsSkillToggles: boolean | undefined) =>
+    buildServerProvider({
+      presentation: { displayName: "Test", supportsSkillToggles },
+      enabled: true,
+      checkedAt: "2026-01-01T00:00:00.000Z",
+      models: [],
+      probe: { installed: true, version: "1.0.0", status: "ready", auth: { status: "unknown" } },
+    });
+
+  it("sets supportsSkillToggles only for a presentation that declares it", () => {
+    expect(snapshot(true).supportsSkillToggles).toBe(true);
+    expect(snapshot(false)).not.toHaveProperty("supportsSkillToggles");
+    expect(snapshot(undefined)).not.toHaveProperty("supportsSkillToggles");
   });
 });
 

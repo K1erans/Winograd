@@ -939,6 +939,8 @@ it.layer(layerTest)("checkOpenCodeProviderStatus", (it) => {
 
       const snapshot = yield* checkProvider(makeOpenCodeSettings());
 
+      NodeAssert.equal(snapshot.supportsSkillToggles, true);
+
       NodeAssert.deepEqual(
         snapshot.skills.map((skill) => ({
           name: skill.name,

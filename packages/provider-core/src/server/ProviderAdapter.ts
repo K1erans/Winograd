@@ -75,6 +75,8 @@ export const ProviderAdapterV2RuntimePolicy = Schema.Struct({
    */
   maxRuntimeMode: Schema.optional(RuntimeMode),
   workspace: Schema.optional(ProviderAdapterV2RuntimeWorkspace),
+  /** Skills turned off in Settings for this instance and the thread's project. Absent when none. */
+  disabledSkills: Schema.optional(Schema.Array(Schema.String)),
 });
 
 export type ProviderAdapterV2RuntimePolicy = typeof ProviderAdapterV2RuntimePolicy.Type;

@@ -13103,5 +13103,21 @@
   "c1a213397c0262e3": "Noch keine geplanten Aufgaben",
   "b575bb665281ee2f": "Beginne unten mit einer Vorlage oder richte selbst eine ein.",
   "f5989c53ed3ea9e9": "Mit einer Vorlage beginnen",
-  "c8e9ab0cddc6190e": "Manuell einrichten"
+  "c8e9ab0cddc6190e": "Manuell einrichten",
+  "b24085c3022c553d": "Plugin",
+  "b0d851dc03203e65": "Repository",
+  "5397021eedd72379": "Projekt",
+  "51cf228a583c52f6": "Persönlich",
+  "1737d1daed479ba8": "Integriert",
+  "28a956b242912654": "Verbinde eine Umgebung, um ihre Skills zu verwalten.",
+  "d192585447349afb": "Dieser Server kann Skills noch nicht ausschalten. Aktualisiere ihn, um Skills hier zu verwalten.",
+  "1c2f899f6eb7aa4b": "Keine Skills gefunden.",
+  "99aeb05b57012e40": "Skills lassen sich für {provider} hier nicht ausschalten.",
+  "2140b5aba8faeb4a": "Übernehmen (an)",
+  "1b8bc258c9835c3a": "Übernehmen (aus)",
+  "fa3098ca286865ee": "An",
+  "9513a4676ab5380a": "Aus",
+  "662b05984395fb9a": "In den eigenen Einstellungen des Anbieters ausgeschaltet.",
+  "428ad938d3767e7c": "Skills, die du ausschaltest, verschwinden sofort aus dem Eingabefeld und werden in Sitzungen, die T3 startet, vor dem Agenten ferngehalten. Agenten in bereits laufenden Sitzungen behalten ihre Skills, bis die Sitzung neu startet, und die CLI des Anbieters außerhalb von T3 bleibt unberührt.",
+  "f6185c067ab87408": "ausschalten deaktivieren aktivieren verbergen Agent Skills Plugins Slash-Befehle Eingabefeld Anbieter pro Projekt überschreiben übernehmen"
 }

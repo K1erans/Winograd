@@ -13110,5 +13110,21 @@
   "c1a213397c0262e3": "Inga schemalagda uppgifter än",
   "b575bb665281ee2f": "Börja med en mall nedan eller skapa en själv.",
   "f5989c53ed3ea9e9": "Börja med en mall",
-  "c8e9ab0cddc6190e": "Konfigurera manuellt"
+  "c8e9ab0cddc6190e": "Konfigurera manuellt",
+  "b24085c3022c553d": "Plugin",
+  "b0d851dc03203e65": "Repo",
+  "5397021eedd72379": "Projekt",
+  "51cf228a583c52f6": "Personlig",
+  "1737d1daed479ba8": "Inbyggd",
+  "28a956b242912654": "Anslut en miljö för att hantera dess färdigheter.",
+  "d192585447349afb": "Den här servern kan ännu inte stänga av färdigheter. Uppdatera den för att hantera färdigheter här.",
+  "1c2f899f6eb7aa4b": "Inga färdigheter hittades.",
+  "99aeb05b57012e40": "Färdigheter för {provider} kan inte stängas av här.",
+  "2140b5aba8faeb4a": "Ärv (på)",
+  "1b8bc258c9835c3a": "Ärv (av)",
+  "fa3098ca286865ee": "På",
+  "9513a4676ab5380a": "Av",
+  "662b05984395fb9a": "Avstängd i leverantörens egna inställningar.",
+  "428ad938d3767e7c": "Färdigheter du stänger av försvinner direkt från inmatningsfältet och hålls borta från agenten i sessioner som T3 startar. Agenter i sessioner som redan körs behåller sina färdigheter tills sessionen startas om, och leverantörens CLI utanför T3 påverkas inte.",
+  "f6185c067ab87408": "stäng av inaktivera aktivera dölj agent färdigheter plugins snedstreckskommandon inmatningsfält leverantör per projekt åsidosätt ärv"
 }

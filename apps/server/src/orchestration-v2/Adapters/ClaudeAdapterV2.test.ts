@@ -417,6 +417,38 @@ describe("ClaudeAdapterV2 runtime query policy", () => {
     assert.equal(options.extraArgs?.["thinking-display"], "summarized");
   });
 
+  it("hides disabled skills from the model and merges them with launch-argument settings", () => {
+    const options = ClaudeAdapterV2.buildClaudeQueryOptions({
+      modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+      nativeThreadId: "native-disabled-skills",
+      resume: false,
+      cwd: "/workspace",
+      settings: DEFAULT_CLAUDE_SETTINGS,
+      sdkSettings: { skillOverrides: { lint: "name-only", review: "off" } },
+      disallowedTools: ["WebSearch"],
+      disabledSkills: ["lint", "pstack:poteto-mode"],
+    });
+
+    assert.deepInclude(options.settings, {
+      skillOverrides: { lint: "off", review: "off" },
+    });
+    assert.deepEqual(options.disallowedTools, ["WebSearch", "Skill(pstack:poteto-mode)"]);
+  });
+
+  it("adds no skill settings or denials when no skill is disabled", () => {
+    const options = ClaudeAdapterV2.buildClaudeQueryOptions({
+      modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+      nativeThreadId: "native-enabled-skills",
+      resume: false,
+      cwd: "/workspace",
+      settings: DEFAULT_CLAUDE_SETTINGS,
+      disabledSkills: [],
+    });
+
+    assert.notProperty(options.settings ?? {}, "skillOverrides");
+    assert.isUndefined(options.disallowedTools);
+  });
+
   it.each([
     ["--permission-mode acceptEdits", "acceptEdits"],
     ["--dangerously-skip-permissions", "bypassPermissions"],
@@ -7744,6 +7776,64 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       assert.equal(harness.terminalEvents()[0]?.status, "completed");
     }).pipe(
       Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
+  it.effect("leaves a disabled skill's mention as plain text while dispatching enabled ones", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const homePath = yield* fs.makeTempDirectoryScoped({ prefix: "t3-claude-skill-disabled-" });
+
+      for (const name of ["review", "implement"]) {
+        const directory = path.join(homePath, "skills", name);
+        yield* fs.makeDirectory(directory, { recursive: true });
+        yield* fs.writeFileString(
+          path.join(directory, "SKILL.md"),
+          `---\nname: ${name}\ndisable-model-invocation: true\n---\nFollow the ${name} instructions.\n`,
+        );
+      }
+
+      const harness = yield* makeWakeHarnessWithOptions({
+        settings: { ...DEFAULT_CLAUDE_SETTINGS, homePath },
+      });
+
+      yield* harness.runtime.startTurn(
+        makeClaudeTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make("skill-disabled"),
+          text: "$review then $implement the fixes",
+          attachments: [],
+          runtimePolicy: {
+            ...CLAUDE_TEST_RUNTIME_POLICY,
+            cwd: homePath,
+            disabledSkills: ["review"],
+          },
+        }),
+      );
+
+      const content = harness.offeredMessages[0]?.message.content;
+
+      const text = (Predicate.isString(content) ? [content] : (content ?? []))
+        .map((block) =>
+          Predicate.isString(block) ? block : block.type === "text" ? block.text : "",
+        )
+        .join("\n");
+
+      assert.include(text, "$review then");
+      assert.notInclude(text, "/review");
+      assert.include(text, "/implement");
+    }).pipe(
       Effect.provide(
         Layer.mergeAll(
           IdAllocator.layer,

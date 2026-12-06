@@ -1487,59 +1487,62 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
             checkedAt,
           });
 
-  return buildServerProvider({
-    presentation: CODEX_PRESENTATION,
-    enabled: codexSettings.enabled,
-    checkedAt,
-    models: pipe(
-      appendCustomCodexModels(snapshot.models ?? [], codexSettings.customModels),
-      applyPreferredCodexDefaultModel,
-      (models) => applyConfiguredCodexServiceTier(models, snapshot.serviceTier),
-      (models) => applyConfiguredCodexCyberAccess(models, snapshot),
-    ),
-    skills: snapshot.skills,
-    slashCommands: [
-      COMPACT_SLASH_COMMAND,
-      {
-        name: "goal",
-        description: "Set a goal Codex keeps working toward until it is done",
-        input: { hint: "Objective, or pause, resume, clear" },
-      },
-      {
-        name: "feedback",
-        description: "Send this thread and Codex logs to OpenAI",
-        input: { hint: "Describe the issue (optional)" },
-      },
-    ],
-    probe: managedAuth
-      ? {
-          installed: true,
-          version: snapshot.version ?? null,
-          status: snapshot.models === undefined ? "warning" : accountStatus.status,
-          auth: snapshot.endpoint
-            ? { ...accountStatus.auth, endpoint: snapshot.endpoint }
-            : accountStatus.auth,
-          ...(accountStatus.message
-            ? { message: accountStatus.message }
-            : snapshot.models === undefined
-              ? { message: "Codex did not return its model catalog in time." }
-              : {}),
-        }
-      : {
-          installed: true,
-          version: snapshot.version ?? null,
-          status: snapshot.models === undefined ? "warning" : accountStatus.status,
-          auth: snapshot.endpoint
-            ? { ...accountStatus.auth, endpoint: snapshot.endpoint }
-            : accountStatus.auth,
-          ...(accountStatus.message
-            ? { message: accountStatus.message }
-            : snapshot.models === undefined
-              ? { message: "Codex did not return its model catalog in time." }
-              : {}),
-          usageLimits,
+  return {
+    ...buildServerProvider({
+      presentation: CODEX_PRESENTATION,
+      enabled: codexSettings.enabled,
+      checkedAt,
+      models: pipe(
+        appendCustomCodexModels(snapshot.models ?? [], codexSettings.customModels),
+        applyPreferredCodexDefaultModel,
+        (models) => applyConfiguredCodexServiceTier(models, snapshot.serviceTier),
+        (models) => applyConfiguredCodexCyberAccess(models, snapshot),
+      ),
+      skills: snapshot.skills,
+      slashCommands: [
+        COMPACT_SLASH_COMMAND,
+        {
+          name: "goal",
+          description: "Set a goal Codex keeps working toward until it is done",
+          input: { hint: "Objective, or pause, resume, clear" },
         },
-  });
+        {
+          name: "feedback",
+          description: "Send this thread and Codex logs to OpenAI",
+          input: { hint: "Describe the issue (optional)" },
+        },
+      ],
+      probe: managedAuth
+        ? {
+            installed: true,
+            version: snapshot.version ?? null,
+            status: snapshot.models === undefined ? "warning" : accountStatus.status,
+            auth: snapshot.endpoint
+              ? { ...accountStatus.auth, endpoint: snapshot.endpoint }
+              : accountStatus.auth,
+            ...(accountStatus.message
+              ? { message: accountStatus.message }
+              : snapshot.models === undefined
+                ? { message: "Codex did not return its model catalog in time." }
+                : {}),
+          }
+        : {
+            installed: true,
+            version: snapshot.version ?? null,
+            status: snapshot.models === undefined ? "warning" : accountStatus.status,
+            auth: snapshot.endpoint
+              ? { ...accountStatus.auth, endpoint: snapshot.endpoint }
+              : accountStatus.auth,
+            ...(accountStatus.message
+              ? { message: accountStatus.message }
+              : snapshot.models === undefined
+                ? { message: "Codex did not return its model catalog in time." }
+                : {}),
+            usageLimits,
+          },
+    }),
+    supportsSkillToggles: true,
+  };
 });
 
 export { buildPendingCodexProvider };

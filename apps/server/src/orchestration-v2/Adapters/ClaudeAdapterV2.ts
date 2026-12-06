@@ -2885,6 +2885,8 @@ export function buildClaudeQueryOptions(input: {
   readonly tools?: ClaudeAgentSdkQueryTools;
   readonly allowedTools?: ReadonlyArray<string> | undefined;
   readonly disallowedTools?: ReadonlyArray<string>;
+  /** Skills turned off in Settings; kept from the model for the life of this session. */
+  readonly disabledSkills?: ReadonlyArray<string> | undefined;
   readonly permissionMode?: PermissionMode;
   readonly canUseTool?: CanUseTool;
   readonly onUserDialog?: ClaudeQueryOptions["onUserDialog"];
@@ -2949,12 +2951,31 @@ export function buildClaudeQueryOptions(input: {
       : (compiledSelection.settings as ClaudeSdkSettings);
 
   // SAFETY: both sides are Claude settings objects; the selection keys override the launch-arg ones.
-  const querySettings =
+  const selectedQuerySettings =
     selectionSettings === undefined
       ? input.sdkSettings
       : input.sdkSettings !== undefined && !Predicate.isString(input.sdkSettings)
         ? ({ ...input.sdkSettings, ...selectionSettings } as ClaudeSdkSettings)
         : selectionSettings;
+
+  // Claude Code's skillOverrides "off" hides a skill from the model and /name but ignores plugin
+  // skills (named plugin:skill), so those are denied at the Skill tool instead.
+  const disabledSkills = input.disabledSkills ?? [];
+  const hiddenSkills = disabledSkills.filter((name) => !name.includes(":"));
+  const deniedSkillTools = disabledSkills.filter((name) => name.includes(":"));
+
+  // A settings file path cannot take extra keys, so it goes through unchanged.
+  // SAFETY: the object branch is a non-string ClaudeSdkSettings, and the spread only adds a skillOverrides map of "off" values, which the settings type accepts.
+  const querySettings =
+    hiddenSkills.length === 0 || Predicate.isString(selectedQuerySettings)
+      ? selectedQuerySettings
+      : ({
+          ...selectedQuerySettings,
+          skillOverrides: {
+            ...selectedQuerySettings?.skillOverrides,
+            ...Object.fromEntries(hiddenSkills.map((name) => [name, "off" as const])),
+          },
+        } as ClaudeSdkSettings);
 
   const autoCompactWindow =
     input.settings?.autoCompactWindow === undefined || input.settings.autoCompactWindow.length === 0
@@ -3056,7 +3077,12 @@ export function buildClaudeQueryOptions(input: {
 
   if (input.allowedTools !== undefined) options.allowedTools = [...input.allowedTools];
 
-  if (input.disallowedTools !== undefined) options.disallowedTools = [...input.disallowedTools];
+  if (input.disallowedTools !== undefined || deniedSkillTools.length > 0) {
+    options.disallowedTools = [
+      ...(input.disallowedTools ?? []),
+      ...deniedSkillTools.map((name) => `Skill(${name})`),
+    ];
+  }
 
   if (input.canUseTool !== undefined) options.canUseTool = input.canUseTool;
 
@@ -7178,7 +7204,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
     return "";
   });
 
-  const userInvocableSkills = (cwd: string | null) =>
+  const userInvocableSkills = (cwd: string | null, disabledSkills: ReadonlyArray<string> = []) =>
     discoverClaudeSkills(
       adapterOptions.settings,
       cwd ?? undefined,
@@ -7188,7 +7214,12 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
         (skills) =>
           new Map(
             skills
-              .filter((skill) => skill.enabled && skill.userInvocable !== false)
+              .filter(
+                (skill) =>
+                  skill.enabled &&
+                  skill.userInvocable !== false &&
+                  !disabledSkills.includes(skill.name),
+              )
               .map((skill) => [skill.name, skill]),
           ),
       ),
@@ -16139,6 +16170,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               shouldResume,
             ),
             tools: queryPolicy.tools ?? CLAUDE_CODE_PRESET_TOOLS,
+            disabledSkills: turnInput.runtimePolicy.disabledSkills,
             allowedTools: mcpOverrides.allowedTools,
             mcpServers: mcpOverrides.mcpServers,
             deviceToolsAvailable: mcpSession?.capabilities?.has("device") === true,
@@ -16541,7 +16573,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               [
                 promptUuid === null
                   ? Effect.undefined
-                  : userInvocableSkills(turnInput.runtimePolicy.cwd),
+                  : userInvocableSkills(
+                      turnInput.runtimePolicy.cwd,
+                      turnInput.runtimePolicy.disabledSkills,
+                    ),
                 queryPolicyForTurn(turnInput),
               ],
               { concurrency: "unbounded" },
@@ -17239,7 +17274,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               attachmentsDir,
               fileSystem,
               pdfReservation,
-              skills: yield* userInvocableSkills(currentTurn.input.runtimePolicy.cwd),
+              skills: yield* userInvocableSkills(
+                currentTurn.input.runtimePolicy.cwd,
+                currentTurn.input.runtimePolicy.disabledSkills,
+              ),
             }).pipe(
               Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
               Effect.provideService(Path.Path, path),

@@ -13103,5 +13103,21 @@
   "c1a213397c0262e3": "Aucune tâche planifiée pour l’instant",
   "b575bb665281ee2f": "Partez d’un modèle ci-dessous ou créez-en une vous-même.",
   "f5989c53ed3ea9e9": "Partir d’un modèle",
-  "c8e9ab0cddc6190e": "Configurer manuellement"
+  "c8e9ab0cddc6190e": "Configurer manuellement",
+  "b24085c3022c553d": "Plugin",
+  "b0d851dc03203e65": "Dépôt",
+  "5397021eedd72379": "Projet",
+  "51cf228a583c52f6": "Personnel",
+  "1737d1daed479ba8": "Intégrée",
+  "28a956b242912654": "Connectez un environnement pour gérer ses skills.",
+  "d192585447349afb": "Ce serveur ne peut pas encore désactiver les skills. Mettez-le à jour pour les gérer ici.",
+  "1c2f899f6eb7aa4b": "Aucune skill trouvée.",
+  "99aeb05b57012e40": "Les skills de {provider} ne peuvent pas être désactivées ici.",
+  "2140b5aba8faeb4a": "Hériter (activée)",
+  "1b8bc258c9835c3a": "Hériter (désactivée)",
+  "fa3098ca286865ee": "Activé",
+  "9513a4676ab5380a": "Désactivé",
+  "662b05984395fb9a": "Désactivée dans les paramètres du fournisseur lui-même.",
+  "428ad938d3767e7c": "Les skills que vous désactivez disparaissent aussitôt de la zone de saisie et sont tenues à l’écart de l’agent dans les sessions lancées par T3. Les agents des sessions déjà en cours gardent leurs skills jusqu’au redémarrage de la session, et la CLI du fournisseur utilisée hors de T3 n’est pas affectée.",
+  "f6185c067ab87408": "désactiver activer masquer agent skills plugins commandes slash zone de saisie fournisseur par projet remplacer hériter"
 }

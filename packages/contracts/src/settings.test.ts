@@ -17,9 +17,11 @@ import {
   idleCompactionPatch,
   PROJECT_SCOPED_SERVER_SETTING_KEYS,
   requiredScopesForProjectMutation,
+  resolveDisabledSkills,
   resolveIdleCompaction,
   resolveProjectProviderInstanceEnabled,
   resolveProviderInstanceEnabled,
+  resolveSkillEnabled,
   ServerSettings,
   ServerSettingsPatch,
   withIdleCompaction,
@@ -514,6 +516,99 @@ describe("resolveProjectProviderInstanceEnabled", () => {
     };
 
     expect(resolveProjectProviderInstanceEnabled(settings, projectId, instanceId)).toBe(false);
+  });
+});
+
+describe("skill toggles", () => {
+  const projectId = ProjectId.make("project-a");
+  const otherProjectId = ProjectId.make("project-b");
+  const instanceId = ProviderInstanceId.make("claude_work");
+  const otherInstanceId = ProviderInstanceId.make("codex_work");
+
+  const settingsWith = (
+    skillToggles: ServerSettings["skillToggles"],
+    projectSkillToggles?: ServerSettings["skillToggles"],
+  ): ServerSettings => ({
+    ...DEFAULT_SERVER_SETTINGS,
+    skillToggles,
+    projectSettingsOverrides:
+      projectSkillToggles === undefined
+        ? {}
+        : { [projectId]: { skillToggles: projectSkillToggles } },
+  });
+
+  it("keeps every skill on until a choice is stored", () => {
+    const settings = settingsWith({});
+
+    expect(resolveSkillEnabled(settings, projectId, instanceId, "pdf")).toBe(true);
+    expect(resolveDisabledSkills(settings, projectId, instanceId)).toEqual([]);
+  });
+
+  it("turns a skill off for the machine on its own instance only", () => {
+    const settings = settingsWith({ [instanceId]: { "pstack:poteto-mode": false, pdf: true } });
+
+    expect(resolveSkillEnabled(settings, null, instanceId, "pstack:poteto-mode")).toBe(false);
+    expect(resolveSkillEnabled(settings, null, instanceId, "pdf")).toBe(true);
+    expect(resolveSkillEnabled(settings, null, otherInstanceId, "pstack:poteto-mode")).toBe(true);
+    expect(resolveDisabledSkills(settings, projectId, instanceId)).toEqual(["pstack:poteto-mode"]);
+    expect(resolveDisabledSkills(settings, projectId, otherInstanceId)).toEqual([]);
+  });
+
+  it("matches skill names exactly", () => {
+    const settings = settingsWith({ [instanceId]: { pdf: false } });
+
+    expect(resolveSkillEnabled(settings, null, instanceId, "PDF")).toBe(true);
+    expect(resolveSkillEnabled(settings, null, instanceId, "toString")).toBe(true);
+  });
+
+  it("lets a project turn on a skill the machine turned off", () => {
+    const settings = settingsWith(
+      { [instanceId]: { pdf: false, docx: false } },
+      { [instanceId]: { pdf: true } },
+    );
+
+    expect(resolveSkillEnabled(settings, projectId, instanceId, "pdf")).toBe(true);
+    expect(resolveDisabledSkills(settings, projectId, instanceId)).toEqual(["docx"]);
+    expect(resolveDisabledSkills(settings, otherProjectId, instanceId)).toEqual(["docx", "pdf"]);
+  });
+
+  it("lets a project turn off a skill the machine turned on", () => {
+    const settings = settingsWith(
+      { [instanceId]: { pdf: true } },
+      { [instanceId]: { pdf: false } },
+    );
+
+    expect(resolveSkillEnabled(settings, projectId, instanceId, "pdf")).toBe(false);
+    expect(resolveSkillEnabled(settings, otherProjectId, instanceId, "pdf")).toBe(true);
+    expect(resolveDisabledSkills(settings, projectId, instanceId)).toEqual(["pdf"]);
+  });
+
+  it("ignores project choices without a project", () => {
+    const settings = settingsWith({}, { [instanceId]: { pdf: false } });
+
+    expect(resolveSkillEnabled(settings, null, instanceId, "pdf")).toBe(true);
+    expect(resolveDisabledSkills(settings, null, instanceId)).toEqual([]);
+  });
+
+  it("sorts disabled skills and lists each once", () => {
+    const settings = settingsWith(
+      { [instanceId]: { zeta: false, alpha: false } },
+      { [instanceId]: { alpha: false, mid: false } },
+    );
+
+    expect(resolveDisabledSkills(settings, projectId, instanceId)).toEqual([
+      "alpha",
+      "mid",
+      "zeta",
+    ]);
+  });
+
+  it("decodes settings saved before skill toggles existed", () => {
+    expect(decodeServerSettings({}).skillToggles).toEqual({});
+    expect(DEFAULT_SERVER_SETTINGS.skillToggles).toEqual({});
+    expect(
+      decodeServerSettings({ skillToggles: { [instanceId]: { pdf: false } } }).skillToggles,
+    ).toEqual({ [instanceId]: { pdf: false } });
   });
 });
 

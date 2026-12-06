@@ -13103,5 +13103,21 @@
   "c1a213397c0262e3": "Nenhuma tarefa agendada ainda",
   "b575bb665281ee2f": "Comece com um modelo abaixo ou configure uma você mesmo.",
   "f5989c53ed3ea9e9": "Começar com um modelo",
-  "c8e9ab0cddc6190e": "Configurar manualmente"
+  "c8e9ab0cddc6190e": "Configurar manualmente",
+  "b24085c3022c553d": "Plugin",
+  "b0d851dc03203e65": "Repositório",
+  "5397021eedd72379": "Projeto",
+  "51cf228a583c52f6": "Pessoal",
+  "1737d1daed479ba8": "Integrada",
+  "28a956b242912654": "Conecte um ambiente para gerenciar suas skills.",
+  "d192585447349afb": "Este servidor ainda não consegue desativar skills. Atualize-o para gerenciá-las aqui.",
+  "1c2f899f6eb7aa4b": "Nenhuma skill encontrada.",
+  "99aeb05b57012e40": "As skills de {provider} não podem ser desativadas aqui.",
+  "2140b5aba8faeb4a": "Herdar (ativada)",
+  "1b8bc258c9835c3a": "Herdar (desativada)",
+  "fa3098ca286865ee": "Ativado",
+  "9513a4676ab5380a": "Desativado",
+  "662b05984395fb9a": "Desativada nas configurações do próprio provedor.",
+  "428ad938d3767e7c": "As skills que você desativa somem do editor de mensagens na hora e não chegam ao agente nas sessões que o T3 inicia. Os agentes de sessões que já estão em andamento mantêm suas skills até a sessão reiniciar, e a CLI do provedor usada fora do T3 não é afetada.",
+  "f6185c067ab87408": "desativar ativar ocultar agente skills plugins comandos de barra editor de mensagens provedor por projeto substituir herdar"
 }

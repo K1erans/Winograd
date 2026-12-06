@@ -584,10 +584,15 @@ it.effect.each([
           projectSettingsOverrides: {
             [projectId]:
               worktreeCleanup === undefined
-                ? { providerInstances: { [instanceId]: { enabled: true } }, defaultAutoPull: true }
+                ? {
+                    providerInstances: { [instanceId]: { enabled: true } },
+                    defaultAutoPull: true,
+                    skillToggles: { [instanceId]: { pdf: false } },
+                  }
                 : {
                     providerInstances: { [instanceId]: { enabled: true } },
                     defaultAutoPull: true,
+                    skillToggles: { [instanceId]: { pdf: false } },
                     worktreeCleanup,
                   },
           },
@@ -614,10 +619,15 @@ it.effect.each([
           projectSettingsOverrides: {
             [projectId]:
               worktreeCleanup === undefined
-                ? { providerInstances: { [instanceId]: { enabled: true } }, defaultAutoPull: true }
+                ? {
+                    providerInstances: { [instanceId]: { enabled: true } },
+                    defaultAutoPull: true,
+                    skillToggles: { [instanceId]: { pdf: false } },
+                  }
                 : {
                     providerInstances: { [instanceId]: { enabled: true } },
                     defaultAutoPull: true,
+                    skillToggles: { [instanceId]: { pdf: false } },
                     worktreeCleanup,
                   },
             [liveProjectId]: { defaultAutoPull: true },
