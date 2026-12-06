@@ -1134,6 +1134,7 @@ it.live.each([
       yield* command(repo, ["merge", "--no-ff", "-m", "merge pull request", "task"]);
       yield* command(repo, ["push", "origin", "main"]);
       setBranchPullRequests({
+        // SAFETY: the cleanup reads only the pull request's state, headRef, baseRef and headSha, all set here.
         task: {
           number: 7,
           title: "Task",

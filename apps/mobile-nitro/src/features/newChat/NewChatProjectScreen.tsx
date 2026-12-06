@@ -17,6 +17,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId } from "@t3tools/contracts";
+import * as Predicate from "effect/Predicate";
 import { msg, part, plural } from "gt-i18n";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
@@ -208,7 +209,7 @@ function ProjectPicker(props: { readonly draft: NewChatDraft }) {
 
     if (scratchRequest.current !== request) return;
 
-    if (result._tag === "Failure") {
+    if (Predicate.isTagged(result, "Failure")) {
       if (!isAtomCommandInterrupted(result)) {
         alert(
           mNow(msg("Could not start without a project")),

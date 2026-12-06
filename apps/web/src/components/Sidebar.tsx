@@ -1994,15 +1994,24 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
 
   if (messageOrder !== shownMessageOrder) setShownMessageOrder(messageOrder);
 
+  // Keep the unvirtualized sidebar search list bounded when a query matches a large project name.
+  const searchListOptions =
+    searchEnvironmentLabelOf === undefined
+      ? { projectTitleOf: searchProjectTitleOf, titleLimit: 50 }
+      : {
+          projectTitleOf: searchProjectTitleOf,
+          environmentLabelOf: searchEnvironmentLabelOf,
+          titleLimit: 50,
+        };
+
   const { titleMatches: threadTitleResults, contentMatches: threadContentResults } =
-    searchThreadList(searchCandidates, threadSearchQuery, new Set(messageOrder.keys), undefined, {
-      projectTitleOf: searchProjectTitleOf,
-      ...(searchEnvironmentLabelOf === undefined
-        ? {}
-        : { environmentLabelOf: searchEnvironmentLabelOf }),
-      // Keep the unvirtualized sidebar search list bounded when a query matches a large project name.
-      titleLimit: 50,
-    });
+    searchThreadList(
+      searchCandidates,
+      threadSearchQuery,
+      new Set(messageOrder.keys),
+      undefined,
+      searchListOptions,
+    );
 
   const threadSearchResults = [...threadTitleResults, ...threadContentResults];
 
@@ -2092,11 +2101,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       setOpenMobile(false);
     }
 
-    return router.navigate({
-      to: "/$environmentId/$threadId",
-      params: buildThreadRouteParams(threadRef),
-      ...(state ? { state } : {}),
-    });
+    return state
+      ? router.navigate({
+          to: "/$environmentId/$threadId",
+          params: buildThreadRouteParams(threadRef),
+          state,
+        })
+      : router.navigate({
+          to: "/$environmentId/$threadId",
+          params: buildThreadRouteParams(threadRef),
+        });
   };
 
   const handleThreadFileDrop = async (threadRef: ScopedThreadRef, files: File[]) => {

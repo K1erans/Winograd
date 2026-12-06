@@ -139,13 +139,20 @@ const clientLaunchHarness = (input: {
             },
       client:
         input.callerThread === undefined
-          ? {
-              sessionId: "session-1",
-              label: "Claude Code",
-              access: input.runtimeModeCeiling,
-              ...(input.linked ? { linked: true } : {}),
-              hostedAppUrl: input.hostedAppUrl,
-            }
+          ? input.linked
+            ? {
+                sessionId: "session-1",
+                label: "Claude Code",
+                access: input.runtimeModeCeiling,
+                linked: true,
+                hostedAppUrl: input.hostedAppUrl,
+              }
+            : {
+                sessionId: "session-1",
+                label: "Claude Code",
+                access: input.runtimeModeCeiling,
+                hostedAppUrl: input.hostedAppUrl,
+              }
           : undefined,
       issuedAt: 0,
       capabilities: new Set(["orchestration" as const]),
@@ -477,7 +484,7 @@ it.effect("a worker launched by a thread starts with that thread's tool override
     const { projectId, modelSelection, dependencies } = clientLaunchHarness({
       runtimeModeCeiling: "full-access",
       launched,
-      callerThread: {
+      callerThread: fixture<OrchestrationV2ThreadShell>({
         id: ThreadId.make("thread:bot"),
         projectId: ProjectId.make("project:client-target"),
         modelSelection: {
@@ -491,7 +498,7 @@ it.effect("a worker launched by a thread starts with that thread's tool override
         activeRunId: "run:bot",
         archivedAt: null,
         deletedAt: null,
-      } as unknown as OrchestrationV2ThreadShell,
+      }),
     });
 
     const toolkit = yield* ProjectToolkit.pipe(

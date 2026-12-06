@@ -723,23 +723,28 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
                 uploadOwner: McpInvocationContext.pendingUploadOwner(scope),
               });
 
+        const importInput = worktreePath === undefined ? input : { ...input, worktreePath };
+
         return yield* imports
-          .importThread({
-            ...input,
-            ...(worktreePath === undefined ? {} : { worktreePath }),
-            runtimeMode: offeredMode,
-            interactionMode,
-            linkOrigin,
-            ...(workspace === undefined ? {} : { workspace }),
-          })
+          .importThread(
+            workspace === undefined
+              ? { ...importInput, runtimeMode: offeredMode, interactionMode, linkOrigin }
+              : {
+                  ...importInput,
+                  runtimeMode: offeredMode,
+                  interactionMode,
+                  linkOrigin,
+                  workspace,
+                },
+          )
           .pipe(
             Effect.mapError((error) =>
-              error._tag === "OrchestratorMcpFailure"
+              Predicate.isTagged(error, "OrchestratorMcpFailure")
                 ? error
                 : new OrchestratorMcpFailure({
                     code:
-                      error._tag === "ThreadImportProjectMismatchError" ||
-                      error._tag === "ThreadImportOtherLinkError"
+                      Predicate.isTagged(error, "ThreadImportProjectMismatchError") ||
+                      Predicate.isTagged(error, "ThreadImportOtherLinkError")
                         ? "invalid_request"
                         : "orchestration_error",
                     message: error.message,

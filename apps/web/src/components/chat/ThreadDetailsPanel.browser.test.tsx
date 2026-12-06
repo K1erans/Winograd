@@ -11,20 +11,30 @@ import {
   type VcsRef,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
-import { AsyncResult, Atom } from "effect/reactivity";
+import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
 const SCRATCH_ROOT = "/home/user/.t3/scratch";
 
-const state = vi.hoisted(() => ({
+interface PanelState {
+  workspaceRoot: string;
+  folder: string;
+  pullRequests: Array<ThreadPullRequestLink>;
+  configLoaded: boolean;
+  hasServerThread: boolean;
+  statusAtom: Atom.Atom<unknown> | null;
+  refsAtom: Atom.Atom<unknown> | null;
+}
+
+const state = vi.hoisted((): PanelState => ({
   workspaceRoot: "",
   folder: "",
-  pullRequests: new Array<ThreadPullRequestLink>(),
+  pullRequests: [],
   configLoaded: true,
   hasServerThread: true,
-  statusAtom: null as unknown,
-  refsAtom: null as unknown,
+  statusAtom: null,
+  refsAtom: null,
 }));
 
 // The read of t3.json is a cache: a re-read is the only way to see what is on disk now.
@@ -79,7 +89,6 @@ vi.mock(import("~/components/files/projectFilesQueryState"), async (importOrigin
   };
 });
 
-// SAFETY: each mock returns the fields of the hook result the panel reads.
 vi.mock(import("~/state/entities"), async (importOriginal) => {
   const threadShell = (ref: ScopedThreadRef | null) =>
     ref === null || !state.hasServerThread
@@ -94,6 +103,7 @@ vi.mock(import("~/state/entities"), async (importOriginal) => {
           pullRequests: state.pullRequests,
         };
 
+  // SAFETY: each mock returns the fields of the hook result the panel reads.
   return {
     ...(await importOriginal()),
     useProject: ((ref: ScopedProjectRef | null) =>
@@ -142,6 +152,7 @@ vi.mock(import("~/state/session"), async (importOriginal) => {
     } as const satisfies AuthSessionState),
   );
 
+  // SAFETY: the panel reads the session state atom only through useAtomValue.
   return {
     ...actual,
     environmentSession: {
@@ -184,7 +195,7 @@ vi.mock(import("~/state/vcs"), async (importOriginal) => {
       } as never,
       switchRef: {
         ...actual.vcsEnvironment.switchRef,
-        run: (_registry: unknown, target: { input: { refName: string } }) =>
+        run: (_registry: AtomRegistry.AtomRegistry, target: { input: { refName: string } }) =>
           Effect.succeed({ refName: target.input.refName }),
       } as never,
     },

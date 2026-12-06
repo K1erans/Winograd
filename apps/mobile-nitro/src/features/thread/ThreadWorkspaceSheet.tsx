@@ -8,6 +8,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import type { ProjectId } from "@t3tools/contracts";
+import * as Predicate from "effect/Predicate";
 import { msg } from "gt-i18n";
 import { useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
@@ -108,6 +109,7 @@ export function ThreadWorkspaceSheet() {
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const focused = useIsFocused();
+  // SAFETY: this sheet is only presented as the ThreadWorkspace detail route, so its params are that route's.
   const params = useRoute().params as DetailRoutes["ThreadWorkspace"];
   const { environmentId, threadId, mode } = params;
   const thread = useAtomValue(environmentThreadShells.threadShellAtom({ environmentId, threadId }));
@@ -149,7 +151,7 @@ export function ThreadWorkspaceSheet() {
 
     setPending(false);
 
-    if (result._tag === "Failure") {
+    if (Predicate.isTagged(result, "Failure")) {
       if (isAtomCommandInterrupted(result)) return;
       setError(
         errorDisplayMessage(squashAtomCommandFailure(result), mNow) ??

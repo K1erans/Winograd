@@ -2956,20 +2956,24 @@ it.effect(
         runtimeMode: "full-access" | "approval-required",
         access?: "auto-accept-edits" | "full-access",
       ) {
-        const launched = yield* launches.launch({
-          ...launchInput({
-            command: `launch:${name}`,
-            thread: `thread:${name}`,
-            message: "Start",
-            workspace: { type: "worktree", baseRef: "main", branch: `feature/${name}` },
-          }),
-          runtimeMode,
-          createdBy: "agent",
-          creationSource: "mcp",
-          ...(access === undefined
-            ? {}
-            : { linkOrigin: { sessionId: "mcp-session:linked", label: "Linked laptop", access } }),
+        const base = launchInput({
+          command: `launch:${name}`,
+          thread: `thread:${name}`,
+          message: "Start",
+          workspace: { type: "worktree", baseRef: "main", branch: `feature/${name}` },
         });
+
+        const launched = yield* launches.launch(
+          access === undefined
+            ? { ...base, runtimeMode, createdBy: "agent", creationSource: "mcp" }
+            : {
+                ...base,
+                runtimeMode,
+                createdBy: "agent",
+                creationSource: "mcp",
+                linkOrigin: { sessionId: "mcp-session:linked", label: "Linked laptop", access },
+              },
+        );
 
         yield* preparationSettled(launched.threadId);
 

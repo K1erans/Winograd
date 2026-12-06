@@ -11445,10 +11445,11 @@ it.layer(layerSharedApplicationDataPlaneTest)("pending provider interruption", (
       const rollbackThread = vi.fn(() => Effect.die("no provider conversation to roll back"));
       const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
 
+      // SAFETY: the rollback path calls only `rollbackThread` on the session runtime it opens.
       const sessionSpy = vi.spyOn(sessions, "open").mockReturnValue(
         Effect.succeed({
           rollbackThread,
-        } as unknown as ProviderAdapter.ProviderAdapterV2SessionRuntime),
+        } as never),
       );
 
       yield* Effect.addFinalizer(() => Effect.sync(() => sessionSpy.mockRestore()));

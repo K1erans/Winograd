@@ -2664,7 +2664,7 @@ function OpenCommandPaletteDialog(props: {
       workspaceFolderSubmitting.current = false;
       setWorkspaceFolderPending(false);
 
-      if (result._tag === "Failure") {
+      if (Predicate.isTagged(result, "Failure")) {
         const message =
           thrownErrorMessage(squashAtomCommandFailure(result), m) ??
           gt`Could not change the workspace.`;

@@ -3,6 +3,7 @@ import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { ProjectId, ScopedThreadRef } from "@t3tools/contracts";
+import * as Predicate from "effect/Predicate";
 import { T, useGT } from "gt-react";
 import { FolderXIcon } from "lucide-react";
 import { useState } from "react";
@@ -138,7 +139,7 @@ function ThreadWorkspaceDialog({ request }: { readonly request: ThreadWorkspaceD
 
     setPending(false);
 
-    if (result._tag === "Failure") {
+    if (Predicate.isTagged(result, "Failure")) {
       setError(
         errorDisplayMessage(squashAtomCommandFailure(result), m) ??
           gt`Could not change the workspace.`,
@@ -195,6 +196,7 @@ function ThreadWorkspaceDialog({ request }: { readonly request: ThreadWorkspaceD
               <RadioGroup
                 aria-label={gt`Destination project`}
                 value={selection ?? ""}
+                // SAFETY: the only Radio values in this group are project ids and "scratch".
                 onValueChange={(value) => setSelection(value as ProjectId | "scratch")}
                 disabled={pending}
               >
