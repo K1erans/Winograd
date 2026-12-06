@@ -306,12 +306,11 @@ function singleGroupRenameTitle(
   // A rename reaches only the checkouts that exist at that moment; one added later, on any
   // environment, still has its folder title. A renamed subfolder doesn't name the repository.
   const renamedTitles = uniqueNonEmptyValues(
-    members
-      .filter(
-        (member) =>
-          member.hasCustomTitle === true && !isSubfolderOfRepositoryGroup(groupKey, member),
-      )
-      .map((member) => member.title),
+    members.flatMap((member) =>
+      member.hasCustomTitle === true && !isSubfolderOfRepositoryGroup(groupKey, member)
+        ? [member.title]
+        : [],
+    ),
   );
 
   return renamedTitles.length === 1 ? renamedTitles[0]! : null;
@@ -589,7 +588,7 @@ export function buildProjectGroups<TProject extends EnvironmentProject>(
       key,
       label:
         input.groupScratchProjects && representative.isScratch
-          ? resolve(msg("No project"))
+          ? resolve(msg("Chats"))
           : members.length > 1
             ? deriveProjectGroupLabel({
                 groupKey: key,

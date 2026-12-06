@@ -19,6 +19,7 @@ import * as Path from "effect/Path";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 
+import * as ServerConfig from "../config.ts";
 import {
   OrchestratorDispatchError,
   threadHasUnfinishedWork,
@@ -67,9 +68,11 @@ export class ThreadWorkspaceService extends Context.Service<
       ThreadWorkspaceError
     >;
     /**
-     * Turns a No project thread's folder into a project, in place, and moves every
+     * Turns a Chats thread's folder into a project, in place, and moves every
      * thread working in that folder into it. Running it again finishes a partial move.
      * The project is named `title`, or the thread's title when none is given.
+     * A chat whose folder is still under the legacy `scratch` root is refused: the chats-folder
+     * migration skipped it, and only a later start that can move it lets it through.
      */
     readonly promote: (input: {
       readonly threadId: ThreadId;
@@ -79,6 +82,7 @@ export class ThreadWorkspaceService extends Context.Service<
 >()("wino/project/ThreadWorkspaceService") {}
 
 const make = Effect.gen(function* () {
+  const config = yield* ServerConfig.ServerConfig;
   const managedFolders = yield* ManagedProjectFolders.ManagedProjectFolders;
   const projects = yield* ProjectService.ProjectService;
   const threads = yield* ThreadManagementService.ThreadManagementService;
@@ -116,13 +120,25 @@ const make = Effect.gen(function* () {
       Option.isSome(project) && project.value.workspaceRoot === folder && !isScratch;
 
     if (
+      isScratch &&
+      folder !== undefined &&
+      (yield* realPath(path.dirname(folder))) ===
+        (yield* realPath(ManagedProjectFolders.legacyScratchFolderRoot(config.baseDir, path)))
+    ) {
+      return yield* new ThreadWorkspaceError({
+        reason:
+          "This chat's folder hasn't moved to Chats yet. Restart Winograd to finish moving it, then try again.",
+      });
+    }
+
+    if (
       folder === undefined ||
       scratchRoot === undefined ||
       (yield* realPath(path.dirname(folder))) !== (yield* realPath(scratchRoot)) ||
       !(isScratch || alreadyPromoted)
     ) {
       return yield* new ThreadWorkspaceError({
-        reason: "Only a No project thread with its own folder can become a project.",
+        reason: "Only a Chats thread with its own folder can become a project.",
       });
     }
 
@@ -249,7 +265,7 @@ const make = Effect.gen(function* () {
         Match.when({ type: "scratch" }, () =>
           managedFolders.ensureScratchProject.pipe(
             Effect.map((scratch) => scratch.projectId),
-            Effect.mapError(fail("Could not open No project.")),
+            Effect.mapError(fail("Could not open Chats.")),
           ),
         ),
         Match.when({ type: "project" }, (destination) => Effect.succeed(destination.projectId)),
@@ -393,9 +409,9 @@ const make = Effect.gen(function* () {
             Effect.map(Option.getOrNull),
             Effect.filterOrFail(
               (folder) => folder !== null,
-              () => new ThreadWorkspaceError({ reason: "Could not create a No project folder." }),
+              () => new ThreadWorkspaceError({ reason: "Could not create a Chats folder." }),
             ),
-            Effect.mapError(fail("Could not create a No project folder.")),
+            Effect.mapError(fail("Could not create a Chats folder.")),
           );
       });
 

@@ -65,12 +65,15 @@ export class ScratchProjectError extends Schema.TaggedError<ScratchProjectError>
   },
 ) {
   override get message(): string {
-    return "Failed to create the project for threads without a project.";
+    return "Failed to create the Chats project.";
   }
 }
 
-/** Where No project threads keep their folders, whether or not this T3 home allows them. */
-export const scratchFolderRoot = (baseDir: string, path: Path.Path) =>
+/** Where chats keep their folders, whether or not this T3 home allows them. */
+export const chatsFolderRoot = (baseDir: string, path: Path.Path) => path.resolve(baseDir, "chats");
+
+/** Where chats kept their folders before they moved to `chatsFolderRoot`. */
+export const legacyScratchFolderRoot = (baseDir: string, path: Path.Path) =>
   path.resolve(baseDir, "scratch");
 
 export type ScratchError = ScratchUnavailableError | ScratchFolderError | ScratchProjectError;
@@ -271,7 +274,7 @@ const make = Effect.gen(function* () {
       Effect.flatMap(
         (repositoryRoot): Effect.Effect<Result.Result<string, ScratchUnavailableError>> => {
           if (repositoryRoot === null) {
-            return Effect.succeed(Result.succeed(scratchFolderRoot(config.baseDir, path)));
+            return Effect.succeed(Result.succeed(chatsFolderRoot(config.baseDir, path)));
           }
 
           const unavailable = new ScratchUnavailableError({
@@ -296,7 +299,7 @@ const make = Effect.gen(function* () {
     Effect.onInterrupt(() => invalidate),
   );
 
-  // A symlinked scratch folder lets the No project live at either the link or its target.
+  // A symlinked chats folder lets the Chats project live at either the link or its target.
   const scratchProjectRoot = (root: string) =>
     fileSystem.realPath(root).pipe(
       Effect.flatMap((target) =>
@@ -336,7 +339,7 @@ const make = Effect.gen(function* () {
         .bootstrap({
           commandId: CommandId.make(`scratch-project:${id}`),
           projectId: ProjectId.make(id),
-          title: "No project",
+          title: "Chats",
           workspaceRoot,
         })
         .pipe(

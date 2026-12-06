@@ -94,7 +94,7 @@ export function offersWorkspaceModes(input: {
   isGitRepo: boolean;
   tracksGitRepositories: boolean;
 }): boolean {
-  // No project never has git, even while its status loads and isGitRepo still assumes it does.
+  // Chats never has git, even while its status loads and isGitRepo still assumes it does.
   return !input.isScratchProject && (input.isGitRepo || input.tracksGitRepositories);
 }
 
@@ -108,7 +108,7 @@ export function shouldShowComposerContextStrip(input: {
 }): boolean {
   if (!input.hasActiveProject) return false;
 
-  // No project has no checkout to name, so the strip stays only to pick a machine; without it
+  // Chats has no checkout to name, so the strip stays only to pick a machine; without it
   // the composer footer and model picker hold the permissions.
   if (input.isScratchProject) {
     return (

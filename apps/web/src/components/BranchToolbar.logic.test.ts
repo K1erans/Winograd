@@ -70,7 +70,7 @@ describe("resolveLocalCheckoutBranchMismatch", () => {
 });
 
 describe("shouldShowComposerContextStrip", () => {
-  it("shows on every new thread, but on a No project one only to pick a machine", () => {
+  it("shows on every new thread, but on a Chats one only to pick a machine", () => {
     const draft = {
       isDraftHeroState: true,
       persistInActiveThreads: false,

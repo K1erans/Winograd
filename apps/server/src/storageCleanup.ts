@@ -47,7 +47,7 @@ import * as ServerConfig from "./config.ts";
 import * as GitManager from "./git/GitManager.ts";
 import * as GitWorkflowService from "./git/GitWorkflowService.ts";
 import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
-import { scratchFolderRoot } from "./project/ManagedProjectFolders.ts";
+import { chatsFolderRoot, legacyScratchFolderRoot } from "./project/ManagedProjectFolders.ts";
 import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "./orchestration-v2/ProjectionStore.ts";
 import * as ProviderSessionManager from "./orchestration-v2/ProviderSessionManager.ts";
@@ -627,7 +627,7 @@ const make = Effect.gen(function* () {
     roots: ReadonlyArray<string>,
     projects: ReadonlyArray<{ readonly workspaceRoot: string }>,
     entries: StorageCleanupReportEntry[],
-    scratchRoot: string | null,
+    chatRoots: ReadonlyArray<string>,
     trigger: StorageCleanupReport["trigger"],
   ) {
     const rows = yield* sql<{ worktreePath: string }>`
@@ -677,7 +677,7 @@ const make = Effect.gen(function* () {
           !inside(root, managedRoot) && (pathKey(root) === pathKey(target) || inside(root, target)),
       );
 
-    // The scratch root is itself a project, so its folders skip the project check.
+    // The chats root is itself a project, so its folders skip the project check.
     const directories = Effect.fnUntraced(function* (parent: string, managedRoot: string | null) {
       const skipped = (target: string) => managedRoot !== null && inProject(target, managedRoot);
 
@@ -809,8 +809,8 @@ const make = Effect.gen(function* () {
       }
     }
 
-    if (scratchRoot !== null)
-      for (const folder of yield* directories(scratchRoot, null)) yield* report(folder, true);
+    for (const chatRoot of chatRoots)
+      for (const folder of yield* directories(chatRoot, null)) yield* report(folder, true);
 
     // Discovery runs git probes, so the measurement budget starts after it.
     const measurementDeadline = (yield* Clock.currentTimeMillis) + 30_000;
@@ -1487,9 +1487,15 @@ const make = Effect.gen(function* () {
       if (root !== null && !isFilesystemRoot(root, path)) roots.push(root);
     }
 
-    const scratchRoot = yield* fs
-      .realPath(scratchFolderRoot(config.baseDir, path))
-      .pipe(Effect.orElseSucceed(() => null));
+    // Chats moved from the legacy root to the chats root; folders the migration left behind, and
+    // deleted chats' folders, still sit in the legacy one.
+    const chatRoots = yield* Effect.forEach(
+      [chatsFolderRoot(config.baseDir, path), legacyScratchFolderRoot(config.baseDir, path)],
+      (root) => fs.realPath(root).pipe(Effect.orElseSucceed(() => null)),
+    ).pipe(Effect.map((found) => found.filter((root) => root !== null)));
+
+    const inChatRoot = (folder: string) =>
+      chatRoots.some((root) => pathKey(path.dirname(folder)) === pathKey(root));
 
     // Nothing can bring a scratch folder's files back, so these hold whatever the retention says.
     const scratchKeepReason = Effect.fn("StorageCleanup.scratchKeepReason")(function* (
@@ -1665,12 +1671,7 @@ const make = Effect.gen(function* () {
           ? Effect.succeed(false)
           : thread.branch !== null
             ? Effect.succeed(true)
-            : canonical(thread.worktreePath).pipe(
-                Effect.map(
-                  (key) =>
-                    scratchRoot !== null && pathKey(path.dirname(key)) === pathKey(scratchRoot),
-                ),
-              ),
+            : canonical(thread.worktreePath).pipe(Effect.map(inChatRoot)),
     );
 
     const snapshot = yield* readThreads();
@@ -1747,11 +1748,8 @@ const make = Effect.gen(function* () {
       const worktreePaths = [worktreePath, worktreeKey];
       const group = groups.get(worktreeKey) ?? [];
 
-      // No project threads have no branch; their folders sit directly in the scratch root.
-      const scratch =
-        thread.branch === null &&
-        scratchRoot !== null &&
-        pathKey(path.dirname(worktreeKey)) === pathKey(scratchRoot);
+      // Chats have no branch; their folders sit directly in a chats root.
+      const scratch = thread.branch === null && inChatRoot(worktreeKey);
 
       const activityAt = Math.max(...group.map(storageCleanupActivityAt));
       const deleted = "workspaceRoot" in thread;
@@ -2453,7 +2451,7 @@ const make = Effect.gen(function* () {
       roots,
       yield* projectStore.list({ includeDeleted: true }),
       entries,
-      scratchRoot,
+      chatRoots,
       trigger,
     );
 

@@ -289,7 +289,7 @@ function clearDeletedThreadPanelState(ref: ScopedThreadRef) {
   removeThreadDetailsExpanded(ref);
 }
 
-/** A No project thread that already has its own folder, on a server that can promote it. */
+/** A chat that already has its own folder, on a server that can promote it. */
 export function canTurnThreadIntoProject(threadRef: ScopedThreadRef): boolean {
   const thread = readThreadShell(threadRef);
   const config = appAtomRegistry.get(environmentServerConfigsAtom).get(threadRef.environmentId);

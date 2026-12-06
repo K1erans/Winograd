@@ -51,7 +51,7 @@ export const NoMatchProjectCard = memo(function NoMatchProjectCard(props: {
       input: { threadId: props.threadRef.threadId, title: trimmedName },
     });
 
-    // On success the thread leaves No project and ChatView drops this card.
+    // On success the thread leaves Chats and ChatView drops this card.
     if (Predicate.isTagged(result, "Success")) return;
 
     setCreating(false);

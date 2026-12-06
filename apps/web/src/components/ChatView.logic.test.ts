@@ -378,7 +378,7 @@ describe("resolveComposerProviderSelection", () => {
 });
 
 describe("checkout Git memory", () => {
-  it("assumes No project has no repository until its status says otherwise", () => {
+  it("assumes Chats has no repository until its status says otherwise", () => {
     const environmentId = EnvironmentId.make("env");
     expect(recallCheckoutIsRepo(environmentId, null, false)).toBe(true);
     expect(recallCheckoutIsRepo(environmentId, "/scratch/thread", true)).toBe(false);

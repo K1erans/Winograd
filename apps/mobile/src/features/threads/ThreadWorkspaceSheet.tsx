@@ -5,6 +5,7 @@ import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import * as Predicate from "effect/Predicate";
 import { T, useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
 import { Platform, Pressable, ScrollView, View } from "react-native";
@@ -122,7 +123,7 @@ export function ThreadWorkspaceSheet({ route }: StaticScreenProps<WorkspaceTarge
     const result = await move({ environmentId, input: { threadId, target } });
     setPending(false);
 
-    if (result._tag === "Failure") {
+    if (Predicate.isTagged(result, "Failure")) {
       setError(
         errorDisplayMessage(squashAtomCommandFailure(result), m) ??
           gt`Could not change the workspace.`,
@@ -189,7 +190,7 @@ export function ThreadWorkspaceSheet({ route }: StaticScreenProps<WorkspaceTarge
               }
             >
               <Text className="font-t3-medium">
-                <T>No project</T>
+                <T>Chats</T>
               </Text>
             </Pressable>
           ) : null}
