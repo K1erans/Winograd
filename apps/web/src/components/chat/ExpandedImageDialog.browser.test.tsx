@@ -64,7 +64,8 @@ describe("ExpandedImageDialog", () => {
     await expect.element(done).toHaveFocus();
 
     await userEvent.keyboard("{Enter}");
-    await vi.waitFor(() => expect(save).toHaveBeenCalledOnce());
+    // Saving flattens and re-encodes the image first, which can take over a second on a loaded CI runner.
+    await vi.waitFor(() => expect(save).toHaveBeenCalledOnce(), { timeout: 5_000 });
     await expect.element(done).not.toBeInTheDocument();
     await expect.element(page.getByRole("button", { name: "Draw on image" })).toHaveFocus();
   });

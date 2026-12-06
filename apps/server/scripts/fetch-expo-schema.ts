@@ -42,11 +42,7 @@ const program = Effect.gen(function* () {
   // SAFETY: the body answers getIntrospectionQuery(), so `__schema` is an introspection schema.
   const introspection = response.data as IntrospectionQuery;
 
-  const sdl = pipe(
-    buildClientSchema(introspection),
-    lexicographicSortSchema,
-    printSchema,
-  );
+  const sdl = pipe(buildClientSchema(introspection), lexicographicSortSchema, printSchema);
 
   const target = path.join(import.meta.dirname, "..", "schema", "expo.graphql");
   yield* fs.makeDirectory(path.dirname(target), { recursive: true });

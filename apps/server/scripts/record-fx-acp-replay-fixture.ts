@@ -535,7 +535,9 @@ const recordScenario = Effect.fn("recordFxScenario")(function* (fixtureName: str
 
   const initialize = entries.find(
     (entry) =>
-      entry.type === "emit_inbound" && isFrameRecord(entry.frame) && entry.frame.method === "initialize",
+      entry.type === "emit_inbound" &&
+      isFrameRecord(entry.frame) &&
+      entry.frame.method === "initialize",
   );
 
   const initializeAgent =

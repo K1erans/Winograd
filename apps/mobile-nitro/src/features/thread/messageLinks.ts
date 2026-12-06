@@ -29,7 +29,6 @@ export type MessageLinkTarget =
 /** `tunnelOff`: the environment's preview tunnel is disabled, so its localhost pages open as web. */
 export function messageLinkTarget(href: string, tunnelOff = false): MessageLinkTarget {
   const url = normalizeMarkdownLinkDestination(href);
-  // Before web links: a hosted thread link is an https URL that opens the thread in the app.
   const link = parseThreadLinkHref(url);
 
   if (link !== null) return { kind: "thread", link };

@@ -93,10 +93,7 @@ export function appendInlineContextReference(
   return insertInlineContextReference(prompt, prompt.length, reference).prompt;
 }
 
-export function removeInlineContextReference(
-  prompt: string,
-  contextId: string,
-): PromptWithCursor {
+export function removeInlineContextReference(prompt: string, contextId: string): PromptWithCursor {
   const occurrences = collectComposerContextReferences(prompt).filter(
     (candidate) => candidate.contextId === contextId,
   );

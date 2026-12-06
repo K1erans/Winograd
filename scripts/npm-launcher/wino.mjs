@@ -94,8 +94,7 @@ async function install(dir, key) {
   const archive = `wino-${version}-${key}.${process.platform === "win32" ? "zip" : "tar.gz"}`;
 
   const base = (
-    process.env.T3CODE_RELEASE_BASE_URL ||
-    "https://github.com/K1erans/Winograd/releases/download"
+    process.env.T3CODE_RELEASE_BASE_URL || "https://github.com/K1erans/Winograd/releases/download"
   ).replace(/\/+$/, "");
 
   const sums = await (await get(`${base}/v${version}/SHA256SUMS`)).text();

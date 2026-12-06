@@ -21,11 +21,7 @@ function sameIgnoringCheckedAt(
       CHECKED_AT_ONLY_KEYS.has(key) &&
       Predicate.isObjectOrArray(left) &&
       Predicate.isObjectOrArray(right) &&
-      sameIgnoringCheckedAt(
-        new Map(Object.entries(left)),
-        new Map(Object.entries(right)),
-        true,
-      )
+      sameIgnoringCheckedAt(new Map(Object.entries(left)), new Map(Object.entries(right)), true)
     );
   });
 }

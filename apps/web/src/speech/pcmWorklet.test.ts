@@ -17,7 +17,8 @@ it("meters microphone-only capture like transcription without emitting PCM", asy
     readonly port = {
       // SAFETY: a null literal only widens to the handler type pcmWorklet assigns.
       onmessage: null as ((event: { data: string }) => void) | null,
-      postMessage: vi.fn<(data: number | string | Float32Array, transfer?: Transferable[]) => void>(),
+      postMessage:
+        vi.fn<(data: number | string | Float32Array, transfer?: Transferable[]) => void>(),
     };
     process(_inputs: Float32Array[][]): boolean {
       return true;

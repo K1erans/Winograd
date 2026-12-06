@@ -47,9 +47,7 @@ export interface EnvironmentHttpTestCalls {
 const unexpectedEndpoint = (endpoint: string) =>
   Effect.die(new Error(`Unexpected environment HTTP endpoint: ${endpoint}`));
 
-const authenticatedAuth: (typeof EnvironmentAuthenticatedAuth)["Service"] = (
-  httpEffect,
-) =>
+const authenticatedAuth: (typeof EnvironmentAuthenticatedAuth)["Service"] = (httpEffect) =>
   httpEffect.pipe(
     Effect.provideService(EnvironmentAuthenticatedPrincipal, {
       sessionId: AuthSessionId.make("test-session"),
