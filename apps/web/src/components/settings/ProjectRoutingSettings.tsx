@@ -47,7 +47,7 @@ export function ProjectRoutingSettings() {
         serverScoped
         {...searchableSetting("project-routing")}
         settingKeys={["projectRouting"]}
-        description={gt`When you send a New chat, Jev, TypeSafe's decision model, picks the projects it is about and starts the thread there. Sends your message and a short description of each project (name, folder, recent thread titles and the start of its README) to TypeSafe.`}
+        description={gt`When you send a New chat, Jev, TypeSafe's decision model, picks the project it is about and starts the thread there. Sends your message and a short description of each project (name, folder, recent thread titles and the start of its README) to TypeSafe.`}
         control={
           <ScopedSwitch
             settingKeys={["projectRouting"]}

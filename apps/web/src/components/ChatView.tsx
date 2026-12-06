@@ -267,6 +267,8 @@ import { useNowMinute } from "../hooks/useNowMinute";
 import { usePanelAnimationSettings, usePanelPresence } from "../panelAnimations";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import { useWorktreeRepositoryChoices } from "../hooks/useWorktreeRepositoryChoices";
+import { canTurnThreadIntoProject } from "../hooks/useThreadActions";
+import { useUiStateStore } from "../uiStateStore";
 import { useRememberedWorktreeRepositories } from "../worktreeRepositoryChoiceStore";
 import { useOpenPanelPullRequestUrl } from "../hooks/useOpenPanelPullRequestUrl";
 import { isPreviewFocused } from "../lib/previewFocus";
@@ -441,6 +443,7 @@ import type { RightPanelTabsHandle } from "./RightPanelTabs";
 import { useDraftEnvironmentRouting } from "./chat/useDraftEnvironmentRouting";
 import { branchMismatchBannerItem, extensionStatusBannerItem } from "./chat/ThreadActivityBanners";
 import { CodingConfirmationCard } from "./chat/CodingConfirmationCard";
+import { NoMatchProjectCard } from "./chat/NoMatchProjectCard";
 import { ThreadNow, ThreadSyncStatus } from "./chat/ThreadNow";
 import { threadRuntimeIsActive, type ThreadStructure } from "@t3tools/client-runtime/state/shell";
 import { useDelayedStatus } from "../hooks/useDelayedStatus";
@@ -1866,6 +1869,23 @@ export default function ChatView(props: ChatViewProps) {
     conversationProviderStatus.supportsConversationRollback !== false;
 
   const pendingCodingConfirmation = derivePendingCodingConfirmation(serverProjection);
+
+  const noMatchProjectCardDismissed = useUiStateStore(
+    (state) =>
+      activeThreadKey !== null && state.noMatchProjectCardDismissedById[activeThreadKey] === true,
+  );
+
+  // Only an Auto first send that Jev answered with no project flags the chat; the card never holds a turn.
+  const noMatchProjectCardThreadRef =
+    serverThread !== null &&
+    activeThreadRef !== null &&
+    !noMatchProjectCardDismissed &&
+    serverProjection?.messages.find((message) => message.role === "user")?.context
+      ?.projectRouteNoMatch === true &&
+    canTurnThreadIntoProject(activeThreadRef)
+      ? activeThreadRef
+      : null;
+
   // A held first run is waiting on the user: nothing generates, so the composer is idle, not Stop.
   const phase = pendingCodingConfirmation === null ? derivePhase(activeRuntime) : "ready";
   const serverThreadId = serverThread?.id;
@@ -4171,6 +4191,7 @@ export default function ChatView(props: ChatViewProps) {
   const timelineFooter =
     pendingHandoff === null &&
     pendingCodingConfirmation === null &&
+    noMatchProjectCardThreadRef === null &&
     !hasThreadNow &&
     threadStatusLine === null &&
     pendingGuestMessageCount === 0 &&
@@ -4197,6 +4218,14 @@ export default function ChatView(props: ChatViewProps) {
             projectTitle={activeProject?.title ?? null}
             runtimeMode={activeThread.runtimeMode}
             route={pendingCodingConfirmation.route}
+          />
+        )}
+        {noMatchProjectCardThreadRef === null ? null : (
+          <NoMatchProjectCard
+            key={scopedThreadKey(noMatchProjectCardThreadRef)}
+            threadRef={noMatchProjectCardThreadRef}
+            title={serverThread?.title ?? ""}
+            busy={threadRuntimeIsActive(serverThread?.runtime)}
           />
         )}
         <ThreadNow key={routeThreadKey} attention={attentionNow} work={workNow} goal={goalNow} />

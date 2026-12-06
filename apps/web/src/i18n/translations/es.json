@@ -9778,11 +9778,9 @@
   "5f99025eb98f010d": "Compactar",
   "0a98ade887833d81": "Enrutando…",
   "95bca19ea267d871": "Automático",
-  "e42e7a3ff8b18a47": "Jev elige los proyectos de los que trata este mensaje.",
-  "8e781ea8519b7d1b": ["Se inicia en ", ["project"], ", el último proyecto que usaste."],
-  "d2be34f7ff37ea9e": "Se envía como chat.",
   "cc7224110eb39c1f": ["Se inicia en ", ["project"], "."],
   "06b2d30e92dcaf30": "Se envía como chat, sin proyecto.",
+  "d74ee4cb4226b0d4": "Jev elige el proyecto que mejor encaja. Se envía como chat cuando nada coincide o el enrutamiento está desactivado.",
   "5b117cbb3317edd6": ["Proyecto: ", ["choice"]],
   "bad8d825cfbc6c4c": "Automático",
   "10365074973908d6": "Falló la entrada de voz",
@@ -10279,6 +10277,10 @@
   "893bb44a7b9c9094": "Actualizar",
   "9c1ae7fa9c9b2d0d": "No se muestran los pasos anteriores.",
   "19074843c7d134dc": "Aún no hay transcripción.",
+  "f53bc5458429cb4b": "Disponible cuando termine este turno.",
+  "11cf0aaa97a51cdd": "Ningún proyecto coincide",
+  "3dbd41bfc4bae370": "Jev no encontró un proyecto para este chat. Conviértelo en un proyecto para mantener sus archivos juntos.",
+  "47d6ff1f1ce9259b": "Crear proyecto",
   "8f0642e00e21375f": "Ruta local copiada",
   "fa0f26ad5ff3153c": "Abrir",
   "732a6d1fcfe899f2": [
@@ -11712,22 +11714,12 @@
   "1000b45bd0874a08": "Vuelve a intentarlo para traer el repositorio.",
   "64a465553433ba09": "Quitar proyecto",
   "403ea72058c9e917": "Reintentar",
+  "919b99d959e63548": "El enrutamiento automático no está configurado. Activa Jev en Ajustes → Chat para enrutar los chats nuevos a un proyecto.",
   "98e18cea6b1ca673": "Añade una clave de API de TypeSafe en Ajustes → Chat para enrutar chats con Jev.",
   "ef29df2c14548787": "TypeSafe rechazó la clave de API. Revísala en Ajustes → Chat.",
   "4327fb0cffa78b24": "Jev no pudo elegir un proyecto a tiempo.",
   "f755e2605b70a32a": "Enviado como chat",
-  "97568b8b7e1a9b6f": ["Iniciado en ", ["project"]],
   "b7aca96ff91ae292": ["No se pudo iniciar en ", ["project"]],
-  "793092b0b1843443": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Jev also started it in ", ["count"], " other project"],
-        "other": ["Jev also started it in ", ["count"], " other projects"]
-      }
-    ]
-  ],
   "0b4734029bbd1829": "El script se eliminó, pero no se pudo quitar su atajo de teclado porque cambiaron los permisos.",
   "547d15c444d601ac": "El script se guardó, pero esta conexión ya no puede cambiar los atajos de teclado.",
   "a58c31c2faf929f3": "No se encontró el script.",
@@ -18481,7 +18473,7 @@
   "f08b0edca3adb547": "Esta conexión no puede explorar carpetas. Introduce una ruta absoluta.",
   "27683371a31e6401": "Clave de API de TypeSafe",
   "58c34a80a33ec64a": "Enrutamiento de chats",
-  "5589d154826f7ea0": "Cuando envías un nuevo chat, Jev, el modelo de decisión de TypeSafe, elige los proyectos de los que trata e inicia el hilo allí. Se envían a TypeSafe tu mensaje y una breve descripción de cada proyecto (nombre, carpeta, títulos de hilos recientes y el inicio de su README).",
+  "099ff0f400fd6a61": "Cuando envías un nuevo chat, Jev, el modelo de decisión de TypeSafe, elige el proyecto del que trata e inicia el hilo allí. Se envían a TypeSafe tu mensaje y una breve descripción de cada proyecto (nombre, carpeta, títulos de hilos recientes y el inicio de su README).",
   "753bdd0a597d3a6c": "Enrutar chats a proyectos",
   "16a05555ef7cb170": "Se usa para consultar a Jev. Se guarda en este servidor y no se vuelve a mostrar.",
   "af6d587cdb815c94": "Añade una clave para empezar a enrutar. Hasta entonces, los nuevos chats se envían como chats normales.",

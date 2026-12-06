@@ -9709,11 +9709,9 @@
   "5f99025eb98f010d": "Komprimera",
   "0a98ade887833d81": "Dirigerar…",
   "95bca19ea267d871": "Auto",
-  "e42e7a3ff8b18a47": "Jev väljer de projekt som det här meddelandet handlar om.",
-  "8e781ea8519b7d1b": ["Startar i ", ["project"], ", det projekt du använde senast."],
-  "d2be34f7ff37ea9e": "Skickas som en chatt.",
   "cc7224110eb39c1f": ["Startar i ", ["project"], "."],
   "06b2d30e92dcaf30": "Skickas som en chatt, utan projekt.",
+  "d74ee4cb4226b0d4": "Jev väljer det projekt som passar bäst. Skickas som en chatt när inget matchar eller dirigeringen är avstängd.",
   "5b117cbb3317edd6": ["Projekt: ", ["choice"]],
   "bad8d825cfbc6c4c": "Auto",
   "10365074973908d6": "Röstinmatningen misslyckades",
@@ -10215,6 +10213,10 @@
   "893bb44a7b9c9094": "Uppdatera",
   "9c1ae7fa9c9b2d0d": "Tidigare steg visas inte.",
   "19074843c7d134dc": "Ingen transkription än.",
+  "f53bc5458429cb4b": "Tillgängligt när den här omgången är klar.",
+  "11cf0aaa97a51cdd": "Inget projekt matchade",
+  "3dbd41bfc4bae370": "Jev hittade inget projekt för den här chatten. Gör den till ett projekt för att hålla ihop dess filer.",
+  "47d6ff1f1ce9259b": "Skapa projekt",
   "8f0642e00e21375f": "Lokal sökväg kopierad",
   "fa0f26ad5ff3153c": "Öppna",
   "732a6d1fcfe899f2": [
@@ -11651,22 +11653,12 @@
   "1000b45bd0874a08": "Försök igen för att hämta in repot.",
   "64a465553433ba09": "Ta bort projekt",
   "403ea72058c9e917": "Försök igen",
+  "919b99d959e63548": "Automatisk dirigering är inte konfigurerad. Aktivera Jev i Inställningar → Chatt för att dirigera nya chattar till ett projekt.",
   "98e18cea6b1ca673": "Lägg till en TypeSafe API-nyckel i Inställningar → Chatt för att dirigera chattar med Jev.",
   "ef29df2c14548787": "TypeSafe avvisade API-nyckeln. Kontrollera den i Inställningar → Chatt.",
   "4327fb0cffa78b24": "Jev kunde inte välja ett projekt i tid.",
   "f755e2605b70a32a": "Skickades som en chatt",
-  "97568b8b7e1a9b6f": ["Startad i ", ["project"]],
   "b7aca96ff91ae292": ["Det gick inte att starta i ", ["project"]],
-  "793092b0b1843443": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Jev also started it in ", ["count"], " other project"],
-        "other": ["Jev also started it in ", ["count"], " other projects"]
-      }
-    ]
-  ],
   "0b4734029bbd1829": "Skriptet togs bort, men dess kortkommando kunde inte tas bort eftersom behörigheten ändrades.",
   "547d15c444d601ac": "Skriptet sparades, men den här anslutningen kan inte längre ändra kortkommandon.",
   "a58c31c2faf929f3": "Skriptet hittades inte.",
@@ -18364,7 +18356,7 @@
   "f08b0edca3adb547": "Den här anslutningen kan inte bläddra bland mappar. Ange en absolut sökväg.",
   "27683371a31e6401": "TypeSafe API-nyckel",
   "58c34a80a33ec64a": "Chattdirigering",
-  "5589d154826f7ea0": "När du skickar en ny chatt väljer Jev, TypeSafes beslutsmodell, de projekt den gäller och startar tråden där. Ditt meddelande och en kort beskrivning av varje projekt (namn, mapp, titlar på senaste trådar och början av README) skickas till TypeSafe.",
+  "099ff0f400fd6a61": "När du skickar en ny chatt väljer Jev, TypeSafes beslutsmodell, det projekt den gäller och startar tråden där. Ditt meddelande och en kort beskrivning av varje projekt (namn, mapp, titlar på senaste trådar och början av README) skickas till TypeSafe.",
   "753bdd0a597d3a6c": "Dirigera chattar till projekt",
   "16a05555ef7cb170": "Används för att fråga Jev. Lagras på den här servern och visas aldrig igen.",
   "af6d587cdb815c94": "Lägg till en nyckel för att börja dirigera. Tills dess skickas nya chattar som vanliga chattar.",

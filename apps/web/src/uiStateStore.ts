@@ -24,6 +24,7 @@ export interface PersistedUiState {
   projectExpandedById?: Record<string, boolean>;
   projectOrder?: string[];
   threadLastVisitedAtById?: Record<string, string>;
+  noMatchProjectCardDismissedById?: Record<string, boolean>;
   collapsedProjectCwds?: string[];
   expandedProjectCwds?: string[];
   projectOrderCwds?: string[];
@@ -41,6 +42,8 @@ export interface UiProjectState {
 
 export interface UiThreadState {
   threadLastVisitedAtById: Record<string, string>;
+  /** Scoped thread keys whose "No project matched" card the user chose to keep as a chat. */
+  noMatchProjectCardDismissedById: Record<string, true>;
 }
 
 export interface UiEndpointState {
@@ -59,6 +62,7 @@ const initialState: UiState = {
   projectOrder: [],
   sidebarProjectScopeKeys: [],
   threadLastVisitedAtById: {},
+  noMatchProjectCardDismissedById: {},
   defaultAdvertisedEndpointKey: null,
   pullRequestMergeMethod: "merge",
 };
@@ -101,6 +105,18 @@ function sanitizeBooleanRecord(
 
 function sanitizeOptionalKey(value: string | null | undefined): string | null {
   return Predicate.isString(value) && value.length > 0 ? value : null;
+}
+
+function sanitizeDismissedRecord(value: Record<string, boolean> | undefined): Record<string, true> {
+  if (!Predicate.isObjectOrArray(value)) {
+    return {};
+  }
+
+  return Object.fromEntries(
+    Object.entries(value).filter(
+      (entry): entry is [string, true] => entry[0].length > 0 && entry[1] === true,
+    ),
+  );
 }
 
 const isPullRequestMergeMethod = Schema.is(PullRequestMergeMethod);
@@ -156,6 +172,9 @@ export function parsePersistedState(parsed: PersistedUiState): UiState {
     projectExpandedById,
     projectOrder,
     threadLastVisitedAtById: sanitizeTimestampRecord(parsed.threadLastVisitedAtById),
+    noMatchProjectCardDismissedById: sanitizeDismissedRecord(
+      parsed.noMatchProjectCardDismissedById,
+    ),
     defaultAdvertisedEndpointKey: sanitizeOptionalKey(parsed.defaultAdvertisedEndpointKey),
     sidebarProjectScopeKeys: sanitizeStringArray(
       parsed.sidebarProjectScopeKeys ?? [parsed.sidebarProjectScopeKey],
@@ -206,6 +225,7 @@ export function persistState(state: UiState): void {
         projectExpandedById: state.projectExpandedById,
         projectOrder: state.projectOrder,
         threadLastVisitedAtById: state.threadLastVisitedAtById,
+        noMatchProjectCardDismissedById: state.noMatchProjectCardDismissedById,
         defaultAdvertisedEndpointKey: state.defaultAdvertisedEndpointKey,
         sidebarProjectScopeKeys: state.sidebarProjectScopeKeys,
         // Older clients read only this field.
@@ -282,6 +302,20 @@ export function markThreadUnread(
     threadLastVisitedAtById: {
       ...state.threadLastVisitedAtById,
       [threadId]: unreadVisitedAt,
+    },
+  };
+}
+
+function dismissNoMatchProjectCard(state: UiState, threadKey: string): UiState {
+  if (threadKey.length === 0 || state.noMatchProjectCardDismissedById[threadKey] === true) {
+    return state;
+  }
+
+  return {
+    ...state,
+    noMatchProjectCardDismissedById: {
+      ...state.noMatchProjectCardDismissedById,
+      [threadKey]: true,
     },
   };
 }
@@ -414,6 +448,7 @@ export function reorderProjects(
 interface UiStateStore extends UiState {
   markThreadVisited: (threadId: string, visitedAt: string) => void;
   markThreadUnread: (threadId: string, latestTurnCompletedAt: string | null | undefined) => void;
+  dismissNoMatchProjectCard: (threadKey: string) => void;
   setDefaultAdvertisedEndpointKey: (key: string | null) => void;
   setSidebarProjectScopeKeys: (projectKeys: readonly string[]) => void;
   setPullRequestMergeMethod: (method: PullRequestMergeMethod) => void;
@@ -431,6 +466,8 @@ export const useUiStateStore = create<UiStateStore>((set) => ({
     set((state) => markThreadVisited(state, threadId, visitedAt)),
   markThreadUnread: (threadId, latestTurnCompletedAt) =>
     set((state) => markThreadUnread(state, threadId, latestTurnCompletedAt)),
+  dismissNoMatchProjectCard: (threadKey) =>
+    set((state) => dismissNoMatchProjectCard(state, threadKey)),
   setDefaultAdvertisedEndpointKey: (key) =>
     set((state) => setDefaultAdvertisedEndpointKey(state, key)),
   setSidebarProjectScopeKeys: (projectKeys) =>

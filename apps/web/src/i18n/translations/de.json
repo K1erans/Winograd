@@ -9861,11 +9861,9 @@
   "5f99025eb98f010d": "Komprimieren",
   "0a98ade887833d81": "Wird zugeordnet…",
   "95bca19ea267d871": "Automatisch",
-  "e42e7a3ff8b18a47": "Jev wählt die Projekte aus, um die es in dieser Nachricht geht.",
-  "8e781ea8519b7d1b": ["Startet in ", ["project"], ", dem zuletzt verwendeten Projekt."],
-  "d2be34f7ff37ea9e": "Wird als Chat gesendet.",
   "cc7224110eb39c1f": ["Startet in ", ["project"], "."],
   "06b2d30e92dcaf30": "Wird als Chat ohne Projekt gesendet.",
+  "d74ee4cb4226b0d4": "Jev wählt das am besten passende Projekt aus. Wird als Chat gesendet, wenn nichts passt oder die Zuordnung ausgeschaltet ist.",
   "5b117cbb3317edd6": ["Projekt: ", ["choice"]],
   "bad8d825cfbc6c4c": "Automatisch",
   "10365074973908d6": "Spracheingabe fehlgeschlagen",
@@ -10369,6 +10367,10 @@
   "893bb44a7b9c9094": "Aktualisieren",
   "9c1ae7fa9c9b2d0d": "Frühere Schritte werden nicht angezeigt.",
   "19074843c7d134dc": "Noch kein Transkript.",
+  "f53bc5458429cb4b": "Verfügbar, sobald diese Runde endet.",
+  "11cf0aaa97a51cdd": "Kein Projekt passt",
+  "3dbd41bfc4bae370": "Jev hat für diesen Chat kein Projekt gefunden. Mach ihn zu einem Projekt, damit seine Dateien zusammenbleiben.",
+  "47d6ff1f1ce9259b": "Projekt erstellen",
   "8f0642e00e21375f": "Lokalen Pfad kopiert",
   "fa0f26ad5ff3153c": "Öffnen",
   "732a6d1fcfe899f2": [
@@ -11842,22 +11844,12 @@
   "1000b45bd0874a08": "Versuche es erneut, um das Repository zu übernehmen.",
   "64a465553433ba09": "Projekt entfernen",
   "403ea72058c9e917": "Wiederholen",
+  "919b99d959e63548": "Die automatische Zuordnung ist nicht eingerichtet. Schalte Jev unter Einstellungen → Chat ein, um neue Chats einem Projekt zuzuordnen.",
   "98e18cea6b1ca673": "Füge unter Einstellungen → Chat einen TypeSafe-API-Schlüssel hinzu, um Chats mit Jev zuzuordnen.",
   "ef29df2c14548787": "TypeSafe hat den API-Schlüssel abgelehnt. Prüfe ihn unter Einstellungen → Chat.",
   "4327fb0cffa78b24": "Jev konnte nicht rechtzeitig ein Projekt auswählen.",
   "f755e2605b70a32a": "Als Chat gesendet",
-  "97568b8b7e1a9b6f": ["In ", ["project"], " gestartet"],
   "b7aca96ff91ae292": ["Start in ", ["project"], " nicht möglich"],
-  "793092b0b1843443": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Jev also started it in ", ["count"], " other project"],
-        "other": ["Jev also started it in ", ["count"], " other projects"]
-      }
-    ]
-  ],
   "0b4734029bbd1829": "Das Skript wurde gelöscht, aber sein Tastenkürzel konnte nicht entfernt werden, weil sich die Berechtigung geändert hat.",
   "547d15c444d601ac": "Das Skript wurde gespeichert, aber diese Verbindung kann keine Tastenkürzel mehr ändern.",
   "a58c31c2faf929f3": "Skript nicht gefunden.",
@@ -18554,7 +18546,7 @@
   "f08b0edca3adb547": "Diese Verbindung kann keine Ordner durchsuchen. Gib einen absoluten Pfad ein.",
   "27683371a31e6401": "TypeSafe-API-Schlüssel",
   "58c34a80a33ec64a": "Chat-Zuordnung",
-  "5589d154826f7ea0": "Wenn du einen neuen Chat sendest, wählt Jev, das Entscheidungsmodell von TypeSafe, die Projekte aus, um die es geht, und startet den Thread dort. Deine Nachricht und eine kurze Beschreibung jedes Projekts (Name, Ordner, Titel zuletzt verwendeter Threads und der Anfang der README) werden an TypeSafe gesendet.",
+  "099ff0f400fd6a61": "Wenn du einen neuen Chat sendest, wählt Jev, das Entscheidungsmodell von TypeSafe, das Projekt aus, um das es geht, und startet den Thread dort. Deine Nachricht und eine kurze Beschreibung jedes Projekts (Name, Ordner, Titel zuletzt verwendeter Threads und der Anfang der README) werden an TypeSafe gesendet.",
   "753bdd0a597d3a6c": "Chats Projekten zuordnen",
   "16a05555ef7cb170": "Wird verwendet, um Jev anzufragen. Auf diesem Server gespeichert und nie wieder angezeigt.",
   "af6d587cdb815c94": "Füge einen Schlüssel hinzu, um die Zuordnung zu starten. Bis dahin werden neue Chats als normale Chats gesendet.",

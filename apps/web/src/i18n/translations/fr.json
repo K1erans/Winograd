@@ -9848,11 +9848,9 @@
   "5f99025eb98f010d": "Compacter",
   "0a98ade887833d81": "Routage…",
   "95bca19ea267d871": "Auto",
-  "e42e7a3ff8b18a47": "Jev choisit les projets concernés par ce message.",
-  "8e781ea8519b7d1b": ["Démarre dans ", ["project"], ", le dernier projet utilisé."],
-  "d2be34f7ff37ea9e": "Sera envoyé comme discussion.",
   "cc7224110eb39c1f": ["Démarre dans ", ["project"], "."],
   "06b2d30e92dcaf30": "Sera envoyé comme discussion, sans projet.",
+  "d74ee4cb4226b0d4": "Jev choisit le projet qui correspond le mieux. Envoi comme discussion si rien ne correspond ou si le routage est désactivé.",
   "5b117cbb3317edd6": ["Projet : ", ["choice"]],
   "bad8d825cfbc6c4c": "Auto",
   "10365074973908d6": "Échec de la saisie vocale",
@@ -10350,6 +10348,10 @@
   "893bb44a7b9c9094": "Actualiser",
   "9c1ae7fa9c9b2d0d": "Les étapes précédentes ne sont pas affichées.",
   "19074843c7d134dc": "Pas encore de transcription.",
+  "f53bc5458429cb4b": "Disponible à la fin de ce tour.",
+  "11cf0aaa97a51cdd": "Aucun projet ne correspond",
+  "3dbd41bfc4bae370": "Jev n'a trouvé aucun projet pour cette discussion. Faites-en un projet pour garder ses fichiers ensemble.",
+  "47d6ff1f1ce9259b": "Créer un projet",
   "8f0642e00e21375f": "Chemin local copié",
   "fa0f26ad5ff3153c": "Ouvrir",
   "732a6d1fcfe899f2": [
@@ -11788,22 +11790,12 @@
   "1000b45bd0874a08": "Réessayez pour récupérer le dépôt.",
   "64a465553433ba09": "Retirer le projet",
   "403ea72058c9e917": "Réessayer",
+  "919b99d959e63548": "Le routage automatique n'est pas configuré. Activez Jev dans Paramètres → Discussion pour router les nouvelles discussions vers un projet.",
   "98e18cea6b1ca673": "Ajoutez une clé API TypeSafe dans Paramètres → Discussion pour router les discussions avec Jev.",
   "ef29df2c14548787": "TypeSafe a rejeté la clé API. Vérifiez-la dans Paramètres → Discussion.",
   "4327fb0cffa78b24": "Jev n’a pas pu choisir de projet à temps.",
   "f755e2605b70a32a": "Envoyé comme discussion",
-  "97568b8b7e1a9b6f": ["Démarré dans ", ["project"]],
   "b7aca96ff91ae292": ["Impossible de démarrer dans ", ["project"]],
-  "793092b0b1843443": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Jev also started it in ", ["count"], " other project"],
-        "other": ["Jev also started it in ", ["count"], " other projects"]
-      }
-    ]
-  ],
   "0b4734029bbd1829": "Le script a été supprimé, mais son raccourci clavier n’a pas pu être retiré car les autorisations ont changé.",
   "547d15c444d601ac": "Le script a été enregistré, mais cette connexion ne peut plus modifier les raccourcis clavier.",
   "a58c31c2faf929f3": "Script introuvable.",
@@ -18567,7 +18559,7 @@
   "f08b0edca3adb547": "Cette connexion ne peut pas parcourir les dossiers. Saisissez un chemin absolu.",
   "27683371a31e6401": "Clé API TypeSafe",
   "58c34a80a33ec64a": "Routage des discussions",
-  "5589d154826f7ea0": "Quand vous envoyez une nouvelle discussion, Jev, le modèle de décision de TypeSafe, choisit les projets concernés et y démarre le fil. Votre message et une courte description de chaque projet (nom, dossier, titres des fils récents et début du README) sont envoyés à TypeSafe.",
+  "099ff0f400fd6a61": "Quand vous envoyez une nouvelle discussion, Jev, le modèle de décision de TypeSafe, choisit le projet concerné et y démarre le fil. Votre message et une courte description de chaque projet (nom, dossier, titres des fils récents et début du README) sont envoyés à TypeSafe.",
   "753bdd0a597d3a6c": "Router les discussions vers les projets",
   "16a05555ef7cb170": "Sert à interroger Jev. Stockée sur ce serveur, elle n’est jamais réaffichée.",
   "af6d587cdb815c94": "Ajoutez une clé pour activer le routage. D’ici là, les nouvelles discussions sont envoyées comme de simples discussions.",

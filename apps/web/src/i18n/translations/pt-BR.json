@@ -9818,11 +9818,9 @@
   "5f99025eb98f010d": "Compactar",
   "0a98ade887833d81": "Roteando…",
   "95bca19ea267d871": "Automático",
-  "e42e7a3ff8b18a47": "O Jev escolhe os projetos de que esta mensagem trata.",
-  "8e781ea8519b7d1b": ["Inicia em ", ["project"], ", o último projeto que você usou."],
-  "d2be34f7ff37ea9e": "Será enviada como chat.",
   "cc7224110eb39c1f": ["Inicia em ", ["project"], "."],
   "06b2d30e92dcaf30": "Será enviada como chat, sem projeto.",
+  "d74ee4cb4226b0d4": "O Jev escolhe o projeto que melhor combina. Envia como chat quando nada corresponde ou o roteamento está desativado.",
   "5b117cbb3317edd6": ["Projeto: ", ["choice"]],
   "bad8d825cfbc6c4c": "Automático",
   "10365074973908d6": "Falha na entrada de voz",
@@ -10320,6 +10318,10 @@
   "893bb44a7b9c9094": "Atualizar",
   "9c1ae7fa9c9b2d0d": "As etapas anteriores não são mostradas.",
   "19074843c7d134dc": "Nenhuma transcrição ainda.",
+  "f53bc5458429cb4b": "Disponível quando este turno terminar.",
+  "11cf0aaa97a51cdd": "Nenhum projeto correspondeu",
+  "3dbd41bfc4bae370": "O Jev não encontrou um projeto para este chat. Transforme-o em um projeto para manter os arquivos juntos.",
+  "47d6ff1f1ce9259b": "Criar projeto",
   "8f0642e00e21375f": "Caminho local copiado",
   "fa0f26ad5ff3153c": "Abrir",
   "732a6d1fcfe899f2": [
@@ -11756,22 +11758,12 @@
   "1000b45bd0874a08": "Tente novamente para trazer o repositório.",
   "64a465553433ba09": "Remover projeto",
   "403ea72058c9e917": "Tentar novamente",
+  "919b99d959e63548": "O roteamento automático não está configurado. Ative o Jev em Configurações → Chat para rotear novos chats para um projeto.",
   "98e18cea6b1ca673": "Adicione uma chave de API da TypeSafe em Configurações → Chat para rotear chats com o Jev.",
   "ef29df2c14548787": "A TypeSafe rejeitou a chave de API. Verifique em Configurações → Chat.",
   "4327fb0cffa78b24": "O Jev não conseguiu escolher um projeto a tempo.",
   "f755e2605b70a32a": "Enviado como chat",
-  "97568b8b7e1a9b6f": ["Iniciado em ", ["project"]],
   "b7aca96ff91ae292": ["Não foi possível iniciar em ", ["project"]],
-  "793092b0b1843443": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Jev also started it in ", ["count"], " other project"],
-        "other": ["Jev also started it in ", ["count"], " other projects"]
-      }
-    ]
-  ],
   "0b4734029bbd1829": "O script foi excluído, mas o atalho de teclado não pôde ser removido porque a permissão mudou.",
   "547d15c444d601ac": "O script foi salvo, mas esta conexão não pode mais alterar atalhos de teclado.",
   "a58c31c2faf929f3": "Script não encontrado.",
@@ -18519,7 +18511,7 @@
   "f08b0edca3adb547": "Esta conexão não pode navegar por pastas. Informe um caminho absoluto.",
   "27683371a31e6401": "Chave de API da TypeSafe",
   "58c34a80a33ec64a": "Roteamento de chats",
-  "5589d154826f7ea0": "Quando você envia um novo chat, o Jev, modelo de decisão da TypeSafe, escolhe os projetos a que ele se refere e inicia a thread lá. Sua mensagem e uma breve descrição de cada projeto (nome, pasta, títulos de threads recentes e o início do README) são enviadas à TypeSafe.",
+  "099ff0f400fd6a61": "Quando você envia um novo chat, o Jev, modelo de decisão da TypeSafe, escolhe o projeto a que ele se refere e inicia a thread lá. Sua mensagem e uma breve descrição de cada projeto (nome, pasta, títulos de threads recentes e o início do README) são enviadas à TypeSafe.",
   "753bdd0a597d3a6c": "Rotear chats para projetos",
   "16a05555ef7cb170": "Usada para consultar o Jev. Armazenada neste servidor e nunca mais exibida.",
   "af6d587cdb815c94": "Adicione uma chave para começar a rotear. Até lá, novos chats são enviados como chats simples.",

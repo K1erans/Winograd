@@ -1,4 +1,9 @@
-import { PROJECT_ROUTE_MESSAGE_MAX_LENGTH, ProjectId } from "@t3tools/contracts";
+import {
+  ComposerContextId,
+  GuestMessageId,
+  PROJECT_ROUTE_MESSAGE_MAX_LENGTH,
+  ProjectId,
+} from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -8,6 +13,7 @@ import {
   projectRouteMessage,
   shouldAskJev,
   withProjectRoute,
+  withProjectRouteNoMatch,
 } from "./projectRouting.ts";
 
 const alpha = ProjectId.make("alpha");
@@ -25,6 +31,7 @@ const routable = {
 const askable = {
   choice: { kind: "auto" },
   serverRoutingEnabled: true,
+  hasProjects: true,
   permitted: true,
   message: "fix the login bug",
 } as const;
@@ -87,6 +94,7 @@ describe("shouldAskJev", () => {
     ["a chat choice", { choice: { kind: "chat" } }],
     ["a chosen project", { choice: { kind: "project", projectId: alpha } }],
     ["routing disabled on the server", { serverRoutingEnabled: false }],
+    ["a client that knows no projects", { hasProjects: false }],
     ["a connection that cannot operate", { permitted: false }],
     ["an attachment-only message", { message: null }],
   ] as const)("does not ask for %s", (_name, patch) => {
@@ -95,133 +103,108 @@ describe("shouldAskJev", () => {
 });
 
 describe("planFirstSend", () => {
-  const auto = { kind: "auto" } as const;
-  const base = { choice: auto, routeResult: null, knownProjectIds: known, fallbackProjectId: null };
+  const base = {
+    choice: { kind: "auto" },
+    routeResult: null,
+    routingEnabled: true,
+    knownProjectIds: known,
+  } as const;
 
-  const picked = (projectId: ProjectId) => ({ projectId, route: { kind: "picked" } });
-  const lastUsed = (projectId: ProjectId) => ({ projectId, route: { kind: "last_used" } });
+  const matchAlpha = { matches: [{ projectId: alpha, score: 0.9 }] };
 
-  const jev = (projectId: ProjectId, score: number) => ({
-    projectId,
-    route: { kind: "jev", score },
+  it("sends Auto as a chat with the disabled notice when routing is off", () => {
+    const skipped = { kind: "skipped", notice: "disabled" };
+    expect(planFirstSend({ ...base, routingEnabled: false })).toEqual(skipped);
+    expect(planFirstSend({ ...base, routingEnabled: false, routeResult: matchAlpha })).toEqual(
+      skipped,
+    );
   });
 
-  it("sends a chat choice as a chat whatever Jev said", () => {
-    const routeResult = { matches: [{ projectId: alpha, score: 0.9 }] };
-    expect(
-      planFirstSend({ ...base, choice: { kind: "chat" }, routeResult, fallbackProjectId: beta }),
-    ).toEqual({ kind: "chat", notice: null });
-  });
+  it.each([true, false])(
+    "sends a chat choice as a chat whatever Jev said (routing on: %s)",
+    (routingEnabled) => {
+      expect(
+        planFirstSend({
+          ...base,
+          choice: { kind: "chat" },
+          routeResult: matchAlpha,
+          routingEnabled,
+        }),
+      ).toEqual({ kind: "chat" });
+    },
+  );
 
-  it("starts a chosen project as picked, without a notice", () => {
+  it.each([true, false])("starts a chosen project as picked (routing on: %s)", (routingEnabled) => {
     const routeResult = { matches: [{ projectId: beta, score: 0.9 }] };
-    expect(
-      planFirstSend({ ...base, choice: { kind: "project", projectId: alpha }, routeResult }),
-    ).toEqual({ kind: "projects", targets: [picked(alpha)], notice: null });
+    const choice = { kind: "project", projectId: alpha } as const;
+    expect(planFirstSend({ ...base, choice, routeResult, routingEnabled })).toEqual({
+      kind: "project",
+      target: { projectId: alpha, route: { kind: "picked" } },
+    });
   });
 
   it("treats a chosen project the client does not know as Auto", () => {
     const choice = { kind: "project", projectId: gamma } as const;
-    expect(planFirstSend({ ...base, choice, fallbackProjectId: beta })).toEqual({
-      kind: "projects",
-      targets: [lastUsed(beta)],
-      notice: null,
+    expect(planFirstSend({ ...base, choice, routingEnabled: false })).toEqual({
+      kind: "skipped",
+      notice: "disabled",
     });
-    expect(planFirstSend({ ...base, choice })).toEqual({ kind: "chat", notice: null });
-  });
-
-  it("starts the single matched project with Jev's score", () => {
-    const match = { projectId: alpha, score: 0.9 };
-    expect(planFirstSend({ ...base, routeResult: { matches: [match] } })).toEqual({
-      kind: "projects",
-      targets: [jev(alpha, 0.9)],
-      notice: null,
+    expect(planFirstSend({ ...base, choice, routeResult: matchAlpha })).toEqual({
+      kind: "project",
+      target: { projectId: alpha, route: { kind: "jev", score: 0.9 } },
     });
   });
 
-  it("keeps the best match first and the rest in order", () => {
-    const first = { projectId: beta, score: 0.8 };
-    const second = { projectId: alpha, score: 0.6 };
-    expect(planFirstSend({ ...base, routeResult: { matches: [first, second] } })).toEqual({
-      kind: "projects",
-      targets: [jev(beta, 0.8), jev(alpha, 0.6)],
-      notice: null,
-    });
-  });
-
-  it("starts no more than the top three matches", () => {
-    const ids = ["p1", "p2", "p3", "p4"].map((id) => ProjectId.make(id));
-    const matches = ids.map((projectId, index) => ({ projectId, score: 0.9 - index * 0.05 }));
-
-    const plan = planFirstSend({
-      ...base,
-      routeResult: { matches },
-      knownProjectIds: new Set(ids),
-    });
-
-    expect(plan).toEqual({
-      kind: "projects",
-      targets: matches.slice(0, 3).map((match) => jev(match.projectId, match.score)),
-      notice: null,
-    });
-  });
-
-  it("drops projects the client does not know and repeated matches", () => {
-    const unknown = { projectId: gamma, score: 0.9 };
-    const match = { projectId: alpha, score: 0.5 };
-    expect(planFirstSend({ ...base, routeResult: { matches: [unknown, match, match] } })).toEqual({
-      kind: "projects",
-      targets: [jev(alpha, 0.5)],
-      notice: null,
-    });
-  });
-
-  it("sends a chat when Jev answered with no known match, even with a fallback", () => {
-    const unknown = { projectId: gamma, score: 0.9 };
-    expect(
-      planFirstSend({ ...base, routeResult: { matches: [] }, fallbackProjectId: alpha }),
-    ).toEqual({ kind: "chat", notice: null });
-    expect(
-      planFirstSend({ ...base, routeResult: { matches: [unknown] }, fallbackProjectId: alpha }),
-    ).toEqual({ kind: "chat", notice: null });
-  });
-
-  it.each(["missingKey", "keyRejected", "unavailable"] as const)(
-    "falls back to the last-used project when Jev skipped with %s",
-    (skipped) => {
+  it.each([true, false])(
+    "sends Auto as a plain chat when the client knows no projects (routing on: %s)",
+    (routingEnabled) => {
       expect(
-        planFirstSend({ ...base, routeResult: { matches: [], skipped }, fallbackProjectId: alpha }),
-      ).toEqual({ kind: "projects", targets: [lastUsed(alpha)], notice: skipped });
+        planFirstSend({ ...base, routingEnabled, knownProjectIds: new Set(), routeResult: null }),
+      ).toEqual({ kind: "chat" });
     },
   );
 
-  it.each(["missingKey", "keyRejected", "unavailable"] as const)(
-    "sends a chat with the %s notice when there is no fallback",
+  it("sends a plain chat when routing is on but Jev was not asked", () => {
+    expect(planFirstSend(base)).toEqual({ kind: "chat" });
+  });
+
+  it.each(["disabled", "missingKey", "keyRejected", "unavailable"] as const)(
+    "sends a chat with the %s notice when Jev skipped",
     (skipped) => {
       expect(planFirstSend({ ...base, routeResult: { matches: [], skipped } })).toEqual({
-        kind: "chat",
+        kind: "skipped",
         notice: skipped,
       });
     },
   );
 
-  it.each([
-    ["Jev disabled", { matches: [], skipped: "disabled" }],
-    ["Jev not asked", null],
-  ] as const)("falls back quietly when %s", (_name, routeResult) => {
-    expect(planFirstSend({ ...base, routeResult, fallbackProjectId: alpha })).toEqual({
-      kind: "projects",
-      targets: [lastUsed(alpha)],
-      notice: null,
+  it("starts the matched project with Jev's score", () => {
+    expect(planFirstSend({ ...base, routeResult: matchAlpha })).toEqual({
+      kind: "project",
+      target: { projectId: alpha, route: { kind: "jev", score: 0.9 } },
     });
-    expect(planFirstSend({ ...base, routeResult })).toEqual({ kind: "chat", notice: null });
   });
 
-  it("counts a fallback the client does not know as no fallback", () => {
-    expect(planFirstSend({ ...base, fallbackProjectId: gamma })).toEqual({
-      kind: "chat",
-      notice: null,
+  it("starts only the first known match when Jev returned several", () => {
+    const matches = [
+      { projectId: gamma, score: 0.95 },
+      { projectId: beta, score: 0.8 },
+      { projectId: alpha, score: 0.75 },
+    ];
+
+    expect(planFirstSend({ ...base, routeResult: { matches } })).toEqual({
+      kind: "project",
+      target: { projectId: beta, route: { kind: "jev", score: 0.8 } },
     });
+  });
+
+  it("flags a no-match chat when Jev answered with no matches", () => {
+    expect(planFirstSend({ ...base, routeResult: { matches: [] } })).toEqual({ kind: "noMatch" });
+  });
+
+  it("sends a plain chat when Jev matched only projects the client does not know", () => {
+    const routeResult = { matches: [{ projectId: gamma, score: 0.9 }] };
+    expect(planFirstSend({ ...base, routeResult })).toEqual({ kind: "chat" });
   });
 });
 
@@ -237,5 +220,37 @@ describe("withProjectRoute", () => {
   it("keeps the context the message already had", () => {
     const context = { version: 1, records: [] } as const;
     expect(withProjectRoute(context, 0.4)).toEqual({ ...context, projectRoute: { score: 0.4 } });
+  });
+});
+
+describe("withProjectRouteNoMatch", () => {
+  it("creates the context when the message had none", () => {
+    expect(withProjectRouteNoMatch(undefined)).toEqual({
+      version: 1,
+      records: [],
+      projectRouteNoMatch: true,
+    });
+  });
+
+  it("keeps the records, guest and route the message already had", () => {
+    const context = {
+      version: 1,
+      records: [
+        {
+          version: 1,
+          kind: "file",
+          contextId: ComposerContextId.make("readme"),
+          label: "README.md",
+          attachmentId: "readme",
+          name: "README.md",
+          mimeType: "text/markdown",
+          sizeBytes: 12,
+        },
+      ],
+      guest: { guestMessageId: GuestMessageId.make("g1"), name: "Ada", text: "hi" },
+      projectRoute: { score: 0.4 },
+    } as const;
+
+    expect(withProjectRouteNoMatch(context)).toEqual({ ...context, projectRouteNoMatch: true });
   });
 });
