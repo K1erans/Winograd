@@ -13,8 +13,10 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Match from "effect/Match";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 
 import {
@@ -48,7 +50,7 @@ const workspaceFailure = (fallback: string) => (cause: unknown) =>
   new ThreadWorkspaceError({
     reason: isProjectInvalid(cause)
       ? cause.detail
-      : isDispatchError(cause) && typeof cause.cause === "string"
+      : isDispatchError(cause) && Predicate.isString(cause.cause)
         ? (userFacingDispatchErrorMessage(cause.cause) ?? fallback)
         : fallback,
     cause,
@@ -241,14 +243,16 @@ const make = Effect.gen(function* () {
         });
       }
 
-      const projectId =
-        target.type === "scratch"
-          ? (yield* managedFolders.ensureScratchProject.pipe(
-              Effect.mapError(fail("Could not open No project.")),
-            )).projectId
-          : target.type === "project"
-            ? target.projectId
-            : thread.projectId;
+      const projectId = yield* Match.value(target).pipe(
+        Match.when({ type: "scratch" }, () =>
+          managedFolders.ensureScratchProject.pipe(
+            Effect.map((scratch) => scratch.projectId),
+            Effect.mapError(fail("Could not open No project.")),
+          ),
+        ),
+        Match.when({ type: "project" }, (destination) => Effect.succeed(destination.projectId)),
+        Match.orElse(() => Effect.succeed(thread.projectId)),
+      );
 
       const project = Option.getOrUndefined(
         yield* projects
@@ -374,16 +378,8 @@ const make = Effect.gen(function* () {
 
           const exists = yield* fileSystem.stat(worktreePath).pipe(
             Effect.map((stat) => stat.type === "Directory"),
-            Effect.catch((error) =>
-              error.reason._tag === "NotFound"
-                ? Effect.succeed(false)
-                : Effect.fail(
-                    new ThreadWorkspaceError({
-                      reason: `Could not check the thread's folder: ${worktreePath}`,
-                      cause: error,
-                    }),
-                  ),
-            ),
+            Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(false)),
+            Effect.mapError(fail(`Could not check the thread's folder: ${worktreePath}`)),
           );
 
           if (exists) return worktreePath;

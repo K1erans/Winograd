@@ -566,10 +566,10 @@ function createPromptHistoryReader(input: {
                   threadEnvironment.loadEarlierHistory,
                   {
                     environmentId: threadRef.environmentId,
-                    input: {
-                      threadId: threadRef.threadId,
-                      ...(gap === undefined ? {} : { gapSeamItemId: gap.seamItemId }),
-                    },
+                    input:
+                      gap === undefined
+                        ? { threadId: threadRef.threadId }
+                        : { threadId: threadRef.threadId, gapSeamItemId: gap.seamItemId },
                   },
                   { reportFailure: false },
                 );
@@ -4048,7 +4048,7 @@ export default function ChatView(props: ChatViewProps) {
 
     // A .finally() call, since the React Compiler cannot compile try/finally.
     await attach()
-      .catch((error: unknown) => {
+      .catch((cause: unknown) => {
         if (
           currentRouteThreadKeyRef.current !== routeThreadKey ||
           composerRef.current?.getAttachmentTargetKey() !== draftKey
@@ -4057,7 +4057,7 @@ export default function ChatView(props: ChatViewProps) {
         toastManager.add({
           type: "error",
           title: gt`Unable to add to chat`,
-          description: thrownErrorMessage(error, m) ?? gt`The attachment is unavailable.`,
+          description: thrownErrorMessage(cause, m) ?? gt`The attachment is unavailable.`,
         });
       })
       .finally(() => pendingDraftWork.end(draftKey));

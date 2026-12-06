@@ -2250,13 +2250,13 @@ export function useComposerSend(input: ComposerSendInput) {
                         ? { [COMPOSER_CONTEXT_CLIPBOARD_MIME]: failedFragment }
                         : undefined,
                       { requireHtml: failedFragment !== null },
-                    ).catch((error: unknown) => {
+                    ).catch((cause: unknown) => {
                       toastManager.add(
                         stackedThreadToast({
                           type: "error",
                           title:
-                            error instanceof Error
-                              ? error.message
+                            cause instanceof Error
+                              ? cause.message
                               : m(msg("Failed to copy failed message to the clipboard.")),
                         }),
                       );
