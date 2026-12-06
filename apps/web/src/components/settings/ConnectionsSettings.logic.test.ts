@@ -4,9 +4,33 @@ import {
   isServerNetworkAccessible,
   resolveAdvertisedEndpointPairingUrl,
   resolveCurrentOriginPairingUrl,
+  resolveMissingWslDistro,
   selectQrEndpointOption,
   togglePairingScopeSelection,
 } from "./ConnectionsSettings.logic";
+
+describe("resolveMissingWslDistro", () => {
+  const distros = [
+    { name: "Ubuntu-26.04", isDefault: true, version: 2 },
+    { name: "docker-desktop", isDefault: false, version: 2 },
+  ] as const;
+
+  it("names a saved distro that WSL no longer lists", () => {
+    expect(resolveMissingWslDistro({ distro: "archlinux", distros })).toBe("archlinux");
+  });
+
+  it("accepts a saved distro that is installed", () => {
+    expect(resolveMissingWslDistro({ distro: "Ubuntu-26.04", distros })).toBeNull();
+  });
+
+  it("accepts tracking the default distro", () => {
+    expect(resolveMissingWslDistro({ distro: null, distros })).toBeNull();
+  });
+
+  it("does not call a distro missing when the distro list could not be read", () => {
+    expect(resolveMissingWslDistro({ distro: "archlinux", distros: [] })).toBeNull();
+  });
+});
 
 describe("togglePairingScopeSelection", () => {
   it.each([

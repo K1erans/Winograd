@@ -17039,10 +17039,12 @@
   "51ea846864fce77a": "No se pudo cambiar el backend de WSL",
   "960a48b69a7e401e": "No se pudo cargar el estado del backend de WSL.",
   "6568a6668e0f3f9d": "WSL no está disponible, así que se está ejecutando Windows. Desactiva WSL para borrar esta preferencia.",
-  "9ad490d9e3c5baa8": "Desactivado",
   "a9af05b578d4140b": "Distro predeterminada",
-  "b008411ac60dead5": "Ejecuta la distro de WSL seleccionada junto a Windows. Los proyectos se quedan en su sistema de archivos actual.",
+  "033f0ff2ff3d63c7": [["distro"], " (no instalada)"],
+  "d4693775900374c4": "Ejecuta una distro de WSL junto a Windows. Los proyectos se quedan en su sistema de archivos actual.",
   "4b3ae2362abf9fda": "Backend de WSL",
+  "75ce71d977dd63ab": "La distro en la que se ejecuta el backend de WSL. Instala en ella las CLI de tus proveedores.",
+  "a1af47573e130e98": "Distro de WSL",
   "40054beb65cb31c5": "(predeterminada)",
   "d239ed7c6e542da6": "Solo WSL",
   "1a964c624dcefd7f": "Ejecuta solo el backend de WSL. Winograd se reinicia cuando esto cambia.",
@@ -17110,6 +17112,13 @@
       "i": 1,
       "v": "v"
     }
+  ],
+  "d07b9a54a538fb70": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ya no está instalada. Elige otra distro."
   ],
   "2b382086196fdd96": "Distro predeterminada",
   "dd2ebe5b11195240": "Los cambios de exposición de red reinician el backend y deben controlarse donde se inicia el proceso del servidor.",
@@ -21916,6 +21925,7 @@
   "9664d6196205ab00": "exponer backend remoto emparejamiento máquina local interfaces host reiniciar",
   "e40a92cba662a890": "serve magicdns endpoint remoto seguro red",
   "da569a02e37e8e7a": "windows subsistema linux distro segundo servidor proyectos detener backend de windows reiniciar solo wsl",
+  "ae50af38cb051e50": "windows subsystem linux distribución distro elegir seleccionar cambiar ubuntu debian",
   "8e35418e7d8df684": "túnel gestionado nube otros dispositivos remoto túneles límite t3 chat",
   "cbd886a9eb4918dc": "URL de MCP",
   "7d0153532b939385": "agentes externos chatgpt claude codex alojado bot oauth servidor dirección copiar",

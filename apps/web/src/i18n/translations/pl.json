@@ -18413,10 +18413,12 @@
   "51ea846864fce77a": "Nie udało się zmienić backendu WSL",
   "960a48b69a7e401e": "Nie udało się wczytać stanu backendu WSL.",
   "6568a6668e0f3f9d": "WSL jest niedostępne, więc działa zamiast tego Windows. Wyłącz WSL, aby usunąć to ustawienie.",
-  "9ad490d9e3c5baa8": "Wyłączone",
   "a9af05b578d4140b": "Domyślna dystrybucja",
-  "b008411ac60dead5": "Uruchamia wybraną dystrybucję WSL obok Windows. Projekty pozostają na obecnym systemie plików.",
+  "033f0ff2ff3d63c7": [["distro"], " (niezainstalowana)"],
+  "d4693775900374c4": "Uruchamia dystrybucję WSL obok Windows. Projekty pozostają na obecnym systemie plików.",
   "4b3ae2362abf9fda": "Backend WSL",
+  "75ce71d977dd63ab": "Dystrybucja, w której działa backend WSL. Zainstaluj w niej CLI swoich dostawców.",
+  "a1af47573e130e98": "Dystrybucja WSL",
   "40054beb65cb31c5": "(domyślnie)",
   "d239ed7c6e542da6": "Tylko WSL",
   "1a964c624dcefd7f": "Uruchamia tylko backend WSL. Winograd uruchamia się ponownie po zmianie.",
@@ -18484,6 +18486,14 @@
       "i": 1,
       "v": "v"
     }
+  ],
+  "d07b9a54a538fb70": [
+    "Dystrybucja ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " nie jest już zainstalowana. Wybierz inną dystrybucję."
   ],
   "2b382086196fdd96": "Domyślna dystrybucja",
   "dd2ebe5b11195240": "Zmiany ekspozycji sieciowej uruchamiają backend ponownie i muszą być kontrolowane tam, gdzie startuje proces serwera.",
@@ -23419,6 +23429,7 @@
   "9664d6196205ab00": "eksponuj backend zdalne parowanie lokalna maszyna interfejsy host restart",
   "e40a92cba662a890": "serve magicdns punkt końcowy zdalny bezpieczna sieć",
   "da569a02e37e8e7a": "windows subsystem linux dystrybucja drugi serwer projekty stop windows backend restart tylko wsl",
+  "ae50af38cb051e50": "windows subsystem linux dystrybucja distro wybierz wybór zmień ubuntu debian",
   "8e35418e7d8df684": "zarządzany tunel chmura inne urządzenia zdalne tunele limit t3 chat",
   "cbd886a9eb4918dc": "URL MCP",
   "7d0153532b939385": "zewnętrzni agenci chatgpt claude codex hostowany bot oauth serwer adres kopiuj",

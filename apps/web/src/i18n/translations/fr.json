@@ -17119,10 +17119,12 @@
   "51ea846864fce77a": "Impossible de changer le backend WSL",
   "960a48b69a7e401e": "Impossible de charger l’état du backend WSL.",
   "6568a6668e0f3f9d": "WSL n’est pas disponible, c’est donc Windows qui tourne. Désactivez WSL pour effacer cette préférence.",
-  "9ad490d9e3c5baa8": "Désactivé",
   "a9af05b578d4140b": "Distribution par défaut",
-  "b008411ac60dead5": "Exécuter la distribution WSL sélectionnée en parallèle de Windows. Les projets restent sur leur système de fichiers actuel.",
+  "033f0ff2ff3d63c7": [["distro"], " (non installée)"],
+  "d4693775900374c4": "Exécuter une distribution WSL en parallèle de Windows. Les projets restent sur leur système de fichiers actuel.",
   "4b3ae2362abf9fda": "Backend WSL",
+  "75ce71d977dd63ab": "La distribution dans laquelle s’exécute le backend WSL. Installez-y les CLI de vos fournisseurs.",
+  "a1af47573e130e98": "Distribution WSL",
   "40054beb65cb31c5": "(par défaut)",
   "d239ed7c6e542da6": "WSL uniquement",
   "1a964c624dcefd7f": "Exécuter uniquement le backend WSL. Winograd redémarre quand ce paramètre change.",
@@ -17190,6 +17192,13 @@
       "i": 1,
       "v": "v"
     }
+  ],
+  "d07b9a54a538fb70": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " n’est plus installée. Choisissez une autre distribution."
   ],
   "2b382086196fdd96": "Distribution par défaut",
   "dd2ebe5b11195240": "Les changements d’exposition réseau redémarrent le backend et doivent être gérés là où le processus serveur est lancé.",
@@ -22046,6 +22055,7 @@
   "9664d6196205ab00": "exposer backend distant appairage machine locale interfaces hôte redémarrer",
   "e40a92cba662a890": "serve magicdns point de terminaison distant sécurisé réseau",
   "da569a02e37e8e7a": "windows sous-système linux distribution second serveur projets arrêter backend windows redémarrer wsl uniquement",
+  "ae50af38cb051e50": "windows subsystem linux distribution distro choisir sélectionner changer ubuntu debian",
   "8e35418e7d8df684": "tunnel géré cloud autres appareils tunnels distants limite t3 chat",
   "cbd886a9eb4918dc": "URL MCP",
   "7d0153532b939385": "agents externes chatgpt claude codex hébergé bot oauth serveur adresse copier",
