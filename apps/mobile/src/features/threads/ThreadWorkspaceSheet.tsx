@@ -190,7 +190,7 @@ export function ThreadWorkspaceSheet({ route }: StaticScreenProps<WorkspaceTarge
               }
             >
               <Text className="font-t3-medium">
-                <T>No project</T>
+                <T>Chats</T>
               </Text>
             </Pressable>
           ) : null}

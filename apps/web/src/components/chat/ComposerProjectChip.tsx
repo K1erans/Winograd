@@ -89,7 +89,7 @@ export const ComposerProjectChip = memo(function ComposerProjectChip(props: {
     : chosen
       ? chosen.title
       : value === "chat"
-        ? gt`No project`
+        ? gt`Chats`
         : gt({ context: "project choice, the app picks where the message starts" })`Auto`;
 
   const Icon = chosen ? FolderIcon : value === "chat" ? MessageCircleIcon : RouteIcon;
@@ -155,7 +155,7 @@ export const ComposerProjectChip = memo(function ComposerProjectChip(props: {
           </MenuRadioItem>
           <MenuRadioItem value="chat" closeOnClick>
             <span className="flex min-w-0 items-center gap-2">
-              <span className="min-w-0 flex-1 truncate">{gt`No project`}</span>
+              <span className="min-w-0 flex-1 truncate">{gt`Chats`}</span>
               <MenuRadioItemIndicator />
             </span>
           </MenuRadioItem>

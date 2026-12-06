@@ -753,7 +753,7 @@ export function markThreadUnread(thread: Thread) {
   );
 }
 
-/** apps/mobile's turnThreadIntoProject: promotes a No project thread's folder to a project. */
+/** apps/mobile's turnThreadIntoProject: promotes a chat thread's folder to a project. */
 export async function turnThreadIntoProject(thread: Thread) {
   const title = m(msg("Could not turn thread into a project"));
 

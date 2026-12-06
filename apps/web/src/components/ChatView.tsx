@@ -1678,7 +1678,7 @@ export default function ChatView(props: ChatViewProps) {
       environmentById.get(activeProject.environmentId)?.serverConfig?.scratchWorkspaceRoot ?? null,
     );
 
-  // No project is a chat: no terminal, and so no project scripts, which run in one.
+  // A chat has no terminal, and so no project scripts, which run in one.
   const terminalAvailable = activeProject !== null && !activeProjectIsScratch;
 
   const logicalProjectEnvironments = useLogicalProjectEnvironments(
@@ -4360,7 +4360,7 @@ export default function ChatView(props: ChatViewProps) {
       : null;
 
   const panelToggleControlProps = {
-    // No project has no terminal; a drawer already open there keeps its toggle so it can close.
+    // Chats has no terminal; a drawer already open there keeps its toggle so it can close.
     showTerminalControl: !activeProjectIsScratch || terminalUiState.terminalOpen,
     terminalAvailable: terminalAvailable || terminalUiState.terminalOpen,
     terminalOpen: terminalUiState.terminalOpen,

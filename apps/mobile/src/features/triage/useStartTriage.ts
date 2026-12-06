@@ -26,7 +26,7 @@ const CLI_COMMAND = "npx wino triage";
 
 /**
  * In-app `wino triage`, as on web: the server writes the session files and
- * clones the matching source, then a No project draft opens with the prompt.
+ * clones the matching source, then a Chats draft opens with the prompt.
  */
 export function useStartTriage() {
   const navigation = useNavigation();

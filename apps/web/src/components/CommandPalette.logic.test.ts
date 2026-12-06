@@ -292,7 +292,7 @@ describe("buildThreadActionItems", () => {
     expect(item?.searchTerms.join(" ").toLowerCase()).not.toContain("users");
   });
 
-  it("does not match scratch threads on the 'No project' placeholder title", () => {
+  it("does not match scratch threads on the 'Chats' placeholder title", () => {
     const scratchProjectId = ProjectId.make("scratch");
 
     const items = buildThreadActionItems({
@@ -304,7 +304,7 @@ describe("buildThreadActionItems", () => {
         }),
       ],
       projectByKey: new Map([
-        [`${LOCAL_ENVIRONMENT_ID}:${scratchProjectId}`, { title: "No project", isScratch: true }],
+        [`${LOCAL_ENVIRONMENT_ID}:${scratchProjectId}`, { title: "Chats", isScratch: true }],
       ]),
       icon: null,
       runThread: async () => undefined,

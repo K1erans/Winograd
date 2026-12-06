@@ -523,7 +523,7 @@ function useSidebarThreads(input: {
   readonly keepEmptyFolders: (group: SidebarProjectSnapshot) => boolean;
   readonly viewFilter: ThreadListFilter;
   readonly viewFilterActive: boolean;
-  // `${environmentId}:${projectId}` of the scratch (No project) projects, whose threads are chats.
+  // `${environmentId}:${projectId}` of the scratch (Chats) projects, whose threads are chats.
   readonly scratchProjectKeys: ReadonlySet<string>;
   readonly groupBy: SidebarGroupBy;
   readonly collapsedTopicKeys: ReadonlySet<string>;

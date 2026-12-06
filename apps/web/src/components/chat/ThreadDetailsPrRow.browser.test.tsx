@@ -163,7 +163,7 @@ const threadRef: ScopedThreadRef = {
 const scratchProject = {
   id: ProjectId.make("scratch"),
   environmentId: EnvironmentId.make("environment"),
-  title: "No project",
+  title: "Chats",
   workspaceRoot: "/home/user/.t3/scratch",
   scripts: [],
 };

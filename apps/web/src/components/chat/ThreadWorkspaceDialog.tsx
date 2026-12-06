@@ -218,7 +218,7 @@ function ThreadWorkspaceDialog({ request }: { readonly request: ThreadWorkspaceD
                   <label className="flex cursor-pointer items-center gap-3 rounded-lg border border-border p-3">
                     <Radio value="scratch" />
                     <span className="text-sm font-medium">
-                      <T>No project</T>
+                      <T>Chats</T>
                     </span>
                   </label>
                 ) : null}

@@ -250,8 +250,8 @@ function ProjectPicker(props: { readonly draft: NewChatDraft }) {
           <GroupedSection key="scratch">
             <PickerRow
               leading={<Icon name="text.bubble" size={18} color={theme.iconMuted} />}
-              title={m(msg("No project"))}
-              subtitle={m(msg("Start a task without a project"))}
+              title={m(msg("Chats"))}
+              subtitle={m(msg("Sends as a chat, without a project"))}
               disabled={!context.scratchReady}
               onPress={() => void startScratch()}
             />
@@ -332,7 +332,7 @@ function ProjectPicker(props: { readonly draft: NewChatDraft }) {
   );
 }
 
-/** apps/mobile's NewTaskProject picker: the project groups, searchable, with No project and Add. */
+/** apps/mobile's NewTaskProject picker: the project groups, searchable, with Chats and Add. */
 export function NewChatProjectScreen() {
   const draft = useAtomValue(newChatDraftAtom);
 

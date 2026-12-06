@@ -1029,7 +1029,7 @@ export function resolveCommandPaletteProject<TProject>(
 }
 
 /**
- * Where "No project" goes among the new-thread picker's real projects: at the
+ * Where "Chats" goes among the new-thread picker's real projects: at the
  * scratch project's own place when it is pinned or current, else after the
  * pinned projects and the first unpinned one.
  */

@@ -112,7 +112,7 @@ vi.mock(import("~/state/entities"), async (importOriginal) => {
         : {
             id: "project",
             environmentId: "environment",
-            title: state.workspaceRoot === SCRATCH_ROOT ? "No project" : "plain",
+            title: state.workspaceRoot === SCRATCH_ROOT ? "Chats" : "plain",
             workspaceRoot: state.workspaceRoot,
             scripts: [],
           }) as never,
@@ -339,7 +339,7 @@ function Panel({
               : null
         }
         isServerThread={draftEnvMode === undefined}
-        activeProjectName={state.workspaceRoot === SCRATCH_ROOT ? "No project" : "plain"}
+        activeProjectName={state.workspaceRoot === SCRATCH_ROOT ? "Chats" : "plain"}
         activeProjectScripts={withScripts ? [] : undefined}
         preferredScriptId={null}
         keybindings={[]}

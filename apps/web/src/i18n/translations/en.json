@@ -3317,7 +3317,7 @@
   "16fdda75ed209332": "The environment has no session.",
   "73697a9ce78c8797": "The source environment is not connected.",
   "a4737907fab5726a": "The folder for threads without a project has not reached this device yet. Try again.",
-  "6a34c0d17c259cc9": "No project",
+  "bd0120dfa7e34f57": "Chats",
   "c4b7304c1507325a": [
     [
       "count",
@@ -10805,7 +10805,7 @@
   "2df76011417604dd": "This thread will continue in an empty folder. Its conversation stays here.",
   "9ed416604a3e6a5f": "The conversation stays with the thread. Files stay in their current folder.",
   "6837963e9a802a65": "Current folder",
-  "cf13d3cec58613fb": "No project",
+  "8c832a04815bdfdd": "Chats",
   "7ac4455553fe632a": "Continue",
   "dbdefddd97dbdbac": "Move thread",
   "2eb5dc55455e0d27": "(empty response)",
