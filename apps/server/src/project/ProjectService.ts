@@ -479,14 +479,17 @@ export const make = Effect.gen(function* () {
       });
 
       if (Result.isSuccess(planned)) {
-        const { receipt } = yield* eventSink.commitProjectCommand({
+        const commitInput = {
           commandId: command.commandId,
           projectId,
           commandType: command.type,
           acceptedAt: now,
           event: planned.success,
-          ...(beforeCommit === undefined ? {} : { beforeCommit }),
-        });
+        };
+
+        const { receipt } = yield* eventSink.commitProjectCommand(
+          beforeCommit === undefined ? commitInput : { ...commitInput, beforeCommit },
+        );
 
         return { receipt };
       }
@@ -784,8 +787,11 @@ export const make = Effect.gen(function* () {
           if (input.expectedMissingWorkspaceRoot !== undefined) {
             const root = yield* fileSystem.stat(current.workspaceRoot).pipe(
               Effect.map((stat) => (stat.type === "Directory" ? "present" : "missing")),
-              Effect.catch((error) =>
-                Effect.succeed(error.reason._tag === "NotFound" ? "missing" : "unreadable"),
+              Effect.catchReason(
+                "PlatformError",
+                "NotFound",
+                () => Effect.succeed("missing"),
+                () => Effect.succeed("unreadable"),
               ),
             );
 

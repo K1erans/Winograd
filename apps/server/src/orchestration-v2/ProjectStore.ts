@@ -63,6 +63,11 @@ const ProjectDbRow = Schema.Struct({
   trackedFolders: Schema.fromJsonString(ProjectTrackedFolders),
 });
 
+interface ShellFilter {
+  projectIds?: ReadonlyArray<ProjectId>;
+  workspaceRoots?: ReadonlyArray<string>;
+}
+
 function toShell(row: ProjectRow): OrchestrationProjectShell {
   return {
     id: row.projectId,
@@ -350,12 +355,13 @@ export const make = Effect.gen(function* () {
       return get(projectId).pipe(Effect.map(Option.map(toShell)));
     }),
     listShells: Effect.fn("ProjectStoreV2.listShells")(function (options) {
-      return list({
-        ...(options?.projectIds === undefined ? {} : { projectIds: options.projectIds }),
-        ...(options?.workspaceRoots === undefined
-          ? {}
-          : { workspaceRoots: options.workspaceRoots }),
-      }).pipe(Effect.map((rows) => rows.map(toShell)));
+      const filter: ShellFilter = {};
+
+      if (options?.projectIds !== undefined) filter.projectIds = options.projectIds;
+
+      if (options?.workspaceRoots !== undefined) filter.workspaceRoots = options.workspaceRoots;
+
+      return list(filter).pipe(Effect.map((rows) => rows.map(toShell)));
     }),
   });
 });

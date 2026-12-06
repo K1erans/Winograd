@@ -32,6 +32,7 @@ import {
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import type { SidebarProjectSortOrder, SidebarThreadSortOrder } from "@t3tools/contracts/settings";
+import * as Match from "effect/Match";
 import { AsyncResult } from "effect/reactivity";
 import {
   effectiveSnoozed,
@@ -1153,12 +1154,11 @@ export function resolveThreadStatusPill(input: {
 
   if (connectionStatus !== null) {
     return {
-      label:
-        connectionStatus === "connecting"
-          ? msg("Connecting")
-          : connectionStatus === "reconnecting"
-            ? msg("Reconnecting")
-            : msg("Offline"),
+      label: Match.value(connectionStatus).pipe(
+        Match.when("connecting", () => msg("Connecting")),
+        Match.when("reconnecting", () => msg("Reconnecting")),
+        Match.orElse(() => msg("Offline")),
+      ),
       colorClass: "text-sidebar-muted-foreground",
       dotClass: "bg-sidebar-muted-foreground",
       pulse: false,

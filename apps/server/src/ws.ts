@@ -2573,16 +2573,20 @@ export const layerWsRpc = (
                         message: cause.message,
                         cause,
                       }),
-                    ThreadLaunchError: (cause) =>
-                      new OrchestrationV2ThreadLaunchError({
+                    ThreadLaunchError: (cause) => {
+                      const fields = {
                         commandId: input.commandId,
                         projectId: input.projectId,
                         message: "Failed to launch thread",
                         cause,
-                        ...(isOrchestratorThreadAlreadyExistsError(cause.cause)
-                          ? { threadIdTaken: true as const }
-                          : {}),
-                      }),
+                      };
+
+                      return new OrchestrationV2ThreadLaunchError(
+                        isOrchestratorThreadAlreadyExistsError(cause.cause)
+                          ? { ...fields, threadIdTaken: true as const }
+                          : fields,
+                      );
+                    },
                     ServerRuntimeStartupError: (cause) =>
                       new OrchestrationV2ThreadLaunchError({
                         commandId: input.commandId,
@@ -4161,13 +4165,13 @@ export const layerWsRpc = (
               const editors = editorResult.pollUnsafe();
               const remoteResult = remoteTargets.pollUnsafe();
 
-              const initialConfig = {
-                ...config,
-                ...(editors?._tag === "Success" ? editors.value : {}),
-                ...(remoteResult?._tag === "Success"
-                  ? { remoteOpenTargets: remoteResult.value }
-                  : {}),
-              };
+              const configWithEditors =
+                editors?._tag === "Success" ? { ...config, ...editors.value } : config;
+
+              const initialConfig =
+                remoteResult?._tag === "Success"
+                  ? { ...configWithEditors, remoteOpenTargets: remoteResult.value }
+                  : configWithEditors;
 
               const updates = withLateConfigDiscovery(
                 initialConfig,
