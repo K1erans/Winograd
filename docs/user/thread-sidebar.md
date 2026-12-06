@@ -8,14 +8,15 @@ Use a separate thread for each task. Choose **New worktree** when a task needs i
 - **Mobile**: **New thread** uses the current, filtered, or last-opened project. Disable **Settings → General → Use last project** to pick every time.
 - **Defaults**: New threads inherit your last model and mode unless the project sets its own model default.
 
-### Start without a project
+### Start a chat
 
-Threads don't require a project. Press `mod+alt+n` on web/desktop, or set the chip beside the composer to **No project**, to start a chat in a scratch folder at `~/.t3/scratch/<date>-<slug>-<id>`.
+Threads don't require a project. Press `mod+alt+n` on web/desktop, or set the chip beside the composer to **Chats**, to start a chat. Each chat gets its own folder at `~/.t3/chats/<date>-<slug>-<id>`.
 
 - [Where New starts](./chat-routing.md) explains how a plain **New** picks between a chat and a project.
-- Deleting a scratch thread leaves its folder on disk.
-- Coding controls are hidden: Git branch, worktree, diff, terminal, open-in-editor, and project scripts. **Files** stays available. Scratch threads are unavailable if your T3 data directory itself is inside a Git repo.
+- Deleting a chat leaves its folder on disk.
+- Coding controls are hidden: Git branch, worktree, diff, terminal, open-in-editor, and project scripts. **Files** stays available. Chats are unavailable if your T3 data directory itself is inside a Git repo.
 - Choose **Turn into project** from the thread menu to promote the folder into a real project in place, then **Initialize Git** if needed.
+- Chats started before this version lived in `~/.t3/scratch`. The first time the new version starts, T3 Code moves them to `~/.t3/chats`. Your threads and files stay intact. A chat with a turn still running keeps working from its old folder and moves the next time the server starts.
 
 ### Start in the background and multi-model runs
 
@@ -57,7 +58,7 @@ By default the sidebar groups active threads by topic. To list them under their 
 
 A topic holds whatever the **Show** filter lets in. With **Show → Everything**, one topic can hold both chats and project threads. With **Chats** or **Projects**, it holds only that kind, and a topic with one remaining thread shows as a plain row.
 
-**Group by Project.** Active threads are listed under their project, newest first. Projects stay open. To hide one, deselect it in the **Projects** picker at the top of the sidebar. Threads on a Git branch nest under that branch's line, which you can fold.
+**Group by Project.** Active threads are listed under their project, newest first. Chats are listed together under a **Chats** heading. Projects stay open. To hide one, deselect it in the **Projects** picker at the top of the sidebar. Threads on a Git branch nest under that branch's line, which you can fold.
 
 In both groupings, Pinned threads stay above the list, and Working, Snoozed, and Settled sections sit below it. Drag-reordering is off here (dragging a thread onto the composer still works).
 

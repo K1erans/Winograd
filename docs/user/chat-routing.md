@@ -1,6 +1,6 @@
 # Where New starts
 
-**New** opens a draft that isn't tied to a project yet. When you send the first message, T3 Code decides where it starts: in a project, in several projects, or as a chat with no project. The chip beside the composer shows the choice, and you can set it yourself.
+**New** opens a draft that isn't tied to a project yet. When you send the first message, T3 Code decides where it starts: in a project, in several projects, or as a chat. The chip beside the composer shows the choice, and you can set it yourself.
 
 ## What Auto does
 
@@ -30,7 +30,7 @@ The setting belongs to the environment, so it applies to every client connected 
 Open the chip beside the composer and pick:
 
 - **Auto**: as above.
-- **No project**: send a chat in a scratch folder.
+- **Chats**: send a chat, without a project.
 - **A project**: start in that project.
 
 A chip you set skips Jev, so nothing is sent to TypeSafe. `Shift`-click **New** to start in the current project, or press `mod+alt+n` to start a chat.
@@ -40,7 +40,7 @@ A chip you set skips Jev, so nothing is sent to TypeSafe. `Shift`-click **New** 
 Your message is sent as soon as you press send, and opens in its new thread right away. If you haven't yet confirmed coding in that project, the thread shows a card, **Coding task in <project>?**, under your message, and the agent waits for your answer. The card names the permission level the thread will use: the project's default [permission mode](./permission-modes.md), limited by what the provider supports and any [managed policy](./managed-policy.md). A thread that's waiting shows as needing you.
 
 - **Start** runs the thread in the project at that level.
-- **Keep as chat** turns the same thread into a **No project** chat and runs it there.
+- **Keep as chat** turns the same thread into a chat and runs it there.
 
 It's asked once for each project. If a message starts threads in several projects, each project that isn't confirmed has its own card, and the others start at once. You can type a follow-up while a thread waits; it's sent after your first message. If a waiting thread is stopped before you answer, the card comes back the next time it would run. Reset the question with **Reset** on **Coding confirmation** in [Project settings](./project-settings.md#ask-before-new-starts-a-coding-task).
 
