@@ -52,6 +52,7 @@ T3 Code is an open-source control plane for coding agents. It gives the coding a
 
 - [Working with threads](./thread-sidebar.md) — Starting threads, chats, pinning, settling, snoozing, archiving, and side chats.
 - [Where New starts](./chat-routing.md) — How New picks a chat or project from your first message, Jev routing, the project chip, the once-per-project coding check, and what is sent to TypeSafe.
+- [Organize your chats](./organize.md) — Letting Jev sort past chats into existing projects and new ones, reviewing the board, undo, and the lookback setting.
 - [Messages and context](./composer.md) — Composer formatting, attachments, queueing/steering, `@` threads/models, `#` PRs, `/goal`, stash, and rewind.
 - [Permission modes](./permission-modes.md) — Supervised, Auto-accept edits, Auto, Full access, push-hook prompts, and provider differences.
 - [Diffs and workspace files](./diffs.md) — Turn diffs, branch comparisons, commits view, file editor, and inline review comments.

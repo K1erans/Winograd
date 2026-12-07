@@ -57,6 +57,7 @@ It's asked once for each project. You can type a follow-up while a thread waits;
 ## If it starts in the wrong place
 
 - A chat that should be a project: choose **Turn into project** from the thread menu.
+- Many past chats that belong in projects: choose **Organize** from the thread list's filter menu, with **Show** set to **Chats**, to have Jev propose where they go. See [Organize](./organize.md).
 - A thread that started in the wrong project: archive it, then send the message again from **New** with the chip set to the right project.
 
 ## What is sent to TypeSafe
@@ -72,3 +73,4 @@ Nothing else leaves the server for routing. Your code and attachments are not se
 
 - The mobile app starts new tasks where you pick; it doesn't route.
 - Only the first message of a New draft is routed. Later messages go to the thread they were sent in.
+- Routing doesn't look at chats you already have. [Organize](./organize.md) does, when you ask it to.
