@@ -1505,11 +1505,13 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
 
         // Echoing the redacted server back (an edit that changed only args) keeps its secret.
         const echoed = forClient.mcpServers.supabase!;
+
+        if (echoed.transport.type !== "stdio") return assert.fail("expected a stdio transport");
         yield* serverSettings.updateSettings({
           mcpServers: {
             supabase: {
               ...echoed,
-              transport: { ...echoed.transport, args: ["--read-only"] } as never,
+              transport: { ...echoed.transport, args: ["--read-only"] },
             },
           },
         });
@@ -1542,14 +1544,17 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         },
       });
 
-      const secretOf = (settings: { mcpServers: Record<string, unknown> }) =>
-        (settings.mcpServers.gmail as ReturnType<typeof gmail>).transport.oauth.clientSecret;
+      const secretOf = (settings: ServerSettings) => {
+        const transport = settings.mcpServers.gmail?.transport;
+
+        return transport?.type === "http" ? transport.oauth?.clientSecret : undefined;
+      };
 
       const saved = yield* serverSettings.updateSettings({
         mcpServers: { gmail: gmail({ value: "oauth-secret", sensitive: true }) },
       });
 
-      assert.equal(secretOf(saved).value, "oauth-secret");
+      assert.equal(secretOf(saved)?.value, "oauth-secret");
       assert.notInclude(
         yield* fileSystem.readFileString(serverConfig.settingsPath),
         "oauth-secret",
@@ -1562,8 +1567,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       assert.deepEqual(secretOf(forClient), { value: "", sensitive: true, valueRedacted: true });
 
       // Sending the redacted server back keeps the secret.
-      yield* serverSettings.updateSettings({ mcpServers: { gmail: gmail(secretOf(forClient)) } });
-      assert.equal(secretOf(yield* serverSettings.getSettings).value, "oauth-secret");
+      yield* serverSettings.updateSettings({ mcpServers: { gmail: gmail(secretOf(forClient)!) } });
+      assert.equal(secretOf(yield* serverSettings.getSettings)?.value, "oauth-secret");
     }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
   );
 
