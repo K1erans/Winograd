@@ -11,6 +11,7 @@ import {
   type OrchestrationMessageContext,
   resolveEnvironmentMachineKind,
 } from "@t3tools/contracts";
+import * as Predicate from "effect/Predicate";
 import { msg, part, select } from "gt-i18n";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { Platform } from "nitro-ui-core";
@@ -80,7 +81,7 @@ function InlineControl(props: {
       }}
       style={{ opacity: enabled ? 1 : 0.45 }}
     >
-      {typeof props.icon === "string" ? (
+      {Predicate.isString(props.icon) ? (
         <Icon name={props.icon} size={16} color={theme.iconMuted} />
       ) : (
         props.icon
@@ -205,7 +206,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
     openingScratchRef.current = false;
     setOpeningScratch(false);
 
-    if (result._tag === "Failure") {
+    if (Predicate.isTagged(result, "Failure")) {
       if (!isAtomCommandInterrupted(result)) {
         const error = squashAtomCommandFailure(result);
         alert(
@@ -254,7 +255,12 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
     if (cloning) return m(msg("Wait for the project clone to finish."));
     const ready = environmentId !== null && readEnvironmentReady(environmentId);
 
-    if (ready && branchesResult._tag === "Initial" && project !== null && !isScratchDraft)
+    if (
+      ready &&
+      Predicate.isTagged(branchesResult, "Initial") &&
+      project !== null &&
+      !isScratchDraft
+    )
       return m(msg("Still reading the project's branches."));
     setSubmitting(true);
 
@@ -282,7 +288,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
       environmentId,
       threadId: draft.threadId,
       title: text.split("\n")[0]!.slice(0, 60) || mNow(msg("New thread")),
-      subtitle: isScratchDraft ? mNow(msg("No project")) : (project?.title ?? ""),
+      subtitle: isScratchDraft ? mNow(msg("Chats")) : (project?.title ?? ""),
     });
 
     return null;
@@ -296,7 +302,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
   const headingBreak = headingBefore.trimEnd().lastIndexOf(" ");
   const headingFirstLine = headingBreak < 0 ? headingBefore : headingBefore.slice(0, headingBreak);
   const headingLead = headingBreak < 0 ? "" : headingBefore.slice(headingBreak + 1);
-  const contextProjectLabel = isScratchDraft ? m(msg("No project")) : (projectLabel ?? "");
+  const contextProjectLabel = isScratchDraft ? m(msg("Chats")) : (projectLabel ?? "");
   const environmentLabel = target?.label ?? m(msg("Environment"));
   const machineIcon = ENVIRONMENT_MACHINE_SYMBOLS[resolveEnvironmentMachineKind(context.config)];
 
@@ -330,7 +336,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
           )}`,
         )
       : shownBranch === null
-        ? environmentReady && branchesResult._tag === "Initial"
+        ? environmentReady && Predicate.isTagged(branchesResult, "Initial")
           ? m(msg("Loading branches…"))
           : m(msg("Choose branch"))
         : !worktree
@@ -484,7 +490,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
                 />
                 {scratchOffered ? (
                   <Button
-                    label={openingScratch ? m(msg("Starting…")) : m(msg("No project"))}
+                    label={openingScratch ? m(msg("Starting…")) : m(msg("Chats"))}
                     icon="text.bubble"
                     tone="secondary"
                     disabled={!scratchReady || openingScratch}
@@ -507,7 +513,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
                 />
                 {scratchOffered ? (
                   <Button
-                    label={openingScratch ? m(msg("Starting…")) : m(msg("No project"))}
+                    label={openingScratch ? m(msg("Starting…")) : m(msg("Chats"))}
                     icon="text.bubble"
                     tone="secondary"
                     disabled={!scratchReady || openingScratch}
@@ -523,7 +529,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
             <View layout={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
               <InlineControl
                 icon="folder"
-                label={m(msg("No project"))}
+                label={m(msg("Chats"))}
                 onPress={chooseProject}
                 chevron
               />

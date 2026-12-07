@@ -70,6 +70,8 @@ export * from "./sourceControl.ts";
 
 export * from "./projectClone.ts";
 
+export * from "./organize.ts";
+
 export * from "./speech.ts";
 
 export * from "./pullRequest.ts";

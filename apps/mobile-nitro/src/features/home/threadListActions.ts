@@ -1,6 +1,6 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { type AtomCommand, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { getThreadListV2OrderedSection } from "@t3tools/client-runtime/state/thread-list";
 import {
@@ -14,6 +14,8 @@ import { pinOrderKeyBetween } from "@t3tools/client-runtime/state/thread-sort";
 import * as ThreadUndo from "@t3tools/client-runtime/state/thread-undo";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
+import * as Match from "effect/Match";
+import * as Predicate from "effect/Predicate";
 import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
 
@@ -40,6 +42,10 @@ import { showThreadUndoNotice } from "./threadUndoNotice.ts";
 type Thread = EnvironmentThreadShell;
 
 type ListAction = "archive" | "delete" | "settle" | "unsettle";
+
+type CommandSuccess<C> = C extends AtomCommand<infer _W, infer A, infer _E> ? A : never;
+
+type ThreadActionSuccess = CommandSuccess<(typeof threadEnvironment)[ListAction]>;
 
 const threadKey = (thread: Pick<Thread, "environmentId" | "id">) =>
   `${thread.environmentId}:${thread.id}`;
@@ -110,7 +116,7 @@ async function executeAction(
   options: {
     readonly onStarted?: () => void;
     readonly restoreUnsettledAt?: string | null;
-    readonly onSucceeded?: (value: unknown) => void;
+    readonly onSucceeded?: (value: ThreadActionSuccess) => void;
   } = {},
 ): Promise<boolean> {
   const title = m(ACTION_FAILURE_TITLES[action]);
@@ -151,27 +157,28 @@ async function executeAction(
       action === "unsettle"
         ? await runAtomCommand(appAtomRegistry, threadEnvironment.unsettle, {
             environmentId: thread.environmentId,
-            input: {
-              threadId: thread.id,
-              // "user" pins the thread active until real activity clears it server-side.
-              reason: "user",
-              ...(options.restoreUnsettledAt === undefined
-                ? {}
-                : { restoreUnsettledAt: options.restoreUnsettledAt }),
-            },
+            // "user" pins the thread active until real activity clears it server-side.
+            input:
+              options.restoreUnsettledAt === undefined
+                ? { threadId: thread.id, reason: "user" }
+                : {
+                    threadId: thread.id,
+                    reason: "user",
+                    restoreUnsettledAt: options.restoreUnsettledAt,
+                  },
           })
         : await runAtomCommand(
             appAtomRegistry,
-            action === "settle"
-              ? threadEnvironment.settle
-              : action === "archive"
-                ? threadEnvironment.archive
-                : threadEnvironment.delete,
+            Match.value(action).pipe(
+              Match.when("settle", () => threadEnvironment.settle),
+              Match.when("archive", () => threadEnvironment.archive),
+              Match.orElse(() => threadEnvironment.delete),
+            ),
             target,
             { reportFailure: false },
           );
 
-    if (result._tag === "Failure") {
+    if (AsyncResult.isFailure(result)) {
       alert(title, failureText(result.cause, m(ACTION_FAILURES[action])));
 
       return false;
@@ -236,7 +243,7 @@ function offerUndo(
                   { reportFailure: false },
                 );
 
-                if (result._tag === "Failure") throw Cause.squash(result.cause);
+                if (AsyncResult.isFailure(result)) throw Cause.squash(result.cause);
 
                 return true;
               }
@@ -259,7 +266,7 @@ function offerUndo(
                   { reportFailure: false },
                 );
 
-                if (result._tag === "Failure") {
+                if (AsyncResult.isFailure(result)) {
                   alert(
                     m(msg("Could not restore snooze")),
                     failureText(result.cause, m(msg("The thread could not be snoozed."))),
@@ -445,7 +452,7 @@ export async function snoozeThread(input: Thread, snoozedUntil: string) {
       { reportFailure: false },
     );
 
-    if (result._tag === "Failure") {
+    if (AsyncResult.isFailure(result)) {
       claim.finish();
       alert(title, failureText(result.cause, m(msg("The thread could not be snoozed."))));
 
@@ -496,7 +503,7 @@ export async function unsnoozeThread(input: Thread) {
       { reportFailure: false },
     );
 
-    if (result._tag === "Failure") {
+    if (AsyncResult.isFailure(result)) {
       alert(title, failureText(result.cause, m(msg("The thread could not be woken."))));
 
       return false;
@@ -553,12 +560,12 @@ export async function pinThread(input: Thread, restoreOrderKey?: string | null) 
     threadEnvironment.pin,
     {
       environmentId: thread.environmentId,
-      input: { threadId: thread.id, ...(orderKey === undefined ? {} : { orderKey }) },
+      input: orderKey === undefined ? { threadId: thread.id } : { threadId: thread.id, orderKey },
     },
     { reportFailure: false },
   );
 
-  if (result._tag === "Failure") {
+  if (AsyncResult.isFailure(result)) {
     alert(title, failureText(result.cause, m(msg("The thread could not be pinned."))));
 
     return false;
@@ -597,7 +604,7 @@ export async function unpinThread(input: Thread) {
     { reportFailure: false },
   );
 
-  if (result._tag === "Failure") {
+  if (AsyncResult.isFailure(result)) {
     claim.finish();
     alert(title, failureText(result.cause, m(msg("The thread could not be unpinned."))));
 
@@ -638,7 +645,7 @@ export async function setThreadAutoSettle(input: Thread, enabled: boolean) {
     { reportFailure: false },
   );
 
-  if (result._tag === "Failure") {
+  if (AsyncResult.isFailure(result)) {
     alert(
       title,
       failureText(result.cause, m(msg("The auto-settle setting could not be changed."))),
@@ -686,7 +693,7 @@ export async function regenerateThreadTitle(input: Thread) {
 
   titleRegenerationsInFlight.delete(key);
 
-  if (result._tag === "Failure") {
+  if (AsyncResult.isFailure(result)) {
     alert(title, failureText(result.cause, m(msg("The thread title could not be regenerated."))));
 
     return false;
@@ -729,7 +736,7 @@ export async function renameThread(input: Thread) {
     { reportFailure: false },
   );
 
-  if (result._tag === "Failure") {
+  if (AsyncResult.isFailure(result)) {
     alert(
       m(msg("Could not rename thread")),
       failureText(result.cause, m(msg("The thread could not be renamed."))),
@@ -746,7 +753,7 @@ export function markThreadUnread(thread: Thread) {
   );
 }
 
-/** apps/mobile's turnThreadIntoProject: promotes a No project thread's folder to a project. */
+/** apps/mobile's turnThreadIntoProject: promotes a chat thread's folder to a project. */
 export async function turnThreadIntoProject(thread: Thread) {
   const title = m(msg("Could not turn thread into a project"));
 
@@ -760,7 +767,7 @@ export async function turnThreadIntoProject(thread: Thread) {
     { reportFailure: false },
   );
 
-  if (result._tag === "Failure" && !Cause.hasInterruptsOnly(result.cause)) {
+  if (AsyncResult.isFailure(result) && !Cause.hasInterruptsOnly(result.cause)) {
     alert(title, failureText(result.cause, m(msg("Try again."))));
   }
 }
@@ -788,7 +795,7 @@ export async function moveThread(input: Thread, direction: ThreadMoveDestination
   if (getPendingThreadOrder() !== null || appAtomRegistry.get(threadDropBusyAtom)) return false;
 
   const section =
-    typeof direction === "object" && direction.section !== undefined
+    Predicate.isObject(direction) && direction.section !== undefined
       ? direction.section
       : thread.pinnedAt != null
         ? "pinned"
@@ -884,12 +891,13 @@ export async function moveThread(input: Thread, direction: ThreadMoveDestination
           threadEnvironment.pin,
           {
             environmentId: thread.environmentId,
-            input: { threadId: thread.id, ...(orderKey === undefined ? {} : { orderKey }) },
+            input:
+              orderKey === undefined ? { threadId: thread.id } : { threadId: thread.id, orderKey },
           },
           { reportFailure: false },
         );
 
-        if (result._tag === "Failure") {
+        if (AsyncResult.isFailure(result)) {
           alert(
             m(msg("Could not pin thread")),
             failureText(result.cause, m(msg("The thread could not be pinned."))),
@@ -947,7 +955,7 @@ async function sendMoves(
       { reportFailure: false },
     );
 
-    if (result._tag === "Failure") {
+    if (AsyncResult.isFailure(result)) {
       alert(title, failureText(result.cause, m(msg("The thread could not be moved."))));
 
       return false;

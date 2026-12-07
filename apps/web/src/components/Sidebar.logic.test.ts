@@ -28,7 +28,12 @@ import {
   type SidebarSection,
   resolveSidebarDropVerb,
   groupSidebarThreadsByProject,
+  foldSidebarProjectTree,
+  keptWithAncestors,
+  pinnedSubProjectRoots,
+  sortLogicalProjectsForSidebar,
   withoutRemovedCheckout,
+  withSubProjects,
 } from "./Sidebar.logic";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
@@ -881,5 +886,259 @@ describe("isProjectScopeToggleGesture", () => {
     expect(isProjectScopeToggleGesture(none, true)).toBe(false);
     expect(isProjectScopeToggleGesture({ ...none, ctrlKey: true }, true)).toBe(false);
     expect(isProjectScopeToggleGesture({ ...none, metaKey: true }, false)).toBe(false);
+  });
+});
+
+describe("nested project tree", () => {
+  const OLD = "2026-01-01T00:00:00.000Z";
+
+  const group = (projectKey: string, title: string, parentProjectKey?: string) => ({
+    id: projectKey,
+    projectKey,
+    title,
+    createdAt: OLD,
+    updatedAt: OLD,
+    memberProjectRefs: [{ environmentId: localEnvironmentId, projectId: projectKey }],
+    parentProjectKey,
+  });
+
+  // College → CO510 → Assignment 2, plus CO520 under College, and a top-level Other.
+  const college = group("college", "College");
+  const co510 = group("co510", "CO510", "college");
+  const assignment2 = group("assignment2", "Assignment 2", "co510");
+  const co520 = group("co520", "CO520", "college");
+  const other = group("other", "Other");
+
+  const thread = (id: string, projectId: string, createdAt: string, writtenAt: string) => ({
+    id,
+    environmentId: localEnvironmentId,
+    projectId,
+    archivedAt: null,
+    createdAt,
+    updatedAt: writtenAt,
+    latestUserAuthoredMessageAt: writtenAt,
+  });
+
+  const day = (n: number) => `2026-02-0${n}T00:00:00.000Z`;
+
+  // Assignment 2 has the newest message, Other the newest created thread; College has none.
+  const threads = [
+    thread("a2-thread", "assignment2", day(1), day(4)),
+    thread("co520-thread", "co520", day(3), day(1)),
+    thread("other-thread", "other", day(5), day(2)),
+  ];
+
+  const keysOf = (projects: ReadonlyArray<{ readonly projectKey: string }>) =>
+    projects.map((project) => project.projectKey);
+
+  const input = [co520, other, assignment2, college, co510];
+
+  it("sorts siblings by the newest activity anywhere in their subtree", () => {
+    expect(keysOf(sortLogicalProjectsForSidebar(input, threads, "updated_at"))).toEqual([
+      "college",
+      "co510",
+      "assignment2",
+      "co520",
+      "other",
+    ]);
+  });
+
+  it("sorts siblings by the newest created thread in their subtree", () => {
+    expect(keysOf(sortLogicalProjectsForSidebar(input, threads, "created_at"))).toEqual([
+      "other",
+      "college",
+      "co520",
+      "co510",
+      "assignment2",
+    ]);
+  });
+
+  it("keeps the manual order among siblings, each parent before its sub-projects", () => {
+    expect(keysOf(sortLogicalProjectsForSidebar(input, threads, "manual"))).toEqual([
+      "other",
+      "college",
+      "co520",
+      "co510",
+      "assignment2",
+    ]);
+  });
+
+  it("sorts a flat list exactly as before", () => {
+    const flat = [group("a", "A"), group("b", "B"), { ...group("c", "C"), updatedAt: day(2) }];
+
+    const flatThreads = [
+      thread("a-thread", "a", day(1), day(1)),
+      thread("b-thread", "b", day(1), day(3)),
+    ];
+
+    expect(keysOf(sortLogicalProjectsForSidebar(flat, flatThreads, "updated_at"))).toEqual([
+      "b",
+      "c",
+      "a",
+    ]);
+    expect(keysOf(sortLogicalProjectsForSidebar(flat, flatThreads, "manual"))).toEqual([
+      "a",
+      "b",
+      "c",
+    ]);
+  });
+
+  const sorted = [college, co510, assignment2, co520, other];
+
+  const describeGroup = (entry: ReturnType<typeof group>) => ({
+    key: entry.projectKey,
+    label: entry.title,
+    parentKey: entry.parentProjectKey ?? null,
+  });
+
+  const fold = (
+    folderThreads: Readonly<Record<string, readonly string[]>>,
+    options: {
+      readonly expanded?: (projectKey: string) => boolean;
+      readonly routeThread?: string;
+      readonly groups?: ReadonlyArray<ReturnType<typeof group>>;
+    } = {},
+  ) =>
+    foldSidebarProjectTree({
+      describe: describeGroup,
+      folders: (options.groups ?? sorted).map((entry) => ({
+        group: entry,
+        threads: [...(folderThreads[entry.projectKey] ?? [])],
+      })),
+      keepEmpty: () => false,
+      isExpanded: options.expanded ?? (() => true),
+      keepWhenFolded: (threadId) => threadId === options.routeThread,
+    }).map((node) => {
+      const fold = node.hasChildren
+        ? node.expanded
+          ? " (open)"
+          : ` (folded: ${node.hiddenThreads.join(", ")})`
+        : "";
+
+      const threads = node.threads.length > 0 ? `: ${node.threads.join(", ")}` : "";
+
+      return `${"  ".repeat(node.depth)}${node.group.projectKey}${fold}${threads}`;
+    });
+
+  it("lists a parent's own threads above its sub-projects, indented by depth", () => {
+    expect(
+      fold({ college: ["general"], assignment2: ["essay"], co520: ["lab"], other: ["misc"] }),
+    ).toEqual([
+      "college (open): general",
+      "  co510 (open)",
+      "    assignment2: essay",
+      "  co520: lab",
+      "other: misc",
+    ]);
+  });
+
+  it("names each sub-project's parent folder", () => {
+    const parents = foldSidebarProjectTree({
+      describe: describeGroup,
+      folders: sorted.map((entry) => ({ group: entry, threads: ["thread"] })),
+      keepEmpty: () => false,
+      isExpanded: () => true,
+      keepWhenFolded: () => false,
+    }).map((node) => [node.group.projectKey, node.parentKey]);
+
+    expect(parents).toEqual([
+      ["college", null],
+      ["co510", "college"],
+      ["assignment2", "co510"],
+      ["co520", "college"],
+      ["other", null],
+    ]);
+  });
+
+  it("keeps a parent with no threads of its own while a descendant has some", () => {
+    expect(fold({ assignment2: ["essay"] })).toEqual([
+      "college (open)",
+      "  co510 (open)",
+      "    assignment2: essay",
+    ]);
+  });
+
+  const courseThreads = { college: ["general"], assignment2: ["essay"], co520: ["lab"] };
+  const collegeFolded = (projectKey: string) => projectKey !== "college";
+
+  it("folds a collapsed parent's threads and whole subtree away", () => {
+    expect(fold(courseThreads, { expanded: collegeFolded })).toEqual([
+      "college (folded: general, essay, lab)",
+    ]);
+  });
+
+  it("still lists the open thread, and the projects above it, inside a folded parent", () => {
+    expect(fold(courseThreads, { expanded: collegeFolded, routeThread: "essay" })).toEqual([
+      "college (folded: general, lab)",
+      "  co510 (open)",
+      "    assignment2: essay",
+    ]);
+  });
+
+  it("matches the flat folders when no project has a parent", () => {
+    const flat = [group("a", "A"), group("b", "B"), group("c", "C")];
+    const threadsByKey = { a: ["one"], c: ["two", "three"] };
+
+    expect(fold(threadsByKey, { groups: flat, expanded: () => false })).toEqual([
+      "a: one",
+      "c: two, three",
+    ]);
+  });
+
+  it("scopes to a parent with its whole subtree, and to a sub-project alone", () => {
+    expect(keysOf(withSubProjects(sorted, ["college"]))).toEqual([
+      "college",
+      "co510",
+      "assignment2",
+      "co520",
+    ]);
+    expect(keysOf(withSubProjects(sorted, ["co510", "other"]))).toEqual([
+      "co510",
+      "assignment2",
+      "other",
+    ]);
+    expect(keysOf(withSubProjects(sorted, []))).toEqual([]);
+  });
+
+  const pinned = <T extends ReturnType<typeof group>>(entry: T, isPinned = true) => ({
+    ...entry,
+    pinned: isPinned,
+    archived: false,
+  });
+
+  it("lifts a pinned sub-project out of an unpinned parent, and only then", () => {
+    const groups = [
+      pinned(college, false),
+      pinned(co510),
+      pinned(assignment2),
+      pinned(co520, false),
+      pinned(other),
+    ];
+
+    expect([...pinnedSubProjectRoots(groups)]).toEqual(["co510"]);
+    expect([...pinnedSubProjectRoots([pinned(college), pinned(co510), pinned(co520)])]).toEqual([]);
+    expect([
+      ...pinnedSubProjectRoots([pinned(college, false), { ...pinned(co510), archived: true }]),
+    ]).toEqual([]);
+  });
+
+  it("keeps the folders above a kept folder, so no sub-project row loses its parent", () => {
+    const nodes = sorted.map((entry) => ({
+      key: entry.projectKey,
+      parentKey: entry.parentProjectKey ?? null,
+    }));
+
+    const kept = (keys: ReadonlyArray<string>) =>
+      [
+        ...keptWithAncestors(
+          nodes,
+          (node) => node.key,
+          (node) => keys.includes(node.key),
+        ),
+      ].toSorted();
+
+    expect(kept(["assignment2"])).toEqual(["assignment2", "co510", "college"]);
+    expect(kept(["co520", "other"])).toEqual(["co520", "college", "other"]);
+    expect(kept([])).toEqual([]);
   });
 });

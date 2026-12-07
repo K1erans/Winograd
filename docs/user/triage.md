@@ -4,7 +4,7 @@ Let your own coding agent investigate a T3 Code problem—reading local logs/sta
 
 ## In the app
 
-Open the command palette (`Cmd/Ctrl+K`) and run **Triage an issue**. A no-project thread opens on the active machine with the triage playbook attached—pick any provider, describe the problem, and send.
+Open the command palette (`Cmd/Ctrl+K`) and run **Triage an issue**. A chat opens on the active machine with the triage playbook attached—pick any provider, describe the problem, and send.
 
 ## In a terminal
 

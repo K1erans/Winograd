@@ -458,6 +458,37 @@ export const projectFolders = Effect.fn("WorkspaceFolders.projectFolders")(funct
   return mergeProjectFolders(yield* discoverFolders(project.workspaceRoot), project.trackedFolders);
 });
 
+// Whether `folder` is where one of the project's sub-projects, at any depth, lives.
+const isSubProjectRoot = Effect.fnUntraced(function* (projectId: ProjectId, folder: string) {
+  const projects = yield* ProjectStore.ProjectStoreV2;
+  const seen = new Set<ProjectId>();
+  let row = Option.getOrUndefined(yield* projects.findActiveByWorkspaceRoot(folder));
+
+  while (row?.parentProjectId != null && !seen.has(row.projectId)) {
+    if (row.parentProjectId === projectId) return true;
+    seen.add(row.projectId);
+    row = Option.getOrUndefined(yield* projects.get(row.parentProjectId));
+  }
+
+  return false;
+});
+
+/**
+ * `projectFolders` for a stored project, less the repositories its sub-projects live in: a
+ * sub-project is a project of its own, never one of its parent's repositories.
+ */
+export const ownProjectFolders = Effect.fn("WorkspaceFolders.ownProjectFolders")(function* (
+  project: ProjectStore.ProjectRow,
+) {
+  const discovered = yield* Effect.filter(
+    yield* discoverFolders(project.workspaceRoot),
+    (folder) => Effect.map(isSubProjectRoot(project.projectId, folder.path), (inside) => !inside),
+    { concurrency: DETECTION_CONCURRENCY },
+  );
+
+  return mergeProjectFolders(discovered, project.trackedFolders);
+});
+
 /** Whether two tracked lists name the same folders in the same order. */
 export const sameProjectFolders = (
   left: ReadonlyArray<ProjectTrackedFolder>,
@@ -505,13 +536,14 @@ const make = Effect.gen(function* () {
   const classifyAll = (folders: ReadonlyArray<ProjectTrackedFolder>) =>
     Effect.forEach(folders, classify, { concurrency: DETECTION_CONCURRENCY });
 
-  const foldersOf = (project: {
-    readonly workspaceRoot: string;
-    readonly trackedFolders: ReadonlyArray<ProjectTrackedFolder>;
-  }) =>
-    projectFolders(project).pipe(
+  const foldersOf = (project: ProjectStore.ProjectRow) =>
+    ownProjectFolders(project).pipe(
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(Path.Path, path),
+      Effect.provideService(ProjectStore.ProjectStoreV2, projects),
+      Effect.mapError(
+        () => new WorkspaceFoldersError({ operation: "list", detail: "Failed to read project." }),
+      ),
     );
 
   // `identity` is `root` in the checkout the thread's was made from: it names the same submodule

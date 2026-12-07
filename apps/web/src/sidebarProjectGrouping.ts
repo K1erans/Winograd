@@ -10,6 +10,7 @@ import {
   resolveScratchProjectScopeKey,
   selectGroupDefaultProject,
   type ProjectGroupingSettings,
+  type ProjectGroupTreeNode,
 } from "@t3tools/client-runtime/state/project-grouping";
 import { msg, type Msg } from "gt-react";
 
@@ -54,6 +55,26 @@ export interface SidebarProjectSnapshot extends Project {
   remoteEnvironmentLabels: readonly string[];
   pinned: boolean;
   archived: boolean;
+  /** Set only on a sub-project's group: the group holding its parent. */
+  parentProjectKey?: string;
+  /** Set only on a sub-project's group: names from the outermost project down, " / " between. */
+  pathLabel?: string;
+}
+
+/** What pickers call a group: its path when it is a sub-project. */
+export function sidebarProjectLabel(
+  group: Pick<SidebarProjectSnapshot, "displayName" | "pathLabel">,
+) {
+  return group.pathLabel ?? group.displayName;
+}
+
+/** A group's place in `buildProjectGroupTree` from client-runtime. */
+export function sidebarProjectTreeNode(group: SidebarProjectSnapshot): ProjectGroupTreeNode {
+  return {
+    key: group.projectKey,
+    label: group.displayName,
+    parentKey: group.parentProjectKey ?? null,
+  };
 }
 
 export function projectGroupsSpanEnvironments(
@@ -76,6 +97,8 @@ export interface SidebarProjectPickerEntry {
   group: SidebarProjectSnapshot;
   targetProject: SidebarProjectGroupMember;
   isPreferred: boolean;
+  /** The path for a sub-project, the group's name otherwise. */
+  label: string;
 }
 
 export function getSidebarProjectSettingsKey(
@@ -218,7 +241,7 @@ export function buildSidebarProjectSnapshots(
     const allRemoteMembersAreWsl =
       remoteMembers.length > 0 && remoteMembers.every((member) => isWsl(member.environmentId));
 
-    return {
+    const snapshot: SidebarProjectSnapshot = {
       ...representative,
       projectKey: group.key,
       displayName: group.label,
@@ -233,6 +256,13 @@ export function buildSidebarProjectSnapshots(
       pinned: group.pinned,
       archived: group.archived,
     };
+
+    if (group.parentKey !== null) {
+      snapshot.parentProjectKey = group.parentKey;
+      snapshot.pathLabel = group.pathLabel;
+    }
+
+    return snapshot;
   });
 }
 
@@ -273,7 +303,7 @@ export function buildSidebarProjectPickerEntries(input: {
 
     if (!targetProject) return [];
 
-    return [{ group, targetProject, isPreferred }];
+    return [{ group, targetProject, isPreferred, label: sidebarProjectLabel(group) }];
   });
 
   // The current project leads, even ahead of pinned projects.

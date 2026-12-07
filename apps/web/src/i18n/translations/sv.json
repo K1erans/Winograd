@@ -3367,7 +3367,7 @@
   "16fdda75ed209332": "Miljön har ingen session.",
   "73697a9ce78c8797": "Källmiljön är inte ansluten.",
   "a4737907fab5726a": "Mappen för trådar utan projekt har inte nått den här enheten än. Försök igen.",
-  "6a34c0d17c259cc9": "Inget projekt",
+  "bd0120dfa7e34f57": "Chattar",
   "c4b7304c1507325a": [
     [
       "count",
@@ -6123,6 +6123,10 @@
   "7ed26b9d8bbcd20a": "Enhörning",
   "55f0ea2207e185b2": "Bläckfisk",
   "cef63eba7dc7839b": "Grodd",
+  "06b344eafebfe8ff": "Det gick inte att flytta projektet",
+  "e09a29a91414c304": "Det gick inte att skapa underprojektet",
+  "d13cfe60eca8e859": ["Skapade ", ["name"], " utan en första commit"],
+  "9415847bb6dca558": [["error"], " Projektet finns i ", ["path"], "."],
   "cac09e9841b2fb51": "Förhandsvisning av planen är inte tillgänglig.",
   "16a8f79402aa42c5": "ChatGPT-inloggningen kunde inte slutföras",
   "c1301f048c3acc87": "Miljön den var avsedd för är inte tillgänglig på den här enheten.",
@@ -7872,6 +7876,9 @@
   "b80b9f86f2172c46": "Alla projekt",
   "7f1ecb85ce32596b": "Det gick inte att kopiera grenen",
   "373e4ba119612e4e": "Det gick inte att kopiera tråd-ID",
+  "fd6ff652d0cefee4": "Nytt underprojekt",
+  "5096eac10ef59da5": "Flytta in i…",
+  "7eb5fbb49280942e": ["Flytta ut från ", ["project"]],
   "98fc8937fe327596": "Trådens titel får inte vara tom",
   "44d341907571bd4f": "Det gick inte att byta namn på tråden",
   "19180f7cff28da58": "Det gick inte att markera tråden som klar",
@@ -8867,8 +8874,6 @@
   "2b0b172fde910204": ["Publicerat till ", ["label"]],
   "0d6e856d1fabda98": "Kunde inte skapa projektet",
   "e1670cb909e66935": ["Skapade ", ["name"]],
-  "d13cfe60eca8e859": ["Skapade ", ["name"], " utan en första commit"],
-  "9415847bb6dca558": [["error"], " Projektet finns i ", ["path"], "."],
   "6d9a543832f6486a": [["error"], " Det visas i sidofältet när den här klienten har kommit ikapp."],
   "dbe56be7b21a12d9": "Winograd kunde inte lägga till projektet.",
   "fb68ae7ea4686b5e": "Anslut den valda miljön och försök igen.",
@@ -9709,11 +9714,9 @@
   "5f99025eb98f010d": "Komprimera",
   "0a98ade887833d81": "Dirigerar…",
   "95bca19ea267d871": "Auto",
-  "e42e7a3ff8b18a47": "Jev väljer de projekt som det här meddelandet handlar om.",
-  "8e781ea8519b7d1b": ["Startar i ", ["project"], ", det projekt du använde senast."],
-  "d2be34f7ff37ea9e": "Skickas som en chatt.",
   "cc7224110eb39c1f": ["Startar i ", ["project"], "."],
   "06b2d30e92dcaf30": "Skickas som en chatt, utan projekt.",
+  "d74ee4cb4226b0d4": "Jev väljer det projekt som passar bäst. Skickas som en chatt när inget matchar eller dirigeringen är avstängd.",
   "5b117cbb3317edd6": ["Projekt: ", ["choice"]],
   "bad8d825cfbc6c4c": "Auto",
   "10365074973908d6": "Röstinmatningen misslyckades",
@@ -10215,6 +10218,12 @@
   "893bb44a7b9c9094": "Uppdatera",
   "9c1ae7fa9c9b2d0d": "Tidigare steg visas inte.",
   "19074843c7d134dc": "Ingen transkription än.",
+  "f53bc5458429cb4b": "Tillgängligt när den här omgången är klar.",
+  "11cf0aaa97a51cdd": "Inget projekt matchade",
+  "3dbd41bfc4bae370": "Jev hittade inget projekt för den här chatten. Gör den till ett projekt för att hålla ihop dess filer.",
+  "47d6ff1f1ce9259b": "Skapa projekt",
+  "f11cf0f6b07c914a": "Överordnat projekt",
+  "aba9d2a430a66a06": "Översta nivån",
   "8f0642e00e21375f": "Lokal sökväg kopierad",
   "fa0f26ad5ff3153c": "Öppna",
   "732a6d1fcfe899f2": [
@@ -10929,7 +10938,7 @@
   "2df76011417604dd": "Tråden fortsätter i en tom mapp. Konversationen finns kvar här.",
   "9ed416604a3e6a5f": "Konversationen följer med tråden. Filerna ligger kvar i den nuvarande mappen.",
   "6837963e9a802a65": "Nuvarande mapp",
-  "cf13d3cec58613fb": "Inget projekt",
+  "8c832a04815bdfdd": "Chattar",
   "7ac4455553fe632a": "Fortsätt",
   "dbdefddd97dbdbac": "Flytta tråd",
   "2eb5dc55455e0d27": "(tomt svar)",
@@ -11651,22 +11660,12 @@
   "1000b45bd0874a08": "Försök igen för att hämta in repot.",
   "64a465553433ba09": "Ta bort projekt",
   "403ea72058c9e917": "Försök igen",
+  "919b99d959e63548": "Automatisk dirigering är inte konfigurerad. Aktivera Jev i Inställningar → Chatt för att dirigera nya chattar till ett projekt.",
   "98e18cea6b1ca673": "Lägg till en TypeSafe API-nyckel i Inställningar → Chatt för att dirigera chattar med Jev.",
   "ef29df2c14548787": "TypeSafe avvisade API-nyckeln. Kontrollera den i Inställningar → Chatt.",
   "4327fb0cffa78b24": "Jev kunde inte välja ett projekt i tid.",
   "f755e2605b70a32a": "Skickades som en chatt",
-  "97568b8b7e1a9b6f": ["Startad i ", ["project"]],
   "b7aca96ff91ae292": ["Det gick inte att starta i ", ["project"]],
-  "793092b0b1843443": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Jev also started it in ", ["count"], " other project"],
-        "other": ["Jev also started it in ", ["count"], " other projects"]
-      }
-    ]
-  ],
   "0b4734029bbd1829": "Skriptet togs bort, men dess kortkommando kunde inte tas bort eftersom behörigheten ändrades.",
   "547d15c444d601ac": "Skriptet sparades, men den här anslutningen kan inte längre ändra kortkommandon.",
   "a58c31c2faf929f3": "Skriptet hittades inte.",
@@ -13479,6 +13478,156 @@
     "."
   ],
   "f5d986fad54b4670": "Lägg till i PATH",
+  "42c5a8dc5a255fbf": "Namnlös chatt",
+  "b20aa43079ace353": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " chatt flyttades."],
+        "other": [["count"], " chattar flyttades."]
+      }
+    ]
+  ],
+  "c19754ef8b3d3f34": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " chatt lades tillbaka i Chattar."],
+        "other": [["count"], " chattar lades tillbaka i Chattar."]
+      }
+    ]
+  ],
+  "52915eb425dfe343": [["title"], ": ", ["reason"]],
+  "980e076b0bd7db94": "Inget överordnat projekt",
+  "ac9432760aec3a13": "Flyttad",
+  "516d93109d9925d4": "Kan inte flyttas nu",
+  "dbde18c6980afc12": ["Flytta ", ["title"], " in i…"],
+  "0b35e5e9c31b84be": [["label"], " (med ", ["title"], ")"],
+  "653c3748d0e9e047": "Lämna kvar i Chattar",
+  "a5b3f2bded960737": "Avvisa",
+  "9f1253add9482cd2": "Slutför accepterandet",
+  "b476957ad14ae9b1": "Acceptera",
+  "22908c2631d297ff": "Organisera avbröts medan de här chattarna flyttades.",
+  "73469105a37a4260": "Inte flyttad",
+  "a070d1e5901b64b2": "Tillbaka i Chattar",
+  "e831ee765d2a1b4d": "Släpp en chatt här för att lämna den kvar i Chattar.",
+  "f78789b721fa221f": "Organisera frågar Jev, och chattdirigeringen är avstängd. Slå på den för att organisera dina chattar.",
+  "6f7f9e4c59dd430c": "Organisera behöver en API-nyckel från TypeSafe. Lägg till en för att organisera dina chattar.",
+  "bc4ba90590cb82f0": "TypeSafe avvisade API-nyckeln. Kontrollera den och försök igen.",
+  "f2dbdbfc714a46fd": "Det gick inte att nå Jev. Försök igen senare.",
+  "f8e56b5754db9a4e": [
+    "Jev tittade på ",
+    ["checked"],
+    " av ",
+    [
+      "total",
+      "plural",
+      {
+        "one": [["total"], " chatt"],
+        "other": [["total"], " chattar"]
+      }
+    ],
+    " innan det stannade."
+  ],
+  "1ea175dcec6004ce": "Jev behöll de grupper det hade hittat innan det stannade.",
+  "1657646d72ba5b23": "Kör Organisera igen för att titta på resten.",
+  "98681635557f3c14": [
+    [
+      "leftOut",
+      "plural",
+      {
+        "one": ["Jev utelämnade ", ["leftOut"], " äldre chatt."],
+        "other": ["Jev utelämnade ", ["leftOut"], " äldre chattar."]
+      }
+    ],
+    " Det tittar på högst ",
+    ["cap"],
+    " chattar per genomgång."
+  ],
+  "b64f5bd4b5944112": "Det gick inte att läsa in Organisera från den här servern.",
+  "a949a580c966440e": "Kontrollera anslutningen och öppna sedan sidan igen.",
+  "a6bc628f9ea80d00": "Inget att granska just nu.",
+  "82b2f17c04fdbe3d": [
+    [
+      "days",
+      "plural",
+      {
+        "one": ["Det finns inga chattar i Chattar från den senaste dagen."],
+        "other": ["Det finns inga chattar i Chattar från de senaste ", ["days"], " dagarna."]
+      }
+    ]
+  ],
+  "5696e9a1e381566c": [
+    "Jev tittar på ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " chatt"],
+        "other": [["count"], " chattar"]
+      }
+    ],
+    " från ",
+    [
+      "days",
+      "plural",
+      {
+        "one": ["den senaste dagen"],
+        "other": ["de senaste ", ["days"], " dagarna"]
+      }
+    ],
+    ". Det ser deras titlar och första meddelanden."
+  ],
+  "254045366b922728": [
+    [
+      "leftOut",
+      "plural",
+      {
+        "one": [["leftOut"], " äldre chatt är utelämnad."],
+        "other": [["leftOut"], " äldre chattar är utelämnade."]
+      }
+    ]
+  ],
+  "8e72fce30535e8b8": "Starta",
+  "651f00a4fc78fdf3": [
+    "Tittade på ",
+    ["checked"],
+    " av ",
+    [
+      "total",
+      "plural",
+      {
+        "one": [["total"], " chatt"],
+        "other": [["total"], " chattar"]
+      }
+    ]
+  ],
+  "851b67fa646cfd66": "Inställningar för chattdirigering",
+  "f54270d7de4b9eca": "Jev föreslår att dina chattar flyttas till projekt de passar i och grupperar resten efter ämne. Inget flyttas förrän du accepterar.",
+  "df6d8d08a42b3362": "Organisera är inte tillgängligt här",
+  "265fc75c98320be6": "Den här servern stöder inte Organisera. Uppdatera den för att organisera dess chattar.",
+  "4ea8b74a5e9f7a08": "Ingen server ansluten",
+  "a12f83753a782c83": "Anslut till en server för att organisera dess chattar.",
+  "2ee94f11b4197731": "Organisera",
+  "e13121c85b52f04a": "Okänt projekt",
+  "b803ffc96db82e8c": "Om du vill flytta en chatt med tangentbordet använder du dess meny ”Flytta in i…”.",
+  "20bb038f71fec530": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " grupp att granska"],
+        "other": [["count"], " grupper att granska"]
+      }
+    ]
+  ],
+  "88a187c9423e36f9": "Klar",
+  "c162b81c86eb14de": "Köra Organisera igen?",
+  "3f04e0c68b98b095": "En ny genomgång ersätter de öppna förslagen och dina ändringar i dem. Grupper och chattar du avvisade lämnas utanför.",
+  "2b81a1785a811cc2": "Kör igen",
+  "04e9d7343f6bf3ff": "Acceptera alla",
   "7f5a37821edc1814": "Tillåten",
   "86a2917f997a6e61": "Tillåt",
   "7293917d0331ceb3": "Kunde inte kontrollera behörigheter. Vi försöker igen automatiskt.",
@@ -13627,6 +13776,16 @@
   "02256f26e92f2669": "Certifikatets värdnamn matchar inte",
   "2e5bc6ed57b6d15a": "Certifikatet har gått ut eller är inte giltigt än",
   "b876ee71d05a685c": "För många omdirigeringar",
+  "d95855c349d15cb6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " thread"],
+        "other": [["count"], " threads"]
+      }
+    ]
+  ],
   "44c53a536e12d954": "Vissa filer hoppades över",
   "449870456b6e920a": [
     [
@@ -13656,12 +13815,13 @@
     ],
     "…"
   ],
-  "76bd0313839c0c56": "Länkad mapp",
   "a2496553a0d85d3e": ["Lagras på ", ["machine"]],
   "fe615e4e4cbb201e": "det här projektets dator",
   "68eddfe84f594311": "Namnge innehållet",
   "9c3f79ac05723c14": "Skriv eller klistra in innehåll…",
   "52c02bdb93ba3172": "ägare/repo eller URL",
+  "76bd0313839c0c56": "Länkad mapp",
+  "bfd86abaa07e29fa": ["Ärvt från ", ["project"]],
   "e398ffac9e373fe3": "Kontext",
   "2c5c798252f91fdc": "Lägg till",
   "2f5372e5eaa72ba8": "Ladda upp från enheten",
@@ -13680,6 +13840,19 @@
   "7d43d76657b4e5ac": "Klonar repot till projektets kontext på dess dator.",
   "627f26a7ed0fb1d0": "Klonar…",
   "1f11836b94dee327": "Lägg till repo",
+  "298ff7a5cf4e2568": "Inte tillgängligt",
+  "7166a05ada00f2fe": "Ett projekt kan inte ligga i sig självt.",
+  "d0d4218a41e3249a": [["project"], " ligger i ", ["dragged"], "."],
+  "1eb42f2c79a08cb3": "De finns på olika datorer.",
+  "dc8129a915e2dc13": "Chattar kan inte kapslas.",
+  "b44d21841a1d9950": [["project"], " är arkiverat."],
+  "66783c8a2e5f8ea8": ["Det går inte att flytta ", ["dragged"], " in i ", ["project"]],
+  "409c7b64471bf880": ["Släpp för att flytta in i ", ["project"]],
+  "f5f2fb6bb669b6a6": "Projektsökväg",
+  "5a97f084e076a20c": ["Gäller varje tråd i ", ["project"], " och dess underprojekt."],
+  "da17f1ca2cd69337": ["Gäller varje tråd i ", ["project"], "."],
+  "9eda62107551fc6d": "Alla projekt",
+  "fdb267e2534e39fe": "Underprojekt",
   "a471e52012f00986": "Projektinstruktioner",
   "ae2dcc7d3f57c067": "Tänk steg för steg och visa ditt resonemang vid komplexa problem. Använd konkreta exempel.",
   "60e0098ca9b5e6d2": "Ange projektinstruktioner",
@@ -13696,9 +13869,9 @@
   "9271f6464e102e5a": "Starta tråd",
   "777c5e2e5563764d": "Redigera instruktioner",
   "024cc416044eaa70": "Lägg till instruktioner",
-  "9eda62107551fc6d": "Alla projekt",
   "bd26d6f854905e6b": "Projektet hittades inte",
   "b18f95e3ff96cfc8": "Det kan ha tagits bort, eller så är dess dator inte ansluten.",
+  "979d223c9cba8794": "Nytt underprojekt",
   "fcd14f3717170dae": "Lossa",
   "9f20632581a1de90": "Fäst",
   "d4b3fe97dd0501a8": "Instruktioner",
@@ -13708,20 +13881,11 @@
   "f9a30444f90c1ed7": "Arbete",
   "e13708cd17bb5226": "Diskussion",
   "7de6cc7b1fe0d9e6": "Trådar",
+  "3bead0fb240ec778": "Ta med underprojekt",
   "3eb755760d447159": "Inga trådar i det här projektet ännu.",
   "0157cfa6de76d110": "Inga trådar matchar det här filtret.",
   "6bc7d41e095831d3": "Visa alla",
   "a3907d9f1f40a10b": "Sortera projekt",
-  "d95855c349d15cb6": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " thread"],
-        "other": [["count"], " threads"]
-      }
-    ]
-  ],
   "3a16e63273d7d383": "Projekt",
   "003aa9115365f752": "Sortera efter",
   "b134f0b607456aad": "Senaste aktivitet",
@@ -18364,10 +18528,13 @@
   "f08b0edca3adb547": "Den här anslutningen kan inte bläddra bland mappar. Ange en absolut sökväg.",
   "27683371a31e6401": "TypeSafe API-nyckel",
   "58c34a80a33ec64a": "Chattdirigering",
-  "5589d154826f7ea0": "När du skickar en ny chatt väljer Jev, TypeSafes beslutsmodell, de projekt den gäller och startar tråden där. Ditt meddelande och en kort beskrivning av varje projekt (namn, mapp, titlar på senaste trådar och början av README) skickas till TypeSafe.",
+  "099ff0f400fd6a61": "När du skickar en ny chatt väljer Jev, TypeSafes beslutsmodell, det projekt den gäller och startar tråden där. Ditt meddelande och en kort beskrivning av varje projekt (namn, mapp, titlar på senaste trådar och början av README) skickas till TypeSafe.",
   "753bdd0a597d3a6c": "Dirigera chattar till projekt",
   "16a05555ef7cb170": "Används för att fråga Jev. Lagras på den här servern och visas aldrig igen.",
   "af6d587cdb815c94": "Lägg till en nyckel för att börja dirigera. Tills dess skickas nya chattar som vanliga chattar.",
+  "3ba0368ae0ae97d9": "Organisera läser chattar med aktivitet inom så här många dagar när det letar efter projekt de kan flyttas till.",
+  "1a938befc7c57129": "Återställ Organiseras tillbakablick till standard",
+  "3f2728c786be036e": "Dagar som Organisera blickar tillbaka",
   "0aed6e958d5fffcd": "Kunde inte spara grupperingsregeln",
   "15acc9e2fc4d0919": ["Grupperingsregel för ", ["path"], " på ", ["environment"]],
   "078a838cc1bfe7d2": ["Standard (", ["mode"], ")"],
@@ -19477,7 +19644,6 @@
   "3536e53c8aeccfaa": "Återställa standardinställningarna?",
   "921adb918d97c345": ["Följande återställs: ", ["settings"], "."],
   "ca14743711c0ef6a": "Kunde inte återställa temainställningarna",
-  "6fe6f36c8f891637": "Dagar av inaktivitet innan automatisk markering som klar",
   "6274c9c302ffafc6": "Sidofält",
   "d3fcfd3978110b84": "Återställ projektgruppering till standard",
   "dc07aa37cbf0c321": "Projektgruppering",
@@ -19579,6 +19745,7 @@
   "b15891e39aabdcdc": "Trådar i sidofältet utan aktivitet så här länge markeras automatiskt som klara.",
   "f04a742044ab187f": "Återställ markera som klar automatiskt till standard",
   "35529621835469c0": "All ny aktivitet markerar automatiskt en tråd som ej klar.",
+  "6fe6f36c8f891637": "Dagar av inaktivitet innan automatisk markering som klar",
   "a615ef88ebb1a9d0": "Inaktivitet markerar inte trådar med en pull request som klara. Merge och stängning gör det fortfarande.",
   "2817cd8f9d90912d": "Textgenerering",
   "2853fd05d87932f7": "För trådtitlar och annan genererad text. Versionshantering har en egen inställning. Textgeneratorer från Leverantörer visas också här.",
@@ -21544,6 +21711,8 @@
   "638e14382e89a758": "subagent sidochatt länkad tråd klick högerpanel sidopanel huvudvy kommando ctrl mittenklick",
   "39fcbd8f02d8a996": "jev typesafe dirigera chatt projekt ny chatt beslut modell skicka meddelande",
   "e5533cbf7fde47ae": "jev typesafe dirigera chatt projekt api nyckel hemlighet token",
+  "8ab86b25594780b4": "Organisera blickar tillbaka",
+  "d8b864785ce171fc": "organisera chattar dagar tillbakablick hur långt tillbaka lösa chattar projekt jev förslag genomgång",
   "dc537c6650e2c7b3": "installerade cli versioner nyare tillgänglig codex claude cursor grok fx kiro opencode",
   "e53f6cbec5550e10": "återuppta pågående aktiv avbrutet arbete omstart starta om dator krasch skrivbord uppdatering automatiskt",
   "613eaeb9848690c9": "caffeinate viloläge förhindra håll vaken ström laptop lock förhindra",
@@ -21729,6 +21898,16 @@
   "a294d1740aa48375": "Tryck på kortkommando…",
   "9648647691fbd9e4": "Ändra kortkommando",
   "5d79960ab601b701": "Välj kortkommando",
+  "5d5350e1ba59cda5": ["Skapar ett projekt i en ny mapp i ", ["project"], "."],
+  "894efcba561397e2": [
+    "Placerar ",
+    ["project"],
+    " i ett annat projekt. Mappen ligger kvar där den är."
+  ],
+  "08b6c2cfe79acd94": "Flyttar…",
+  "d9923c1b9b9b32f5": "Flytta",
+  "2c0d725bdf1939b7": "Översta nivån",
+  "fd8f134fa4f820b2": "Inget projekt kan rymma det här.",
   "2a6364ed6d303509": "needs you",
   "172c05a54d0dc308": "misslyckad",
   "1b141f8edda54fc4": "klar",
@@ -21815,10 +21994,33 @@
   "fcea3d9d0430035d": "Ny",
   "fe87db6a1b2adc1f": "Projekt",
   "9cf572db29757296": "Schemalagt",
+  "3a80ca3fd3e152fa": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " chatt kan bli ett projekt"],
+        "other": [["count"], " chattar kan bli ett projekt"]
+      }
+    ]
+  ],
+  "2dbce28baf5b8970": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " grupp med chattar kan bli projekt"],
+        "other": [["count"], " grupper med chattar kan bli projekt"]
+      }
+    ]
+  ],
+  "265d7c6d50686efc": "Organisera chattar",
   "7737f15cc36390b8": ", behöver dig",
   "47b0ec14afc8d78e": ", misslyckades",
   "d65c42826207b5ea": ", klar",
   "ed6d7d499e49f776": ", arbetar",
+  "5f78b31df313f6e2": ["Fäll ut ", ["project"]],
+  "d6bfde8400d08134": ["Fäll ihop ", ["project"]],
   "e2d530b6975f1016": "Stäng meddelandet om leverantörsuppdatering",
   "3cef7762c22f5fb1": "Stäng tills leverantörsstatusen ändras",
   "ec7b0cdfbad3781b": "Senaste sökningar",
@@ -21952,6 +22154,7 @@
       }
     ]
   ],
+  "054149fd090a744e": "Flytta till översta nivån",
   "9c3870c2b72d8e9a": "Det gick inte att byta namn på ämnet",
   "03e4fbcef0214307": "Ämnesnamn",
   "77e3955467d2f560": [

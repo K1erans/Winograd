@@ -1,7 +1,8 @@
 # Glossary
 
 Shared vocabulary across T3 Code. Architecture and lifecycle constraints belong in the
-[architecture](./01_architecture.md).
+[architecture](./01_architecture.md). The terms Chat, Chats, System project, Auto, Jev, No-match, and
+Skip are defined in the root [GLOSSARY.md](../../GLOSSARY.md).
 
 ## Workspace and conversation
 

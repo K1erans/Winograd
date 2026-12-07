@@ -17,7 +17,7 @@ import { environmentServerConfigsAtom } from "../../state/server";
 import { readEnvironmentScope } from "../../state/session";
 import { Predicate } from "effect";
 
-/** A No project thread that already has its own folder, on a server that can promote it. */
+/** A chat thread that already has its own folder, on a server that can promote it. */
 export function canTurnThreadIntoProject(thread: EnvironmentThreadShell): boolean {
   if (thread.worktreePath === null) return false;
   const config = appAtomRegistry.get(environmentServerConfigsAtom).get(thread.environmentId);

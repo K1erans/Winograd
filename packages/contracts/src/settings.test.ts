@@ -426,3 +426,23 @@ describe("server model preferences", () => {
     expect(decodeServerSettingsPatch(input)).toEqual(input);
   });
 });
+
+describe("project routing lookback", () => {
+  it("defaults to 30 days for documents saved before Organize", () => {
+    expect(decodeServerSettings({}).projectRouting.lookbackDays).toBe(30);
+    expect(
+      decodeServerSettings({ projectRouting: { enabled: true, apiKey: "key" } }).projectRouting,
+    ).toEqual({ enabled: true, apiKey: "key", lookbackDays: 30 });
+  });
+
+  it("decodes a patch carrying only lookbackDays without filling the other fields", () => {
+    expect(decodeServerSettingsPatch({ projectRouting: { lookbackDays: 90 } })).toEqual({
+      projectRouting: { lookbackDays: 90 },
+    });
+  });
+
+  it.each([0, 366, 1.5])("rejects a lookback of %s days", (lookbackDays) => {
+    expect(() => decodeServerSettingsPatch({ projectRouting: { lookbackDays } })).toThrow();
+    expect(() => decodeServerSettings({ projectRouting: { lookbackDays } })).toThrow();
+  });
+});

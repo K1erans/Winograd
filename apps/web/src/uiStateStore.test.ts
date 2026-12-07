@@ -9,6 +9,8 @@ import {
   type PersistedUiState,
   persistState,
   reorderProjects,
+  isProjectFolderExpanded,
+  toggleProjectFolderExpanded,
   type UiState,
 } from "./uiStateStore";
 
@@ -18,6 +20,7 @@ function makeUiState(overrides: Partial<UiState> = {}): UiState {
     projectOrder: [],
     sidebarProjectScopeKeys: [],
     threadLastVisitedAtById: {},
+    noMatchProjectCardDismissedById: {},
     defaultAdvertisedEndpointKey: null,
     pullRequestMergeMethod: "merge",
     ...overrides,
@@ -75,6 +78,12 @@ describe("parsePersistedState", () => {
         "environment:thread-1": "2026-02-25T12:35:00.000Z",
         invalid: "not-a-date",
       },
+      noMatchProjectCardDismissedById: {
+        "environment:thread-1": true,
+        "environment:thread-2": JSON.parse("false"),
+        "environment:thread-3": JSON.parse('"yes"'),
+        "": true,
+      },
       defaultAdvertisedEndpointKey: "desktop-core:lan:http",
     });
 
@@ -86,10 +95,17 @@ describe("parsePersistedState", () => {
       threadLastVisitedAtById: {
         "environment:thread-1": "2026-02-25T12:35:00.000Z",
       },
+      noMatchProjectCardDismissedById: {
+        "environment:thread-1": true,
+      },
       defaultAdvertisedEndpointKey: "desktop-core:lan:http",
       sidebarProjectScopeKeys: [],
       pullRequestMergeMethod: "merge",
     });
+  });
+
+  it("hydrates a state saved before no-match dismissals existed with none dismissed", () => {
+    expect(parsePersistedState({}).noMatchProjectCardDismissedById).toEqual({});
   });
 });
 
@@ -127,6 +143,29 @@ describe("uiStateStore persistence", () => {
     vi.unstubAllGlobals();
   });
 
+  it("remembers a collapsed project folder across a reload, and folders start open", () => {
+    const college = "local:/college";
+    // A legacy "collapse everything" default must not fold project folders.
+    const initial = parsePersistedState({ expandedProjectCwds: ["/elsewhere"] });
+
+    expect(isProjectFolderExpanded(initial.projectExpandedById, college)).toBe(true);
+
+    const collapsed = toggleProjectFolderExpanded(initial, college);
+    expect(isProjectFolderExpanded(collapsed.projectExpandedById, college)).toBe(false);
+    expect(isProjectFolderExpanded(collapsed.projectExpandedById, "local:/co520")).toBe(true);
+
+    persistState(collapsed);
+
+    const reloaded = parsePersistedState(
+      JSON.parse(localStorageStub.getItem(PERSISTED_STATE_KEY) ?? "{}"),
+    );
+
+    expect(isProjectFolderExpanded(reloaded.projectExpandedById, college)).toBe(false);
+
+    const reopened = toggleProjectFolderExpanded(reloaded, college);
+    expect(isProjectFolderExpanded(reopened.projectExpandedById, college)).toBe(true);
+  });
+
   it("persists raw UI preferences including thread visit markers", () => {
     const state = makeUiState({
       projectExpandedById: {
@@ -135,6 +174,9 @@ describe("uiStateStore persistence", () => {
       projectOrder: ["physical-b", "physical-a"],
       threadLastVisitedAtById: {
         "environment:thread-1": "2026-02-25T12:35:00.000Z",
+      },
+      noMatchProjectCardDismissedById: {
+        "environment:thread-1": true,
       },
       defaultAdvertisedEndpointKey: "desktop-core:lan:http",
     });
@@ -152,6 +194,9 @@ describe("uiStateStore persistence", () => {
       projectOrder: ["physical-b", "physical-a"],
       threadLastVisitedAtById: {
         "environment:thread-1": "2026-02-25T12:35:00.000Z",
+      },
+      noMatchProjectCardDismissedById: {
+        "environment:thread-1": true,
       },
       defaultAdvertisedEndpointKey: "desktop-core:lan:http",
       sidebarProjectScopeKeys: [],

@@ -5,6 +5,9 @@ import { ListFilterIcon } from "lucide-react";
 import type { ReactElement } from "react";
 
 import type { MessageResolver } from "../../i18n/messages";
+import { usePrimaryEnvironmentId } from "../../state/environments";
+import { useOrganizeEnvironmentIds } from "../../state/organize";
+import { organizeEntry } from "../organize/organizePage.logic";
 import { Button } from "../ui/button";
 import {
   Menu,
@@ -141,6 +144,29 @@ export interface SidebarViewFilterMenuProps {
   onReset: () => void;
   groupBy: SidebarGroupBy;
   onGroupByChange: (next: SidebarGroupBy) => void;
+  /** Opens Organize; `environment` is set only when it should open that one, not the default. */
+  onOrganize: (environment: EnvironmentId | undefined) => void;
+}
+
+function OrganizeMenuItem(props: {
+  /** The Machine filter's environment, if any. */
+  readonly filtered: string | null;
+  readonly onOrganize: (environment: EnvironmentId | undefined) => void;
+}) {
+  const supported = useOrganizeEnvironmentIds();
+  const primary = usePrimaryEnvironmentId();
+  const entry = organizeEntry({ filtered: props.filtered, primary, supported });
+
+  if (entry === null) return null;
+
+  return (
+    <>
+      <MenuItem onClick={() => props.onOrganize(entry.environment)}>
+        <T>Organize</T>
+      </MenuItem>
+      <MenuSeparator />
+    </>
+  );
 }
 
 export function SidebarViewFilterMenu({
@@ -151,6 +177,7 @@ export function SidebarViewFilterMenu({
   onReset,
   groupBy,
   onGroupByChange,
+  onOrganize,
 }: SidebarViewFilterMenuProps): ReactElement {
   const gt = useGT();
   const resolve = useMessages();
@@ -237,6 +264,9 @@ export function SidebarViewFilterMenu({
           onChange={onGroupByChange}
         />
         <MenuSeparator />
+        {filter.show === "chats" ? (
+          <OrganizeMenuItem filtered={filter.environmentId} onOrganize={onOrganize} />
+        ) : null}
         <MenuItem disabled={!active} onClick={onReset}>
           <T>Reset to defaults</T>
         </MenuItem>

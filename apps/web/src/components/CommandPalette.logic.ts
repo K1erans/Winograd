@@ -402,6 +402,13 @@ export type CommandPaletteMode = "root" | "root-browse" | "submenu" | "submenu-b
 
 export type CommandPaletteProject = Project & { readonly displayName: string };
 
+/** A picker entry becomes a palette project named by its label, so a sub-project shows and searches by its path. */
+export function commandPaletteProjectsFromPickerEntries(
+  entries: ReadonlyArray<{ readonly label: string; readonly targetProject: Project }>,
+): CommandPaletteProject[] {
+  return entries.map(({ label, targetProject }) => ({ ...targetProject, displayName: label }));
+}
+
 export function buildCommandPaletteProjectMetadata(
   input: {
     readonly projects: ReadonlyArray<Pick<Project, "environmentId" | "title" | "workspaceRoot">>;
@@ -1029,7 +1036,7 @@ export function resolveCommandPaletteProject<TProject>(
 }
 
 /**
- * Where "No project" goes among the new-thread picker's real projects: at the
+ * Where "Chats" goes among the new-thread picker's real projects: at the
  * scratch project's own place when it is pinned or current, else after the
  * pinned projects and the first unpinned one.
  */

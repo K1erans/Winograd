@@ -28,6 +28,7 @@ import {
   DEFAULT_SERVER_SETTINGS,
   type EnvironmentId,
   type ModelSelection,
+  type OrchestrationMessageContext,
   type PreviewAnnotationPayload,
   type ResponseContextRecord,
   type ScopedThreadRef,
@@ -125,7 +126,6 @@ import {
   knownRoutableProjectIds,
   notifyProjectRouteNotice,
   type ProjectSendTarget,
-  readFallbackProjectId,
   useProjectRouteSend,
 } from "./useProjectRouteSend";
 import {
@@ -133,9 +133,10 @@ import {
   isRoutableFirstSend,
   planFirstSend,
   type ProjectRouteNotice,
-  projectRouteMessage,
   shouldAskJev,
+  withProjectRouteNoMatch,
 } from "@t3tools/client-runtime/project-routing";
+import { projectRouteMessage } from "@t3tools/shared/projectRouteMessage";
 import { withCodingConfirmation } from "./codingConfirmation";
 import { projectThreadRuntimeMode } from "./runtimeModeConfig";
 import { projectEnvironment } from "../../state/projects";
@@ -464,7 +465,7 @@ export function useComposerSend(input: ComposerSendInput) {
     setThreadError,
   });
 
-  const { requestRoute, sendToProjects } = useProjectRouteSend({
+  const { requestRoute, sendToProject } = useProjectRouteSend({
     environmentId,
     routeThreadKey,
     currentRouteThreadKeyRef,
@@ -1402,10 +1403,10 @@ export function useComposerSend(input: ComposerSendInput) {
       // Uploads finish after the message shows as sending; the turn starts once they land.
       if (turnUsesAttachmentUploads) startDraftAttachmentUploads(composerAttachmentsSnapshot);
 
-      // Only a New chat's first plain send may start in projects; the environment is the one this send goes to.
-      let projectSendTargets: readonly [ProjectSendTarget, ...ProjectSendTarget[]] | null = null;
+      // Only a New chat's first plain send may start in a project; the environment is the one this send goes to.
+      let projectSendTarget: ProjectSendTarget | null = null;
       let projectRouteNotice: ProjectRouteNotice | null = null;
-      let projectSendNotice: ProjectRouteNotice | null = null;
+      let withFirstSendRoute = (context: OrchestrationMessageContext | undefined) => context;
 
       if (
         isRoutableFirstSend({
@@ -1429,15 +1430,22 @@ export function useComposerSend(input: ComposerSendInput) {
 
         const jevMessage = projectRouteMessage(messageTextForSend);
 
+        const loadedSettings = appAtomRegistry.get(
+          serverEnvironment.settingsValueAtom(environmentId),
+        );
+
+        const settings = loadedSettings ?? DEFAULT_SERVER_SETTINGS;
+        // Before settings load, ask anyway: the server answers "disabled" when routing is off.
+        const routingEnabled = loadedSettings?.projectRouting.enabled ?? true;
+
         let routeResult: Awaited<ReturnType<typeof requestRoute>> | null = null;
 
         if (
           jevMessage !== null &&
           shouldAskJev({
             choice,
-            serverRoutingEnabled:
-              appAtomRegistry.get(serverEnvironment.settingsValueAtom(environmentId))
-                ?.projectRouting.enabled === true,
+            serverRoutingEnabled: routingEnabled,
+            hasProjects: knownProjectIds.size > 0,
             permitted: appAtomRegistry.get(projectEnvironment.route.permissionAtom(environmentId)),
             message: jevMessage,
           })
@@ -1453,45 +1461,43 @@ export function useComposerSend(input: ComposerSendInput) {
         const routePlan = planFirstSend({
           choice,
           routeResult,
+          routingEnabled,
           knownProjectIds,
-          fallbackProjectId: readFallbackProjectId(environmentId),
         });
 
-        if (routePlan.kind === "projects") {
-          const settings =
-            appAtomRegistry.get(serverEnvironment.settingsValueAtom(environmentId)) ??
-            DEFAULT_SERVER_SETTINGS;
+        switch (routePlan.kind) {
+          case "project": {
+            const { target } = routePlan;
 
-          const managedPolicy =
-            readEnvironmentPresentation(environmentId)?.serverConfig?.managedPolicy;
-
-          const supportedRuntimeModes = providerInstanceEntries.find(
-            (entry) => entry.instanceId === ctxSelectedModelSelection.instanceId,
-          )?.snapshot.supportedRuntimeModes;
-
-          const [firstTarget, ...otherTargets] = routePlan.targets.map((target) =>
-            withCodingConfirmation(settings, {
+            projectSendTarget = withCodingConfirmation(settings, {
               ...target,
               runtimeMode: projectThreadRuntimeMode({
                 settings,
                 projectId: target.projectId,
-                supportedRuntimeModes,
-                managedPolicy,
+                supportedRuntimeModes: providerInstanceEntries.find(
+                  (entry) => entry.instanceId === ctxSelectedModelSelection.instanceId,
+                )?.snapshot.supportedRuntimeModes,
+                managedPolicy:
+                  readEnvironmentPresentation(environmentId)?.serverConfig?.managedPolicy,
               }),
-            }),
-          );
+            });
+            break;
+          }
 
-          projectSendTargets = [firstTarget!, ...otherTargets];
-          projectSendNotice = routePlan.notice;
-        } else {
-          projectRouteNotice = routePlan.notice;
+          case "noMatch":
+            withFirstSendRoute = withProjectRouteNoMatch;
+            break;
+
+          case "skipped":
+            projectRouteNotice = routePlan.notice;
+            break;
         }
       }
 
       if (
         isCurrentRouteThread() &&
         multipleModelSelections === null &&
-        projectSendTargets === null &&
+        projectSendTarget === null &&
         shouldDockDraftHeroForSubmission({ isDraftHeroState, activeThreadKey, submissionIntent }) &&
         activeThreadKey
       ) {
@@ -1524,8 +1530,6 @@ export function useComposerSend(input: ComposerSendInput) {
 
         return;
       }
-
-      if (projectRouteNotice !== null) notifyProjectRouteNotice(projectRouteNotice, null);
 
       if (
         !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope) ||
@@ -1784,11 +1788,10 @@ export function useComposerSend(input: ComposerSendInput) {
         ctxSelectedModelSelection.options,
       );
 
-      if (projectSendTargets !== null) {
-        await sendToProjects({
+      if (projectSendTarget !== null) {
+        await sendToProject({
           threadId: threadIdForSend,
-          targets: projectSendTargets,
-          notice: projectSendNotice,
+          target: projectSendTarget,
           modelSelection: threadCreateModelSelection,
           messageText: outgoingMessageText,
           sendSnapshot,
@@ -1825,6 +1828,7 @@ export function useComposerSend(input: ComposerSendInput) {
       }
 
       const optimisticAttachments = optimisticMessageAttachments(composerAttachmentsSnapshot);
+      const optimisticContext = withFirstSendRoute(outgoingMessageContext);
 
       if (!shouldQueueBehindActiveRun) {
         anchorNewTurn(
@@ -1838,7 +1842,7 @@ export function useComposerSend(input: ComposerSendInput) {
         role: "user",
         text: outgoingMessageText,
         ...(optimisticAttachments.length > 0 && { attachments: optimisticAttachments }),
-        ...(outgoingMessageContext !== undefined && { context: outgoingMessageContext }),
+        ...(optimisticContext !== undefined && { context: optimisticContext }),
         runId: null,
         createdAt: messageCreatedAt,
         updatedAt: messageCreatedAt,
@@ -1860,6 +1864,8 @@ export function useComposerSend(input: ComposerSendInput) {
 
       setOptimisticUserMessages((existing) => [...existing, optimisticMessage]);
       setThreadError(threadIdForSend, null);
+
+      if (projectRouteNotice !== null) notifyProjectRouteNotice(projectRouteNotice, navigate);
 
       if (expiredTerminalContextCount > 0) {
         const toastCopy = buildExpiredTerminalContextToastCopy(
@@ -2011,8 +2017,10 @@ export function useComposerSend(input: ComposerSendInput) {
               attachments: turnAttachmentsResult.value,
               ...withMessageContext({
                 text: outgoingMessageText,
-                context: buildOutgoingMessageContext(
-                  boundAttachmentIds(turnAttachmentsResult.value, composerAttachmentsSnapshot),
+                context: withFirstSendRoute(
+                  buildOutgoingMessageContext(
+                    boundAttachmentIds(turnAttachmentsResult.value, composerAttachmentsSnapshot),
+                  ),
                 ),
               }),
             },
@@ -2250,13 +2258,13 @@ export function useComposerSend(input: ComposerSendInput) {
                         ? { [COMPOSER_CONTEXT_CLIPBOARD_MIME]: failedFragment }
                         : undefined,
                       { requireHtml: failedFragment !== null },
-                    ).catch((error: unknown) => {
+                    ).catch((cause: unknown) => {
                       toastManager.add(
                         stackedThreadToast({
                           type: "error",
                           title:
-                            error instanceof Error
-                              ? error.message
+                            cause instanceof Error
+                              ? cause.message
                               : m(msg("Failed to copy failed message to the clipboard.")),
                         }),
                       );

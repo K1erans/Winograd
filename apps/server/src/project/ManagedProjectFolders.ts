@@ -7,6 +7,7 @@ import {
   type ThreadId,
   VcsProcessSpawnError,
 } from "@t3tools/contracts";
+import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { foldLatinDiacritics, newProjectFolderName } from "@t3tools/shared/path";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -22,6 +23,7 @@ import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import type * as Types from "effect/Types";
 
 import * as ServerConfig from "../config.ts";
 import * as GitWorkflow from "../git/GitWorkflowService.ts";
@@ -65,12 +67,15 @@ export class ScratchProjectError extends Schema.TaggedError<ScratchProjectError>
   },
 ) {
   override get message(): string {
-    return "Failed to create the project for threads without a project.";
+    return "Failed to create the Chats project.";
   }
 }
 
-/** Where No project threads keep their folders, whether or not this T3 home allows them. */
-export const scratchFolderRoot = (baseDir: string, path: Path.Path) =>
+/** Where chats keep their folders, whether or not this T3 home allows them. */
+export const chatsFolderRoot = (baseDir: string, path: Path.Path) => path.resolve(baseDir, "chats");
+
+/** Where chats kept their folders before they moved to `chatsFolderRoot`. */
+export const legacyScratchFolderRoot = (baseDir: string, path: Path.Path) =>
   path.resolve(baseDir, "scratch");
 
 export type ScratchError = ScratchUnavailableError | ScratchFolderError | ScratchProjectError;
@@ -109,7 +114,10 @@ export class NamedProjectCreateError extends Schema.TaggedError<NamedProjectCrea
   }
 }
 
-export type NamedProjectError = NamedProjectFolderError | NamedProjectCreateError;
+export type NamedProjectError =
+  | NamedProjectFolderError
+  | NamedProjectCreateError
+  | ProjectService.ProjectInvalidError;
 
 export class ManagedProjectFolders extends Context.Service<
   ManagedProjectFolders,
@@ -123,10 +131,14 @@ export class ManagedProjectFolders extends Context.Service<
       readonly text: string;
     }) => Effect.Effect<Option.Option<string>, ScratchFolderError>;
     readonly namedProjectsRoot: string;
-    /** Removes failed/cancelled creations' folders only while no project owns them. */
+    /**
+     * Removes failed/cancelled creations' folders only while no project owns them. A sub-project's
+     * folder goes inside its parent's, hidden from the parent's Git.
+     */
     readonly createNamedProject: (input: {
       readonly name: string;
       readonly scripts?: readonly ProjectScript[];
+      readonly parentProjectId?: ProjectId;
     }) => Effect.Effect<
       {
         readonly projectId: ProjectId;
@@ -243,6 +255,7 @@ const make = Effect.gen(function* () {
   const git = yield* GitVcsDriver.GitVcsDriver;
   const projects = yield* ProjectService.ProjectService;
   const random = yield* SecureRandom.SecureRandom;
+  const excludeLocks = yield* KeyedLock.make<string>();
 
   // Non-recursive mkdir atomically claims a name; racers move on after AlreadyExists.
   const claimFreeFolder = Effect.fnUntraced(function* <E>(
@@ -271,7 +284,7 @@ const make = Effect.gen(function* () {
       Effect.flatMap(
         (repositoryRoot): Effect.Effect<Result.Result<string, ScratchUnavailableError>> => {
           if (repositoryRoot === null) {
-            return Effect.succeed(Result.succeed(scratchFolderRoot(config.baseDir, path)));
+            return Effect.succeed(Result.succeed(chatsFolderRoot(config.baseDir, path)));
           }
 
           const unavailable = new ScratchUnavailableError({
@@ -296,7 +309,7 @@ const make = Effect.gen(function* () {
     Effect.onInterrupt(() => invalidate),
   );
 
-  // A symlinked scratch folder lets the No project live at either the link or its target.
+  // A symlinked chats folder lets the Chats project live at either the link or its target.
   const scratchProjectRoot = (root: string) =>
     fileSystem.realPath(root).pipe(
       Effect.flatMap((target) =>
@@ -336,7 +349,7 @@ const make = Effect.gen(function* () {
         .bootstrap({
           commandId: CommandId.make(`scratch-project:${id}`),
           projectId: ProjectId.make(id),
-          title: "No project",
+          title: "Chats",
           workspaceRoot,
         })
         .pipe(
@@ -422,14 +435,15 @@ const make = Effect.gen(function* () {
 
   const claimNamedFolder = Effect.fn("ManagedProjectFolders.claimNamedFolder")(function* (
     name: string,
+    root: string,
   ) {
-    yield* fileSystem
-      .makeDirectory(namedProjectsRoot, { recursive: true })
-      .pipe(
-        Effect.mapError(
-          (cause) => new NamedProjectFolderError({ folder: namedProjectsRoot, cause }),
-        ),
-      );
+    // A parent's folder that is gone stays gone; the claim below then fails.
+    if (root === namedProjectsRoot) {
+      yield* fileSystem
+        .makeDirectory(root, { recursive: true })
+        .pipe(Effect.mapError((cause) => new NamedProjectFolderError({ folder: root, cause })));
+    }
+
     const folderName = newProjectFolderName(name);
 
     const claimed = yield* claimFreeFolder(
@@ -437,12 +451,7 @@ const make = Effect.gen(function* () {
         Effect.succeed(
           attempt > MAX_NAMED_FOLDER_ATTEMPTS
             ? Option.none()
-            : Option.some(
-                path.join(
-                  namedProjectsRoot,
-                  attempt === 1 ? folderName : `${folderName}-${attempt}`,
-                ),
-              ),
+            : Option.some(path.join(root, attempt === 1 ? folderName : `${folderName}-${attempt}`)),
         ),
       (folder, cause) => new NamedProjectFolderError({ folder, cause }),
     );
@@ -450,9 +459,58 @@ const make = Effect.gen(function* () {
     if (Option.isSome(claimed)) return claimed.value;
 
     return yield* new NamedProjectFolderError({
-      folder: path.join(namedProjectsRoot, folderName),
+      folder: path.join(root, folderName),
       cause: `Every folder name for "${folderName}" is taken.`,
     });
+  });
+
+  // Written to the repository's own exclude file, never to an ignore file someone commits.
+  const hideFromParentGit = Effect.fn("ManagedProjectFolders.hideFromParentGit")(function* (
+    parentRoot: string,
+    folder: string,
+  ) {
+    const resolved = yield* git.execute({
+      operation: "ManagedProjectFolders.excludeFile",
+      cwd: parentRoot,
+      args: [
+        "rev-parse",
+        "--path-format=absolute",
+        "--show-toplevel",
+        "--git-path",
+        "info/exclude",
+      ],
+      allowNonZeroExit: true,
+      timeoutMs: 10_000,
+    });
+
+    const [topLevel, exclude] = resolved.stdout.trim().split(/\r?\n/);
+
+    if (resolved.exitCode !== 0 || topLevel === undefined || exclude === undefined) return;
+
+    const relative = path.relative(
+      yield* fileSystem.realPath(topLevel),
+      yield* fileSystem.realPath(folder),
+    );
+
+    if (relative === "" || relative.startsWith("..") || path.isAbsolute(relative)) return;
+    const line = `/${relative.split(path.sep).join("/")}/`;
+
+    // Sub-projects created at once under one parent would otherwise overwrite each other's line.
+    yield* excludeLocks.withLock(
+      path.resolve(exclude),
+      Effect.gen(function* () {
+        const existing = yield* fileSystem
+          .readFileString(exclude)
+          .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed("")));
+
+        if (existing.split(/\r?\n/).some((entry) => entry.trim() === line)) return;
+        yield* fileSystem.makeDirectory(path.dirname(exclude), { recursive: true });
+        yield* fileSystem.writeFileString(
+          exclude,
+          `${existing}${existing === "" || existing.endsWith("\n") ? "" : "\n"}${line}\n`,
+        );
+      }),
+    );
   });
 
   const scaffoldRepository = Effect.fn("ManagedProjectFolders.scaffoldRepository")(function* (
@@ -501,58 +559,105 @@ const make = Effect.gen(function* () {
       );
   });
 
+  // Refused before any folder is claimed, so a refusal (or a crash) leaves nothing inside the
+  // parent. create checks again under its lock, for a parent that changes meanwhile.
+  const parentFor = Effect.fn("ManagedProjectFolders.parentFor")(function* (
+    projectId: ProjectId,
+    title: string,
+    parentId: ProjectId,
+  ) {
+    const parent = Option.getOrUndefined(
+      yield* projects
+        .getById(parentId)
+        .pipe(
+          Effect.mapError(
+            (cause) => new NamedProjectCreateError({ workspaceRoot: namedProjectsRoot, cause }),
+          ),
+        ),
+    );
+
+    const refusal = ProjectService.parentRefusal(
+      title,
+      parentId,
+      parent,
+      yield* isScratchProject(parentId),
+    );
+
+    if (refusal !== undefined) {
+      return yield* new ProjectService.ProjectInvalidError({ projectId, detail: refusal });
+    }
+
+    return parent;
+  });
+
   const createNamedProject: ManagedProjectFolders["Service"]["createNamedProject"] = Effect.fn(
     "ManagedProjectFolders.createNamedProject",
   )(function* (input) {
-    const workspaceRoot = yield* claimNamedFolder(input.name);
+    const projectId = ProjectId.make(
+      yield* random
+        .uuidV4()
+        .pipe(
+          Effect.mapError(
+            (cause) => new NamedProjectCreateError({ workspaceRoot: namedProjectsRoot, cause }),
+          ),
+        ),
+    );
+
+    const parent =
+      input.parentProjectId === undefined
+        ? undefined
+        : yield* parentFor(projectId, input.name, input.parentProjectId);
+
+    const workspaceRoot = yield* claimNamedFolder(
+      input.name,
+      parent?.workspaceRoot ?? namedProjectsRoot,
+    );
 
     const removeFolder = fileSystem
       .remove(workspaceRoot, { recursive: true })
       .pipe(Effect.ignoreCause);
 
-    const prepared = yield* Effect.all([
-      scaffoldRepository(workspaceRoot, input.name).pipe(
-        Effect.mapError((cause) => new NamedProjectFolderError({ folder: workspaceRoot, cause })),
+    const commitError = yield* scaffoldRepository(workspaceRoot, input.name).pipe(
+      Effect.mapError((cause) => new NamedProjectFolderError({ folder: workspaceRoot, cause })),
+      Effect.onExit((exit) => (Exit.isSuccess(exit) ? Effect.void : removeFolder)),
+    );
+
+    const createInput: Types.Mutable<ProjectService.ProjectCreateInput> = {
+      commandId: CommandId.make(`named-project:${projectId}`),
+      projectId,
+      title: input.name,
+      workspaceRoot,
+    };
+
+    if (input.scripts !== undefined) createInput.scripts = input.scripts;
+
+    if (input.parentProjectId !== undefined) createInput.parentProjectId = input.parentProjectId;
+
+    const project = yield* projects.create(createInput).pipe(
+      // Re-check ownership (deleted projects included) before removing the folder; interruption after commit can leave an owner.
+      Effect.onExit((exit) =>
+        Exit.isSuccess(exit) ||
+        Option.exists(Cause.findErrorOption(exit.cause), (error) =>
+          Predicate.isTagged(error, "ProjectConflictError"),
+        )
+          ? Effect.void
+          : projects.getByWorkspaceRoot(workspaceRoot, { includeDeleted: true }).pipe(
+              Effect.flatMap((owner) => (Option.isNone(owner) ? removeFolder : Effect.void)),
+              Effect.ignoreCause,
+            ),
       ),
-      random
-        .uuidV4()
-        .pipe(Effect.mapError((cause) => new NamedProjectCreateError({ workspaceRoot, cause }))),
-    ]).pipe(Effect.onExit((exit) => (Exit.isSuccess(exit) ? Effect.void : removeFolder)));
+      Effect.mapError((cause) =>
+        Predicate.isTagged(cause, "ProjectInvalidError")
+          ? cause
+          : new NamedProjectCreateError({ workspaceRoot, cause }),
+      ),
+    );
 
-    const [commitError, id] = prepared;
-
-    const project = yield* projects
-      .create(
-        input.scripts === undefined
-          ? {
-              commandId: CommandId.make(`named-project:${id}`),
-              projectId: ProjectId.make(id),
-              title: input.name,
-              workspaceRoot,
-            }
-          : {
-              commandId: CommandId.make(`named-project:${id}`),
-              projectId: ProjectId.make(id),
-              title: input.name,
-              workspaceRoot,
-              scripts: input.scripts,
-            },
-      )
-      .pipe(
-        // Re-check ownership (deleted projects included) before removing the folder; interruption after commit can leave an owner.
-        Effect.onExit((exit) =>
-          Exit.isSuccess(exit) ||
-          Option.exists(Cause.findErrorOption(exit.cause), (error) =>
-            Predicate.isTagged(error, "ProjectConflictError"),
-          )
-            ? Effect.void
-            : projects.getByWorkspaceRoot(workspaceRoot, { includeDeleted: true }).pipe(
-                Effect.flatMap((owner) => (Option.isNone(owner) ? removeFolder : Effect.void)),
-                Effect.ignoreCause,
-              ),
-        ),
-        Effect.mapError((cause) => new NamedProjectCreateError({ workspaceRoot, cause })),
+    if (parent !== undefined) {
+      yield* hideFromParentGit(parent.workspaceRoot, workspaceRoot).pipe(
+        Effect.ignoreCause({ log: true }),
       );
+    }
 
     return commitError === undefined
       ? { projectId: project.id, workspaceRoot }

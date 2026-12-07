@@ -11,7 +11,7 @@ import * as Schema from "effect/Schema";
 
 export const JEV_MODEL = "jev-latest";
 
-const SYSTEM_ONE_URL = "https://api.typesafe.ai/v1/systemone";
+export const SYSTEM_ONE_URL = "https://api.typesafe.ai/v1/systemone";
 
 const MODULE = "TypeSafeDecisionModel";
 
@@ -34,9 +34,8 @@ const aiError = (reason: AiError.AiErrorReason) =>
   AiError.make({ module: MODULE, method: "decide", reason });
 
 // Reasons never carry the request, its headers, the key, or the response body: all of them reach logs.
-const transportError = aiError(
-  new AiError.NetworkError({ reason: "TransportError", method: "POST", url: SYSTEM_ONE_URL }),
-);
+const transportError = (url: string) =>
+  aiError(new AiError.NetworkError({ reason: "TransportError", method: "POST", url }));
 
 const unreadableResponse = aiError(
   new AiError.InvalidResponseError({
@@ -48,6 +47,7 @@ const unreadableResponse = aiError(
 export const make = Effect.fn("TypeSafeDecisionModel.make")(function* (options: {
   readonly apiKey: Redacted.Redacted<string>;
   readonly model: string;
+  readonly url: string;
 }) {
   const http = yield* HttpClient.HttpClient;
 
@@ -69,7 +69,7 @@ export const make = Effect.fn("TypeSafeDecisionModel.make")(function* (options: 
         questions[key] = { type: "noul", instructions: decision.instructions };
       }
 
-      const request = HttpClientRequest.post(SYSTEM_ONE_URL).pipe(
+      const request = HttpClientRequest.post(options.url).pipe(
         HttpClientRequest.bearerToken(Redacted.value(options.apiKey)),
         HttpClientRequest.acceptJson,
         HttpClientRequest.bodyJsonUnsafe({ model: options.model, state, questions }),
@@ -79,7 +79,7 @@ export const make = Effect.fn("TypeSafeDecisionModel.make")(function* (options: 
         // A redirect could carry the key to another origin.
         Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
         Effect.provideService(HttpClient.TracerPropagationEnabled, false),
-        Effect.mapError(() => transportError),
+        Effect.mapError(() => transportError(options.url)),
       );
 
       if (response.status < 200 || response.status >= 300) {

@@ -354,6 +354,8 @@ export const OrchestrationMessageContext = Schema.Struct({
   version: Schema.Literal(1),
   guest: Schema.optional(GuestMessageAttribution),
   projectRoute: Schema.optional(ProjectRouteAttribution),
+  /** On a chat's first message when Auto asked Jev and no project matched. Clients offer to make it a project. */
+  projectRouteNoMatch: Schema.optional(Schema.Literal(true)),
   records: Schema.Array(Schema.Unknown)
     .check(
       Schema.isMaxLength(COMPOSER_CONTEXT_MAX_RECORDS),

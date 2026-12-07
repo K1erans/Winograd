@@ -59,7 +59,7 @@ export function compactMenuBranchLabel(branch: string): string {
 }
 
 /**
- * A No project chat's folder is no repository and has no scripts, so its thread offers no git,
+ * A chat's folder is no repository and has no scripts, so its thread offers no git,
  * review or terminal; its files stay. Read from the thread's current project, so a chat turned
  * into a project gets them back.
  */

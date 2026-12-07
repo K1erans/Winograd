@@ -162,7 +162,7 @@ it.effect("reads a collected reference again once it is invalidated", () =>
       Effect.succeed({
         sourceControlHosts: hosts,
         cloudSpeechCredentials: { openai: source("voice#key"), xai: "", openrouter: "" },
-        projectRouting: { enabled: true, apiKey: source("routing#key") },
+        projectRouting: { enabled: true, apiKey: source("routing#key"), lookbackDays: 30 },
         usageLimitSources,
         textGenerators: {},
         easDeviceHosts,

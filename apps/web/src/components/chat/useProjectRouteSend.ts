@@ -1,4 +1,4 @@
-import { msg, part, plural } from "gt-react";
+import { msg } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m } from "~/i18n/messages";
 import {
@@ -10,7 +10,6 @@ import {
   type RuntimeMode,
   type ThreadId,
 } from "@t3tools/contracts";
-import { selectProjectGroupingSettings } from "@t3tools/client-runtime/state/project-grouping";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   type ProjectRouteNotice,
@@ -33,9 +32,6 @@ import type { ComposerHandleRef } from "../../composerHandleContext";
 import { releaseDraftAttachments } from "../../lib/attachmentUploadQueue";
 import type { buildMessageContext } from "../../lib/composerContextRecords";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
-import { getClientSettings } from "../../hooks/useSettings";
-import { readLastUsedProjectKey, resolveDefaultProjectRef } from "../../hooks/useHandleNewThread";
-import { useUiStateStore } from "../../uiStateStore";
 import { readProject, readProjects } from "../../state/entities";
 import { projectEnvironment } from "../../state/projects";
 import { threadEnvironment } from "../../state/threads";
@@ -70,43 +66,46 @@ export function isRoutableProject(project: EnvironmentProject, environmentId: En
   );
 }
 
-function routableProjects(environmentId: EnvironmentId) {
-  return readProjects().filter((project) => isRoutableProject(project, environmentId));
-}
-
 export function knownRoutableProjectIds(environmentId: EnvironmentId): Set<ProjectId> {
-  return new Set(routableProjects(environmentId).map((project) => project.id));
-}
-
-/** The project a New click would have chosen in this environment: the last used, else the first in sidebar order. */
-export function readFallbackProjectId(environmentId: EnvironmentId): ProjectId | null {
-  return (
-    resolveDefaultProjectRef(
-      routableProjects(environmentId),
-      useUiStateStore.getState().projectOrder,
-      readLastUsedProjectKey(),
-      true,
-      selectProjectGroupingSettings(getClientSettings()),
-    )?.projectId ?? null
+  return new Set(
+    readProjects()
+      .filter((project) => isRoutableProject(project, environmentId))
+      .map((project) => project.id),
   );
 }
 
 const NOTICE_DESCRIPTIONS = {
+  disabled: msg(
+    "Auto-routing isn't set up. Turn on Jev in Settings → Chat to route new chats to a project.",
+  ),
   missingKey: msg("Add a TypeSafe API key in Settings → Chat to route chats with Jev."),
   keyRejected: msg("TypeSafe rejected the API key. Check it in Settings → Chat."),
   unavailable: msg("Jev couldn't pick a project in time."),
 } satisfies Record<ProjectRouteNotice, string>;
 
-/** Why Jev did not decide: the message went to a chat, or to the project named by `startedIn`. */
-export function notifyProjectRouteNotice(notice: ProjectRouteNotice, startedIn: string | null) {
-  toastManager.add(
+/** Why an Auto send went out as a chat. A cause the user can fix links to the routing setting. */
+export function notifyProjectRouteNotice(
+  notice: ProjectRouteNotice,
+  navigate: ReturnType<typeof useNavigate>,
+) {
+  const toastId = toastManager.add(
     stackedThreadToast({
       type: "info",
-      title:
-        startedIn === null
-          ? m(msg("Sent as a chat"))
-          : m(msg`Started in ${{ project: startedIn }}`),
+      title: m(msg("Sent as a chat")),
       description: m(NOTICE_DESCRIPTIONS[notice]),
+      ...(notice !== "unavailable" && {
+        actionProps: {
+          children: m(msg("Open settings")),
+          onClick: () => {
+            toastManager.close(toastId);
+            void navigate({
+              to: "/settings/chat",
+              hash: "project-routing",
+              hashScrollIntoView: false,
+            });
+          },
+        },
+      }),
     }),
   );
 }
@@ -130,9 +129,9 @@ interface ProjectRouteSendInput {
 }
 
 /**
- * Asks Jev which projects a New chat's first message is about, and starts that message as a
- * thread in each of them. A failed question is a chat, never a lost message; when every start
- * fails the prompt comes back like a failed multiple-model send.
+ * Asks Jev which project a New chat's first message is about, and starts that message as a
+ * thread there. A failed question is a chat, never a lost message; a failed start brings the
+ * prompt back like a failed multiple-model send.
  */
 export function useProjectRouteSend(input: ProjectRouteSendInput) {
   const {
@@ -173,10 +172,9 @@ export function useProjectRouteSend(input: ProjectRouteSendInput) {
       : { matches: [], skipped: "unavailable" };
   };
 
-  const sendToProjects = async ({
+  const sendToProject = async ({
     threadId,
-    targets,
-    notice,
+    target,
     modelSelection,
     messageText,
     sendSnapshot,
@@ -189,10 +187,7 @@ export function useProjectRouteSend(input: ProjectRouteSendInput) {
     draftChangedDuringPreparation,
   }: {
     readonly threadId: ThreadId;
-    /** Best first; the first one opens. */
-    readonly targets: readonly [ProjectSendTarget, ...ProjectSendTarget[]];
-    /** Why Jev did not decide, reported once a thread started. */
-    readonly notice: ProjectRouteNotice | null;
+    readonly target: ProjectSendTarget;
     readonly modelSelection: ModelSelection;
     readonly messageText: string;
     readonly sendSnapshot: ComposerSendSnapshot;
@@ -208,8 +203,7 @@ export function useProjectRouteSend(input: ProjectRouteSendInput) {
     readonly draftChangedDuringPreparation: () => boolean;
   }) => {
     const { attachments: attachmentsSnapshot } = sendSnapshot;
-    const [primary] = targets;
-    const startedThreadIds = new Map<ProjectId, ThreadId>();
+    let sent = false;
     let clearedDraft = false;
     let canRestoreDraft = () => false;
 
@@ -221,8 +215,6 @@ export function useProjectRouteSend(input: ProjectRouteSendInput) {
             params: buildThreadRouteParams(scopeThreadRef(environmentId, startedThreadId)),
           })
         : Promise.resolve();
-
-    const navigations: Promise<unknown>[] = [];
 
     const sendResult = await settlePromise(async () => {
       const attachments = await attachmentsPromise;
@@ -260,125 +252,78 @@ export function useProjectRouteSend(input: ProjectRouteSendInput) {
           clearedDraftSnapshot;
       setThreadError(threadId, null);
 
-      await Promise.all(
-        targets.map(async (target) => {
-          const projectTitle =
-            readProject(scopeProjectRef(environmentId, target.projectId))?.title ??
-            m(msg("this project"));
+      const projectTitle =
+        readProject(scopeProjectRef(environmentId, target.projectId))?.title ??
+        m(msg("this project"));
 
-          const used: ThreadId[] = [];
+      const used: ThreadId[] = [];
 
-          const started = await startFanoutThread({
-            retryKey: JSON.stringify([
-              "project-route",
-              routeThreadKey,
-              target.projectId,
-              messageText,
-              // Context IDs survive draft restoration and attachment re-uploads.
-              context?.records.map((record) => record.contextId) ?? [],
-            ]),
-            model: projectTitle,
-            failureTitle: m(msg`Could not start in ${{ project: projectTitle }}`),
-            uncertainSubmissions: uncertainSubmissionsRef.current,
-            start: (targetThreadId) => {
-              used.push(targetThreadId);
+      const started = await startFanoutThread({
+        retryKey: JSON.stringify([
+          "project-route",
+          routeThreadKey,
+          target.projectId,
+          messageText,
+          // Context IDs survive draft restoration and attachment re-uploads.
+          context?.records.map((record) => record.contextId) ?? [],
+        ]),
+        model: projectTitle,
+        failureTitle: m(msg`Could not start in ${{ project: projectTitle }}`),
+        uncertainSubmissions: uncertainSubmissionsRef.current,
+        start: (targetThreadId) => {
+          used.push(targetThreadId);
 
-              return startThreadTurn({
-                environmentId,
-                input: {
-                  threadId: targetThreadId,
-                  message: {
-                    messageId: newMessageId(),
-                    role: "user",
-                    attachments,
-                    ...withMessageContext({
-                      text: messageText,
-                      context:
-                        target.route.kind === "jev"
-                          ? withProjectRoute(context, target.route.score)
-                          : context,
-                    }),
-                  },
+          return startThreadTurn({
+            environmentId,
+            input: {
+              threadId: targetThreadId,
+              message: {
+                messageId: newMessageId(),
+                role: "user",
+                attachments,
+                ...withMessageContext({
+                  text: messageText,
+                  context:
+                    target.route.kind === "jev"
+                      ? withProjectRoute(context, target.route.score)
+                      : context,
+                }),
+              },
+              modelSelection,
+              titleSeed: title,
+              runtimeMode: target.runtimeMode,
+              interactionMode: DEFAULT_INTERACTION_MODE,
+              codingConfirmation: target.codingConfirmation,
+              bootstrap: {
+                createThread: {
+                  projectId: target.projectId,
+                  title,
                   modelSelection,
-                  titleSeed: title,
                   runtimeMode: target.runtimeMode,
                   interactionMode: DEFAULT_INTERACTION_MODE,
-                  codingConfirmation: target.codingConfirmation,
-                  bootstrap: {
-                    createThread: {
-                      projectId: target.projectId,
-                      title,
-                      modelSelection,
-                      runtimeMode: target.runtimeMode,
-                      interactionMode: DEFAULT_INTERACTION_MODE,
-                      branch: null,
-                      worktreePath: null,
-                      createdAt,
-                    },
-                  },
+                  branch: null,
+                  worktreePath: null,
                   createdAt,
                 },
-              });
+              },
+              createdAt,
             },
-            openThread: (openedThreadId) => void openStartedThread(openedThreadId),
           });
+        },
+        openThread: (openedThreadId) => void openStartedThread(openedThreadId),
+      });
 
-          const usedThreadId = used.at(-1);
+      const startedThreadId = used.at(-1);
 
-          if (!started || usedThreadId === undefined) return;
-          startedThreadIds.set(target.projectId, usedThreadId);
-
-          if (target === primary) navigations.push(openStartedThread(usedThreadId));
-        }),
-      );
-
-      if (startedThreadIds.size === 0) return;
-
-      const bestStarted = targets.flatMap((target) => startedThreadIds.get(target.projectId) ?? []);
-
-      if (navigations.length === 0 && bestStarted[0]) {
-        navigations.push(openStartedThread(bestStarted[0]));
-      }
-
-      const alsoStarted =
-        primary.route.kind !== "jev"
-          ? 0
-          : startedThreadIds.size - (startedThreadIds.has(primary.projectId) ? 1 : 0);
-
-      if (notice !== null) {
-        const startedProject = targets.find((target) => startedThreadIds.has(target.projectId));
-
-        notifyProjectRouteNotice(
-          notice,
-          readProject(
-            scopeProjectRef(environmentId, startedProject?.projectId ?? primary.projectId),
-          )?.title ?? m(msg("this project")),
-        );
-      }
-
-      if (alsoStarted > 0) {
-        toastManager.add(
-          stackedThreadToast({
-            type: "success",
-            title: m(
-              msg`${plural(
-                { count: alsoStarted },
-                {
-                  one: part`Jev also started it in ${{ count: alsoStarted }} other project`,
-                  other: part`Jev also started it in ${{ count: alsoStarted }} other projects`,
-                },
-              )}`,
-            ),
-          }),
-        );
-      }
+      if (!started || startedThreadId === undefined) return;
+      sent = true;
 
       if (usesAttachmentUploads) releaseDraftAttachments(attachmentsSnapshot);
       void recordPromptSent(environmentId);
 
       // The empty New chat draft has nothing left to hold; leaving it only after the route moved
       // on keeps the draft route from seeing its session vanish.
-      await Promise.allSettled(navigations);
+      await Promise.allSettled([openStartedThread(startedThreadId)]);
 
       if (
         draftId &&
@@ -400,7 +345,7 @@ export function useProjectRouteSend(input: ProjectRouteSendInput) {
       );
     }
 
-    if ((failed || startedThreadIds.size === 0) && clearedDraft) {
+    if ((failed || !sent) && clearedDraft) {
       const restoreFailedDraft = () => {
         restoreComposerDraft(composerDraftTarget, sendSnapshot);
 
@@ -466,5 +411,5 @@ export function useProjectRouteSend(input: ProjectRouteSendInput) {
     resetLocalDispatch();
   };
 
-  return { requestRoute, sendToProjects };
+  return { requestRoute, sendToProject };
 }

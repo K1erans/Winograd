@@ -985,7 +985,7 @@ export function rememberCheckoutIsRepo(
   sessionCheckoutIsRepo.set(checkoutIsRepoKey(environmentId, cwd), isRepo);
 }
 
-/** Until a checkout's status is known, every project but No project is assumed a repository. */
+/** Until a checkout's status is known, every project but Chats is assumed a repository. */
 export function recallCheckoutIsRepo(
   environmentId: EnvironmentId,
   cwd: string | null,
@@ -1637,7 +1637,7 @@ export function planComposerTurn(input: {
   readonly projectIsGitRepo: boolean;
   /** For such a plain folder: the branch its repositories start from where they have it. */
   readonly plainProjectBaseBranch?: string | undefined;
-  /** The server launches a No project worktree request at its root, so it needs no base. */
+  /** The server launches a Chats worktree request at its root, so it needs no base. */
   readonly isScratchProject: boolean;
   readonly resumeCompactionTokens: number | null;
   readonly keepFullHistory: boolean;

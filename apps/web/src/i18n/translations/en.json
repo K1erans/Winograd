@@ -3317,7 +3317,7 @@
   "16fdda75ed209332": "The environment has no session.",
   "73697a9ce78c8797": "The source environment is not connected.",
   "a4737907fab5726a": "The folder for threads without a project has not reached this device yet. Try again.",
-  "6a34c0d17c259cc9": "No project",
+  "bd0120dfa7e34f57": "Chats",
   "c4b7304c1507325a": [
     [
       "count",
@@ -6056,6 +6056,10 @@
   "7ed26b9d8bbcd20a": "Unicorn",
   "55f0ea2207e185b2": "Octopus",
   "cef63eba7dc7839b": "Seedling",
+  "06b344eafebfe8ff": "Could not move the project",
+  "e09a29a91414c304": "Could not create the sub-project",
+  "d13cfe60eca8e859": ["Created ", ["name"], " without a first commit"],
+  "9415847bb6dca558": [["error"], " The project is in ", ["path"], "."],
   "cac09e9841b2fb51": "Plan preview unavailable.",
   "16a8f79402aa42c5": "ChatGPT sign-in couldn't finish",
   "c1301f048c3acc87": "The environment it was for isn't available on this device.",
@@ -7801,6 +7805,9 @@
   "b80b9f86f2172c46": "All projects",
   "7f1ecb85ce32596b": "Failed to copy branch",
   "373e4ba119612e4e": "Failed to copy thread ID",
+  "fd6ff652d0cefee4": "New sub-project",
+  "5096eac10ef59da5": "Move into…",
+  "7eb5fbb49280942e": ["Move out of ", ["project"]],
   "98fc8937fe327596": "Thread title cannot be empty",
   "44d341907571bd4f": "Failed to rename thread",
   "19180f7cff28da58": "Failed to settle thread",
@@ -8774,8 +8781,6 @@
   "2b0b172fde910204": ["Published to ", ["label"]],
   "0d6e856d1fabda98": "Could not create the project",
   "e1670cb909e66935": ["Created ", ["name"]],
-  "d13cfe60eca8e859": ["Created ", ["name"], " without a first commit"],
-  "9415847bb6dca558": [["error"], " The project is in ", ["path"], "."],
   "6d9a543832f6486a": [["error"], " It will appear in the sidebar once this client catches up."],
   "dbe56be7b21a12d9": "Winograd could not add the project.",
   "fb68ae7ea4686b5e": "Connect the selected environment and try again.",
@@ -9604,11 +9609,9 @@
   "5f99025eb98f010d": "Compact",
   "0a98ade887833d81": "Routing…",
   "95bca19ea267d871": "Auto",
-  "e42e7a3ff8b18a47": "Jev picks the projects this message is about.",
-  "8e781ea8519b7d1b": ["Starts in ", ["project"], ", the project you used last."],
-  "d2be34f7ff37ea9e": "Sends as a chat.",
   "cc7224110eb39c1f": ["Starts in ", ["project"], "."],
   "06b2d30e92dcaf30": "Sends as a chat, without a project.",
+  "d74ee4cb4226b0d4": "Jev picks the best-matching project. Sends as a chat when nothing matches or routing is off.",
   "5b117cbb3317edd6": ["Project: ", ["choice"]],
   "bad8d825cfbc6c4c": "Auto",
   "10365074973908d6": "Voice input failed",
@@ -10107,6 +10110,12 @@
   "893bb44a7b9c9094": "Refresh",
   "9c1ae7fa9c9b2d0d": "Earlier steps are not shown.",
   "19074843c7d134dc": "No transcript yet.",
+  "f53bc5458429cb4b": "Available when this turn finishes.",
+  "11cf0aaa97a51cdd": "No project matched",
+  "3dbd41bfc4bae370": "Jev didn't find a project for this chat. Make it a project to keep its files together.",
+  "47d6ff1f1ce9259b": "Create project",
+  "f11cf0f6b07c914a": "Parent project",
+  "aba9d2a430a66a06": "Top level",
   "8f0642e00e21375f": "Copied local path",
   "fa0f26ad5ff3153c": "Open",
   "732a6d1fcfe899f2": ["Update Winograd server on ", ["environment"], " to enable Open Locally"],
@@ -10805,7 +10814,7 @@
   "2df76011417604dd": "This thread will continue in an empty folder. Its conversation stays here.",
   "9ed416604a3e6a5f": "The conversation stays with the thread. Files stay in their current folder.",
   "6837963e9a802a65": "Current folder",
-  "cf13d3cec58613fb": "No project",
+  "8c832a04815bdfdd": "Chats",
   "7ac4455553fe632a": "Continue",
   "dbdefddd97dbdbac": "Move thread",
   "2eb5dc55455e0d27": "(empty response)",
@@ -11511,22 +11520,12 @@
   "1000b45bd0874a08": "Retry to bring in the repository.",
   "64a465553433ba09": "Remove project",
   "403ea72058c9e917": "Retry",
+  "919b99d959e63548": "Auto-routing isn't set up. Turn on Jev in Settings → Chat to route new chats to a project.",
   "98e18cea6b1ca673": "Add a TypeSafe API key in Settings → Chat to route chats with Jev.",
   "ef29df2c14548787": "TypeSafe rejected the API key. Check it in Settings → Chat.",
   "4327fb0cffa78b24": "Jev couldn't pick a project in time.",
   "f755e2605b70a32a": "Sent as a chat",
-  "97568b8b7e1a9b6f": ["Started in ", ["project"]],
   "b7aca96ff91ae292": ["Could not start in ", ["project"]],
-  "793092b0b1843443": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Jev also started it in ", ["count"], " other project"],
-        "other": ["Jev also started it in ", ["count"], " other projects"]
-      }
-    ]
-  ],
   "0b4734029bbd1829": "The script was deleted, but its keyboard shortcut could not be removed because permission changed.",
   "547d15c444d601ac": "The script was saved, but this connection can no longer change keyboard shortcuts.",
   "a58c31c2faf929f3": "Script not found.",
@@ -13326,6 +13325,156 @@
     "."
   ],
   "f5d986fad54b4670": "Add to PATH",
+  "42c5a8dc5a255fbf": "Untitled chat",
+  "b20aa43079ace353": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Moved ", ["count"], " chat."],
+        "other": ["Moved ", ["count"], " chats."]
+      }
+    ]
+  ],
+  "c19754ef8b3d3f34": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Returned ", ["count"], " chat to Chats."],
+        "other": ["Returned ", ["count"], " chats to Chats."]
+      }
+    ]
+  ],
+  "52915eb425dfe343": [["title"], ": ", ["reason"]],
+  "980e076b0bd7db94": "No parent",
+  "ac9432760aec3a13": "Moved",
+  "516d93109d9925d4": "Can't move now",
+  "dbde18c6980afc12": ["Move ", ["title"], " to…"],
+  "0b35e5e9c31b84be": [["label"], " (with ", ["title"], ")"],
+  "653c3748d0e9e047": "Leave in Chats",
+  "a5b3f2bded960737": "Drop",
+  "9f1253add9482cd2": "Finish accepting",
+  "b476957ad14ae9b1": "Accept",
+  "22908c2631d297ff": "Organize was interrupted while moving these chats.",
+  "73469105a37a4260": "Not moved",
+  "a070d1e5901b64b2": "Back in Chats",
+  "e831ee765d2a1b4d": "Drop a chat here to leave it in Chats.",
+  "f78789b721fa221f": "Organize asks Jev, and chat routing is off. Turn it on to organize your chats.",
+  "6f7f9e4c59dd430c": "Organize needs a TypeSafe API key. Add one to organize your chats.",
+  "bc4ba90590cb82f0": "TypeSafe rejected the API key. Check it, then try again.",
+  "f2dbdbfc714a46fd": "Jev couldn't be reached. Try again later.",
+  "f8e56b5754db9a4e": [
+    "Jev looked at ",
+    ["checked"],
+    " of ",
+    [
+      "total",
+      "plural",
+      {
+        "one": [["total"], " chat"],
+        "other": [["total"], " chats"]
+      }
+    ],
+    " before it stopped."
+  ],
+  "1ea175dcec6004ce": "Jev kept the groups it found before it stopped.",
+  "1657646d72ba5b23": "Run Organize again to look at the rest.",
+  "98681635557f3c14": [
+    [
+      "leftOut",
+      "plural",
+      {
+        "one": ["Jev left out ", ["leftOut"], " older chat."],
+        "other": ["Jev left out ", ["leftOut"], " older chats."]
+      }
+    ],
+    " It looks at ",
+    ["cap"],
+    " chats at most per sweep."
+  ],
+  "b64f5bd4b5944112": "Couldn't load Organize from this server.",
+  "a949a580c966440e": "Check the connection, then open the page again.",
+  "a6bc628f9ea80d00": "Nothing to review right now.",
+  "82b2f17c04fdbe3d": [
+    [
+      "days",
+      "plural",
+      {
+        "one": ["There are no chats in Chats from the last ", ["days"], " day."],
+        "other": ["There are no chats in Chats from the last ", ["days"], " days."]
+      }
+    ]
+  ],
+  "5696e9a1e381566c": [
+    "Jev will look at ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " chat"],
+        "other": [["count"], " chats"]
+      }
+    ],
+    " from the last ",
+    [
+      "days",
+      "plural",
+      {
+        "one": [["days"], " day"],
+        "other": [["days"], " days"]
+      }
+    ],
+    ". It sees their titles and first messages."
+  ],
+  "254045366b922728": [
+    [
+      "leftOut",
+      "plural",
+      {
+        "one": [["leftOut"], " older chat is left out."],
+        "other": [["leftOut"], " older chats are left out."]
+      }
+    ]
+  ],
+  "8e72fce30535e8b8": "Start",
+  "651f00a4fc78fdf3": [
+    "Looked at ",
+    ["checked"],
+    " of ",
+    [
+      "total",
+      "plural",
+      {
+        "one": [["total"], " chat"],
+        "other": [["total"], " chats"]
+      }
+    ]
+  ],
+  "851b67fa646cfd66": "Chat routing settings",
+  "f54270d7de4b9eca": "Jev proposes moving your chats into projects they match, and groups the rest by topic. Nothing moves until you accept.",
+  "df6d8d08a42b3362": "Organize isn't available here",
+  "265fc75c98320be6": "This server doesn't support Organize. Update it to organize its chats.",
+  "4ea8b74a5e9f7a08": "No server connected",
+  "a12f83753a782c83": "Connect to a server to organize its chats.",
+  "2ee94f11b4197731": "Organize",
+  "e13121c85b52f04a": "Unknown project",
+  "b803ffc96db82e8c": "To move a chat with the keyboard, use its Move to menu.",
+  "20bb038f71fec530": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " group to review"],
+        "other": [["count"], " groups to review"]
+      }
+    ]
+  ],
+  "88a187c9423e36f9": "Done",
+  "c162b81c86eb14de": "Run Organize again?",
+  "3f04e0c68b98b095": "A new sweep replaces the open proposals and your edits to them. Groups and chats you dropped stay out.",
+  "2b81a1785a811cc2": "Run again",
+  "04e9d7343f6bf3ff": "Accept all",
   "7f5a37821edc1814": "Allowed",
   "86a2917f997a6e61": "Allow",
   "7293917d0331ceb3": "Could not check permissions. We'll try again automatically.",
@@ -13474,6 +13623,16 @@
   "02256f26e92f2669": "Certificate hostname mismatch",
   "2e5bc6ed57b6d15a": "Certificate is expired or not yet valid",
   "b876ee71d05a685c": "Too many redirects",
+  "d95855c349d15cb6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " thread"],
+        "other": [["count"], " threads"]
+      }
+    ]
+  ],
   "44c53a536e12d954": "Some files were skipped",
   "449870456b6e920a": [
     [
@@ -13503,12 +13662,13 @@
     ],
     "…"
   ],
-  "76bd0313839c0c56": "Linked folder",
   "a2496553a0d85d3e": ["Stored on ", ["machine"]],
   "fe615e4e4cbb201e": "this project's machine",
   "68eddfe84f594311": "Name your content",
   "9c3f79ac05723c14": "Type or paste in content…",
   "52c02bdb93ba3172": "owner/repository or URL",
+  "76bd0313839c0c56": "Linked folder",
+  "bfd86abaa07e29fa": ["Inherited from ", ["project"]],
   "e398ffac9e373fe3": "Context",
   "2c5c798252f91fdc": "Add",
   "2f5372e5eaa72ba8": "Upload from device",
@@ -13527,6 +13687,19 @@
   "7d43d76657b4e5ac": "Clones the repository into the project's context on its machine.",
   "627f26a7ed0fb1d0": "Cloning…",
   "1f11836b94dee327": "Add repository",
+  "298ff7a5cf4e2568": "Unavailable",
+  "7166a05ada00f2fe": "A project can't go inside itself.",
+  "d0d4218a41e3249a": [["project"], " is inside ", ["dragged"], "."],
+  "1eb42f2c79a08cb3": "They are on different machines.",
+  "dc8129a915e2dc13": "Chats can't be nested.",
+  "b44d21841a1d9950": [["project"], " is archived."],
+  "66783c8a2e5f8ea8": ["Can't move ", ["dragged"], " into ", ["project"]],
+  "409c7b64471bf880": ["Drop to move it into ", ["project"]],
+  "f5f2fb6bb669b6a6": "Project path",
+  "5a97f084e076a20c": ["Applies to every thread in ", ["project"], " and its sub-projects."],
+  "da17f1ca2cd69337": ["Applies to every thread in ", ["project"], "."],
+  "9eda62107551fc6d": "All projects",
+  "fdb267e2534e39fe": "Sub-projects",
   "a471e52012f00986": "Project instructions",
   "ae2dcc7d3f57c067": "Think step by step and show reasoning for complex problems. Use specific examples.",
   "60e0098ca9b5e6d2": "Set project instructions",
@@ -13543,9 +13716,9 @@
   "9271f6464e102e5a": "Start thread",
   "777c5e2e5563764d": "Edit instructions",
   "024cc416044eaa70": "Add instructions",
-  "9eda62107551fc6d": "All projects",
   "bd26d6f854905e6b": "Project not found",
   "b18f95e3ff96cfc8": "It may have been removed, or its machine is not connected.",
+  "979d223c9cba8794": "New sub-project",
   "fcd14f3717170dae": "Unpin",
   "9f20632581a1de90": "Pin",
   "d4b3fe97dd0501a8": "Instructions",
@@ -13555,20 +13728,11 @@
   "f9a30444f90c1ed7": "Work",
   "e13708cd17bb5226": "Discussion",
   "7de6cc7b1fe0d9e6": "Threads",
+  "3bead0fb240ec778": "Include sub-projects",
   "3eb755760d447159": "No threads in this project yet.",
   "0157cfa6de76d110": "No threads match this filter.",
   "6bc7d41e095831d3": "Show all",
   "a3907d9f1f40a10b": "Sort projects",
-  "d95855c349d15cb6": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " thread"],
-        "other": [["count"], " threads"]
-      }
-    ]
-  ],
   "3a16e63273d7d383": "Projects",
   "003aa9115365f752": "Sort by",
   "b134f0b607456aad": "Recent activity",
@@ -18244,10 +18408,13 @@
   "f08b0edca3adb547": "This connection cannot browse folders. Enter an absolute path.",
   "27683371a31e6401": "TypeSafe API key",
   "58c34a80a33ec64a": "Chat routing",
-  "5589d154826f7ea0": "When you send a New chat, Jev, TypeSafe's decision model, picks the projects it is about and starts the thread there. Sends your message and a short description of each project (name, folder, recent thread titles and the start of its README) to TypeSafe.",
+  "099ff0f400fd6a61": "When you send a New chat, Jev, TypeSafe's decision model, picks the project it is about and starts the thread there. Sends your message and a short description of each project (name, folder, recent thread titles and the start of its README) to TypeSafe.",
   "753bdd0a597d3a6c": "Route chats to projects",
   "16a05555ef7cb170": "Used to ask Jev. Stored on this server; it is never shown again.",
   "af6d587cdb815c94": "Add a key to start routing. Until then New chats are sent as plain chats.",
+  "3ba0368ae0ae97d9": "Organize reads chats with activity in this many days when it looks for projects they could move to.",
+  "1a938befc7c57129": "Reset Organize lookback to default",
+  "3f2728c786be036e": "Days Organize looks back",
   "0aed6e958d5fffcd": "Could not save grouping rule",
   "15acc9e2fc4d0919": ["Grouping rule for ", ["path"], " on ", ["environment"]],
   "078a838cc1bfe7d2": ["Default (", ["mode"], ")"],
@@ -19354,7 +19521,6 @@
   "3536e53c8aeccfaa": "Restore default settings?",
   "921adb918d97c345": ["This will reset: ", ["settings"], "."],
   "ca14743711c0ef6a": "Couldn’t restore theme settings",
-  "6fe6f36c8f891637": "Days of inactivity before auto-settle",
   "6274c9c302ffafc6": "Sidebar",
   "d3fcfd3978110b84": "Reset project grouping to default",
   "dc07aa37cbf0c321": "Project grouping",
@@ -19456,6 +19622,7 @@
   "b15891e39aabdcdc": "Sidebar threads with no activity for this long settle automatically.",
   "f04a742044ab187f": "Reset auto-settle to default",
   "35529621835469c0": "Any new activity un-settles a thread automatically.",
+  "6fe6f36c8f891637": "Days of inactivity before auto-settle",
   "a615ef88ebb1a9d0": "Inactivity does not settle threads with a pull request. Merge and close still do.",
   "2817cd8f9d90912d": "Text generation",
   "2853fd05d87932f7": "For thread titles and other generated text. Source control has its own setting. Text generators from Providers also appear here.",
@@ -21385,6 +21552,8 @@
   "638e14382e89a758": "subagent side chat linked thread click right panel side panel main view command ctrl middle click",
   "39fcbd8f02d8a996": "jev typesafe route chat project new chat scratch decision model send message",
   "e5533cbf7fde47ae": "jev typesafe route chat project api key secret token",
+  "8ab86b25594780b4": "Organize looks back",
+  "d8b864785ce171fc": "organize chats days lookback how far back loose chats projects jev proposals sweep",
   "dc537c6650e2c7b3": "installed cli versions newer available codex claude cursor grok fx kiro opencode",
   "e53f6cbec5550e10": "resume running active interrupted work restart reboot machine crash desktop update automatically",
   "613eaeb9848690c9": "caffeinate sleep prevent stay awake power laptop lid inhibit",
@@ -21564,6 +21733,16 @@
   "a294d1740aa48375": "Press shortcut…",
   "9648647691fbd9e4": "Change shortcut",
   "5d79960ab601b701": "Choose shortcut",
+  "5d5350e1ba59cda5": ["Creates a project in a new folder inside ", ["project"], "."],
+  "894efcba561397e2": [
+    "Puts ",
+    ["project"],
+    " inside another project. Its folder stays where it is."
+  ],
+  "08b6c2cfe79acd94": "Moving…",
+  "d9923c1b9b9b32f5": "Move",
+  "2c0d725bdf1939b7": "Top level",
+  "fd8f134fa4f820b2": "No project can hold this one.",
   "2a6364ed6d303509": "needs you",
   "172c05a54d0dc308": "failed",
   "1b141f8edda54fc4": "done",
@@ -21650,10 +21829,33 @@
   "fcea3d9d0430035d": "New",
   "fe87db6a1b2adc1f": "Projects",
   "9cf572db29757296": "Scheduled",
+  "3a80ca3fd3e152fa": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " chat could become a project"],
+        "other": [["count"], " chats could become a project"]
+      }
+    ]
+  ],
+  "2dbce28baf5b8970": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " group of chats could become projects"],
+        "other": [["count"], " groups of chats could become projects"]
+      }
+    ]
+  ],
+  "265d7c6d50686efc": "Organize chats",
   "7737f15cc36390b8": ", needs you",
   "47b0ec14afc8d78e": ", failed",
   "d65c42826207b5ea": ", done",
   "ed6d7d499e49f776": ", working",
+  "5f78b31df313f6e2": ["Expand ", ["project"]],
+  "d6bfde8400d08134": ["Collapse ", ["project"]],
   "e2d530b6975f1016": "Dismiss provider update notice",
   "3cef7762c22f5fb1": "Dismiss until provider status changes",
   "ec7b0cdfbad3781b": "Recent searches",
@@ -21787,6 +21989,7 @@
       }
     ]
   ],
+  "054149fd090a744e": "Move to top level",
   "9c3870c2b72d8e9a": "Failed to rename topic",
   "03e4fbcef0214307": "Topic name",
   "77e3955467d2f560": [

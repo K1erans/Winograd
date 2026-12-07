@@ -3,6 +3,7 @@ import {
   ProjectThreadKindFilter,
 } from "@t3tools/client-runtime/state/thread-kind";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import { Schema } from "effect";
 
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 
@@ -15,4 +16,11 @@ export function useProjectThreadKindFilter(environmentId: EnvironmentId, project
     DEFAULT_PROJECT_THREAD_KIND_FILTER,
     ProjectThreadKindFilter,
   );
+}
+
+const includeSubProjectsKey = (environmentId: EnvironmentId, projectId: ProjectId) =>
+  `t3code:project:${environmentId}:${projectId}:include-sub-projects`;
+
+export function useProjectIncludeSubProjects(environmentId: EnvironmentId, projectId: ProjectId) {
+  return useLocalStorage(includeSubProjectsKey(environmentId, projectId), true, Schema.Boolean);
 }

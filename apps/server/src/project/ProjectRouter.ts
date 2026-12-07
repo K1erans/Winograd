@@ -6,32 +6,26 @@ import {
   type ProjectRouteResult,
   type ProjectRouteSkipReason,
 } from "@t3tools/contracts";
-import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
+import { clipPathLabel } from "@t3tools/provider-core/server/runtimeInstructions";
+import { buildProjectTree } from "@t3tools/shared/projectTree";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
-import * as Decision from "effect/ai/Decision";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import * as HttpClient from "effect/http/HttpClient";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
-import * as Predicate from "effect/Predicate";
-import * as Redacted from "effect/Redacted";
+import type * as Redacted from "effect/Redacted";
 import * as Ref from "effect/Ref";
-import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
+import * as ServerConfig from "../config.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
-import { requireSettingsSecret } from "../secrets/settingsSecretValue.ts";
-import * as ServerSettings from "../serverSettings.ts";
+import * as Jev from "./Jev.ts";
 import * as ManagedProjectFolders from "./ManagedProjectFolders.ts";
-import * as TypeSafeDecisionModel from "./TypeSafeDecisionModel.ts";
 
-const MAX_ROUTE_CANDIDATES = 24;
-const ROUTE_MATCH_THRESHOLD = 0.7;
 const ROUTE_TIMEOUT = Duration.seconds(4);
 
 const MAX_RECENT_THREADS = 5;
@@ -46,6 +40,8 @@ const README_CONCURRENCY = 8;
 
 const ProjectDescription = Schema.Struct({
   title: Schema.String,
+  /** Titles from the top level down, for a project inside another. */
+  path: Schema.optionalKey(Schema.String),
   folder: Schema.String,
   recentThreads: Schema.Array(Schema.String),
   about: Schema.optionalKey(Schema.String),
@@ -58,11 +54,18 @@ const RouteInput = Schema.Struct({
   projects: Schema.Record(Schema.String, ProjectDescription),
 });
 
-interface Candidate {
+interface ListedProject {
   readonly projectId: ProjectId;
   readonly workspaceRoot: string;
   readonly title: string;
+  readonly path: string | undefined;
   readonly recentThreads: ReadonlyArray<string>;
+}
+
+/** A project a message could go to, described the way Jev reads it. */
+export interface RouteCandidate {
+  readonly projectId: ProjectId;
+  readonly description: ProjectDescription;
 }
 
 interface ReadmeEntry {
@@ -106,16 +109,26 @@ export class ProjectRouter extends Context.Service<
   {
     /** Never fails: a problem returns no matches and says why, and the message sends as a chat. */
     readonly route: (input: ProjectRouteInput) => Effect.Effect<ProjectRouteResult>;
+    /** The most recently active projects outside Chats, at most one Jev call's worth. */
+    readonly candidates: Effect.Effect<
+      ReadonlyArray<RouteCandidate>,
+      ProjectStore.ProjectStoreV2Error | ProjectionStore.ProjectionStoreV2Error
+    >;
+    /** How likely the message is about each candidate Jev answered for, best first. */
+    readonly score: (
+      message: string,
+      apiKey: Redacted.Redacted<string>,
+      candidates: ReadonlyArray<RouteCandidate>,
+    ) => Effect.Effect<ReadonlyArray<ProjectRouteMatch>, Jev.JevCallError>;
   }
 >()("wino/project/ProjectRouter") {}
 
 const make = Effect.gen(function* () {
-  const settingsService = yield* ServerSettings.ServerSettingsService;
-  const secrets = yield* SecretResolver.SecretResolver;
-  const http = yield* HttpClient.HttpClient;
+  const jev = yield* Jev.Jev;
   const projectStore = yield* ProjectStore.ProjectStoreV2;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const managedFolders = yield* ManagedProjectFolders.ManagedProjectFolders;
+  const config = yield* ServerConfig.ServerConfig;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const readmes = yield* Ref.make(new Map<string, ReadmeEntry>());
@@ -148,7 +161,7 @@ const make = Effect.gen(function* () {
     Effect.orElseSucceed(() => undefined),
   );
 
-  const gatherCandidates = Effect.gen(function* () {
+  const listProjects = Effect.gen(function* () {
     const shells = yield* projectStore.listShells();
     const scratchRoot = yield* managedFolders.scratchRoot;
     const threads = yield* projections.listActiveThreads();
@@ -163,13 +176,18 @@ const make = Effect.gen(function* () {
       else list.push(thread);
     }
 
-    const scratchPath = Option.map(scratchRoot, (root) => path.resolve(root));
+    // A Chats project the migration could not re-root still sits at the legacy root.
+    const systemRoots = [
+      ...Option.toArray(scratchRoot),
+      ManagedProjectFolders.legacyScratchFolderRoot(config.baseDir, path),
+    ].map((root) => path.resolve(root));
 
-    const ranked = shells
+    const tree = buildProjectTree(shells);
+
+    const listed = shells
       .filter(
         (shell) =>
-          shell.archivedAt == null &&
-          !Option.exists(scratchPath, (root) => path.resolve(shell.workspaceRoot) === root),
+          shell.archivedAt == null && !systemRoots.includes(path.resolve(shell.workspaceRoot)),
       )
       .map((shell) => {
         const recent = (threadsByProject.get(shell.id) ?? []).toSorted(
@@ -180,85 +198,91 @@ const make = Effect.gen(function* () {
 
         return {
           activity: DateTime.toEpochMillis(activity),
-          candidate: {
+          project: {
             projectId: shell.id,
             workspaceRoot: shell.workspaceRoot,
             title: shell.title,
+            path: tree.parentOf(shell.id) === undefined ? undefined : tree.pathLabel(shell.id),
             recentThreads: recent
               .slice(0, MAX_RECENT_THREADS)
               .map((thread) => clip(thread.title, MAX_THREAD_TITLE_LENGTH))
               .filter((title) => title !== ""),
-          } satisfies Candidate,
+          } satisfies ListedProject,
         };
-      })
-      .toSorted((a, b) => b.activity - a.activity)
-      .slice(0, MAX_ROUTE_CANDIDATES);
+      });
 
-    return ranked.map(({ candidate }) => candidate);
+    // A project is as active as the busiest listed project inside it, so a busy sub-project keeps its parent in.
+    const activityById = new Map(
+      listed.map(({ activity, project }) => [project.projectId, activity]),
+    );
+
+    const ranked = listed
+      .map(({ project }) => ({
+        project,
+        activity: tree.subtreeMax(
+          project.projectId,
+          (shell) => activityById.get(shell.id) ?? Number.NEGATIVE_INFINITY,
+        ),
+      }))
+      .toSorted((a, b) => b.activity - a.activity)
+      .slice(0, Jev.JEV_MAX_STATEMENTS);
+
+    return ranked.map(({ project }) => project);
   });
 
-  const describe = (candidate: Candidate) =>
-    readAbout(candidate.workspaceRoot).pipe(
-      Effect.map((about): ProjectDescription => ({
-        title: clip(candidate.title, MAX_PROJECT_TITLE_LENGTH),
-        folder: clip(path.basename(candidate.workspaceRoot), MAX_FOLDER_NAME_LENGTH),
-        recentThreads: candidate.recentThreads,
-        ...(about === undefined ? undefined : { about }),
+  const describe = (project: ListedProject) =>
+    readAbout(project.workspaceRoot).pipe(
+      Effect.map((about): RouteCandidate => ({
+        projectId: project.projectId,
+        description: {
+          title: clip(project.title, MAX_PROJECT_TITLE_LENGTH),
+          ...(project.path === undefined
+            ? undefined
+            : { path: clipPathLabel(project.path.replace(/\s+/g, " ").trim()) }),
+          folder: clip(path.basename(project.workspaceRoot), MAX_FOLDER_NAME_LENGTH),
+          recentThreads: project.recentThreads,
+          ...(about === undefined ? undefined : { about }),
+        },
       })),
     );
 
-  const match = Effect.fn("ProjectRouter.match")(function* (
-    message: string,
-    apiKey: Redacted.Redacted<string>,
-  ) {
-    const candidates = yield* gatherCandidates;
+  const candidates: ProjectRouter["Service"]["candidates"] = listProjects.pipe(
+    Effect.flatMap((projects) =>
+      Effect.forEach(projects, describe, { concurrency: README_CONCURRENCY }),
+    ),
+    Effect.withSpan("ProjectRouter.candidates"),
+  );
 
-    yield* Effect.annotateCurrentSpan({ "route.candidates": candidates.length });
+  const score: ProjectRouter["Service"]["score"] = Effect.fn("ProjectRouter.score")(
+    function* (message, apiKey, projects) {
+      const asked = projects.slice(0, Jev.JEV_MAX_STATEMENTS);
+      const keys = asked.map((_, index) => `p${index}`);
 
-    if (candidates.length === 0) return [];
-
-    const descriptions = yield* Effect.forEach(candidates, describe, {
-      concurrency: README_CONCURRENCY,
-    });
-
-    const keys = candidates.map((_, index) => `p${index}`);
-
-    const definition = Decision.make({
-      input: RouteInput,
-      decisions: Object.fromEntries(
-        keys.map((key) => [
+      const answers = yield* jev.ask({
+        apiKey,
+        input: RouteInput,
+        value: {
+          message,
+          projects: Object.fromEntries(keys.map((key, index) => [key, asked[index]!.description])),
+        },
+        statements: keys.map((key) => ({
           key,
-          Decision.probability({
-            instructions: `The message in \`message\` is about the project described in \`projects.${key}\`.`,
-          }),
-        ]),
-      ),
-    });
+          instructions: `The message in \`message\` is about the project described in \`projects.${key}\`.`,
+        })),
+        timeout: ROUTE_TIMEOUT,
+      });
 
-    const model = yield* TypeSafeDecisionModel.make({
-      apiKey,
-      model: TypeSafeDecisionModel.JEV_MODEL,
-    }).pipe(Effect.provideService(HttpClient.HttpClient, http));
+      return asked
+        .flatMap((candidate, index): ReadonlyArray<ProjectRouteMatch> => {
+          const probability = answers.get(keys[index]!);
 
-    const { outcomes } = yield* model.decideSettled(definition, {
-      input: {
-        message,
-        projects: Object.fromEntries(keys.map((key, index) => [key, descriptions[index]!])),
-      },
-    });
-
-    return candidates
-      .flatMap((candidate, index): ReadonlyArray<ProjectRouteMatch> => {
-        const outcome = outcomes[keys[index]!];
-
-        return outcome !== undefined &&
-          Result.isSuccess(outcome) &&
-          outcome.success.probability >= ROUTE_MATCH_THRESHOLD
-          ? [{ projectId: candidate.projectId, score: outcome.success.probability }]
-          : [];
-      })
-      .toSorted((a, b) => b.score - a.score);
-  });
+          return probability === undefined
+            ? []
+            : [{ projectId: candidate.projectId, score: probability }];
+        })
+        .toSorted((a, b) => b.score - a.score);
+    },
+  );
 
   const skipped = Effect.fn("ProjectRouter.skipped")(function* (
     reason: ProjectRouteSkipReason,
@@ -275,46 +299,48 @@ const make = Effect.gen(function* () {
     return { matches: [], skipped: reason } satisfies ProjectRouteResult;
   });
 
+  const match = Effect.fn("ProjectRouter.match")(function* (
+    message: string,
+    apiKey: Redacted.Redacted<string>,
+  ) {
+    const listed = yield* candidates;
+
+    yield* Effect.annotateCurrentSpan({ "route.candidates": listed.length });
+
+    const matches = (yield* score(message, apiKey, listed))
+      .filter((candidate) => candidate.score >= Jev.JEV_MATCH_THRESHOLD)
+      .slice(0, 1);
+
+    yield* Effect.annotateCurrentSpan({ "route.matches": matches.length });
+
+    return { matches } satisfies ProjectRouteResult;
+  });
+
   const route: ProjectRouter["Service"]["route"] = Effect.fn("ProjectRouter.route")(
     function* (input) {
-      const settings = yield* settingsService.getSettings.pipe(Effect.option);
-
-      if (Option.isNone(settings)) return yield* skipped("unavailable", "SettingsUnreadable");
-
-      if (!settings.value.projectRouting.enabled) return yield* skipped("disabled");
-
-      const key = yield* requireSettingsSecret(secrets, settings.value.projectRouting.apiKey).pipe(
-        Effect.option,
-      );
-
-      if (Option.isNone(key) || key.value.trim() === "") return yield* skipped("missingKey");
-
-      return yield* match(input.message, Redacted.make(key.value.trim())).pipe(
-        Effect.timeoutOption(ROUTE_TIMEOUT),
-        Effect.flatMap(
-          Option.match({
-            onNone: () => skipped("unavailable", "Timeout"),
-            onSome: (matches) =>
-              Effect.annotateCurrentSpan({ "route.matches": matches.length }).pipe(
-                Effect.as({ matches } satisfies ProjectRouteResult),
-              ),
-          }),
-        ),
-        Effect.catchReason("AiError", "AuthenticationError", (reason) =>
-          skipped("keyRejected", reason._tag),
-        ),
-        Effect.catch((error) =>
-          skipped(
-            "unavailable",
-            Predicate.isTagged(error, "AiError") ? error.reason._tag : error._tag,
+      return yield* Jev.JevAccess.$match(yield* jev.access, {
+        Skipped: ({ reason }) => skipped(reason),
+        Ready: ({ apiKey }) =>
+          match(input.message, apiKey).pipe(
+            // Gathering candidates counts too: a send never waits longer than this for routing.
+            Effect.timeoutOption(ROUTE_TIMEOUT),
+            Effect.flatMap(
+              Option.match({
+                onNone: () => skipped("unavailable", "Timeout"),
+                onSome: Effect.succeed,
+              }),
+            ),
+            Effect.catchTags({
+              JevCallError: (error) => skipped(error.reason, error.category),
+            }),
+            Effect.catch((error) => skipped("unavailable", error._tag)),
+            Effect.catchDefect(() => skipped("unavailable", "Defect")),
           ),
-        ),
-        Effect.catchDefect(() => skipped("unavailable", "Defect")),
-      );
+      });
     },
   );
 
-  return ProjectRouter.of({ route });
+  return ProjectRouter.of({ route, candidates, score });
 });
 
 export const layer = Layer.effect(ProjectRouter, make);

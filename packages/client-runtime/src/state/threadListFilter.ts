@@ -110,7 +110,7 @@ export type ThreadListFilterThread = ThreadActivityInput &
 
 /** What the list already knows about a thread, from its own section and status logic. */
 export interface ThreadListFilterFacts {
-  /** The thread lives in the scratch (No project) project. */
+  /** The thread lives in the scratch (Chats) project. */
   readonly isChat: boolean;
   readonly settled: boolean;
   /** Waiting on the user: an approval, a question, a guest message, or a usage limit. */

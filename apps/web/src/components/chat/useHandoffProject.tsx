@@ -4,6 +4,7 @@ import type {
   ScopedThreadRef,
   ThreadHandoffProjectChoice,
 } from "@t3tools/contracts";
+import { buildProjectTree } from "@t3tools/shared/projectTree";
 import { useGT } from "gt-react";
 import { useState } from "react";
 
@@ -42,6 +43,12 @@ export function useHandoffProject(
           ...synced.filter((project) => !projectChoices.some(({ id }) => id === project.id)),
         ]
       : synced;
+
+  // A choice the target has not synced yet is not in the tree and keeps its own title.
+  const tree = buildProjectTree(synced);
+
+  const labelOf = (candidate: (typeof candidates)[number]) =>
+    tree.get(candidate.id) ? tree.pathLabel(candidate.id) : candidate.title;
 
   const key = source?.repositoryIdentity?.canonicalKey;
 
@@ -82,12 +89,12 @@ export function useHandoffProject(
           }}
         >
           <SelectTrigger size="sm" aria-label={gt`Choose a project`}>
-            <SelectValue>{project?.title ?? gt`Choose a project`}</SelectValue>
+            <SelectValue>{project ? labelOf(project) : gt`Choose a project`}</SelectValue>
           </SelectTrigger>
           <SelectPopup alignItemWithTrigger={false}>
             {candidates.map((candidate) => (
               <SelectItem key={candidate.id} value={candidate.id}>
-                {candidate.title} · {candidate.workspaceRoot}
+                {labelOf(candidate)} · {candidate.workspaceRoot}
               </SelectItem>
             ))}
           </SelectPopup>

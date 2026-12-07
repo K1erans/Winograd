@@ -254,6 +254,7 @@ import * as ProjectService from "./project/ProjectService.ts";
 import { threadWorkspaceRoot } from "./project/threadWorkspaceRoot.ts";
 import * as ManagedProjectFolders from "./project/ManagedProjectFolders.ts";
 import * as ProjectRouter from "./project/ProjectRouter.ts";
+import * as OrganizeService from "./organize/OrganizeService.ts";
 import * as ProjectContext from "./project/ProjectContext.ts";
 import * as ThreadWorkspaceService from "./project/ThreadWorkspaceService.ts";
 import * as ThreadTopicService from "./orchestration-v2/ThreadTopicService.ts";
@@ -1677,6 +1678,7 @@ export const layerWsRpc = (
       const managedFolders = yield* ManagedProjectFolders.ManagedProjectFolders;
       const projectRouter = yield* ProjectRouter.ProjectRouter;
       const threadWorkspace = yield* ThreadWorkspaceService.ThreadWorkspaceService;
+      const organize = yield* OrganizeService.OrganizeService;
       const threadTopics = yield* ThreadTopicService.ThreadTopicService;
       const eventLoopMonitor = yield* EventLoopMonitor.EventLoopMonitor;
       const threadSearch = yield* ThreadSearch.ThreadSearch;
@@ -2573,16 +2575,20 @@ export const layerWsRpc = (
                         message: cause.message,
                         cause,
                       }),
-                    ThreadLaunchError: (cause) =>
-                      new OrchestrationV2ThreadLaunchError({
+                    ThreadLaunchError: (cause) => {
+                      const fields = {
                         commandId: input.commandId,
                         projectId: input.projectId,
                         message: "Failed to launch thread",
                         cause,
-                        ...(isOrchestratorThreadAlreadyExistsError(cause.cause)
-                          ? { threadIdTaken: true as const }
-                          : {}),
-                      }),
+                      };
+
+                      return new OrchestrationV2ThreadLaunchError(
+                        isOrchestratorThreadAlreadyExistsError(cause.cause)
+                          ? { ...fields, threadIdTaken: true as const }
+                          : fields,
+                      );
+                    },
                     ServerRuntimeStartupError: (cause) =>
                       new OrchestrationV2ThreadLaunchError({
                         commandId: input.commandId,
@@ -3483,6 +3489,37 @@ export const layerWsRpc = (
                 (cause) => new OrchestrationDispatchCommandError({ message: cause.message, cause }),
               ),
             ),
+        [WS_METHODS.organizeSubscribe]: () => organize.board,
+        [WS_METHODS.organizePreview]: () => organize.preview,
+        [WS_METHODS.organizeSweep]: () =>
+          organize.sweep.pipe(
+            Effect.mapError(
+              (cause) => new OrchestrationDispatchCommandError({ message: cause.message, cause }),
+            ),
+          ),
+        [WS_METHODS.organizeEdit]: (input) =>
+          organize.edit(input).pipe(
+            Effect.as({}),
+            Effect.mapError(
+              (cause) => new OrchestrationDispatchCommandError({ message: cause.message, cause }),
+            ),
+          ),
+        [WS_METHODS.organizeAccept]: (input) =>
+          organize
+            .accept(input)
+            .pipe(
+              Effect.mapError(
+                (cause) => new OrchestrationDispatchCommandError({ message: cause.message, cause }),
+              ),
+            ),
+        [WS_METHODS.organizeUndo]: (input) =>
+          organize
+            .undo(input)
+            .pipe(
+              Effect.mapError(
+                (cause) => new OrchestrationDispatchCommandError({ message: cause.message, cause }),
+              ),
+            ),
         [WS_METHODS.threadTopicsRename]: (input) =>
           threadTopics.rename(input).pipe(
             Effect.mapError(
@@ -4161,13 +4198,13 @@ export const layerWsRpc = (
               const editors = editorResult.pollUnsafe();
               const remoteResult = remoteTargets.pollUnsafe();
 
-              const initialConfig = {
-                ...config,
-                ...(editors?._tag === "Success" ? editors.value : {}),
-                ...(remoteResult?._tag === "Success"
-                  ? { remoteOpenTargets: remoteResult.value }
-                  : {}),
-              };
+              const configWithEditors =
+                editors?._tag === "Success" ? { ...config, ...editors.value } : config;
+
+              const initialConfig =
+                remoteResult?._tag === "Success"
+                  ? { ...configWithEditors, remoteOpenTargets: remoteResult.value }
+                  : configWithEditors;
 
               const updates = withLateConfigDiscovery(
                 initialConfig,

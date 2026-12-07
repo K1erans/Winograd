@@ -7,6 +7,7 @@ import {
   type SidebarProjectGroupingMode,
 } from "@t3tools/contracts";
 import type { ClientSettings } from "@t3tools/contracts/settings";
+import { buildProjectTree } from "@t3tools/shared/projectTree";
 
 import type { EnvironmentProject } from "./models.ts";
 import { normalizeProjectPathForComparison, preferredPathSeparator } from "./projects.ts";
@@ -192,11 +193,13 @@ function deriveRepositoryScopedKey(
     : `${canonicalKey}::${relativeProjectPath}`;
 }
 
+type LogicalKeySource = Pick<
+  EnvironmentProject,
+  "environmentId" | "id" | "workspaceRoot" | "repositoryIdentity" | "isScratch" | "parentProjectId"
+>;
+
 function deriveLogicalProjectKey(
-  project: Pick<
-    EnvironmentProject,
-    "environmentId" | "id" | "workspaceRoot" | "repositoryIdentity" | "isScratch"
-  >,
+  project: LogicalKeySource,
   options?: {
     readonly groupingMode?: SidebarProjectGroupingMode;
     readonly groupScratchProjects?: boolean;
@@ -205,7 +208,8 @@ function deriveLogicalProjectKey(
   if (options?.groupScratchProjects && project.isScratch) return SCRATCH_PROJECT_SCOPE_KEY;
   const groupingMode = options?.groupingMode ?? "repository";
 
-  if (groupingMode === "separate") {
+  // A sub-project is never merged into another group; it sits under its parent's group instead.
+  if (groupingMode === "separate" || project.parentProjectId != null) {
     return derivePhysicalProjectKey(project);
   }
 
@@ -217,10 +221,7 @@ function deriveLogicalProjectKey(
 }
 
 export function deriveLogicalProjectKeyFromSettings(
-  project: Pick<
-    EnvironmentProject,
-    "environmentId" | "id" | "workspaceRoot" | "repositoryIdentity" | "isScratch"
-  >,
+  project: LogicalKeySource,
   settings: ProjectGroupingSettings,
   options?: { readonly groupScratchProjects?: boolean },
 ): string {
@@ -250,12 +251,7 @@ export function resolveGroupDefaultProject<TProject extends EnvironmentProject>(
 
 export function resolveScratchProjectScopeKey(
   key: string | null,
-  projects: ReadonlyArray<
-    Pick<
-      EnvironmentProject,
-      "environmentId" | "id" | "workspaceRoot" | "repositoryIdentity" | "isScratch"
-    >
-  >,
+  projects: ReadonlyArray<LogicalKeySource>,
   settings: ProjectGroupingSettings = {
     sidebarProjectGroupingMode: "repository",
     sidebarProjectGroupingOverrides: {},
@@ -306,12 +302,11 @@ function singleGroupRenameTitle(
   // A rename reaches only the checkouts that exist at that moment; one added later, on any
   // environment, still has its folder title. A renamed subfolder doesn't name the repository.
   const renamedTitles = uniqueNonEmptyValues(
-    members
-      .filter(
-        (member) =>
-          member.hasCustomTitle === true && !isSubfolderOfRepositoryGroup(groupKey, member),
-      )
-      .map((member) => member.title),
+    members.flatMap((member) =>
+      member.hasCustomTitle === true && !isSubfolderOfRepositoryGroup(groupKey, member)
+        ? [member.title]
+        : [],
+    ),
   );
 
   return renamedTitles.length === 1 ? renamedTitles[0]! : null;
@@ -393,6 +388,10 @@ export interface ProjectGroup<TProject extends EnvironmentProject = EnvironmentP
   /** Clients write every member together. When members still disagree, the project stays visible. */
   readonly pinned: boolean;
   readonly archived: boolean;
+  /** The group holding this sub-project's parent; null for a top-level group. */
+  readonly parentKey: string | null;
+  /** Labels from the outermost group down to this one, joined with " / ". */
+  readonly pathLabel: string;
 }
 
 /** The groups a project picker offers: archived groups left out, pinned ones first. */
@@ -489,10 +488,13 @@ function resolvePhysicalProjects<TProject extends EnvironmentProject>(
 
     const identitySource = selectProjectIdentitySource(physicalProjects, winner);
 
-    const logicalKey = deriveLogicalProjectKey(identitySource, {
-      groupingMode: resolveProjectGroupingMode(winner, settings),
-      groupScratchProjects,
-    });
+    const logicalKey = deriveLogicalProjectKey(
+      { ...identitySource, parentProjectId: winner.parentProjectId },
+      {
+        groupingMode: resolveProjectGroupingMode(winner, settings),
+        groupScratchProjects,
+      },
+    );
 
     resolved.set(physicalProjectKey, { physicalProjectKey, winner, identitySource, logicalKey });
   }
@@ -539,7 +541,7 @@ export function buildProjectGroups<TProject extends EnvironmentProject>(
   }
 
   const projectRefsByLogicalKey = new Map<string, ScopedProjectRef[]>();
-  const seenProjectRefs = new Set<string>();
+  const logicalKeyByProjectRef = new Map<string, string>();
 
   for (const project of input.projects) {
     const physicalProjectKey = derivePhysicalProjectKey(project);
@@ -550,11 +552,11 @@ export function buildProjectGroups<TProject extends EnvironmentProject>(
         groupScratchProjects: input.groupScratchProjects ?? false,
       });
 
-    const projectRefKey = scopedProjectKey(scopeProjectRef(project.environmentId, project.id));
-
-    if (seenProjectRefs.has(projectRefKey)) continue;
-    seenProjectRefs.add(projectRefKey);
     const projectRef = scopeProjectRef(project.environmentId, project.id);
+    const projectRefKey = scopedProjectKey(projectRef);
+
+    if (logicalKeyByProjectRef.has(projectRefKey)) continue;
+    logicalKeyByProjectRef.set(projectRefKey, logicalKey);
     const existing = projectRefsByLogicalKey.get(logicalKey);
 
     if (existing) {
@@ -566,7 +568,15 @@ export function buildProjectGroups<TProject extends EnvironmentProject>(
 
   const preferredEnvironmentId = input.preferredEnvironmentId ?? null;
 
-  return Array.from(groupedMembers, ([key, entries]) => {
+  // A sub-project's group holds only that checkout; other groups' members have no parent.
+  const claimedParentKey = ({ environmentId, parentProjectId }: TProject) =>
+    parentProjectId == null
+      ? null
+      : (logicalKeyByProjectRef.get(
+          scopedProjectKey(scopeProjectRef(environmentId, parentProjectId)),
+        ) ?? null);
+
+  const groups = Array.from(groupedMembers, ([key, entries]) => {
     const members: ProjectGroupMember<TProject>[] = entries.map(
       ({ physicalProjectKey, winner }) => ({
         physicalProjectKey,
@@ -589,7 +599,7 @@ export function buildProjectGroups<TProject extends EnvironmentProject>(
       key,
       label:
         input.groupScratchProjects && representative.isScratch
-          ? resolve(msg("No project"))
+          ? resolve(msg("Chats"))
           : members.length > 1
             ? deriveProjectGroupLabel({
                 groupKey: key,
@@ -602,8 +612,107 @@ export function buildProjectGroups<TProject extends EnvironmentProject>(
       memberProjectRefs: projectRefsByLogicalKey.get(key) ?? [],
       pinned: members.some((member) => member.project.pinnedAt != null),
       archived: pickableProjects.length === 0,
+      parentKey: claimedParentKey(representative),
     };
   });
+
+  // The tree drops parents that are missing or part of a loop.
+  const tree = buildProjectTree(
+    groups.map((group) => ({
+      id: group.key,
+      title: group.label,
+      parentProjectId: group.parentKey,
+    })),
+  );
+
+  return groups.map((group): ProjectGroup<TProject> => ({
+    ...group,
+    parentKey: tree.parentOf(group.key)?.id ?? null,
+    pathLabel: tree.pathLabel(group.key),
+  }));
+}
+
+export interface ProjectGroupTreeNode {
+  readonly key: string;
+  readonly label: string;
+  readonly parentKey: string | null;
+}
+
+export interface RankedProjectGroup<TGroup> {
+  readonly group: TGroup;
+  /** The group's own activity or its newest descendant's, whichever is later. */
+  readonly activity: number;
+}
+
+export interface ProjectGroupTree<TGroup> {
+  /** Every group, parents before children, siblings in sorted order. */
+  readonly ordered: ReadonlyArray<{ readonly group: TGroup; readonly depth: number }>;
+  readonly parentOf: (key: string) => TGroup | undefined;
+  readonly descendants: (key: string) => ReadonlyArray<TGroup>;
+}
+
+/**
+ * Arranges groups by their parent keys. Siblings sort by `compare` (newest subtree activity first
+ * by default); the sort is stable, so with neither option they keep the input order.
+ */
+export function buildProjectGroupTree<TGroup>(
+  groups: ReadonlyArray<TGroup>,
+  describe: (group: TGroup) => ProjectGroupTreeNode,
+  options: {
+    readonly activityOf?: (group: TGroup) => number;
+    readonly compare?: (
+      left: RankedProjectGroup<TGroup>,
+      right: RankedProjectGroup<TGroup>,
+    ) => number;
+  } = {},
+): ProjectGroupTree<TGroup> {
+  const tree = buildProjectTree(
+    groups.map((group) => {
+      const node = describe(group);
+
+      return { id: node.key, title: node.label, parentProjectId: node.parentKey, group };
+    }),
+  );
+
+  type Node = (typeof tree.roots)[number];
+
+  const ownActivity = options.activityOf ?? (() => 0);
+  const compare = options.compare ?? ((left, right) => right.activity - left.activity);
+
+  const rank = (nodes: ReadonlyArray<Node>) =>
+    nodes
+      .map((node) => ({
+        node,
+        group: node.group,
+        activity: tree.subtreeMax(node.id, (member) => ownActivity(member.group)),
+      }))
+      .sort(compare)
+      .map(({ node }) => node);
+
+  const ordered: Array<{ readonly group: TGroup; readonly depth: number }> = [];
+  const spanByKey = new Map<string, { readonly start: number; readonly end: number }>();
+
+  const visit = (node: Node, depth: number) => {
+    const start = ordered.length + 1;
+    ordered.push({ group: node.group, depth });
+
+    for (const child of rank(tree.childrenOf(node.id))) visit(child, depth + 1);
+    spanByKey.set(node.id, { start, end: ordered.length });
+  };
+
+  for (const root of rank(tree.roots)) visit(root, 0);
+
+  return {
+    ordered,
+    parentOf: (key) => tree.parentOf(key)?.group,
+    descendants: (key) => {
+      const span = spanByKey.get(key);
+
+      return span === undefined
+        ? []
+        : ordered.slice(span.start, span.end).map((entry) => entry.group);
+    },
+  };
 }
 
 export function sortProjectsByGroupOrder<

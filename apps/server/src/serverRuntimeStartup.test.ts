@@ -38,6 +38,7 @@ import * as ProviderSessionManager from "./orchestration-v2/ProviderSessionManag
 import * as ThreadLaunch from "./orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "./orchestration-v2/ThreadManagementService.ts";
 import * as ExternalLauncher from "./process/externalLauncher.ts";
+import * as ChatsFolderMigration from "./project/ChatsFolderMigration.ts";
 import * as ProjectService from "./project/ProjectService.ts";
 import * as AgentAwarenessRelay from "./relay/AgentAwarenessRelay.ts";
 import { ServerActivation } from "./serverActivation.ts";
@@ -60,6 +61,8 @@ it.effect.each([
     );
 
     const events: ServerLifecycleStreamEvent[] = [];
+    const phases: string[] = [];
+    const phase = (name: string) => Effect.sync(() => void phases.push(name));
 
     const recovery = {
       terminalizedRuns: 0,
@@ -118,9 +121,14 @@ it.effect.each([
         prepareForShutdown: Effect.void,
         reconcile: () => Effect.succeed(recovery),
       }),
-      Layer.mock(Orchestrator.OrchestratorV2)({ recoverDelegatedTasks: Effect.void }),
+      Layer.mock(Orchestrator.OrchestratorV2)({ recoverDelegatedTasks: phase("delegated-tasks") }),
+      Layer.mock(ChatsFolderMigration.ChatsFolderMigration)({
+        run: phase("chats-folders").pipe(
+          Effect.as({ moved: 0, repointed: 0, skipped: [], legacyRootRemoved: false }),
+        ),
+      }),
       Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({ shutdown: Effect.void }),
-      Layer.mock(AgentAwarenessRelay.AgentAwarenessRelay)({ start: () => Effect.void }),
+      Layer.mock(AgentAwarenessRelay.AgentAwarenessRelay)({ start: () => phase("effect-worker") }),
       Layer.mock(EffectWorker.OrchestrationEffectWorkerV2)({ runOnce: () => Effect.never }),
       Layer.mock(ServerLifecycleEvents.ServerLifecycleEvents)({
         publish: (event) =>
@@ -229,6 +237,8 @@ it.effect.each([
       yield* startup.markHttpListening;
       const ready = yield* Effect.exit(startup.awaitCommandReady);
       assert.equal(Exit.isSuccess(ready), scenario !== "project-failure");
+      // Chat folders move after recovery and before the effect worker can start providers.
+      assert.deepEqual(phases, ["delegated-tasks", "chats-folders", "effect-worker"]);
       const welcome = events.find((event) => event.type === "welcome");
 
       if (scenario === "project-failure") {

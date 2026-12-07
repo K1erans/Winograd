@@ -1,5 +1,6 @@
 import { useSharedThreadPullRequestBadge } from "~/state/pullRequests";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
+import * as Match from "effect/Match";
 import { asLaunchingThread } from "@t3tools/client-runtime/state/thread-inbox";
 import { ThreadHoverCard, ThreadHoverCardTrigger } from "../ThreadHoverCard";
 import { ThreadTerminalStatusButton } from "../ThreadStatusIndicators";
@@ -162,6 +163,7 @@ import { useThreadHasUnsentDraft } from "../../composerDraftStore";
 import { ThreadDetailsIssueRows } from "../chat/ThreadDetailsIssueRows";
 import { IssueGlyph, issueStatePresentation } from "../issue/issuePresentation";
 import { useThreadIntentPrefetch } from "./useThreadIntentPrefetch";
+import { sidebarTreeIndent } from "./SidebarProjectFolderHeader";
 
 // The fields thread rows show. Provider status pushes refresh `checkedAt`,
 // status and auth on every provider; leaving those out keeps each
@@ -715,6 +717,8 @@ type SidebarThreadRowProps = {
   variant: "card" | "slim" | "folder" | "folder-multiline";
   /** A row under a branch line, one step further in. */
   nested?: boolean | undefined;
+  /** How many sub-project levels deep the folder holding this row sits; indents the row. */
+  treeDepth?: number | undefined;
   layout: SidebarRowLayout;
   navigationParent?: string | undefined;
   variantAction: SidebarSweepAction;
@@ -1051,12 +1055,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   const topStatus =
     status === "connecting" || status === "reconnecting" || status === "offline"
       ? {
-          label:
-            status === "connecting"
-              ? gt`Connecting`
-              : status === "reconnecting"
-                ? gt`Reconnecting`
-                : gt`Offline`,
+          label: Match.value(status).pipe(
+            Match.when("connecting", () => gt`Connecting`),
+            Match.when("reconnecting", () => gt`Reconnecting`),
+            Match.orElse(() => gt`Offline`),
+          ),
           icon: "connection" as const,
           className: "text-muted-foreground",
         }
@@ -1290,6 +1293,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   );
 
   const sortable = props.sortable;
+  const treeIndent = sidebarTreeIndent(props.treeDepth ?? 0);
 
   const sortableRootProps = sortable
     ? {
@@ -1303,10 +1307,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             !sortable.isDragging && sortable.transform?.scaleY === 0
               ? ("hidden" as const)
               : undefined,
+          ...treeIndent,
         },
         ...sortable.listeners,
       }
-    : { style: undefined };
+    : { style: treeIndent };
 
   const destinationVerb = sortable?.isDragging
     ? props.dropVerb
@@ -1818,10 +1823,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     line: Exclude<SidebarRowLine, "hidden">,
     tokens: ReadonlyArray<SidebarRowToken>,
   ) => {
-    return tokens
-      .map((token) => ({ token, node: nodeFor(token) }))
-      .filter((item) => item.node !== null)
-      .map((item) => <Fragment key={item.token.key}>{item.node}</Fragment>);
+    return tokens.flatMap((token) => {
+      const node = nodeFor(token);
+
+      return node === null ? [] : [<Fragment key={token.key}>{node}</Fragment>];
+    });
   };
 
   const titleLine =
@@ -2215,6 +2221,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             "relative z-10 px-(--sidebar-row-content-inset) py-(--sidebar-content-inset)",
             titleGrows ? "min-h-(--sidebar-card-height)" : "h-(--sidebar-card-height)",
           )}
+          // SAFETY: CSSProperties has no index signature for custom properties; the one key is a CSS variable.
           style={{ "--sidebar-card-height": cardHeight } as CSSProperties}
         >
           <div

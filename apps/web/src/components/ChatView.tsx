@@ -267,6 +267,8 @@ import { useNowMinute } from "../hooks/useNowMinute";
 import { usePanelAnimationSettings, usePanelPresence } from "../panelAnimations";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import { useWorktreeRepositoryChoices } from "../hooks/useWorktreeRepositoryChoices";
+import { canTurnThreadIntoProject } from "../hooks/useThreadActions";
+import { useUiStateStore } from "../uiStateStore";
 import { useRememberedWorktreeRepositories } from "../worktreeRepositoryChoiceStore";
 import { useOpenPanelPullRequestUrl } from "../hooks/useOpenPanelPullRequestUrl";
 import { isPreviewFocused } from "../lib/previewFocus";
@@ -441,6 +443,7 @@ import type { RightPanelTabsHandle } from "./RightPanelTabs";
 import { useDraftEnvironmentRouting } from "./chat/useDraftEnvironmentRouting";
 import { branchMismatchBannerItem, extensionStatusBannerItem } from "./chat/ThreadActivityBanners";
 import { CodingConfirmationCard } from "./chat/CodingConfirmationCard";
+import { NoMatchProjectCard } from "./chat/NoMatchProjectCard";
 import { ThreadNow, ThreadSyncStatus } from "./chat/ThreadNow";
 import { threadRuntimeIsActive, type ThreadStructure } from "@t3tools/client-runtime/state/shell";
 import { useDelayedStatus } from "../hooks/useDelayedStatus";
@@ -566,10 +569,10 @@ function createPromptHistoryReader(input: {
                   threadEnvironment.loadEarlierHistory,
                   {
                     environmentId: threadRef.environmentId,
-                    input: {
-                      threadId: threadRef.threadId,
-                      ...(gap === undefined ? {} : { gapSeamItemId: gap.seamItemId }),
-                    },
+                    input:
+                      gap === undefined
+                        ? { threadId: threadRef.threadId }
+                        : { threadId: threadRef.threadId, gapSeamItemId: gap.seamItemId },
                   },
                   { reportFailure: false },
                 );
@@ -1678,7 +1681,7 @@ export default function ChatView(props: ChatViewProps) {
       environmentById.get(activeProject.environmentId)?.serverConfig?.scratchWorkspaceRoot ?? null,
     );
 
-  // No project is a chat: no terminal, and so no project scripts, which run in one.
+  // A chat has no terminal, and so no project scripts, which run in one.
   const terminalAvailable = activeProject !== null && !activeProjectIsScratch;
 
   const logicalProjectEnvironments = useLogicalProjectEnvironments(
@@ -1866,6 +1869,23 @@ export default function ChatView(props: ChatViewProps) {
     conversationProviderStatus.supportsConversationRollback !== false;
 
   const pendingCodingConfirmation = derivePendingCodingConfirmation(serverProjection);
+
+  const noMatchProjectCardDismissed = useUiStateStore(
+    (state) =>
+      activeThreadKey !== null && state.noMatchProjectCardDismissedById[activeThreadKey] === true,
+  );
+
+  // Only an Auto first send that Jev answered with no project flags the chat; the card never holds a turn.
+  const noMatchProjectCardThreadRef =
+    serverThread !== null &&
+    activeThreadRef !== null &&
+    !noMatchProjectCardDismissed &&
+    serverProjection?.messages.find((message) => message.role === "user")?.context
+      ?.projectRouteNoMatch === true &&
+    canTurnThreadIntoProject(activeThreadRef)
+      ? activeThreadRef
+      : null;
+
   // A held first run is waiting on the user: nothing generates, so the composer is idle, not Stop.
   const phase = pendingCodingConfirmation === null ? derivePhase(activeRuntime) : "ready";
   const serverThreadId = serverThread?.id;
@@ -4048,7 +4068,7 @@ export default function ChatView(props: ChatViewProps) {
 
     // A .finally() call, since the React Compiler cannot compile try/finally.
     await attach()
-      .catch((error: unknown) => {
+      .catch((cause: unknown) => {
         if (
           currentRouteThreadKeyRef.current !== routeThreadKey ||
           composerRef.current?.getAttachmentTargetKey() !== draftKey
@@ -4057,7 +4077,7 @@ export default function ChatView(props: ChatViewProps) {
         toastManager.add({
           type: "error",
           title: gt`Unable to add to chat`,
-          description: thrownErrorMessage(error, m) ?? gt`The attachment is unavailable.`,
+          description: thrownErrorMessage(cause, m) ?? gt`The attachment is unavailable.`,
         });
       })
       .finally(() => pendingDraftWork.end(draftKey));
@@ -4171,6 +4191,7 @@ export default function ChatView(props: ChatViewProps) {
   const timelineFooter =
     pendingHandoff === null &&
     pendingCodingConfirmation === null &&
+    noMatchProjectCardThreadRef === null &&
     !hasThreadNow &&
     threadStatusLine === null &&
     pendingGuestMessageCount === 0 &&
@@ -4197,6 +4218,14 @@ export default function ChatView(props: ChatViewProps) {
             projectTitle={activeProject?.title ?? null}
             runtimeMode={activeThread.runtimeMode}
             route={pendingCodingConfirmation.route}
+          />
+        )}
+        {noMatchProjectCardThreadRef === null ? null : (
+          <NoMatchProjectCard
+            key={scopedThreadKey(noMatchProjectCardThreadRef)}
+            threadRef={noMatchProjectCardThreadRef}
+            title={serverThread?.title ?? ""}
+            busy={threadRuntimeIsActive(serverThread?.runtime)}
           />
         )}
         <ThreadNow key={routeThreadKey} attention={attentionNow} work={workNow} goal={goalNow} />
@@ -4360,7 +4389,7 @@ export default function ChatView(props: ChatViewProps) {
       : null;
 
   const panelToggleControlProps = {
-    // No project has no terminal; a drawer already open there keeps its toggle so it can close.
+    // Chats has no terminal; a drawer already open there keeps its toggle so it can close.
     showTerminalControl: !activeProjectIsScratch || terminalUiState.terminalOpen,
     terminalAvailable: terminalAvailable || terminalUiState.terminalOpen,
     terminalOpen: terminalUiState.terminalOpen,

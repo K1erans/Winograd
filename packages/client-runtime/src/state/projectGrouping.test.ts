@@ -5,9 +5,12 @@ import type { EnvironmentProject } from "./models.ts";
 import { chooseLoadBalancedEnvironment } from "../load-balancing.ts";
 import {
   buildProjectGroups,
+  buildProjectGroupTree,
+  deriveLogicalProjectKeyFromSettings,
   derivePhysicalProjectKey,
   resolveGroupDefaultProject,
   resolveScratchProjectScopeKey,
+  type ProjectGroup,
   type ProjectGroupingSettings,
 } from "./projectGrouping.ts";
 
@@ -118,25 +121,25 @@ describe("buildProjectGroups", () => {
 
       const projects = [
         makeProject("scratch-local", "/local/scratch", {
-          title: "No project",
+          title: "Chats",
           isScratch: true,
           repositoryIdentity: null,
         }),
         makeProject("scratch-remote", "/remote/scratch", {
-          title: "No project",
+          title: "Chats",
           environmentId: remoteEnvironmentId,
           isScratch: true,
         }),
         makeProject("scratch-duplicate", "/remote/scratch/", {
-          title: "No project",
+          title: "Chats",
           environmentId: remoteEnvironmentId,
           isScratch: true,
           repositoryIdentity: null,
           updatedAt: "2026-07-02T00:00:00.000Z",
         }),
-        makeProject("ordinary", "/ordinary", { title: "No project" }),
+        makeProject("ordinary", "/ordinary", { title: "Chats" }),
         makeProject("reserved-collision", "/other", {
-          title: "No project",
+          title: "Chats",
           repositoryIdentity: { ...repositoryIdentity, canonicalKey: "\0no-project" },
         }),
       ];
@@ -150,7 +153,7 @@ describe("buildProjectGroups", () => {
 
       expect(groups).toHaveLength(3);
       const scratch = groups.find((group) => group.representative.isScratch)!;
-      expect(scratch.label).toBe("No project");
+      expect(scratch.label).toBe("Chats");
       expect(scratch.representative.id).toBe(projects[2]?.id);
       expect(scratch.members).toHaveLength(2);
       expect(scratch.memberProjectRefs).toEqual(
@@ -333,5 +336,254 @@ describe("project pins and archives", () => {
     const partial = group({ ...local, pinnedAt: at, archivedAt: at }, other);
     expect(partial).toMatchObject({ pinned: true, archived: false });
     expect(group({ ...local, archivedAt: at }, { ...other, archivedAt: at }).archived).toBe(true);
+  });
+});
+
+describe("nested project groups", () => {
+  const remote = EnvironmentId.make("remote");
+
+  const { displayName: _displayName, ...unnamedIdentity } = repositoryIdentity;
+
+  const collegeIdentity = {
+    ...unnamedIdentity,
+    canonicalKey: "github.com/student/college",
+    owner: "student",
+    name: "college",
+    rootPath: "/work/college",
+  };
+
+  const remoteCollegeIdentity = { ...collegeIdentity, rootPath: "/srv/college" };
+
+  const college = makeProject("college", "/work/college", {
+    title: "College",
+    repositoryIdentity: collegeIdentity,
+  });
+
+  const co510 = makeProject("co510", "/work/college/co510", {
+    title: "CO510",
+    repositoryIdentity: collegeIdentity,
+    parentProjectId: ProjectId.make("college"),
+  });
+
+  const assignment2 = makeProject("assignment-2", "/work/college/co510/assignment-2", {
+    title: "Assignment 2",
+    repositoryIdentity: collegeIdentity,
+    parentProjectId: ProjectId.make("co510"),
+  });
+
+  const co520 = makeProject("co520", "/work/college/co520", {
+    title: "CO520",
+    repositoryIdentity: collegeIdentity,
+    parentProjectId: ProjectId.make("college"),
+  });
+
+  const remoteCollege = makeProject("remote-college", "/srv/college", {
+    title: "College",
+    environmentId: remote,
+    repositoryIdentity: remoteCollegeIdentity,
+  });
+
+  const remoteCo510 = makeProject("remote-co510", "/srv/college/co510", {
+    title: "CO510",
+    environmentId: remote,
+    repositoryIdentity: remoteCollegeIdentity,
+    parentProjectId: ProjectId.make("remote-college"),
+  });
+
+  const projects = [college, co510, assignment2, co520, remoteCollege, remoteCo510];
+
+  const groupsOf = (input: ReadonlyArray<EnvironmentProject>, mode = settings("repository")) =>
+    buildProjectGroups({ projects: input, settings: mode });
+
+  const summary = (groups: ReadonlyArray<ProjectGroup>) =>
+    groups.map((group) => ({
+      label: group.label,
+      pathLabel: group.pathLabel,
+      parent: groups.find((candidate) => candidate.key === group.parentKey)?.label ?? null,
+      members: group.members.map((member) => member.project.id),
+    }));
+
+  it("merges top-level checkouts across environments but keeps each sub-project its own group", () => {
+    for (const mode of ["repository", "repository_path", "separate"] as const) {
+      const groups = groupsOf(projects, settings(mode));
+      const top = groups.filter((group) => group.parentKey === null);
+      const nested = groups.filter((group) => group.parentKey !== null);
+
+      expect(nested.map((group) => group.pathLabel)).toEqual([
+        "College / CO510",
+        "College / CO510 / Assignment 2",
+        "College / CO520",
+        "College / CO510",
+      ]);
+      expect(nested.every((group) => group.members.length === 1)).toBe(true);
+      expect(top.flatMap((group) => group.members.map((member) => member.project.id))).toEqual([
+        "college",
+        "remote-college",
+      ]);
+    }
+
+    expect(summary(groupsOf(projects))).toEqual([
+      {
+        label: "College",
+        pathLabel: "College",
+        parent: null,
+        members: ["college", "remote-college"],
+      },
+      { label: "CO510", pathLabel: "College / CO510", parent: "College", members: ["co510"] },
+      {
+        label: "Assignment 2",
+        pathLabel: "College / CO510 / Assignment 2",
+        parent: "CO510",
+        members: ["assignment-2"],
+      },
+      { label: "CO520", pathLabel: "College / CO520", parent: "College", members: ["co520"] },
+      {
+        label: "CO510",
+        pathLabel: "College / CO510",
+        parent: "College",
+        members: ["remote-co510"],
+      },
+    ]);
+  });
+
+  it("gives a sub-project the same group key wherever a lone project's key is derived", () => {
+    const groups = groupsOf(projects);
+
+    for (const project of projects) {
+      const key = deriveLogicalProjectKeyFromSettings(project, settings("repository"));
+      const group = groups.find((candidate) => candidate.key === key);
+      expect(group?.members.some((member) => member.project.id === project.id)).toBe(true);
+    }
+
+    expect(resolveGroupDefaultProject(co510, projects, settings("repository")).id).toBe("co510");
+  });
+
+  it("puts a sub-project whose parent is missing or looped at the top level", () => {
+    const orphan = { ...co520, parentProjectId: ProjectId.make("gone") };
+    const loopA = { ...co510, parentProjectId: ProjectId.make("co520") };
+    const loopB = { ...co520, parentProjectId: ProjectId.make("co510") };
+
+    expect(summary(groupsOf([college, orphan]))).toEqual([
+      { label: "College", pathLabel: "College", parent: null, members: ["college"] },
+      { label: "CO520", pathLabel: "CO520", parent: null, members: ["co520"] },
+    ]);
+    expect(
+      groupsOf([loopA, loopB]).map((group) => [group.label, group.parentKey, group.pathLabel]),
+    ).toEqual([
+      ["CO510", null, "CO510"],
+      ["CO520", null, "CO520"],
+    ]);
+  });
+
+  it("does not nest a project under a parent on another environment", () => {
+    const crossed = { ...remoteCo510, parentProjectId: ProjectId.make("college") };
+
+    expect(summary(groupsOf([college, crossed]))).toEqual([
+      { label: "College", pathLabel: "College", parent: null, members: ["college"] },
+      { label: "CO510", pathLabel: "CO510", parent: null, members: ["remote-co510"] },
+    ]);
+  });
+
+  it("keeps every group unchanged when no project has a parent", () => {
+    const flat = [college, co510, assignment2, co520, remoteCollege, remoteCo510].map(
+      ({ parentProjectId: _parent, ...project }) => project,
+    );
+
+    const explicitNull = flat.map((project) => ({ ...project, parentProjectId: null }));
+
+    for (const mode of ["repository", "repository_path", "separate"] as const) {
+      const groups = groupsOf(flat, settings(mode));
+      expect(groups.every((group) => group.parentKey === null)).toBe(true);
+      expect(groups.every((group) => group.pathLabel === group.label)).toBe(true);
+      expect(
+        groupsOf(explicitNull, settings(mode)).map((group) => [group.key, group.label]),
+      ).toEqual(groups.map((group) => [group.key, group.label]));
+    }
+
+    const repositoryGroups = groupsOf(flat);
+    expect(repositoryGroups).toHaveLength(1);
+    expect(repositoryGroups[0]?.members).toHaveLength(6);
+    expect(
+      buildProjectGroupTree(repositoryGroups, (group) => group).ordered.map(({ group, depth }) => [
+        group.key,
+        depth,
+      ]),
+    ).toEqual(repositoryGroups.map((group) => [group.key, 0]));
+  });
+});
+
+describe("buildProjectGroupTree", () => {
+  interface Node {
+    readonly key: string;
+    readonly label: string;
+    readonly parentKey: string | null;
+    readonly ownActivity: number;
+    readonly createdAt: number;
+  }
+
+  const node = (
+    key: string,
+    parentKey: string | null,
+    ownActivity: number,
+    createdAt: number,
+  ): Node => ({ key, label: key, parentKey, ownActivity, createdAt });
+
+  // Input order is the caller's manual order.
+  const nodes = [
+    node("Notes", null, 30, 5),
+    node("College", null, 0, 1),
+    node("CO520", "College", 10, 3),
+    node("CO510", "College", 0, 2),
+    node("Assignment 2", "CO510", 50, 4),
+  ];
+
+  const order = (tree: ReturnType<typeof buildProjectGroupTree<Node>>) =>
+    tree.ordered.map(({ group, depth }) => `${"  ".repeat(depth)}${group.key}`);
+
+  it("keeps the caller's order among siblings when nothing ranks them", () => {
+    expect(order(buildProjectGroupTree(nodes, (group) => group))).toEqual([
+      "Notes",
+      "College",
+      "  CO520",
+      "  CO510",
+      "    Assignment 2",
+    ]);
+  });
+
+  it("sorts siblings by the most recent activity anywhere in their subtree", () => {
+    const tree = buildProjectGroupTree(nodes, (group) => group, {
+      activityOf: (group) => group.ownActivity,
+    });
+
+    expect(order(tree)).toEqual(["College", "  CO510", "    Assignment 2", "  CO520", "Notes"]);
+  });
+
+  it("sorts siblings by the newest creation in their subtree", () => {
+    const tree = buildProjectGroupTree(nodes, (group) => group, {
+      activityOf: (group) => group.createdAt,
+    });
+
+    expect(order(tree)).toEqual(["Notes", "College", "  CO510", "    Assignment 2", "  CO520"]);
+  });
+
+  it("sorts siblings with the caller's comparator", () => {
+    const tree = buildProjectGroupTree(nodes, (group) => group, {
+      compare: (left, right) => left.group.label.localeCompare(right.group.label),
+    });
+
+    expect(order(tree)).toEqual(["College", "  CO510", "    Assignment 2", "  CO520", "Notes"]);
+  });
+
+  it("answers parents and descendants by key", () => {
+    const tree = buildProjectGroupTree(nodes, (group) => group);
+
+    expect(tree.parentOf("Assignment 2")?.key).toBe("CO510");
+    expect(tree.parentOf("College")).toBeUndefined();
+    expect(tree.descendants("College").map((group) => group.key)).toEqual([
+      "CO520",
+      "CO510",
+      "Assignment 2",
+    ]);
+    expect(tree.descendants("Notes")).toEqual([]);
   });
 });

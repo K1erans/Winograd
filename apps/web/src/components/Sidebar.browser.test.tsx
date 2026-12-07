@@ -27,6 +27,7 @@ import {
 } from "@t3tools/contracts";
 import { resolveSidebarRowLayout } from "./sidebar/sidebarRowLayout";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
+import * as Match from "effect/Match";
 import { AsyncResult } from "effect/reactivity";
 import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -60,6 +61,7 @@ import { useThreadRunningTerminalIds } from "../state/terminalSessions";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
 import { useUiStateStore } from "../uiStateStore";
 import { useThreadSelectionStore } from "../threadSelectionStore";
+import { useMoveProject } from "../projectNesting";
 import type { Project } from "../types";
 import Sidebar from "./Sidebar";
 import { THREAD_JUMP_HINT_SHOW_DELAY_MS } from "./Sidebar.logic";
@@ -109,6 +111,8 @@ vi.mock("../state/use-orchestration-command", { spy: true });
 vi.mock("../localApi", { spy: true });
 
 vi.mock("../state/terminalSessions", { spy: true });
+
+vi.mock("../projectNesting", { spy: true });
 
 vi.mock(import("../state/server"), async (original) => {
   const { Atom } = await import("effect/reactivity");
@@ -829,6 +833,7 @@ describe("sidebar settled pagination", () => {
     await act(() => (moreButton.element() as HTMLButtonElement).click());
     await expect.element(retryButton).toBeInTheDocument();
     expect(settledRows()).toBe(10);
+    // SAFETY: the retry control is rendered as a <button>.
     await act(() => (retryButton.element() as HTMLButtonElement).click());
     await expect.element(moreButton).toBeInTheDocument();
     expect(settledRows()).toBe(35);
@@ -1124,12 +1129,14 @@ describe("sidebar thread card layout", () => {
           state === "long"
             ? "A thread title long enough that it can never fit on one sidebar line at all"
             : `Thread ${state}`,
-        branch:
-          state === "long"
-            ? "feature/a-branch-name-long-enough-to-crowd-the-line-it-sits-on-too"
-            : state === "plain"
-              ? null
-              : "fix/login",
+        branch: Match.value(state).pipe(
+          Match.when(
+            "long",
+            () => "feature/a-branch-name-long-enough-to-crowd-the-line-it-sits-on-too",
+          ),
+          Match.when("plain", () => null),
+          Match.orElse(() => "fix/login"),
+        ),
         pinnedAt: state === "pinned" ? "2026-01-01T00:00:00.000Z" : null,
         ...(state === "working" && {
           runtime: {
@@ -1273,7 +1280,11 @@ describe("sidebar thread card layout", () => {
         const lines = [...card.children];
         const statusLine = lines.findIndex((line) => line.contains(working));
         expect(statusLine, "working: line holding the status").toBe(
-          timeLine === "top" ? 0 : timeLine === "bottom" ? lines.length - 1 : 1,
+          Match.value(timeLine).pipe(
+            Match.when("top", () => 0),
+            Match.when("bottom", () => lines.length - 1),
+            Match.orElse(() => 1),
+          ),
         );
       }
 
@@ -1502,5 +1513,238 @@ describe("sidebar view", () => {
     await userEvent.click(working);
 
     await expect.element(screen.getByText("running work")).toBeVisible();
+  });
+});
+
+describe("nested projects", () => {
+  const environmentId = EnvironmentId.make("local");
+  const college = { ...project("college"), title: "College" };
+  const co510 = { ...project("co510"), title: "CO510", parentProjectId: college.id };
+  const co520 = { ...project("co520"), title: "CO520" };
+
+  const thread = (id: string, projectId: ProjectId) =>
+    makeThreadFixture({ environmentId, projectId, id: ThreadId.make(id), title: id });
+
+  // SAFETY: the sidebar reads only the nesting capability and scratch root from this config.
+  const nestingConfig = {
+    environment: { capabilities: { projectNesting: true } },
+  } as EnvironmentServerConfig;
+
+  // The favicon fallback prints initials ahead of the name, so match its end.
+  function folderRow(screen: { container: HTMLElement }, title: string) {
+    const row = [
+      ...screen.container.querySelectorAll<HTMLElement>(
+        '[data-testid="sidebar-project-folder"] [data-sidebar-row]',
+      ),
+    ].find((element) => element.textContent?.endsWith(title));
+
+    if (row === undefined) throw new Error(`No project row named ${title}`);
+
+    return row;
+  }
+
+  async function drag(type: string, target: Element, dataTransfer: DataTransfer) {
+    await act(async () => {
+      target.dispatchEvent(new DragEvent(type, { dataTransfer, bubbles: true, cancelable: true }));
+    });
+  }
+
+  it("nests a project dropped on another, and offers the top level for a sub-project", async () => {
+    groupByProject();
+    const previousSettings = getClientSettings();
+    onTestFinished(() => __setClientSettingsForTests(previousSettings));
+    onTestFinished(() => void vi.mocked(useServerConfigs).mockReset());
+    __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
+    const move = vi.fn().mockResolvedValue(true);
+
+    vi.mocked(usePrimaryEnvironmentId).mockReturnValue(environmentId);
+    vi.mocked(useConnectedEnvironmentIds).mockReturnValue([environmentId]);
+    vi.mocked(useProjects).mockReturnValue([college, co510, co520]);
+    vi.mocked(useServerConfigs).mockReturnValue(new Map([[environmentId, nestingConfig]]));
+    vi.mocked(useMoveProject).mockReturnValue(move);
+
+    vi.mocked(useQuietThreadShells).mockReturnValue([
+      thread("course notes", co510.id),
+      thread("lab report", co520.id),
+    ]);
+
+    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: scopeProjectRef(environmentId, co520.id),
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn().mockResolvedValue(null),
+      routeDraftId: null,
+      routeThreadRef: null,
+    });
+
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+
+    await expect.element(screen.getByText("course notes")).toBeVisible();
+
+    // College has no threads of its own but stays listed above its sub-project.
+    const collegeRow = folderRow(screen, "College");
+    const co510Row = folderRow(screen, "CO510");
+    const co520Row = folderRow(screen, "CO520");
+    expect(co510Row.dataset.sidebarParent).toBe(collegeRow.dataset.sidebarRow);
+    expect(co520Row.dataset.sidebarParent).toBeUndefined();
+    expect(co510Row.getAttribute("draggable")).toBe("true");
+    expect(screen.getByText("Move to top level").query()).toBeNull();
+
+    const dataTransfer = new DataTransfer();
+    await drag("dragstart", co510Row, dataTransfer);
+
+    await expect.element(screen.getByText("Move to top level")).toBeVisible();
+
+    // CO510 already sits in College, so College offers nothing.
+    await drag("dragover", collegeRow, dataTransfer);
+    expect(collegeRow.dataset.dropTarget).toBeUndefined();
+
+    await drag("dragover", co520Row, dataTransfer);
+    expect(co520Row.dataset.dropTarget).toBe("true");
+
+    await drag("drop", co520Row, dataTransfer);
+
+    expect(move).toHaveBeenCalledExactlyOnceWith(
+      scopeProjectRef(environmentId, co510.id),
+      co520.id,
+    );
+    expect(screen.getByText("Move to top level").query()).toBeNull();
+  });
+
+  const PINNED = "2026-01-02T00:00:00.000Z";
+
+  async function renderTree(
+    projects: ReadonlyArray<Project>,
+    threads: ReadonlyArray<ReturnType<typeof thread>>,
+    routeThread: ReturnType<typeof thread> | null = null,
+  ) {
+    groupByProject();
+    const previousSettings = getClientSettings();
+    onTestFinished(() => __setClientSettingsForTests(previousSettings));
+    onTestFinished(() => useUiStateStore.getState().setSidebarProjectScopeKeys([]));
+    __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
+    useUiStateStore.getState().setSidebarProjectScopeKeys([]);
+
+    vi.mocked(usePrimaryEnvironmentId).mockReturnValue(environmentId);
+    vi.mocked(useConnectedEnvironmentIds).mockReturnValue([environmentId]);
+    vi.mocked(useProjects).mockReturnValue([...projects]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([...threads]);
+
+    vi.mocked(useThreadRouteTarget).mockReturnValue(
+      routeThread === null
+        ? null
+        : { kind: "server", threadRef: scopeThreadRef(environmentId, routeThread.id) },
+    );
+
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: scopeProjectRef(environmentId, projects[0]!.id),
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn().mockResolvedValue(null),
+      routeDraftId: null,
+      routeThreadRef: null,
+    });
+
+    return render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+  }
+
+  const otherCourse = { ...project("other"), title: "Other" };
+  const otherCo510 = { ...project("other-co510"), title: "CO510", parentProjectId: otherCourse.id };
+
+  it("names sub-projects by path in the Projects picker and finds them by an ancestor", async () => {
+    await using screen = await renderTree(
+      [college, co510, otherCourse, otherCo510],
+      [thread("course notes", co510.id), thread("other notes", otherCo510.id)],
+    );
+
+    const trigger = screen.getByRole("combobox", { name: /^Projects/ });
+    await userEvent.click(trigger);
+    await expect.element(page.getByRole("option", { name: /College \/ CO510$/ })).toBeVisible();
+    await expect.element(page.getByRole("option", { name: /Other \/ CO510$/ })).toBeVisible();
+
+    await userEvent.keyboard("College");
+    await expect.element(page.getByRole("option", { name: /College \/ CO510$/ })).toBeVisible();
+    expect(page.getByRole("option", { name: /Other \/ CO510$/ }).query()).toBeNull();
+
+    await userEvent.click(page.getByRole("option", { name: /College \/ CO510$/ }));
+    await expect.element(trigger).toHaveAttribute("aria-label", "Projects: College / CO510");
+  });
+
+  it("keeps a parent's sub-projects and their threads when scoped to the parent", async () => {
+    await using screen = await renderTree(
+      [college, co510, co520],
+      [
+        thread("term plan", college.id),
+        thread("course notes", co510.id),
+        thread("lab report", co520.id),
+      ],
+    );
+
+    await userEvent.click(screen.getByRole("combobox", { name: /^Projects/ }));
+    await userEvent.click(page.getByRole("option", { name: /College$/ }));
+
+    await expect.element(screen.getByText("lab report")).not.toBeInTheDocument();
+    await expect.element(screen.getByText("course notes")).toBeVisible();
+    await expect.element(screen.getByText("term plan")).toBeVisible();
+    expect(folderRow(screen, "CO510").dataset.sidebarParent).toBe(
+      folderRow(screen, "College").dataset.sidebarRow,
+    );
+  });
+
+  const rowOrder = (screen: { container: HTMLElement }) =>
+    [
+      ...screen.container.querySelectorAll<HTMLElement>(
+        '[data-testid="sidebar-pinned-header"], [data-testid="sidebar-section-label"], [data-testid="sidebar-project-folder"] [data-sidebar-row]',
+      ),
+    ].map((element) =>
+      element.dataset.testid === undefined
+        ? (element.textContent ?? "").replace(/^[A-Z0-9]{1,2}(?=[A-Z])/, "")
+        : element.dataset.testid,
+    );
+
+  it("lists a pinned sub-project in Pinned by its path, not under its unpinned parent", async () => {
+    await using screen = await renderTree(
+      [college, { ...co510, pinnedAt: PINNED }, co520],
+      [thread("term plan", college.id), thread("lab report", co520.id)],
+    );
+
+    await expect.element(screen.getByText("lab report")).toBeVisible();
+    const pinnedRow = folderRow(screen, "College / CO510");
+    expect(pinnedRow.dataset.sidebarParent).toBeUndefined();
+    expect(rowOrder(screen).slice(0, 3)).toEqual([
+      "sidebar-pinned-header",
+      expect.stringMatching(/College \/ CO510$/),
+      "sidebar-section-label",
+    ]);
+    expect(folderRow(screen, "College").dataset.sidebarRow).not.toBe(pinnedRow.dataset.sidebarRow);
+  });
+
+  it("keeps the parent row above the open thread's sub-project while Pinned is collapsed", async () => {
+    window.localStorage.setItem("t3code:sidebar:pinned-expanded", "false");
+    onTestFinished(() => window.localStorage.removeItem("t3code:sidebar:pinned-expanded"));
+    const open = thread("course notes", co510.id);
+
+    await using screen = await renderTree(
+      [{ ...college, pinnedAt: PINNED }, co510, co520],
+      [open, thread("lab report", co520.id)],
+      open,
+    );
+
+    await expect.element(screen.getByText("course notes")).toBeVisible();
+    expect(folderRow(screen, "CO510").dataset.sidebarParent).toBe(
+      folderRow(screen, "College").dataset.sidebarRow,
+    );
   });
 });

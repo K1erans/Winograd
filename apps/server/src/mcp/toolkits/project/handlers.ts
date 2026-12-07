@@ -723,23 +723,28 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
                 uploadOwner: McpInvocationContext.pendingUploadOwner(scope),
               });
 
+        const importInput = worktreePath === undefined ? input : { ...input, worktreePath };
+
         return yield* imports
-          .importThread({
-            ...input,
-            ...(worktreePath === undefined ? {} : { worktreePath }),
-            runtimeMode: offeredMode,
-            interactionMode,
-            linkOrigin,
-            ...(workspace === undefined ? {} : { workspace }),
-          })
+          .importThread(
+            workspace === undefined
+              ? { ...importInput, runtimeMode: offeredMode, interactionMode, linkOrigin }
+              : {
+                  ...importInput,
+                  runtimeMode: offeredMode,
+                  interactionMode,
+                  linkOrigin,
+                  workspace,
+                },
+          )
           .pipe(
             Effect.mapError((error) =>
-              error._tag === "OrchestratorMcpFailure"
+              Predicate.isTagged(error, "OrchestratorMcpFailure")
                 ? error
                 : new OrchestratorMcpFailure({
                     code:
-                      error._tag === "ThreadImportProjectMismatchError" ||
-                      error._tag === "ThreadImportOtherLinkError"
+                      Predicate.isTagged(error, "ThreadImportProjectMismatchError") ||
+                      Predicate.isTagged(error, "ThreadImportOtherLinkError")
                         ? "invalid_request"
                         : "orchestration_error",
                     message: error.message,
@@ -796,21 +801,27 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             });
           const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
 
-          const created = yield* folders
-            .createNamedProject(
-              input.scripts === undefined
-                ? { name: input.title }
-                : { name: input.title, scripts: input.scripts },
-            )
-            .pipe(
-              Effect.mapError(
-                (error) =>
-                  new OrchestratorMcpFailure({
-                    code: "orchestration_error",
-                    message: error.message,
-                  }),
-              ),
-            );
+          const named: Types.Mutable<
+            Parameters<
+              ManagedProjectFolders.ManagedProjectFolders["Service"]["createNamedProject"]
+            >[0]
+          > = { name: input.title };
+
+          if (input.scripts !== undefined) named.scripts = input.scripts;
+
+          if (input.parentProjectId != null) named.parentProjectId = input.parentProjectId;
+
+          const created = yield* folders.createNamedProject(named).pipe(
+            Effect.mapError(
+              (error) =>
+                new OrchestratorMcpFailure({
+                  code: Predicate.isTagged(error, "ProjectInvalidError")
+                    ? "invalid_request"
+                    : "orchestration_error",
+                  message: error.message,
+                }),
+            ),
+          );
 
           const project = yield* projects
             .getById(created.projectId)
@@ -866,7 +877,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
         return yield* new OrchestratorMcpFailure({
           code: "invalid_request",
           message:
-            '"No project" is the built-in scratch project and cannot be deleted through MCP. The user can remove it in Settings.',
+            '"Chats" is the built-in project for threads without a project and cannot be deleted through MCP. The user can remove it in Settings.',
         });
       const projects = yield* Project.ProjectService;
       const clones = yield* ProjectCloneTracker.ProjectCloneTracker;

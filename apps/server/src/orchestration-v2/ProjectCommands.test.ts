@@ -7,6 +7,7 @@ import {
   planProjectCommand,
   type ProjectCommand,
   type ProjectCommandState,
+  type ProjectMetaUpdateCommand,
 } from "./ProjectCommands.ts";
 import type { ProjectRow } from "./ProjectStore.ts";
 
@@ -27,6 +28,7 @@ const row = (overrides: Partial<ProjectRow> = {}): ProjectRow => ({
   trackedFolders: [],
   pinnedAt: null,
   archivedAt: null,
+  parentProjectId: null,
   createdAt: "2026-01-01T00:00:00.000Z",
   updatedAt: "2026-01-01T00:00:00.000Z",
   deletedAt: null,
@@ -86,6 +88,43 @@ describe("planProjectCommand", () => {
     const untouched = update(organized, {});
     assert.notProperty(untouched, "pinnedAt");
     assert.notProperty(untouched, "archivedAt");
+  });
+
+  it("archives at a parent's time and writes the parent only when the command carries it", () => {
+    const parentArchivedAt = "2025-12-01T00:00:00.000Z";
+    const parentProjectId = ProjectId.make("project-parent");
+
+    const update = (
+      project: ProjectRow,
+      change: Omit<ProjectMetaUpdateCommand, "type" | "commandId" | "projectId">,
+    ) =>
+      payloadOf(
+        plan(
+          {
+            type: "project.meta.update",
+            commandId: CommandId.make("cmd-nest"),
+            projectId,
+            ...change,
+          },
+          { project },
+        ),
+      );
+
+    assert.deepInclude(update(row(), { archived: true, archivedAt: parentArchivedAt }), {
+      archivedAt: parentArchivedAt,
+    });
+    assert.deepInclude(
+      update(row({ archivedAt: "2025-11-01T00:00:00.000Z" }), {
+        archived: true,
+        archivedAt: parentArchivedAt,
+      }),
+      { archivedAt: "2025-11-01T00:00:00.000Z" },
+    );
+    assert.deepInclude(update(row(), { parentProjectId }), { parentProjectId });
+    assert.deepInclude(update(row({ parentProjectId }), { parentProjectId: null }), {
+      parentProjectId: null,
+    });
+    assert.notProperty(update(row({ parentProjectId }), { title: "Renamed" }), "parentProjectId");
   });
 
   it("rejects a workspace root held by another active project", () => {

@@ -46,6 +46,7 @@ export const ProjectRow = Schema.Struct({
   trackedFolders: ProjectTrackedFolders,
   pinnedAt: Schema.NullOr(IsoDateTime),
   archivedAt: Schema.NullOr(IsoDateTime),
+  parentProjectId: Schema.NullOr(ProjectId),
   createdAt: IsoDateTime,
   updatedAt: IsoDateTime,
   deletedAt: Schema.NullOr(IsoDateTime),
@@ -63,6 +64,11 @@ const ProjectDbRow = Schema.Struct({
   trackedFolders: Schema.fromJsonString(ProjectTrackedFolders),
 });
 
+interface ShellFilter {
+  projectIds?: ReadonlyArray<ProjectId>;
+  workspaceRoots?: ReadonlyArray<string>;
+}
+
 function toShell(row: ProjectRow): OrchestrationProjectShell {
   return {
     id: row.projectId,
@@ -79,6 +85,7 @@ function toShell(row: ProjectRow): OrchestrationProjectShell {
     trackedFolders: row.trackedFolders,
     pinnedAt: row.pinnedAt,
     archivedAt: row.archivedAt,
+    parentProjectId: row.parentProjectId,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   };
@@ -141,6 +148,7 @@ export const make = Effect.gen(function* () {
         tracked_folders_json AS "trackedFolders",
         pinned_at AS "pinnedAt",
         archived_at AS "archivedAt",
+        parent_project_id AS "parentProjectId",
         created_at AS "createdAt",
         updated_at AS "updatedAt",
         deleted_at AS "deletedAt"
@@ -178,6 +186,7 @@ export const make = Effect.gen(function* () {
             tracked_folders_json,
             pinned_at,
             archived_at,
+            parent_project_id,
             created_at,
             updated_at,
             deleted_at
@@ -196,6 +205,7 @@ export const make = Effect.gen(function* () {
             ${encoded.trackedFolders},
             ${encoded.pinnedAt},
             ${encoded.archivedAt},
+            ${encoded.parentProjectId},
             ${encoded.createdAt},
             ${encoded.updatedAt},
             ${encoded.deletedAt}
@@ -218,6 +228,7 @@ export const make = Effect.gen(function* () {
             tracked_folders_json = excluded.tracked_folders_json,
             pinned_at = excluded.pinned_at,
             archived_at = excluded.archived_at,
+            parent_project_id = excluded.parent_project_id,
             created_at = excluded.created_at,
             updated_at = excluded.updated_at,
             deleted_at = excluded.deleted_at
@@ -286,6 +297,7 @@ export const make = Effect.gen(function* () {
           trackedFolders: payload.trackedFolders ?? [],
           pinnedAt: null,
           archivedAt: null,
+          parentProjectId: payload.parentProjectId ?? null,
           createdAt: payload.createdAt,
           updatedAt: payload.updatedAt,
           deletedAt: null,
@@ -337,6 +349,8 @@ export const make = Effect.gen(function* () {
 
       if (payload.archivedAt !== undefined) updated.archivedAt = payload.archivedAt;
 
+      if (payload.parentProjectId !== undefined) updated.parentProjectId = payload.parentProjectId;
+
       yield* upsertRow(updated).pipe(mapError("apply"));
     },
   );
@@ -350,12 +364,13 @@ export const make = Effect.gen(function* () {
       return get(projectId).pipe(Effect.map(Option.map(toShell)));
     }),
     listShells: Effect.fn("ProjectStoreV2.listShells")(function (options) {
-      return list({
-        ...(options?.projectIds === undefined ? {} : { projectIds: options.projectIds }),
-        ...(options?.workspaceRoots === undefined
-          ? {}
-          : { workspaceRoots: options.workspaceRoots }),
-      }).pipe(Effect.map((rows) => rows.map(toShell)));
+      const filter: ShellFilter = {};
+
+      if (options?.projectIds !== undefined) filter.projectIds = options.projectIds;
+
+      if (options?.workspaceRoots !== undefined) filter.workspaceRoots = options.workspaceRoots;
+
+      return list(filter).pipe(Effect.map((rows) => rows.map(toShell)));
     }),
   });
 });

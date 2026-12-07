@@ -89,6 +89,7 @@ export type EnvironmentSubscriptionRpcTag =
   | typeof WS_METHODS.subscribeVcsBranch
   | typeof WS_METHODS.subscribeWorktreeSetup
   | typeof WS_METHODS.subscribeProjectClones
+  | typeof WS_METHODS.organizeSubscribe
   | typeof WS_METHODS.terminalAttach
   | typeof WS_METHODS.terminalObserve;
 
@@ -126,7 +127,9 @@ export const isRpcClientError = Schema.is(RpcClientError.RpcClientError);
 export const isLostTransportCause = (cause: Cause.Cause<unknown>) =>
   // Closing the session interrupts the request, which can beat the protocol error.
   Cause.hasInterruptsOnly(cause) ||
-  cause.reasons.some((reason) => reason._tag === "Fail" && isRpcClientError(reason.error));
+  cause.reasons.some(
+    (reason) => Predicate.isTagged(reason, "Fail") && isRpcClientError(reason.error),
+  );
 
 const isEnvironmentAuthorizationError = Schema.is(EnvironmentAuthorizationError);
 

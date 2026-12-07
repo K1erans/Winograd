@@ -316,6 +316,16 @@ import {
   OrchestrationV2ThreadLaunchError,
 } from "./orchestrationV2.ts";
 import {
+  OrganizeAcceptInput,
+  OrganizeAcceptResult,
+  OrganizeBoard,
+  OrganizeEditInput,
+  OrganizePreview,
+  OrganizeSweepResult,
+  OrganizeUndoInput,
+  OrganizeUndoResult,
+} from "./organize.ts";
+import {
   ProjectCreateNewInput,
   ProjectCreateNewResult,
   ProjectCreateFromThreadInput,
@@ -547,6 +557,12 @@ export const WS_METHODS = {
   threadTopicsRename: "threadTopics.rename",
   threadTopicsRemoveThread: "threadTopics.removeThread",
   threadsMoveWorkspace: "threads.moveWorkspace",
+  organizeSubscribe: "organize.subscribe",
+  organizePreview: "organize.preview",
+  organizeSweep: "organize.sweep",
+  organizeEdit: "organize.edit",
+  organizeAccept: "organize.accept",
+  organizeUndo: "organize.undo",
 
   shellOpenInEditor: "shell.openInEditor",
 
@@ -1874,6 +1890,45 @@ const WsProjectsCreateFromThreadRpc = Rpc.make(WS_METHODS.projectsCreateFromThre
   error: Schema.Union([OrchestrationDispatchCommandError, EnvironmentAuthorizationError]),
 });
 
+// Full board on connect and on every change.
+const WsOrganizeSubscribeRpc = Rpc.make(WS_METHODS.organizeSubscribe, {
+  payload: Schema.Struct({}),
+  success: OrganizeBoard,
+  error: EnvironmentAuthorizationError,
+  stream: true,
+});
+
+const WsOrganizePreviewRpc = Rpc.make(WS_METHODS.organizePreview, {
+  payload: Schema.Struct({}),
+  success: OrganizePreview,
+  error: EnvironmentAuthorizationError,
+});
+
+// Returns once the sweep starts; its progress arrives on the board stream.
+const WsOrganizeSweepRpc = Rpc.make(WS_METHODS.organizeSweep, {
+  payload: Schema.Struct({}),
+  success: OrganizeSweepResult,
+  error: Schema.Union([OrchestrationDispatchCommandError, EnvironmentAuthorizationError]),
+});
+
+const WsOrganizeEditRpc = Rpc.make(WS_METHODS.organizeEdit, {
+  payload: OrganizeEditInput,
+  success: Schema.Struct({}),
+  error: Schema.Union([OrchestrationDispatchCommandError, EnvironmentAuthorizationError]),
+});
+
+const WsOrganizeAcceptRpc = Rpc.make(WS_METHODS.organizeAccept, {
+  payload: OrganizeAcceptInput,
+  success: OrganizeAcceptResult,
+  error: Schema.Union([OrchestrationDispatchCommandError, EnvironmentAuthorizationError]),
+});
+
+const WsOrganizeUndoRpc = Rpc.make(WS_METHODS.organizeUndo, {
+  payload: OrganizeUndoInput,
+  success: OrganizeUndoResult,
+  error: Schema.Union([OrchestrationDispatchCommandError, EnvironmentAuthorizationError]),
+});
+
 const WsThreadTopicsRenameRpc = Rpc.make(WS_METHODS.threadTopicsRename, {
   payload: ThreadTopicRenameInput,
   error: Schema.Union([OrchestrationDispatchCommandError, EnvironmentAuthorizationError]),
@@ -2918,6 +2973,12 @@ export const WsRpcGroup = RpcGroup.make(
   WsProjectsCreateNewRpc,
   WsProjectsRouteRpc,
   WsProjectsCreateFromThreadRpc,
+  WsOrganizeSubscribeRpc,
+  WsOrganizePreviewRpc,
+  WsOrganizeSweepRpc,
+  WsOrganizeEditRpc,
+  WsOrganizeAcceptRpc,
+  WsOrganizeUndoRpc,
   WsThreadTopicsRenameRpc,
   WsThreadTopicsRemoveThreadRpc,
   WsThreadsMoveWorkspaceRpc,

@@ -28,6 +28,7 @@ export interface ProjectCreateCommand {
   readonly defaultModelSelection?: ModelSelection | null;
   readonly scripts?: ReadonlyArray<ProjectScript>;
   readonly trackedFolders?: ReadonlyArray<ProjectTrackedFolder>;
+  readonly parentProjectId?: ProjectId;
 }
 
 export interface ProjectMetaUpdateCommand {
@@ -45,6 +46,9 @@ export interface ProjectMetaUpdateCommand {
   readonly trackedFolders?: ReadonlyArray<ProjectTrackedFolder>;
   readonly pinned?: boolean;
   readonly archived?: boolean;
+  /** With `archived: true`, the time a project not yet archived takes: its parent's archive time. */
+  readonly archivedAt?: string;
+  readonly parentProjectId?: ProjectId | null;
 }
 
 export interface ProjectDeleteCommand {
@@ -189,35 +193,27 @@ export function planProjectCommand(input: {
 
       if (conflict !== undefined) return Result.fail(conflict);
 
-      return Result.succeed({
-        ...base,
-        type: "project.created",
-        payload:
-          command.trackedFolders === undefined || command.trackedFolders.length === 0
-            ? {
-                projectId: command.projectId,
-                title: command.title,
-                workspaceRoot: command.workspaceRoot,
-                defaultModelSelection: command.defaultModelSelection ?? null,
-                faviconPath: null,
-                projectIcon: null,
-                scripts: command.scripts ?? [],
-                createdAt: occurredAt,
-                updatedAt: occurredAt,
-              }
-            : {
-                projectId: command.projectId,
-                title: command.title,
-                workspaceRoot: command.workspaceRoot,
-                defaultModelSelection: command.defaultModelSelection ?? null,
-                faviconPath: null,
-                projectIcon: null,
-                scripts: command.scripts ?? [],
-                trackedFolders: command.trackedFolders,
-                createdAt: occurredAt,
-                updatedAt: occurredAt,
-              },
-      });
+      const payload: Types.Mutable<
+        Extract<UnsequencedProjectEvent, { readonly type: "project.created" }>["payload"]
+      > = {
+        projectId: command.projectId,
+        title: command.title,
+        workspaceRoot: command.workspaceRoot,
+        defaultModelSelection: command.defaultModelSelection ?? null,
+        faviconPath: null,
+        projectIcon: null,
+        scripts: command.scripts ?? [],
+        createdAt: occurredAt,
+        updatedAt: occurredAt,
+      };
+
+      if (command.trackedFolders !== undefined && command.trackedFolders.length > 0) {
+        payload.trackedFolders = command.trackedFolders;
+      }
+
+      if (command.parentProjectId !== undefined) payload.parentProjectId = command.parentProjectId;
+
+      return Result.succeed({ ...base, type: "project.created", payload });
     }
 
     case "project.meta.update": {
@@ -280,8 +276,12 @@ export function planProjectCommand(input: {
       }
 
       if (command.archived !== undefined) {
-        payload.archivedAt = command.archived ? (project.archivedAt ?? occurredAt) : null;
+        payload.archivedAt = command.archived
+          ? (project.archivedAt ?? command.archivedAt ?? occurredAt)
+          : null;
       }
+
+      if (command.parentProjectId !== undefined) payload.parentProjectId = command.parentProjectId;
 
       return Result.succeed({ ...base, type: "project.meta-updated", payload });
     }

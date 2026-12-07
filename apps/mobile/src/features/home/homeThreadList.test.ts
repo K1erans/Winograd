@@ -53,21 +53,21 @@ describe("home project scopes", () => {
       makeProject({
         environmentId: localEnvironmentId,
         id: ProjectId.make("scratch-local"),
-        title: "No project",
+        title: "Chats",
         workspaceRoot: "/local/scratch",
         isScratch: true,
       }),
       makeProject({
         environmentId: remoteEnvironmentId,
         id: ProjectId.make("scratch-remote"),
-        title: "No project",
+        title: "Chats",
         workspaceRoot: "/remote/scratch",
         isScratch: true,
       }),
       makeProject({
         environmentId: remoteEnvironmentId,
         id: ProjectId.make("ordinary"),
-        title: "No project",
+        title: "Chats",
       }),
     ];
 

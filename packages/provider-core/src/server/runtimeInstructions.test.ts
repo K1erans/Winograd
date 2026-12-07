@@ -120,6 +120,146 @@ describe("buildProjectInstructions", () => {
     );
   });
 
+  it("renders a project that sits inside no other exactly as before nesting", () => {
+    assert.equal(
+      buildProjectInstructions({
+        project: {
+          instructions: "Cite the spec section for every claim.",
+          contextDirectory: "/state/project-context/p1",
+          contextEntries: [
+            { name: "spec.pdf", kind: "file" },
+            { name: "designs", kind: "link", target: "/home/me/designs" },
+          ],
+        },
+      }),
+      [
+        "<project_instructions>",
+        "The user set these instructions for every thread in this project. Follow them alongside your other instructions:",
+        "Cite the spec section for every claim.",
+        "</project_instructions>",
+        "",
+        "<project_context>",
+        "The user added these files and folders as context for this project. They are in /state/project-context/p1. Read the ones that bear on the task before answering; don't change them unless asked.",
+        "- spec.pdf",
+        "- designs/ (linked folder: /home/me/designs)",
+        "</project_context>",
+      ].join("\n"),
+    );
+  });
+
+  it("heads each source with its path, outermost first, when projects it sits inside contribute", () => {
+    assert.equal(
+      buildProjectInstructions({
+        project: {
+          instructions: "Due 12 March; keep it under 2,000 words.",
+          contextDirectory: "/state/project-context/a2",
+          contextEntries: [{ name: "brief.md", kind: "file" }],
+          pathLabel: "College / CO510 / Assignment 2",
+          inherited: [
+            {
+              pathLabel: "College",
+              instructions: "Cite sources in Harvard style.",
+              contextDirectory: "/state/project-context/college",
+              contextEntries: [{ name: "handbook.pdf", kind: "file" }],
+            },
+            {
+              pathLabel: "College / CO510",
+              instructions: "Use Python 3.12.",
+              contextDirectory: null,
+              contextEntries: [],
+            },
+          ],
+        },
+      }),
+      [
+        "<project_instructions>",
+        "The user set these instructions for every thread in this project. Follow them alongside your other instructions:",
+        "These come from this project and the projects it sits inside, outermost first. Later ones win when they conflict.",
+        "",
+        "From College:",
+        "Cite sources in Harvard style.",
+        "",
+        "From College / CO510:",
+        "Use Python 3.12.",
+        "",
+        "From College / CO510 / Assignment 2:",
+        "Due 12 March; keep it under 2,000 words.",
+        "</project_instructions>",
+        "",
+        "<project_context>",
+        "The user added these files and folders as context for this project. Read the ones that bear on the task before answering; don't change them unless asked.",
+        "",
+        "From College:",
+        "They are in /state/project-context/college.",
+        "- handbook.pdf",
+        "",
+        "From College / CO510 / Assignment 2:",
+        "They are in /state/project-context/a2.",
+        "- brief.md",
+        "</project_context>",
+      ].join("\n"),
+    );
+  });
+
+  it("keeps a block in its plain form when only the project itself fills it", () => {
+    const text = buildProjectInstructions({
+      project: {
+        instructions: "Use Python 3.12.",
+        contextDirectory: null,
+        contextEntries: [],
+        pathLabel: "College / CO510",
+        inherited: [
+          {
+            pathLabel: "College",
+            instructions: "",
+            contextDirectory: "/ctx/college",
+            contextEntries: [{ name: "handbook.pdf", kind: "file" }],
+          },
+        ],
+      },
+    });
+
+    assert.include(
+      text,
+      "<project_instructions>\nThe user set these instructions for every thread in this project. Follow them alongside your other instructions:\nUse Python 3.12.\n</project_instructions>",
+    );
+    assert.include(text, "From College:\nThey are in /ctx/college.\n- handbook.pdf");
+  });
+
+  it("clips a long path heading from the start, keeping the source's own title", () => {
+    const level = (index: number) => `Level ${index} of a deeply nested tree`;
+
+    const labelAt = (depth: number) =>
+      Array.from({ length: depth + 1 }, (_, index) => level(index)).join(" / ");
+
+    const text = buildProjectInstructions({
+      project: {
+        instructions: "Own rule.",
+        contextDirectory: "/ctx/own",
+        contextEntries: [{ name: "brief.md", kind: "file" }],
+        pathLabel: labelAt(9),
+        inherited: [
+          {
+            pathLabel: labelAt(8),
+            instructions: "Parent rule.",
+            contextDirectory: "/ctx/parent",
+            contextEntries: [{ name: "handbook.pdf", kind: "file" }],
+          },
+        ],
+      },
+    });
+
+    const headings = text.split("\n").filter((line) => line.startsWith("From "));
+    const parentHeading = `From … / ${[5, 6, 7, 8].map(level).join(" / ")}:`;
+    const ownHeading = `From … / ${[6, 7, 8, 9].map(level).join(" / ")}:`;
+
+    assert.deepEqual(headings, [parentHeading, ownHeading, parentHeading, ownHeading]);
+
+    for (const heading of headings) {
+      assert.isAtMost(heading.slice("From ".length, -1).length, 160);
+    }
+  });
+
   it("stays empty for a project with neither, so other threads' text is unchanged", () => {
     assert.equal(
       buildProjectInstructions({

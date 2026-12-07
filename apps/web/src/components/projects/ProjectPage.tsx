@@ -1,11 +1,12 @@
 import { useAtomValue } from "@effect/atom-react";
 import { Link } from "@tanstack/react-router";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
 import {
-  ArrowLeftIcon,
   ArrowUpIcon,
+  FolderPlusIcon,
   NotebookPenIcon,
   PencilIcon,
   PinIcon,
@@ -19,7 +20,8 @@ import { useNewThreadHandler } from "../../hooks/useHandleNewThread";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { useProjectPin } from "../../hooks/useProjectGroupUpdate";
 import { useSidebarProjectGroups } from "../../hooks/useSidebarProjectGroups";
-import { useProject, useThreadShells } from "../../state/entities";
+import { openProjectNestingDialog, useProjectNestingSupported } from "../../projectNesting";
+import { useProject, useProjects, useThreadShells } from "../../state/entities";
 import { serverEnvironment } from "../../state/server";
 import { Button } from "../ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "../ui/empty";
@@ -29,7 +31,11 @@ import { WorkspaceFrame } from "../WorkspaceFrame";
 import { WorkspacePageContainer } from "../WorkspacePageContainer";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
 import { ProjectContextCard } from "./ProjectContextCard";
+import { ProjectDropTarget } from "./ProjectDropTarget";
+import { familyThreads, type ProjectFamily, projectFamily } from "./projectFamily.logic";
+import { InstructionsScope, ProjectBreadcrumbs, SubProjectCards } from "./ProjectFamilySections";
 import { ProjectInstructionsDialog, projectInstructionsOf } from "./ProjectInstructionsDialog";
+import { projectTreeStats } from "./projectsPage.logic";
 import { ProjectThreadList } from "./ProjectThreadList";
 
 export function ProjectPage(props: {
@@ -37,6 +43,8 @@ export function ProjectPage(props: {
   readonly projectId: ProjectId;
 }) {
   const project = useProject(scopeProjectRef(props.environmentId, props.projectId));
+  const projects = useProjects();
+  const family = projectFamily(projects, props.environmentId, props.projectId);
 
   return (
     <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
@@ -45,13 +53,7 @@ export function ProjectPage(props: {
         <WorkspaceFrame>
           <ScrollArea className="min-h-0 flex-1" observeContent>
             <WorkspacePageContainer width="expanded" className="gap-6 pt-8">
-              <Link
-                to="/projects"
-                className="flex w-fit items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground"
-              >
-                <ArrowLeftIcon className="size-4" />
-                <T>All projects</T>
-              </Link>
+              <ProjectBreadcrumbs ancestors={family.ancestors} title={project?.title ?? ""} />
               {project === null ? (
                 <Empty>
                   <EmptyHeader>
@@ -64,13 +66,7 @@ export function ProjectPage(props: {
                   </EmptyHeader>
                 </Empty>
               ) : (
-                <ProjectPageContent
-                  environmentId={props.environmentId}
-                  projectId={props.projectId}
-                  title={project.title}
-                  isChat={project.isScratch === true}
-                  workspaceRoot={project.workspaceRoot}
-                />
+                <ProjectPageContent project={project} projects={projects} family={family} />
               )}
             </WorkspacePageContainer>
           </ScrollArea>
@@ -81,58 +77,81 @@ export function ProjectPage(props: {
 }
 
 function ProjectPageContent(props: {
-  readonly environmentId: EnvironmentId;
-  readonly projectId: ProjectId;
-  readonly title: string;
-  readonly isChat: boolean;
-  readonly workspaceRoot: string;
+  readonly project: EnvironmentProject;
+  readonly projects: ReadonlyArray<EnvironmentProject>;
+  readonly family: ProjectFamily<EnvironmentProject>;
 }) {
+  const { project, family } = props;
+  const environmentId = project.environmentId;
+  const projectId = project.id;
+  const isChat = project.isScratch === true;
   const gt = useGT();
   const nowMs = Date.parse(`${useNowMinute()}:00Z`);
   const handleNewThread = useNewThreadHandler();
-  const settings = useAtomValue(serverEnvironment.settingsValueAtom(props.environmentId));
+  const settings = useAtomValue(serverEnvironment.settingsValueAtom(environmentId));
   const [prompt, setPrompt] = useState("");
   const [editingInstructions, setEditingInstructions] = useState(false);
-  const instructions = projectInstructionsOf(settings, props.projectId);
+  const instructions = projectInstructionsOf(settings, projectId);
   const { canPinProjectGroup, toggleProjectGroupPin } = useProjectPin();
+  const canNest = useProjectNestingSupported(environmentId) && !isChat;
+  const hasSubProjects = family.subProjectPaths.size > 0;
 
   const group = useSidebarProjectGroups().find((candidate) =>
     candidate.memberProjects.some(
-      (member) => member.environmentId === props.environmentId && member.id === props.projectId,
+      (member) => member.environmentId === environmentId && member.id === projectId,
     ),
   );
 
-  const threads = useThreadShells()
-    .filter(
-      (thread) =>
-        thread.environmentId === props.environmentId &&
-        thread.projectId === props.projectId &&
-        thread.archivedAt === null,
-    )
-    .toSorted((left, right) => right.updatedAt.localeCompare(left.updatedAt));
+  const allThreads = useThreadShells();
+
+  const threads = familyThreads(allThreads, {
+    environmentId,
+    projectId,
+    subProjectPaths: family.subProjectPaths,
+  });
+
+  const inheritedInstructions = family.ancestors.flatMap((ancestor) => {
+    const text = projectInstructionsOf(settings, ancestor.id);
+
+    return text ? [{ ancestor, text }] : [];
+  });
 
   const startThread = () =>
     void handleNewThread(
-      scopeProjectRef(props.environmentId, props.projectId),
+      scopeProjectRef(environmentId, projectId),
       prompt.trim() ? { prompt } : undefined,
     );
 
   return (
-    <>
+    <ProjectDropTarget project={project} projects={props.projects} enabled={canNest}>
       <div className="flex min-w-0 items-center gap-2">
-        <h1 className="min-w-0 truncate text-3xl font-semibold tracking-tight">{props.title}</h1>
-        {group && canPinProjectGroup(group) ? (
-          <Button
-            size="sm"
-            variant="ghost-muted"
-            className="ms-auto shrink-0"
-            data-testid="project-page-pin"
-            onClick={() => toggleProjectGroupPin(group)}
-          >
-            {group.pinned ? <PinOffIcon /> : <PinIcon />}
-            {group.pinned ? <T>Unpin</T> : <T>Pin</T>}
-          </Button>
-        ) : null}
+        <h1 className="min-w-0 truncate text-3xl font-semibold tracking-tight">{project.title}</h1>
+        <div className="ms-auto flex shrink-0 items-center gap-1">
+          {canNest && project.archivedAt == null ? (
+            <Button
+              size="sm"
+              variant="ghost-muted"
+              data-testid="project-page-new-sub-project"
+              onClick={() =>
+                openProjectNestingDialog({ kind: "new-sub-project", environmentId, projectId })
+              }
+            >
+              <FolderPlusIcon />
+              <T>New sub-project</T>
+            </Button>
+          ) : null}
+          {group && canPinProjectGroup(group) ? (
+            <Button
+              size="sm"
+              variant="ghost-muted"
+              data-testid="project-page-pin"
+              onClick={() => toggleProjectGroupPin(group)}
+            >
+              {group.pinned ? <PinOffIcon /> : <PinIcon />}
+              {group.pinned ? <T>Unpin</T> : <T>Pin</T>}
+            </Button>
+          ) : null}
+        </div>
       </div>
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
         <div className="flex min-w-0 flex-col gap-6">
@@ -144,8 +163,8 @@ function ProjectPageContent(props: {
             }}
           >
             <textarea
-              aria-label={gt`New thread in ${{ project: props.title }}`}
-              placeholder={gt`New thread in ${{ project: props.title }}`}
+              aria-label={gt`New thread in ${{ project: project.title }}`}
+              placeholder={gt`New thread in ${{ project: project.title }}`}
               className="min-h-16 w-full resize-none bg-transparent px-1 text-sm outline-none placeholder:text-muted-foreground"
               value={prompt}
               onChange={(event) => setPrompt(event.target.value)}
@@ -163,11 +182,17 @@ function ProjectPageContent(props: {
             </div>
           </form>
 
+          <SubProjectCards
+            subProjects={family.children}
+            stats={projectTreeStats(props.projects, allThreads)}
+          />
+
           <ProjectThreadList
-            environmentId={props.environmentId}
-            projectId={props.projectId}
+            environmentId={environmentId}
+            projectId={projectId}
             threads={threads}
-            isChat={props.isChat}
+            subProjectPaths={family.subProjectPaths}
+            isChat={isChat}
             nowMs={nowMs}
           />
         </div>
@@ -193,27 +218,51 @@ function ProjectPageContent(props: {
                 {instructions ? <PencilIcon /> : <PlusIcon />}
               </Button>
             </div>
+            <InstructionsScope
+              title={project.title}
+              hasParent={family.ancestors.length > 0}
+              hasSubProjects={hasSubProjects}
+            />
             <p className="line-clamp-4 border-t px-4 py-3 text-sm whitespace-pre-wrap text-muted-foreground">
               {instructions || <T>Add instructions to tailor how agents work in this project.</T>}
             </p>
+            {inheritedInstructions.map(({ ancestor, text }) => (
+              <div
+                key={ancestor.id}
+                data-testid="project-inherited-instructions"
+                className="flex flex-col gap-1 border-t px-4 py-3"
+              >
+                <Link
+                  to="/projects/$environmentId/$projectId"
+                  params={{ environmentId, projectId: ancestor.id }}
+                  className="w-fit text-xs font-medium text-muted-foreground hover:text-foreground"
+                >
+                  {gt`Inherited from ${{ project: ancestor.title }}`}
+                </Link>
+                <p className="line-clamp-4 text-sm whitespace-pre-wrap text-muted-foreground">
+                  {text}
+                </p>
+              </div>
+            ))}
           </section>
           <ProjectContextCard
-            environmentId={props.environmentId}
-            projectId={props.projectId}
-            workspaceRoot={props.workspaceRoot}
+            environmentId={environmentId}
+            projectId={projectId}
+            workspaceRoot={project.workspaceRoot}
+            ancestors={family.ancestors}
           />
         </aside>
       </div>
 
       {editingInstructions && settings !== null ? (
         <ProjectInstructionsDialog
-          environmentId={props.environmentId}
-          projectId={props.projectId}
-          projectTitle={props.title}
+          environmentId={environmentId}
+          projectId={projectId}
+          projectTitle={project.title}
           settings={settings}
           onClose={() => setEditingInstructions(false)}
         />
       ) : null}
-    </>
+    </ProjectDropTarget>
   );
 }

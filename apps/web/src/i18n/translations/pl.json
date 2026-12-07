@@ -4049,7 +4049,7 @@
   "16fdda75ed209332": "Środowisko nie ma sesji.",
   "73697a9ce78c8797": "Środowisko źródłowe nie jest połączone.",
   "a4737907fab5726a": "Folder wątków bez projektu nie dotarł jeszcze na to urządzenie. Spróbuj ponownie.",
-  "6a34c0d17c259cc9": "Brak projektu",
+  "bd0120dfa7e34f57": "Chats",
   "c4b7304c1507325a": [
     [
       "count",
@@ -6880,6 +6880,10 @@
   "7ed26b9d8bbcd20a": "Jednorożec",
   "55f0ea2207e185b2": "Ośmiornica",
   "cef63eba7dc7839b": "Sadzonka",
+  "06b344eafebfe8ff": "Nie udało się przenieść projektu",
+  "e09a29a91414c304": "Nie udało się utworzyć podprojektu",
+  "d13cfe60eca8e859": ["Utworzono ", ["name"], " bez pierwszego commita"],
+  "9415847bb6dca558": [["error"], " Projekt znajduje się w ", ["path"], "."],
   "cac09e9841b2fb51": "Podgląd planu jest niedostępny.",
   "16a8f79402aa42c5": "Nie udało się ukończyć logowania do ChatGPT",
   "c1301f048c3acc87": "Środowisko, dla którego było przeznaczone, nie jest dostępne na tym urządzeniu.",
@@ -8702,6 +8706,9 @@
   "b80b9f86f2172c46": "Wszystkie projekty",
   "7f1ecb85ce32596b": "Nie udało się skopiować gałęzi",
   "373e4ba119612e4e": "Nie udało się skopiować identyfikatora wątku",
+  "fd6ff652d0cefee4": "Nowy podprojekt",
+  "5096eac10ef59da5": "Przenieś do…",
+  "7eb5fbb49280942e": ["Wyjmij z ", ["project"]],
   "98fc8937fe327596": "Tytuł wątku nie może być pusty",
   "44d341907571bd4f": "Nie udało się zmienić nazwy wątku",
   "19180f7cff28da58": "Nie udało się dokończyć wątku",
@@ -9853,8 +9860,6 @@
   "2b0b172fde910204": ["Opublikowano na ", ["label"]],
   "0d6e856d1fabda98": "Nie udało się utworzyć projektu",
   "e1670cb909e66935": ["Utworzono ", ["name"]],
-  "d13cfe60eca8e859": ["Utworzono ", ["name"], " bez pierwszego commita"],
-  "9415847bb6dca558": [["error"], " Projekt znajduje się w ", ["path"], "."],
   "6d9a543832f6486a": [
     ["error"],
     " Pojawi się na pasku bocznym, gdy ten klient nadrobi opóźnienie."
@@ -10714,11 +10719,9 @@
   "5f99025eb98f010d": "Skompaktuj",
   "0a98ade887833d81": "Routing…",
   "95bca19ea267d871": "Automatycznie",
-  "e42e7a3ff8b18a47": "Jev picks the projects this message is about.",
-  "8e781ea8519b7d1b": ["Starts in ", ["project"], ", the project you used last."],
-  "d2be34f7ff37ea9e": "Sends as a chat.",
   "cc7224110eb39c1f": ["Starts in ", ["project"], "."],
   "06b2d30e92dcaf30": "Sends as a chat, without a project.",
+  "d74ee4cb4226b0d4": "Jev wybiera najlepiej pasujący projekt. Jeśli nic nie pasuje albo kierowanie jest wyłączone, wiadomość zostanie wysłana jako czat.",
   "5b117cbb3317edd6": ["Project: ", ["choice"]],
   "bad8d825cfbc6c4c": "Automatycznie",
   "10365074973908d6": "Wprowadzanie głosowe nie powiodło się",
@@ -11237,6 +11240,12 @@
   "893bb44a7b9c9094": "Odśwież",
   "9c1ae7fa9c9b2d0d": "Wcześniejsze kroki nie są widoczne.",
   "19074843c7d134dc": "Brak transkrypcji.",
+  "f53bc5458429cb4b": "Dostępne po zakończeniu tej tury.",
+  "11cf0aaa97a51cdd": "Żaden projekt nie pasuje",
+  "3dbd41bfc4bae370": "Jev nie znalazł projektu dla tego czatu. Zrób z niego projekt, aby pliki były w jednym miejscu.",
+  "47d6ff1f1ce9259b": "Utwórz projekt",
+  "f11cf0f6b07c914a": "Projekt nadrzędny",
+  "aba9d2a430a66a06": "Najwyższy poziom",
   "8f0642e00e21375f": "Copied local path",
   "fa0f26ad5ff3153c": "Otwórz",
   "732a6d1fcfe899f2": ["Update Winograd server on ", ["environment"], " to enable Open Locally"],
@@ -11957,7 +11966,7 @@
   "2df76011417604dd": "Ten wątek będzie kontynuowany w pustym folderze. Historia rozmowy zostanie tutaj.",
   "9ed416604a3e6a5f": "Historia rozmowy zostanie w wątku. Pliki pozostaną w bieżącym folderze.",
   "6837963e9a802a65": "Bieżący folder",
-  "cf13d3cec58613fb": "Brak projektu",
+  "8c832a04815bdfdd": "Chats",
   "7ac4455553fe632a": "Kontynuuj",
   "dbdefddd97dbdbac": "Przenieś wątek",
   "2eb5dc55455e0d27": "(pusta odpowiedź)",
@@ -12734,22 +12743,12 @@
   "1000b45bd0874a08": "Ponów, aby sprowadzić repozytorium.",
   "64a465553433ba09": "Usuń projekt",
   "403ea72058c9e917": "Ponów",
+  "919b99d959e63548": "Automatyczne kierowanie nie jest skonfigurowane. Włącz Jev w Ustawienia → Czat, aby kierować nowe czaty do projektu.",
   "98e18cea6b1ca673": "Add a TypeSafe API key in Settings → Chat to route chats with Jev.",
   "ef29df2c14548787": "TypeSafe rejected the API key. Check it in Settings → Chat.",
   "4327fb0cffa78b24": "Jev couldn't pick a project in time.",
   "f755e2605b70a32a": "Sent as a chat",
-  "97568b8b7e1a9b6f": ["Started in ", ["project"]],
   "b7aca96ff91ae292": ["Could not start in ", ["project"]],
-  "793092b0b1843443": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Jev also started it in ", ["count"], " other project"],
-        "other": ["Jev also started it in ", ["count"], " other projects"]
-      }
-    ]
-  ],
   "0b4734029bbd1829": "Skrypt został usunięty, ale nie udało się usunąć jego skrótu klawiszowego, bo zmieniły się uprawnienia.",
   "547d15c444d601ac": "Skrypt został zapisany, ale to połączenie nie może już zmieniać skrótów klawiszowych.",
   "a58c31c2faf929f3": "Nie znaleziono skryptu.",
@@ -14640,6 +14639,176 @@
     "."
   ],
   "f5d986fad54b4670": "Dodaj do PATH",
+  "42c5a8dc5a255fbf": "Czat bez tytułu",
+  "b20aa43079ace353": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Przeniesiono ", ["count"], " czat."],
+        "few": ["Przeniesiono ", ["count"], " czaty."],
+        "many": ["Przeniesiono ", ["count"], " czatów."],
+        "other": ["Przeniesiono ", ["count"], " czatu."]
+      }
+    ]
+  ],
+  "c19754ef8b3d3f34": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Przywrócono ", ["count"], " czat do Chats."],
+        "few": ["Przywrócono ", ["count"], " czaty do Chats."],
+        "many": ["Przywrócono ", ["count"], " czatów do Chats."],
+        "other": ["Przywrócono ", ["count"], " czatu do Chats."]
+      }
+    ]
+  ],
+  "52915eb425dfe343": [["title"], ": ", ["reason"]],
+  "980e076b0bd7db94": "Brak projektu nadrzędnego",
+  "ac9432760aec3a13": "Przeniesiono",
+  "516d93109d9925d4": "Nie można teraz przenieść",
+  "dbde18c6980afc12": ["Przenieś ", ["title"], " do…"],
+  "0b35e5e9c31b84be": [["label"], " (z ", ["title"], ")"],
+  "653c3748d0e9e047": "Zostaw w Chats",
+  "a5b3f2bded960737": "Odrzuć",
+  "9f1253add9482cd2": "Dokończ akceptację",
+  "b476957ad14ae9b1": "Zaakceptuj",
+  "22908c2631d297ff": "Uporządkuj został przerwany podczas przenoszenia tych czatów.",
+  "73469105a37a4260": "Nie przeniesiono",
+  "a070d1e5901b64b2": "Z powrotem w Chats",
+  "e831ee765d2a1b4d": "Upuść tutaj czat, aby zostawić go w Chats.",
+  "f78789b721fa221f": "Uporządkuj pyta Jev, a Chat routing jest wyłączony. Włącz go, aby uporządkować czaty.",
+  "6f7f9e4c59dd430c": "Uporządkuj wymaga klucza API TypeSafe. Dodaj go, aby uporządkować czaty.",
+  "bc4ba90590cb82f0": "TypeSafe odrzuciło klucz API. Sprawdź go i spróbuj ponownie.",
+  "f2dbdbfc714a46fd": "Nie udało się połączyć z Jev. Spróbuj ponownie później.",
+  "f8e56b5754db9a4e": [
+    "Jev przejrzał ",
+    ["checked"],
+    " z ",
+    [
+      "total",
+      "plural",
+      {
+        "one": [["total"], " czatu"],
+        "few": [["total"], " czatów"],
+        "many": [["total"], " czatów"],
+        "other": [["total"], " czatu"]
+      }
+    ],
+    ", zanim się zatrzymał."
+  ],
+  "1ea175dcec6004ce": "Jev zachował grupy znalezione przed zatrzymaniem.",
+  "1657646d72ba5b23": "Uruchom Uporządkuj ponownie, aby przejrzeć resztę.",
+  "98681635557f3c14": [
+    [
+      "leftOut",
+      "plural",
+      {
+        "one": ["Jev pominął ", ["leftOut"], " starszy czat."],
+        "few": ["Jev pominął ", ["leftOut"], " starsze czaty."],
+        "many": ["Jev pominął ", ["leftOut"], " starszych czatów."],
+        "other": ["Jev pominął ", ["leftOut"], " starszego czatu."]
+      }
+    ],
+    " Podczas jednego przebiegu przegląda najwyżej ",
+    ["cap"],
+    " czatów."
+  ],
+  "b64f5bd4b5944112": "Nie udało się wczytać Uporządkuj z tego serwera.",
+  "a949a580c966440e": "Sprawdź połączenie, a potem otwórz stronę ponownie.",
+  "a6bc628f9ea80d00": "Na razie nie ma nic do przejrzenia.",
+  "82b2f17c04fdbe3d": [
+    [
+      "days",
+      "plural",
+      {
+        "one": ["W Chats nie ma czatów z ostatniego dnia."],
+        "few": ["W Chats nie ma czatów z ostatnich ", ["days"], " dni."],
+        "many": ["W Chats nie ma czatów z ostatnich ", ["days"], " dni."],
+        "other": ["W Chats nie ma czatów z ostatnich ", ["days"], " dni."]
+      }
+    ]
+  ],
+  "5696e9a1e381566c": [
+    "Jev przejrzy ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " czat"],
+        "few": [["count"], " czaty"],
+        "many": [["count"], " czatów"],
+        "other": [["count"], " czatu"]
+      }
+    ],
+    " z ",
+    [
+      "days",
+      "plural",
+      {
+        "one": ["ostatniego dnia"],
+        "few": ["ostatnich ", ["days"], " dni"],
+        "many": ["ostatnich ", ["days"], " dni"],
+        "other": ["ostatnich ", ["days"], " dni"]
+      }
+    ],
+    ". Widzi ich tytuły i pierwsze wiadomości."
+  ],
+  "254045366b922728": [
+    [
+      "leftOut",
+      "plural",
+      {
+        "one": [["leftOut"], " starszy czat jest pominięty."],
+        "few": [["leftOut"], " starsze czaty są pominięte."],
+        "many": [["leftOut"], " starszych czatów jest pominiętych."],
+        "other": [["leftOut"], " starszego czatu jest pominięte."]
+      }
+    ]
+  ],
+  "8e72fce30535e8b8": "Rozpocznij",
+  "651f00a4fc78fdf3": [
+    "Przejrzano ",
+    ["checked"],
+    " z ",
+    [
+      "total",
+      "plural",
+      {
+        "one": [["total"], " czatu"],
+        "few": [["total"], " czatów"],
+        "many": [["total"], " czatów"],
+        "other": [["total"], " czatu"]
+      }
+    ]
+  ],
+  "851b67fa646cfd66": "Ustawienia Chat routing",
+  "f54270d7de4b9eca": "Jev proponuje przeniesienie czatów do pasujących projektów, a resztę grupuje według tematu. Nic nie zostanie przeniesione, dopóki nie zaakceptujesz.",
+  "df6d8d08a42b3362": "Uporządkuj nie jest tu dostępne",
+  "265fc75c98320be6": "Ten serwer nie obsługuje funkcji Uporządkuj. Zaktualizuj go, aby uporządkować jego czaty.",
+  "4ea8b74a5e9f7a08": "Brak połączonego serwera",
+  "a12f83753a782c83": "Połącz się z serwerem, aby uporządkować jego czaty.",
+  "2ee94f11b4197731": "Uporządkuj",
+  "e13121c85b52f04a": "Nieznany projekt",
+  "b803ffc96db82e8c": "Aby przenieść czat za pomocą klawiatury, użyj jego menu „Przenieś do…”.",
+  "20bb038f71fec530": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " grupa do przejrzenia"],
+        "few": [["count"], " grupy do przejrzenia"],
+        "many": [["count"], " grup do przejrzenia"],
+        "other": [["count"], " grupy do przejrzenia"]
+      }
+    ]
+  ],
+  "88a187c9423e36f9": "Gotowe",
+  "c162b81c86eb14de": "Uruchomić Uporządkuj ponownie?",
+  "3f04e0c68b98b095": "Nowy przebieg zastąpi otwarte propozycje i Twoje zmiany w nich. Odrzucone grupy i czaty pozostaną poza nimi.",
+  "2b81a1785a811cc2": "Uruchom ponownie",
+  "04e9d7343f6bf3ff": "Zaakceptuj wszystko",
   "7f5a37821edc1814": "Dozwolone",
   "86a2917f997a6e61": "Zezwól",
   "7293917d0331ceb3": "Nie udało się sprawdzić uprawnień. Spróbujemy ponownie automatycznie.",
@@ -14788,6 +14957,16 @@
   "02256f26e92f2669": "Niezgodność nazwy hosta certyfikatu",
   "2e5bc6ed57b6d15a": "Certyfikat wygasł lub nie jest jeszcze ważny",
   "b876ee71d05a685c": "Zbyt dużo przekierowań",
+  "d95855c349d15cb6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " thread"],
+        "other": [["count"], " threads"]
+      }
+    ]
+  ],
   "44c53a536e12d954": "Some files were skipped",
   "449870456b6e920a": [
     [
@@ -14817,12 +14996,13 @@
     ],
     "…"
   ],
-  "76bd0313839c0c56": "Linked folder",
   "a2496553a0d85d3e": ["Stored on ", ["machine"]],
   "fe615e4e4cbb201e": "this project's machine",
   "68eddfe84f594311": "Name your content",
   "9c3f79ac05723c14": "Type or paste in content…",
   "52c02bdb93ba3172": "owner/repository or URL",
+  "76bd0313839c0c56": "Linked folder",
+  "bfd86abaa07e29fa": ["Odziedziczone z ", ["project"]],
   "e398ffac9e373fe3": "Kontekst",
   "2c5c798252f91fdc": "Dodaj",
   "2f5372e5eaa72ba8": "Upload from device",
@@ -14841,6 +15021,19 @@
   "7d43d76657b4e5ac": "Clones the repository into the project's context on its machine.",
   "627f26a7ed0fb1d0": "Cloning…",
   "1f11836b94dee327": "Add repository",
+  "298ff7a5cf4e2568": "Niedostępne",
+  "7166a05ada00f2fe": "Projekt nie może znajdować się w samym sobie.",
+  "d0d4218a41e3249a": [["project"], " znajduje się w ", ["dragged"], "."],
+  "1eb42f2c79a08cb3": "Znajdują się na różnych maszynach.",
+  "dc8129a915e2dc13": "Chats nie można zagnieżdżać.",
+  "b44d21841a1d9950": [["project"], " jest zarchiwizowany."],
+  "66783c8a2e5f8ea8": ["Nie można przenieść ", ["dragged"], " do ", ["project"]],
+  "409c7b64471bf880": ["Upuść, aby przenieść do ", ["project"]],
+  "f5f2fb6bb669b6a6": "Ścieżka projektu",
+  "5a97f084e076a20c": ["Dotyczy każdego wątku w ", ["project"], " i jego podprojektach."],
+  "da17f1ca2cd69337": ["Dotyczy każdego wątku w ", ["project"], "."],
+  "9eda62107551fc6d": "Wszystkie projekty",
+  "fdb267e2534e39fe": "Podprojekty",
   "a471e52012f00986": "Project instructions",
   "ae2dcc7d3f57c067": "Think step by step and show reasoning for complex problems. Use specific examples.",
   "60e0098ca9b5e6d2": "Set project instructions",
@@ -14857,9 +15050,9 @@
   "9271f6464e102e5a": "Start thread",
   "777c5e2e5563764d": "Edit instructions",
   "024cc416044eaa70": "Add instructions",
-  "9eda62107551fc6d": "Wszystkie projekty",
   "bd26d6f854905e6b": "Project not found",
   "b18f95e3ff96cfc8": "It may have been removed, or its machine is not connected.",
+  "979d223c9cba8794": "Nowy podprojekt",
   "fcd14f3717170dae": "Odepnij",
   "9f20632581a1de90": "Przypnij",
   "d4b3fe97dd0501a8": "Instrukcje",
@@ -14869,20 +15062,11 @@
   "f9a30444f90c1ed7": "Work",
   "e13708cd17bb5226": "Discussion",
   "7de6cc7b1fe0d9e6": "Wątki",
+  "3bead0fb240ec778": "Uwzględnij podprojekty",
   "3eb755760d447159": "No threads in this project yet.",
   "0157cfa6de76d110": "No threads match this filter.",
   "6bc7d41e095831d3": "Pokaż wszystkie",
   "a3907d9f1f40a10b": "Sort projects",
-  "d95855c349d15cb6": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " thread"],
-        "other": [["count"], " threads"]
-      }
-    ]
-  ],
   "3a16e63273d7d383": "Projekty",
   "003aa9115365f752": "Sortuj według",
   "b134f0b607456aad": "Recent activity",
@@ -19879,10 +20063,13 @@
   "f08b0edca3adb547": "To połączenie nie może przeglądać folderów. Podaj ścieżkę bezwzględną.",
   "27683371a31e6401": "TypeSafe API key",
   "58c34a80a33ec64a": "Chat routing",
-  "5589d154826f7ea0": "When you send a New chat, Jev, TypeSafe's decision model, picks the projects it is about and starts the thread there. Sends your message and a short description of each project (name, folder, recent thread titles and the start of its README) to TypeSafe.",
+  "099ff0f400fd6a61": "Gdy wysyłasz nowy czat, Jev, model decyzyjny TypeSafe, wybiera projekt, którego dotyczy, i rozpoczyna w nim wątek. Twoja wiadomość i krótki opis każdego projektu (nazwa, folder, tytuły ostatnich wątków i początek pliku README) są wysyłane do TypeSafe.",
   "753bdd0a597d3a6c": "Route chats to projects",
   "16a05555ef7cb170": "Used to ask Jev. Stored on this server; it is never shown again.",
   "af6d587cdb815c94": "Add a key to start routing. Until then New chats are sent as plain chats.",
+  "3ba0368ae0ae97d9": "Uporządkuj czyta czaty z aktywnością w tylu dniach, gdy szuka projektów, do których mogłyby trafić.",
+  "1a938befc7c57129": "Przywróć domyślny zakres wsteczny Uporządkuj",
+  "3f2728c786be036e": "Liczba dni wstecz w Uporządkuj",
   "0aed6e958d5fffcd": "Nie udało się zapisać reguły grupowania",
   "15acc9e2fc4d0919": ["Reguła grupowania dla ", ["path"], " na ", ["environment"]],
   "078a838cc1bfe7d2": ["Domyślnie (", ["mode"], ")"],
@@ -21013,7 +21200,6 @@
   "3536e53c8aeccfaa": "Przywrócić ustawienia domyślne?",
   "921adb918d97c345": ["To zresetuje: ", ["settings"], "."],
   "ca14743711c0ef6a": "Nie udało się przywrócić ustawień motywu",
-  "6fe6f36c8f891637": "Dni bezczynności przed automatycznym dokończeniem",
   "6274c9c302ffafc6": "Pasek boczny",
   "d3fcfd3978110b84": "Zresetuj grupowanie projektów do domyślnego",
   "dc07aa37cbf0c321": "Grupowanie projektów",
@@ -21115,6 +21301,7 @@
   "b15891e39aabdcdc": "Wątki na pasku bocznym bez aktywności przez ten czas są dokańczane automatycznie.",
   "f04a742044ab187f": "Zresetuj automatyczne dokańczanie do domyślnego",
   "35529621835469c0": "Każda nowa aktywność automatycznie przywraca wątek.",
+  "6fe6f36c8f891637": "Dni bezczynności przed automatycznym dokończeniem",
   "a615ef88ebb1a9d0": "Bezczynność nie dokańcza wątków z pull requestem. Scalanie i zamykanie nadal to robią.",
   "2817cd8f9d90912d": "Generowanie tekstu",
   "2853fd05d87932f7": "Do tytułów wątków i innego generowanego tekstu. Kontrola wersji ma własne ustawienie. Generatory tekstu z sekcji Dostawcy też się tu pojawiają.",
@@ -23139,6 +23326,8 @@
   "638e14382e89a758": "podagent czat boczny powiązany wątek kliknięcie prawy panel panel boczny widok główny komenda ctrl środkowe kliknięcie",
   "39fcbd8f02d8a996": "jev typesafe route chat project new chat scratch decision model send message",
   "e5533cbf7fde47ae": "jev typesafe route chat project api key secret token",
+  "8ab86b25594780b4": "Uporządkuj sięga wstecz",
+  "d8b864785ce171fc": "uporządkuj czaty dni zakres wstecz luźne czaty projekty jev propozycje przebieg",
   "dc537c6650e2c7b3": "zainstalowane wersje cli nowsza dostępna codex claude cursor grok fx kiro opencode",
   "e53f6cbec5550e10": "wznów uruchomione aktywne przerwane praca restart ponowne uruchomienie maszyna awaria pulpit aktualizacja automatycznie",
   "613eaeb9848690c9": "caffeinate uśpienie zapobiegaj nie usypiaj zasilanie laptop pokrywa blokuj",
@@ -23342,6 +23531,16 @@
   "a294d1740aa48375": "Naciśnij skrót…",
   "9648647691fbd9e4": "Zmień skrót",
   "5d79960ab601b701": "Wybierz skrót",
+  "5d5350e1ba59cda5": ["Tworzy projekt w nowym folderze wewnątrz ", ["project"], "."],
+  "894efcba561397e2": [
+    "Umieszcza ",
+    ["project"],
+    " w innym projekcie. Jego folder zostaje tam, gdzie jest."
+  ],
+  "08b6c2cfe79acd94": "Przenoszenie…",
+  "d9923c1b9b9b32f5": "Przenieś",
+  "2c0d725bdf1939b7": "Najwyższy poziom",
+  "fd8f134fa4f820b2": "Żaden projekt nie może pomieścić tego projektu.",
   "2a6364ed6d303509": "needs you",
   "172c05a54d0dc308": "zakończone niepowodzeniem",
   "1b141f8edda54fc4": "gotowe",
@@ -23475,10 +23674,37 @@
   "fcea3d9d0430035d": "Nowy",
   "fe87db6a1b2adc1f": "Projekty",
   "9cf572db29757296": "Scheduled",
+  "3a80ca3fd3e152fa": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " czat może zostać projektem"],
+        "few": [["count"], " czaty mogą zostać projektem"],
+        "many": [["count"], " czatów może zostać projektem"],
+        "other": [["count"], " czatu może zostać projektem"]
+      }
+    ]
+  ],
+  "2dbce28baf5b8970": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " grupa czatów może zostać projektami"],
+        "few": [["count"], " grupy czatów mogą zostać projektami"],
+        "many": [["count"], " grup czatów może zostać projektami"],
+        "other": [["count"], " grupy czatów mogą zostać projektami"]
+      }
+    ]
+  ],
+  "265d7c6d50686efc": "Uporządkuj czaty",
   "7737f15cc36390b8": ", potrzebuje Ciebie",
   "47b0ec14afc8d78e": ", niepowodzenie",
   "d65c42826207b5ea": ", gotowe",
   "ed6d7d499e49f776": ", pracuje",
+  "5f78b31df313f6e2": ["Rozwiń ", ["project"]],
+  "d6bfde8400d08134": ["Zwiń ", ["project"]],
   "e2d530b6975f1016": "Ukryj powiadomienie o aktualizacji dostawcy",
   "3cef7762c22f5fb1": "Ukryj do zmiany stanu dostawcy",
   "ec7b0cdfbad3781b": "Ostatnie wyszukiwania",
@@ -23628,6 +23854,7 @@
       }
     ]
   ],
+  "054149fd090a744e": "Przenieś na najwyższy poziom",
   "9c3870c2b72d8e9a": "Failed to rename topic",
   "03e4fbcef0214307": "Topic name",
   "77e3955467d2f560": [

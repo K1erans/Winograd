@@ -15,10 +15,10 @@ function makeHarness(withConfig = true) {
     Atom.make({
       ...v2ShellSnapshot,
       projects: [
-        { ...v2Project, title: "No project" },
+        { ...v2Project, title: "Chats" },
         {
           ...v2Project,
-          title: "No project",
+          title: "Chats",
           id: ProjectId.make("ordinary"),
           workspaceRoot: "/repo",
         },

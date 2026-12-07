@@ -4,6 +4,7 @@ import {
   type ProjectId,
 } from "@t3tools/contracts";
 import { workspaceRelativeFilePath } from "@t3tools/shared/path";
+import { buildProjectTree } from "@t3tools/shared/projectTree";
 import * as Effect from "effect/Effect";
 
 import * as GitWorkflowService from "./GitWorkflowService.ts";
@@ -86,6 +87,8 @@ export const assertCheckoutIdle = Effect.fn("sharedCheckoutGuard.assertCheckoutI
     Effect.orElseSucceed(() => []),
   );
 
+  const tree = buildProjectTree(projects);
+
   const matchedProjectIds = yield* Effect.forEach(
     projects,
     // Untraced: runs once per project inside assertCheckoutIdle's span.
@@ -100,7 +103,14 @@ export const assertCheckoutIdle = Effect.fn("sharedCheckoutGuard.assertCheckoutI
         // Snapshot trackedFolders sync asynchronously; check disk for freshly cloned child repos.
         const liveFolders = yield* projectFolders({ workspaceRoot, trackedFolders });
 
-        if (liveFolders.some(({ path }) => matchesCheckout(path))) return [id];
+        const subProjectRoots = tree.descendants(id).map((project) => project.workspaceRoot);
+
+        const shared = liveFolders.some(
+          ({ path }) =>
+            matchesCheckout(path) && !subProjectRoots.some((subRoot) => samePath(path, subRoot)),
+        );
+
+        if (shared) return [id];
       }
 
       // A project folder inside the checkout shares it unless it is its own nested repository.

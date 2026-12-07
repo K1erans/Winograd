@@ -10,6 +10,8 @@ import { Match, Predicate } from "effect";
 import { useGT, useLocale, useMessages } from "gt-react";
 import { memo, useState } from "react";
 
+import { projectPathLabel } from "../../projectNesting.logic";
+import { useProjects } from "../../state/entities";
 import { threadEnvironment } from "../../state/threads";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { Button } from "../ui/button";
@@ -30,6 +32,12 @@ export const CodingConfirmationCard = memo(function CodingConfirmationCard(props
   const m = useMessages();
   const locale = useLocale();
   const [answering, setAnswering] = useState(false);
+  const projects = useProjects();
+
+  const projectLabel =
+    props.projectTitle === null
+      ? null
+      : projectPathLabel(projects, props.environmentId, props.projectId, props.projectTitle);
 
   const answerCodingConfirmation = useOrchestrationCommand(
     threadEnvironment.answerCodingConfirmation,
@@ -70,7 +78,7 @@ export const CodingConfirmationCard = memo(function CodingConfirmationCard(props
       >
         <div className="min-w-0 break-words">
           <p className="text-foreground">
-            {gt`Coding task in ${{ project: props.projectTitle ?? gt`this project` }}? Agents will use ${{ level: m(runtimeModeConfig[props.runtimeMode].label) }}.`}
+            {gt`Coding task in ${{ project: projectLabel ?? gt`this project` }}? Agents will use ${{ level: m(runtimeModeConfig[props.runtimeMode].label) }}.`}
           </p>
           <p className="text-xs text-muted-foreground">{reason}</p>
         </div>

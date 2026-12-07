@@ -218,6 +218,7 @@ import {
   type CommandPaletteActionItem,
   type CommandPaletteOpenIntent,
   type CommandPaletteProject,
+  commandPaletteProjectsFromPickerEntries,
   type CommandPaletteReturnContext,
   type CommandPaletteSubmenuItem,
   type CommandPaletteView,
@@ -785,10 +786,7 @@ function OpenCommandPaletteDialog(props: {
     preferredProjectRef: contextualProjectRef,
   });
 
-  const pickerProjects = projectPickerEntries.map(({ group, targetProject }) => ({
-    ...targetProject,
-    displayName: group.displayName,
-  }));
+  const pickerProjects = commandPaletteProjectsFromPickerEntries(projectPickerEntries);
 
   const projectGroupByTargetKey = new Map(
     projectPickerEntries.map(({ group, targetProject }) => [
@@ -1209,8 +1207,8 @@ function OpenCommandPaletteDialog(props: {
         {
           kind: "action" as const,
           value: NEW_THREAD_NO_PROJECT_VALUE,
-          searchTerms: ["no project", "without project", "none"],
-          title: gt`No project`,
+          searchTerms: ["no project", "without project", "none", "chats"],
+          title: gt`Chats`,
           icon: <MessageSquareDashedIcon className={ITEM_ICON_CLASS} />,
           shortcutCommand: "chat.newWithoutProject" as const,
           run: () => startScratchThread(scratchTargetEnvironmentId),
@@ -1702,7 +1700,7 @@ function OpenCommandPaletteDialog(props: {
 
   if (projects.length > 0) {
     const activeProjectTitle =
-      projectPickerEntries.find((entry) => entry.isPreferred)?.group.displayName ??
+      projectPickerEntries.find((entry) => entry.isPreferred)?.label ??
       currentProject?.title ??
       null;
 
@@ -2204,7 +2202,7 @@ function OpenCommandPaletteDialog(props: {
       value: "action:project-pin",
       searchTerms: ["pin", "unpin", "project", "favorite"],
       title: currentProjectGroup.pinned ? gt`Unpin project` : gt`Pin project`,
-      description: currentProjectGroup.displayName,
+      description: currentProjectGroup.pathLabel ?? currentProjectGroup.displayName,
       icon: currentProjectGroup.pinned ? (
         <PinOffIcon className={ITEM_ICON_CLASS} />
       ) : (
@@ -2234,7 +2232,7 @@ function OpenCommandPaletteDialog(props: {
         "t3.json",
       ],
       title: gt`Project settings`,
-      description: contextualProjectGroup.displayName,
+      description: contextualProjectGroup.pathLabel ?? contextualProjectGroup.displayName,
       icon: <FolderIcon className={ITEM_ICON_CLASS} />,
       run: async () => {
         await navigate({
@@ -2265,7 +2263,7 @@ function OpenCommandPaletteDialog(props: {
               {
                 value: NEW_THREAD_IN_GROUP,
                 label: gt`Projects`,
-                // Every project archived and no "No project" home leaves only adding one.
+                // Every project archived and no "Chats" home leaves only adding one.
                 items: projectThreadItems.length > 0 ? projectThreadItems : [addProjectAction],
               },
             ]
@@ -2664,7 +2662,7 @@ function OpenCommandPaletteDialog(props: {
       workspaceFolderSubmitting.current = false;
       setWorkspaceFolderPending(false);
 
-      if (result._tag === "Failure") {
+      if (Predicate.isTagged(result, "Failure")) {
         const message =
           thrownErrorMessage(squashAtomCommandFailure(result), m) ??
           gt`Could not change the workspace.`;

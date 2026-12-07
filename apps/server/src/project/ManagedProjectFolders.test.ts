@@ -13,7 +13,10 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
+import * as Queue from "effect/Queue";
 import * as Scope from "effect/Scope";
+import { TestClock } from "effect/testing";
+import * as Tracer from "effect/Tracer";
 
 import * as ServerConfig from "../config.ts";
 import * as GitManager from "../git/GitManager.ts";
@@ -62,6 +65,7 @@ interface HarnessOptions {
   readonly projects?: (
     real: ProjectService.ProjectService["Service"],
   ) => ProjectService.ProjectService["Service"];
+  readonly fileSystem?: (real: FileSystem.FileSystem) => FileSystem.FileSystem;
 }
 
 const layer = (baseDir: string, options?: HarnessOptions) =>
@@ -72,6 +76,14 @@ const layer = (baseDir: string, options?: HarnessOptions) =>
         : Layer.effect(
             ProjectService.ProjectService,
             ProjectService.ProjectService.pipe(Effect.map(options.projects)),
+          ),
+    ),
+    Layer.provide(
+      options?.fileSystem === undefined
+        ? Layer.empty
+        : Layer.effect(
+            FileSystem.FileSystem,
+            FileSystem.FileSystem.pipe(Effect.map(options.fileSystem)),
           ),
     ),
     Layer.provideMerge(RuntimeLayer.layerProjectService),
@@ -117,12 +129,12 @@ const requireRoot = Effect.gen(function* () {
   return Option.getOrThrow(yield* scratch.scratchRoot);
 });
 
-it.effect("offers a Scratch folder when Git is not installed", () =>
+it.effect("offers a Chats folder when Git is not installed", () =>
   withScratch(
     ({ baseDir }) =>
       Effect.gen(function* () {
         const path = yield* Path.Path;
-        assert.equal(yield* requireRoot, path.resolve(baseDir, "scratch"));
+        assert.equal(yield* requireRoot, path.resolve(baseDir, "chats"));
       }),
     {
       vcsProcess: Layer.succeed(VcsProcess.VcsProcess, {
@@ -166,12 +178,48 @@ it.effect("creates one Scratch project, even for concurrent first requests", () 
       const root = yield* requireRoot;
       const scratchProjects = snapshot.projects.filter((project) => project.workspaceRoot === root);
       assert.lengthOf(scratchProjects, 1);
-      assert.equal(scratchProjects[0]?.title, "No project");
+      assert.equal(scratchProjects[0]?.title, "Chats");
       assert.deepEqual(scratchProjects[0]?.projectIcon, {
         kind: "lucide",
         name: "message-square-dashed",
         color: "gray",
       });
+    }),
+  ),
+);
+
+it.effect("roots chats at <baseDir>/chats, apart from the legacy scratch root", () =>
+  withScratch(({ baseDir }) =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const scratch = yield* ManagedProjectFolders.ManagedProjectFolders;
+
+      assert.equal(
+        ManagedProjectFolders.chatsFolderRoot(baseDir, path),
+        path.resolve(baseDir, "chats"),
+      );
+
+      assert.equal(
+        ManagedProjectFolders.legacyScratchFolderRoot(baseDir, path),
+        path.resolve(baseDir, "scratch"),
+      );
+
+      // A home that still has the old layout keeps its folder; new chats never land in it.
+      const legacy = path.resolve(baseDir, "scratch");
+      yield* fileSystem.makeDirectory(path.join(legacy, "old-chat"), { recursive: true });
+      const { projectId } = yield* scratch.ensureScratchProject;
+
+      const folder = Option.getOrThrow(
+        yield* scratch.folderForThread({
+          projectId,
+          threadId: ThreadId.make("thread-new"),
+          text: "hello",
+        }),
+      );
+
+      assert.equal(path.dirname(folder), path.resolve(baseDir, "chats"));
+      assert.deepEqual(yield* fileSystem.readDirectory(legacy), ["old-chat"]);
     }),
   ),
 );
@@ -485,3 +533,190 @@ it.effect("preserves an owned named project folder when interrupted after commit
     );
   }),
 );
+
+it.effect("starts a sub-project inside its parent's folder, hidden from the parent's Git", () =>
+  withScratch(() =>
+    withGitEnv(
+      TEST_IDENTITY,
+      Effect.gen(function* () {
+        const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
+        const projects = yield* ProjectService.ProjectService;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+
+        const college = yield* folders.createNamedProject({ name: "College" });
+        const parentProjectId = college.projectId;
+        const co510 = yield* folders.createNamedProject({ name: "CO510", parentProjectId });
+
+        assert.equal(co510.workspaceRoot, path.join(college.workspaceRoot, "co510"));
+        assert.equal(
+          Option.getOrThrow(yield* projects.getById(co510.projectId)).parentProjectId,
+          parentProjectId,
+        );
+        assert.equal(
+          yield* gitOutput(co510.workspaceRoot, ["log", "--format=%s"]),
+          "Initial commit",
+        );
+        assert.equal(yield* gitOutput(college.workspaceRoot, ["status", "--porcelain"]), "");
+
+        // A line already there is not written twice.
+        const exclude = path.resolve(
+          college.workspaceRoot,
+          yield* gitOutput(college.workspaceRoot, ["rev-parse", "--git-path", "info/exclude"]),
+        );
+
+        yield* fileSystem.writeFileString(
+          exclude,
+          `${yield* fileSystem.readFileString(exclude)}/co520/`,
+        );
+        const co520 = yield* folders.createNamedProject({ name: "CO520", parentProjectId });
+        assert.equal(co520.workspaceRoot, path.join(college.workspaceRoot, "co520"));
+        const lines = (yield* fileSystem.readFileString(exclude)).split("\n");
+        assert.deepEqual(
+          ["/co510/", "/co520/"].map((line) => lines.filter((entry) => entry === line).length),
+          [1, 1],
+        );
+        assert.equal(yield* gitOutput(college.workspaceRoot, ["status", "--porcelain"]), "");
+
+        // A parent that is gone leaves no folder behind.
+        const refused = yield* folders
+          .createNamedProject({ name: "Nope", parentProjectId: ProjectId.make("project:gone") })
+          .pipe(Effect.flip);
+
+        assert.equal(
+          refused.message,
+          "Project project:gone doesn't exist, so Nope can't go inside it.",
+        );
+        assert.isFalse(yield* fileSystem.exists(path.join(folders.namedProjectsRoot, "nope")));
+
+        // The parent finds its own repositories, but not its sub-projects' folders.
+        const library = path.join(college.workspaceRoot, "library");
+        yield* fileSystem.makeDirectory(library);
+        yield* git(library, ["init"]);
+
+        const discovered = (trackedFolders: ReadonlyArray<{ readonly path: string }> | undefined) =>
+          (trackedFolders ?? []).map((folder) => folder.path);
+
+        const updated = yield* projects.update({
+          commandId: CommandId.make("command:college:folders"),
+          projectId: parentProjectId,
+          trackedFolders: [],
+        });
+
+        assert.deepEqual(discovered(updated.trackedFolders), [library]);
+
+        // The periodic sync on read picks up a new repository and still leaves the sub-projects out.
+        const notes = path.join(college.workspaceRoot, "notes");
+        yield* fileSystem.makeDirectory(notes);
+        yield* git(notes, ["init"]);
+        yield* TestClock.adjust("1 minute");
+        const synced = yield* Queue.unbounded<void>();
+
+        const tracer = Tracer.make({
+          span: (options) => {
+            const span = new Tracer.NativeSpan(options);
+            const end = span.end.bind(span);
+            span.end = (...args) => {
+              end(...args);
+
+              if (span.name === "ProjectService.syncFolders") Queue.offerUnsafe(synced, undefined);
+            };
+
+            return span;
+          },
+        });
+
+        yield* projects.getById(parentProjectId).pipe(Effect.withTracer(tracer));
+        yield* Queue.take(synced);
+        assert.deepEqual(
+          discovered(
+            Option.getOrThrow(yield* projects.getById(parentProjectId)).trackedFolders,
+          ).toSorted(),
+          [library, notes],
+        );
+      }),
+    ),
+  ),
+);
+
+it.live("hides every sub-project from the parent's Git when they are created at once", () => {
+  // Each read of the exclude file waits (up to a second) for another, so writers that are not
+  // serialized each write back what they read and lose the other's line.
+  let readers = 0;
+  let meet = () => {};
+  const met = new Promise<void>((resolve) => (meet = resolve));
+
+  return withScratch(
+    () =>
+      withGitEnv(
+        TEST_IDENTITY,
+        Effect.gen(function* () {
+          const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
+          const college = yield* folders.createNamedProject({ name: "College" });
+
+          const created = yield* Effect.forEach(
+            ["CO510", "CO520", "CO530"],
+            (name) => folders.createNamedProject({ name, parentProjectId: college.projectId }),
+            { concurrency: "unbounded" },
+          );
+
+          assert.lengthOf(created, 3);
+          assert.equal(yield* gitOutput(college.workspaceRoot, ["status", "--porcelain"]), "");
+        }),
+      ),
+    {
+      fileSystem: (real) => ({
+        ...real,
+        readFileString: (file, encoding) =>
+          real.readFileString(file, encoding).pipe(
+            Effect.tap(() => {
+              if (!/[\\/]info[\\/]exclude$/.test(file)) return Effect.void;
+
+              if (++readers >= 2) meet();
+
+              return Effect.promise(() => met).pipe(Effect.timeoutOption("1 second"));
+            }),
+          ),
+      }),
+    },
+  );
+});
+
+it.effect("refuses a parent a sub-project can't go inside before it writes anything", () => {
+  const made: Array<string> = [];
+
+  return withScratch(
+    () =>
+      withGitEnv(
+        TEST_IDENTITY,
+        Effect.gen(function* () {
+          const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
+          const projects = yield* ProjectService.ProjectService;
+          const college = yield* folders.createNamedProject({ name: "College" });
+
+          yield* projects.update({
+            commandId: CommandId.make("command:college:archive"),
+            projectId: college.projectId,
+            archived: true,
+          });
+          made.length = 0;
+
+          const refused = yield* folders
+            .createNamedProject({ name: "CO510", parentProjectId: college.projectId })
+            .pipe(Effect.flip);
+
+          assert.equal(refused.message, "College is archived. Unarchive it first.");
+          assert.deepEqual(made, []);
+        }),
+      ),
+    {
+      fileSystem: (real) => ({
+        ...real,
+        makeDirectory: (folder, options) =>
+          Effect.sync(() => made.push(folder)).pipe(
+            Effect.andThen(real.makeDirectory(folder, options)),
+          ),
+      }),
+    },
+  );
+});

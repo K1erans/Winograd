@@ -5,6 +5,7 @@ import { makeThreadFixture } from "../test-fixtures";
 import {
   buildProjectActionItems,
   buildThreadActionItems,
+  commandPaletteProjectsFromPickerEntries,
   filterCommandPaletteGroups,
   reduceCommandPaletteUiState,
   resolveAddProjectEntry,
@@ -292,7 +293,73 @@ describe("buildThreadActionItems", () => {
     expect(item?.searchTerms.join(" ").toLowerCase()).not.toContain("users");
   });
 
-  it("does not match scratch threads on the 'No project' placeholder title", () => {
+  describe("project rows for nested projects", () => {
+    const projectAt = (title: string) => ({
+      id: ProjectId.make(title.toLowerCase()),
+      environmentId: LOCAL_ENVIRONMENT_ID,
+      title,
+      workspaceRoot: `/work/${title.toLowerCase()}`,
+      repositoryIdentity: null,
+      defaultModelSelection: null,
+      createdAt: "2026-03-01T00:00:00.000Z",
+      updatedAt: "2026-03-01T00:00:00.000Z",
+      scripts: [],
+    });
+
+    const rows = (entries: ReadonlyArray<{ label: string; title: string }>) =>
+      buildProjectActionItems({
+        projects: commandPaletteProjectsFromPickerEntries(
+          entries.map((entry) => ({
+            label: entry.label,
+            targetProject: projectAt(entry.title),
+          })),
+        ),
+        valuePrefix: "project",
+        icon: () => null,
+        runProject: async () => undefined,
+      });
+
+    const found = (items: ReturnType<typeof rows>, query: string) =>
+      filterCommandPaletteGroups({
+        activeGroups: [],
+        query,
+        isInSubmenu: false,
+        projectSearchItems: items,
+        threadSearchItems: [],
+      }).flatMap((group) => group.items.map((item) => item.title));
+
+    it("titles a sub-project by its path and keeps a top-level title", () => {
+      const items = rows([
+        { label: "College", title: "College" },
+        { label: "College / CO510", title: "CO510" },
+      ]);
+
+      expect(items.map((item) => item.title)).toEqual(["College", "College / CO510"]);
+    });
+
+    it("finds sub-projects by an ancestor's name and by their own", () => {
+      const items = rows([
+        { label: "College", title: "College" },
+        { label: "College / CO510", title: "CO510" },
+        { label: "Garden", title: "Garden" },
+      ]);
+
+      expect(found(items, "college")).toEqual(["College", "College / CO510"]);
+      expect(found(items, "co510")).toEqual(["College / CO510"]);
+    });
+
+    it("leaves a flat list as it was", () => {
+      const items = rows([
+        { label: "api", title: "api" },
+        { label: "web", title: "web" },
+      ]);
+
+      expect(items.map((item) => item.title)).toEqual(["api", "web"]);
+      expect(found(items, "web")).toEqual(["web"]);
+    });
+  });
+
+  it("does not match scratch threads on the 'Chats' placeholder title", () => {
     const scratchProjectId = ProjectId.make("scratch");
 
     const items = buildThreadActionItems({
@@ -304,7 +371,7 @@ describe("buildThreadActionItems", () => {
         }),
       ],
       projectByKey: new Map([
-        [`${LOCAL_ENVIRONMENT_ID}:${scratchProjectId}`, { title: "No project", isScratch: true }],
+        [`${LOCAL_ENVIRONMENT_ID}:${scratchProjectId}`, { title: "Chats", isScratch: true }],
       ]),
       icon: null,
       runThread: async () => undefined,

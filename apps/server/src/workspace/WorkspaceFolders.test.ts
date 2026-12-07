@@ -9,6 +9,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 
 import * as ServerConfig from "../config.ts";
@@ -20,33 +21,49 @@ import * as WorkspaceFolders from "./WorkspaceFolders.ts";
 
 const projectId = ProjectId.make("project:workspace-folders");
 
-const layerFor = (project?: {
-  readonly workspaceRoot: string;
-  readonly trackedFolders: ReadonlyArray<ProjectTrackedFolder>;
-}) =>
+const projectRow = (
+  project: Pick<ProjectStore.ProjectRow, "workspaceRoot" | "trackedFolders"> &
+    Partial<ProjectStore.ProjectRow>,
+): ProjectStore.ProjectRow => ({
+  projectId,
+  title: "Project",
+  hasCustomTitle: false,
+  defaultModelSelection: null,
+  defaultThreadEnvMode: null,
+  autoPull: false,
+  faviconPath: null,
+  projectIcon: null,
+  scripts: [],
+  pinnedAt: null,
+  archivedAt: null,
+  parentProjectId: null,
+  createdAt: "2026-06-21T00:00:00.000Z",
+  updatedAt: "2026-06-21T00:00:00.000Z",
+  deletedAt: null,
+  ...project,
+});
+
+/** `project` is the one listed; `others` are the rest of the store, found by id or folder. */
+const layerFor = (
+  project?: {
+    readonly workspaceRoot: string;
+    readonly trackedFolders: ReadonlyArray<ProjectTrackedFolder>;
+  },
+  others: ReadonlyArray<ProjectStore.ProjectRow> = [],
+) =>
   WorkspaceFolders.layer.pipe(
     Layer.provide(
       Layer.mock(ProjectStore.ProjectStoreV2)({
-        get: () =>
-          project === undefined
-            ? Effect.succeedNone
-            : Effect.succeedSome({
-                projectId,
-                title: "Project",
-                hasCustomTitle: false,
-                defaultModelSelection: null,
-                defaultThreadEnvMode: null,
-                autoPull: false,
-                faviconPath: null,
-                projectIcon: null,
-                scripts: [],
-                pinnedAt: null,
-                archivedAt: null,
-                createdAt: "2026-06-21T00:00:00.000Z",
-                updatedAt: "2026-06-21T00:00:00.000Z",
-                deletedAt: null,
-                ...project,
-              }),
+        get: (id) =>
+          Effect.succeed(
+            id === projectId && project !== undefined
+              ? Option.some(projectRow(project))
+              : Option.fromUndefinedOr(others.find((row) => row.projectId === id)),
+          ),
+        findActiveByWorkspaceRoot: (workspaceRoot) =>
+          Effect.succeed(
+            Option.fromUndefinedOr(others.find((row) => row.workspaceRoot === workspaceRoot)),
+          ),
       }),
     ),
     Layer.provideMerge(TaskFolderStore.layer.pipe(Layer.provide(SqlitePersistence.layerMemory))),
@@ -327,6 +344,43 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
           ["Outside", outside],
         ]);
       }).pipe(Effect.provide(layerFor({ workspaceRoot, trackedFolders })));
+    }),
+  );
+
+  it.effect("leaves a project's sub-projects out of its folders, at any depth", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const college = path.join(yield* makeTempDir, "college");
+      const inCollege = (...parts: ReadonlyArray<string>) => path.join(college, ...parts);
+
+      for (const folder of ["library", "co510", "co510/assignment-2", "co520", "co530"]) {
+        yield* fileSystem.makeDirectory(inCollege(folder, ".git"), { recursive: true });
+      }
+
+      const co510 = ProjectId.make("project:co510");
+      const assignment = ProjectId.make("project:assignment-2");
+      const co530 = ProjectId.make("project:co530");
+
+      // CO520 is its own project, not inside College, though its folder is.
+      const others = [
+        { projectId: co510, workspaceRoot: inCollege("co510"), parentProjectId: projectId },
+        {
+          projectId: assignment,
+          workspaceRoot: inCollege("co510/assignment-2"),
+          parentProjectId: co510,
+        },
+        { projectId: ProjectId.make("project:co520"), workspaceRoot: inCollege("co520") },
+        { projectId: co530, workspaceRoot: inCollege("co530"), parentProjectId: assignment },
+      ].map((row) => projectRow({ trackedFolders: [], ...row }));
+
+      const listed = yield* WorkspaceFolders.WorkspaceFolders.pipe(
+        Effect.flatMap((folders) => folders.list({ projectId })),
+        Effect.map(({ folders }) => folders.map((folder) => folder.path).toSorted()),
+        Effect.provide(layerFor({ workspaceRoot: college, trackedFolders: [] }, others)),
+      );
+
+      assert.deepEqual(listed, [inCollege("co520"), inCollege("library")]);
     }),
   );
 

@@ -5,14 +5,13 @@ import {
 } from "@t3tools/client-runtime/project-routing";
 import { getProjectOrderKey } from "@t3tools/client-runtime/state/project-grouping";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import { buildProjectTree, PROJECT_PATH_SEPARATOR } from "@t3tools/shared/projectTree";
 import { useGT } from "gt-react";
 import { FolderIcon, MessageCircleIcon, RouteIcon } from "lucide-react";
 import { memo } from "react";
 
 import { orderItemsByPreferredIds } from "../Sidebar.logic";
 import { useProjects } from "../../state/entities";
-import { projectEnvironment } from "../../state/projects";
-import { serverEnvironment } from "../../state/server";
 import { legacyProjectCwdPreferenceKey, useUiStateStore } from "../../uiStateStore";
 import {
   Menu,
@@ -29,7 +28,7 @@ import { ComposerControl } from "./ComposerControl";
 import { useComposerMenuProps } from "./composerEventScope";
 import { draftProjectChoiceAtom, draftProjectRoutePendingAtom } from "./chatViewSend";
 import { useComposerMenuState } from "./useComposerMenuState";
-import { isRoutableProject, readFallbackProjectId } from "./useProjectRouteSend";
+import { isRoutableProject } from "./useProjectRouteSend";
 
 const PROJECT_VALUE_PREFIX = "project:";
 
@@ -42,8 +41,31 @@ function choiceValue(rawChoice: DraftProjectChoice, known: ReadonlySet<ProjectId
 }
 
 /**
- * Where a New draft's first message goes: Auto (Jev, else the last-used project), a chat, or one
- * project. Shown only when the environment has a real project to start in.
+ * A project's path, or a plain label. In a tight chip the parents give way first: the project's
+ * own name tells two sub-projects apart, and the tooltip carries the whole path.
+ */
+function ChipLabel(props: { readonly label: string }) {
+  const split = props.label.lastIndexOf(PROJECT_PATH_SEPARATOR);
+
+  if (split < 0) {
+    return (
+      <span className="max-w-40 truncate @max-[480px]/composer-surface:hidden">{props.label}</span>
+    );
+  }
+
+  return (
+    <span className="flex min-w-0 max-w-40 @max-[480px]/composer-surface:hidden">
+      <span className="min-w-0 truncate">{props.label.slice(0, split)}</span>
+      <span className="max-w-full shrink-0 overflow-hidden text-ellipsis whitespace-pre">
+        {props.label.slice(split)}
+      </span>
+    </span>
+  );
+}
+
+/**
+ * Where a New draft's first message goes: Auto (the project Jev picks, else a chat), a chat, or
+ * one project. Shown only when the environment has a real project to start in.
  */
 export const ComposerProjectChip = memo(function ComposerProjectChip(props: {
   environmentId: EnvironmentId;
@@ -59,13 +81,6 @@ export const ComposerProjectChip = memo(function ComposerProjectChip(props: {
   const projectOrder = useUiStateStore((store) => store.projectOrder);
   const projects = useProjects();
 
-  const routingEnabled =
-    useAtomValue(serverEnvironment.settingsValueAtom(props.environmentId))?.projectRouting
-      .enabled === true;
-
-  const permitted = useAtomValue(projectEnvironment.route.permissionAtom(props.environmentId));
-  const jevRoutes = routingEnabled && permitted;
-
   const routable = orderItemsByPreferredIds({
     items: projects.filter((project) => isRoutableProject(project, props.environmentId)),
     preferredIds: projectOrder,
@@ -78,33 +93,29 @@ export const ComposerProjectChip = memo(function ComposerProjectChip(props: {
 
   if (routable.length === 0) return null;
 
+  const tree = buildProjectTree(
+    projects.filter((project) => project.environmentId === props.environmentId),
+  );
+
   const known = new Set(routable.map((project) => project.id));
   const value = choiceValue(choice, known);
   const chosen = routable.find((project) => `${PROJECT_VALUE_PREFIX}${project.id}` === value);
-  const fallbackId = jevRoutes ? null : readFallbackProjectId(props.environmentId);
-  const fallback = routable.find((project) => project.id === fallbackId);
 
   const label = pending
     ? gt`Routing…`
     : chosen
-      ? chosen.title
+      ? tree.pathLabel(chosen.id)
       : value === "chat"
-        ? gt`No project`
+        ? gt`Chats`
         : gt({ context: "project choice, the app picks where the message starts" })`Auto`;
 
   const Icon = chosen ? FolderIcon : value === "chat" ? MessageCircleIcon : RouteIcon;
 
-  const autoTooltip = jevRoutes
-    ? gt`Jev picks the projects this message is about.`
-    : fallback
-      ? gt`Starts in ${{ project: fallback.title }}, the project you used last.`
-      : gt`Sends as a chat.`;
-
   const tooltip = chosen
-    ? gt`Starts in ${{ project: chosen.title }}.`
+    ? gt`Starts in ${{ project: tree.pathLabel(chosen.id) }}.`
     : value === "chat"
       ? gt`Sends as a chat, without a project.`
-      : autoTooltip;
+      : gt`Jev picks the best-matching project. Sends as a chat when nothing matches or routing is off.`;
 
   return (
     <Menu open={open} onOpenChange={setOpen}>
@@ -125,7 +136,7 @@ export const ComposerProjectChip = memo(function ComposerProjectChip(props: {
           }
         >
           {pending ? <Spinner size="sm" aria-hidden="true" /> : <Icon aria-hidden="true" />}
-          <span className="max-w-40 truncate @max-[480px]/composer-surface:hidden">{label}</span>
+          <ChipLabel label={label} />
         </TooltipTrigger>
         <TooltipPopup side="top">{tooltip}</TooltipPopup>
       </Tooltip>
@@ -155,7 +166,7 @@ export const ComposerProjectChip = memo(function ComposerProjectChip(props: {
           </MenuRadioItem>
           <MenuRadioItem value="chat" closeOnClick>
             <span className="flex min-w-0 items-center gap-2">
-              <span className="min-w-0 flex-1 truncate">{gt`No project`}</span>
+              <span className="min-w-0 flex-1 truncate">{gt`Chats`}</span>
               <MenuRadioItemIndicator />
             </span>
           </MenuRadioItem>
@@ -167,7 +178,7 @@ export const ComposerProjectChip = memo(function ComposerProjectChip(props: {
               closeOnClick
             >
               <span className="flex min-w-0 items-center gap-2">
-                <span className="min-w-0 flex-1 truncate">{project.title}</span>
+                <span className="min-w-0 flex-1 truncate">{tree.pathLabel(project.id)}</span>
                 <MenuRadioItemIndicator />
               </span>
             </MenuRadioItem>

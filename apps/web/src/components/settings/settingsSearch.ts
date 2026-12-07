@@ -204,7 +204,7 @@ export function settingsNavGroups(
 ) {
   return NAV_GROUPS_BY_AVAILABILITY[
     `${hasSecretProvidersEnvironment ? 1 : 0}${hasMcpGatewayEnvironment ? 1 : 0}`
-  ]!;
+  ];
 }
 
 const navGroupsWithout = (hidden: ReadonlySet<string>) =>
@@ -214,7 +214,7 @@ const navGroupsWithout = (hidden: ReadonlySet<string>) =>
   }));
 
 /** Built once per combination, so the sidebar gets a stable list. */
-const NAV_GROUPS_BY_AVAILABILITY: Readonly<Record<string, ReturnType<typeof navGroupsWithout>>> = {
+const NAV_GROUPS_BY_AVAILABILITY = {
   "11": navGroupsWithout(new Set()),
   "10": navGroupsWithout(new Set(["/settings/tools"])),
   "01": navGroupsWithout(new Set(["/settings/secrets"])),
@@ -944,6 +944,15 @@ const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/chat",
     scope: "environment",
     searchTerms: [msg("jev typesafe route chat project api key secret token")],
+  },
+  {
+    id: "organize-lookback",
+    title: msg("Organize looks back"),
+    to: "/settings/chat",
+    scope: "environment",
+    searchTerms: [
+      msg("organize chats days lookback how far back loose chats projects jev proposals sweep"),
+    ],
   },
   {
     id: "provider-update-checks",

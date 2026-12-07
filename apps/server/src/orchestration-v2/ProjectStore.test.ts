@@ -57,6 +57,71 @@ it.layer(ProjectStore.layer.pipe(Layer.provideMerge(SqlitePersistence.layerMemor
       }),
     );
 
+    it.effect("replays the parent link, keeping it when an event leaves it out", () =>
+      Effect.gen(function* () {
+        const projects = yield* ProjectStore.ProjectStoreV2;
+        const at = "2026-12-06T00:00:00.000Z";
+        const meta = { commandId: null, causationEventId: null, correlationId: null, metadata: {} };
+        const college = ProjectId.make("parent-college");
+        const co510 = ProjectId.make("parent-co510");
+        let sequence = 100;
+
+        const envelope = (projectId: ProjectId) => ({
+          ...meta,
+          sequence: ++sequence,
+          eventId: EventId.make(`event-parent-${sequence}`),
+          aggregateKind: "project" as const,
+          aggregateId: projectId,
+          occurredAt: at,
+        });
+
+        const created = (projectId: ProjectId, title: string) => ({
+          projectId,
+          title,
+          workspaceRoot: `/tmp/${projectId}`,
+          defaultModelSelection: null,
+          scripts: [],
+          createdAt: at,
+          updatedAt: at,
+        });
+
+        // Events stored before nesting existed carry no parent field.
+        yield* projects.apply({
+          ...envelope(college),
+          type: "project.created",
+          payload: created(college, "College"),
+        });
+        yield* projects.apply({
+          ...envelope(co510),
+          type: "project.created",
+          payload: { ...created(co510, "CO510"), parentProjectId: college },
+        });
+
+        const parentOf = (projectId: ProjectId) =>
+          projects
+            .getShell(projectId)
+            .pipe(Effect.map((shell) => Option.getOrNull(shell)?.parentProjectId));
+
+        assert.strictEqual(yield* parentOf(college), null);
+        assert.strictEqual(yield* parentOf(co510), college);
+
+        yield* projects.apply({
+          ...envelope(co510),
+          type: "project.meta-updated",
+          payload: { projectId: co510, title: "CO510 Databases", updatedAt: at },
+        });
+        assert.strictEqual(yield* parentOf(co510), college);
+
+        yield* projects.apply({
+          ...envelope(co510),
+          type: "project.meta-updated",
+          payload: { projectId: co510, parentProjectId: null, updatedAt: at },
+        });
+        assert.strictEqual(yield* parentOf(co510), null);
+        assert.strictEqual(Option.getOrNull(yield* projects.get(co510))?.parentProjectId, null);
+      }),
+    );
+
     it.effect(
       "finds a Windows workspace root in any letter case, preferring the exact spelling",
       () =>

@@ -55,7 +55,7 @@ import { resolveWorktreesDirectory } from "../worktreesDirectory.ts";
 import { isWithinRoot } from "./KnownWorkspaces.ts";
 import * as LayoutCommandApprovals from "./LayoutCommandApprovals.ts";
 import * as TaskFolderStore from "./TaskFolderStore.ts";
-import { projectFolders, parseGitmodulesPaths } from "./WorkspaceFolders.ts";
+import { ownProjectFolders, parseGitmodulesPaths } from "./WorkspaceFolders.ts";
 import { withWorkspaceLease } from "./workspaceLease.ts";
 import { Predicate } from "effect";
 
@@ -409,13 +409,15 @@ const make = Effect.gen(function* () {
     );
   });
 
-  const trackedFolders = (project: {
-    readonly workspaceRoot: string;
-    readonly trackedFolders: ReadonlyArray<ProjectTrackedFolder>;
-  }) =>
-    projectFolders(project).pipe(
+  const trackedFolders = (
+    operation: TaskFolderError["operation"],
+    project: ProjectStore.ProjectRow,
+  ) =>
+    ownProjectFolders(project).pipe(
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(Path.Path, path),
+      Effect.provideService(ProjectStore.ProjectStoreV2, projects),
+      Effect.mapError(fail(operation, "Could not read the project")),
     );
 
   // The repository that pins a submodule owns its checkout: Git, a hook or a setup script puts it
@@ -680,7 +682,7 @@ const make = Effect.gen(function* () {
     const projectRoot = path.resolve(project.workspaceRoot);
 
     const classified = yield* Effect.forEach(
-      yield* trackedFolders(project),
+      yield* trackedFolders("plan", project),
       (folder) => {
         const folderPath = path.resolve(folder.path);
 
@@ -1696,7 +1698,7 @@ const make = Effect.gen(function* () {
         const project = yield* readProject("add-repository", taskFolder.projectId);
         const repositoryPath = path.resolve(input.repositoryPath);
 
-        const folder = (yield* trackedFolders(project)).find(
+        const folder = (yield* trackedFolders("add-repository", project)).find(
           (candidate) => path.resolve(candidate.path) === repositoryPath,
         );
 
@@ -2015,7 +2017,7 @@ const make = Effect.gen(function* () {
       const project = yield* readProject("create", taskFolder.projectId);
 
       const tracked = yield* Effect.filter(
-        (yield* trackedFolders(project)).map((folder) => path.resolve(folder.path)),
+        (yield* trackedFolders("create", project)).map((folder) => path.resolve(folder.path)),
         isRepository,
       );
 

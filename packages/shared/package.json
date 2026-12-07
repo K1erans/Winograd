@@ -235,6 +235,14 @@
       "types": "./src/projectSettings.ts",
       "import": "./src/projectSettings.ts"
     },
+    "./projectTree": {
+      "types": "./src/projectTree.ts",
+      "import": "./src/projectTree.ts"
+    },
+    "./projectRouteMessage": {
+      "types": "./src/projectRouteMessage.ts",
+      "import": "./src/projectRouteMessage.ts"
+    },
     "./t3ProjectFile": {
       "types": "./src/t3ProjectFile.ts",
       "import": "./src/t3ProjectFile.ts"
