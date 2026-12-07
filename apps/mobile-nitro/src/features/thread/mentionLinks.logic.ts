@@ -3,6 +3,7 @@ import {
   formatComposerModelMention,
 } from "@t3tools/client-runtime/composer-model-mentions";
 import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
+import type * as Types from "effect/Types";
 
 import { type MarkdownLinkEntry, markdownLinkPill } from "../markdown/markdownDocument.ts";
 
@@ -32,22 +33,19 @@ export const SKILL_CHIP_ACCENT = "#b261be";
 const SKILL_CHIP_ICON = "context-chip-icons/skill.png";
 const MODEL_CHIP_ICON = "context-chip-icons/bot.png";
 
-const PROVIDER_CHIPS: Readonly<Record<string, { readonly accent?: string }>> = {
-  claudeAgent: { accent: "#D97757" },
-  codex: {},
-  cursor: {},
-  fx: {},
-  kiro: { accent: "#9046FF" },
-  muse: { accent: "#0081fb" },
-  opencode: {},
-  pi: {},
-};
+const PROVIDER_CHIPS = new Map<string, { readonly accent?: string }>([
+  ["claudeAgent", { accent: "#D97757" }],
+  ["codex", {}],
+  ["cursor", {}],
+  ["fx", {}],
+  ["kiro", { accent: "#9046FF" }],
+  ["muse", { accent: "#0081fb" }],
+  ["opencode", {}],
+  ["pi", {}],
+]);
 
 /** Whether `text` can hold a `$skill` or a model mention: the cheap test before any state is read. */
-export function mentionCandidates(text: string): {
-  readonly skills: boolean;
-  readonly models: boolean;
-} {
+export function mentionCandidates(text: string) {
   return { skills: SKILL_SIGN.test(text), models: text.includes("model:") };
 }
 
@@ -173,12 +171,15 @@ export function mentionLinkTarget(
   if (skill === undefined) return null;
   const path = skill.path && !/^[a-z][a-z\d+.-]*:\/\//i.test(skill.path) ? skill.path : undefined;
 
-  return {
+  const target: Types.Mutable<Extract<MentionLinkTarget, { readonly kind: "skill" }>> = {
     kind: "skill",
     name: skill.name,
     title: formatProviderSkillDisplayName(skill),
-    ...(path === undefined ? {} : { instructionsPath: path }),
   };
+
+  if (path !== undefined) target.instructionsPath = path;
+
+  return target;
 }
 
 /**
@@ -220,17 +221,20 @@ export function mentionLinksJson(
   }
 
   for (const model of models) {
-    const chip = Object.hasOwn(PROVIDER_CHIPS, model.driver) ? PROVIDER_CHIPS[model.driver] : null;
+    const chip = PROVIDER_CHIPS.get(model.driver) ?? null;
     const color = look.color(chip?.accent);
-    entries.push({
+
+    const entry: Types.Mutable<MarkdownLinkEntry> = {
       url: model.source,
       color,
       ...font,
       icon: chip ? `context-chip-icons/provider-${model.driver}.png` : MODEL_CHIP_ICON,
-      // A logo with its own accent keeps its colors.
-      ...(chip?.accent === undefined ? { iconTint: color } : {}),
-      pill: markdownLinkPill(model.label),
-    });
+    };
+
+    // A logo with its own accent keeps its colors.
+    if (chip?.accent === undefined) entry.iconTint = color;
+    entry.pill = markdownLinkPill(model.label);
+    entries.push(entry);
   }
 
   return JSON.stringify(entries);

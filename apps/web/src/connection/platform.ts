@@ -249,10 +249,10 @@ const ensureDesktopSshEnvironment = (
       }
 
       const setup = {
-        promise: bridge.ensureSshEnvironment(target, {
-          issuePairingToken: true,
-          ...(claimTunnel ? { claimTunnel } : {}),
-        }),
+        promise: bridge.ensureSshEnvironment(
+          target,
+          claimTunnel ? { issuePairingToken: true, claimTunnel } : { issuePairingToken: true },
+        ),
         signal,
       };
 

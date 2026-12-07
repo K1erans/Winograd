@@ -904,14 +904,12 @@ function SpeechModelMemoryRow({
     };
   }, [controlsDisabled, prepared]);
 
-  const description =
-    loadState === "busy"
-      ? gt`The speech engine is busy.`
-      : loadState === "unloaded"
-        ? gt`No speech model is loaded.`
-        : loadState === null
-          ? gt`Model memory status is unavailable.`
-          : gt`The model reloads the next time you transcribe.`;
+  const description = Match.value(loadState).pipe(
+    Match.when("busy", () => gt`The speech engine is busy.`),
+    Match.when("unloaded", () => gt`No speech model is loaded.`),
+    Match.when(null, () => gt`Model memory status is unavailable.`),
+    Match.orElse(() => gt`The model reloads the next time you transcribe.`),
+  );
 
   return (
     <SettingsRow

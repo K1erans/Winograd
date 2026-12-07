@@ -1664,7 +1664,7 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
           const active = yield* readRecord(activePath, ActiveRelease);
           const inspected = yield* inspectRelease(active.releaseId);
 
-          if (inspected._tag === "repairable") {
+          if (Predicate.isTagged(inspected, "repairable")) {
             // A pre-CLI runtime cannot start, but its version lets the update flow offer a replacement.
             if ("legacyVersion" in inspected && inspected.legacyVersion !== undefined) {
               const installedVersion = inspected.legacyVersion;

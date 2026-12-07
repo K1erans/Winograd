@@ -312,6 +312,9 @@ function projectForPullRequest(
 }
 
 const isPushHooksUnapproved = Schema.is(GitManager.GitPushHooksUnapprovedError);
+
+type ForgeFailureReason = { readonly reason?: SourceControlFailureReason };
+
 const isPullRequestProviderError = Schema.is(PullRequestProviderError);
 const isSourceControlProviderError = Schema.is(SourceControlProviderError);
 
@@ -319,10 +322,7 @@ const isSourceControlProviderError = Schema.is(SourceControlProviderError);
  * The closed reason the forge layer gave for a failure, for analytics to tell causes apart. The
  * services wrap the provider's error as `cause`, at most a few levels down.
  */
-const forgeFailureReason = (
-  error: unknown,
-  depth = 0,
-): { readonly reason?: SourceControlFailureReason } => {
+const forgeFailureReason = <E>(error: E, depth = 0): ForgeFailureReason => {
   if (isPullRequestProviderError(error)) {
     return error.reason === "failed" ? {} : { reason: error.reason };
   }
@@ -331,7 +331,7 @@ const forgeFailureReason = (
     return { reason: error.reason };
   }
 
-  return depth < 3 && typeof error === "object" && error !== null && "cause" in error
+  return depth < 3 && Predicate.isObjectOrArray(error) && "cause" in error
     ? forgeFailureReason(error.cause, depth + 1)
     : {};
 };
@@ -1341,10 +1341,9 @@ const make = Effect.gen(function* () {
         const failure = listed.errors[0];
 
         if (listed.entries.length === 0 && failure !== undefined) {
-          return yield* new PullRequestForgeError({
-            detail: failure.message,
-            ...(failure.reason === undefined ? {} : { reason: failure.reason }),
-          });
+          return yield* failure.reason === undefined
+            ? new PullRequestForgeError({ detail: failure.message })
+            : new PullRequestForgeError({ detail: failure.message, reason: failure.reason });
         }
 
         return {

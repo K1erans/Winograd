@@ -52,6 +52,7 @@ export function useSafeArea(...edges: ReadonlyArray<Edge>): EdgeInsets {
   const viewController = useRootContext();
   const key = edges.join(",");
 
+  // SAFETY: key is edges.join(","), and Edge names (top, right, bottom, left) contain no comma, so splitting restores the Edge values.
   const store = useMemo(
     () => createSafeAreaStore(viewController, key === "" ? [] : (key.split(",") as Edge[])),
     [viewController, key],

@@ -275,11 +275,11 @@ describe("GitCafeSourceControlProvider", () => {
 
       assert.deepStrictEqual(remotes, [expected, expected]);
 
-      const pull = yield* provider.getChangeRequest({
-        cwd: "/repo",
-        reference: "https://git.cafe/team/project/pulls/7",
-        ...(context === undefined ? {} : { context }),
-      });
+      const pull = yield* provider.getChangeRequest(
+        context === undefined
+          ? { cwd: "/repo", reference: "https://git.cafe/team/project/pulls/7" }
+          : { cwd: "/repo", reference: "https://git.cafe/team/project/pulls/7", context },
+      );
 
       assert.strictEqual(pull.baseRefName, "main\u00a0");
     }).pipe(

@@ -15,6 +15,7 @@ import {
 } from "@t3tools/contracts";
 import { ToolCallVisibility } from "@t3tools/contracts/settings";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import { MOBILE_THEME_IDS, type MobileThemeId } from "@t3tools/shared/mobileTheme";
 
@@ -40,13 +41,13 @@ export const MIN_TERMINAL_FONT_SIZE = 6;
 export const MAX_TERMINAL_FONT_SIZE = 14;
 
 export function normalizeBaseFontSize(value: number | null | undefined): number {
-  if (typeof value !== "number" || !Number.isFinite(value)) return DEFAULT_BASE_FONT_SIZE;
+  if (!Predicate.isNumber(value) || !Number.isFinite(value)) return DEFAULT_BASE_FONT_SIZE;
 
   return Math.min(MAX_BASE_FONT_SIZE, Math.max(MIN_BASE_FONT_SIZE, Math.round(value)));
 }
 
 export function normalizeCodeFontSize(value: number | null | undefined): number {
-  if (typeof value !== "number" || !Number.isFinite(value)) return DEFAULT_CODE_FONT_SIZE;
+  if (!Predicate.isNumber(value) || !Number.isFinite(value)) return DEFAULT_CODE_FONT_SIZE;
 
   return Math.min(MAX_CODE_FONT_SIZE, Math.max(MIN_CODE_FONT_SIZE, Math.round(value)));
 }
@@ -353,21 +354,21 @@ export const DEFAULT_PREFERENCES: Preferences = {
 const decodeJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Preferences));
 
-const fieldOr = <A>(schema: Schema.Schema<A>, value: unknown, fallback: A): A =>
+const fieldOr = <A, V>(schema: Schema.Schema<A>, value: V, fallback: A): A =>
   Schema.is(schema)(value) ? value : fallback;
 
-function decodeNavigationTabs(value: unknown): ReadonlyArray<NavigationTab> {
+function decodeNavigationTabs<V>(value: V): ReadonlyArray<NavigationTab> {
   if (!Array.isArray(value)) return [];
 
   return value.filter(Schema.is(NavigationTabSchema));
 }
 
-function decodeThreadRowLayout(value: unknown): Readonly<Record<string, ReadonlyArray<string>>> {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) return {};
+function decodeThreadRowLayout<V>(value: V): Readonly<Record<string, ReadonlyArray<string>>> {
+  if (!Predicate.isObject(value)) return {};
 
   return Object.fromEntries(
-    Object.entries(value as Record<string, unknown>).flatMap(([line, ids]) =>
-      Array.isArray(ids) ? [[line, ids.filter((id): id is string => typeof id === "string")]] : [],
+    Object.entries(value).flatMap(([line, ids]) =>
+      Array.isArray(ids) ? [[line, ids.filter(Predicate.isString)]] : [],
     ),
   );
 }
@@ -376,22 +377,19 @@ function decodeThreadRowLayout(value: unknown): Readonly<Record<string, Readonly
 export function decodePreferences(raw: string | undefined): Preferences {
   const parsed = raw === undefined ? Option.none() : decodeJson(raw);
 
-  const record =
-    Option.isSome(parsed) && typeof parsed.value === "object" && parsed.value !== null
-      ? (parsed.value as Record<string, unknown>)
-      : {};
+  const record = Option.isSome(parsed) && Predicate.isObject(parsed.value) ? parsed.value : {};
 
   const rawTerminalSize = record.terminalFontSize;
 
   const terminalFontSize =
-    typeof rawTerminalSize === "number" && Number.isFinite(rawTerminalSize)
+    Predicate.isNumber(rawTerminalSize) && Number.isFinite(rawTerminalSize)
       ? normalizeTerminalFontSize(rawTerminalSize)
       : null;
 
   const rawCodeSize = record.codeFontSize;
 
   const codeFontSize =
-    typeof rawCodeSize === "number" && Number.isFinite(rawCodeSize)
+    Predicate.isNumber(rawCodeSize) && Number.isFinite(rawCodeSize)
       ? normalizeCodeFontSize(rawCodeSize)
       : null;
 
@@ -408,7 +406,7 @@ export function decodePreferences(raw: string | undefined): Preferences {
     fontId: fieldOr(Schema.NullOr(MobileFontId), record.fontId, DEFAULT_PREFERENCES.fontId),
     monoFontId: fieldOr(MobileMonoFontId, record.monoFontId, DEFAULT_PREFERENCES.monoFontId),
     baseFontSize: normalizeBaseFontSize(
-      typeof record.baseFontSize === "number" ? record.baseFontSize : undefined,
+      Predicate.isNumber(record.baseFontSize) ? record.baseFontSize : undefined,
     ),
     codeFontSize,
     codeWordBreak: fieldOr(Schema.Boolean, record.codeWordBreak, DEFAULT_PREFERENCES.codeWordBreak),
@@ -438,7 +436,9 @@ export function decodePreferences(raw: string | undefined): Preferences {
       record.threadListFilters,
       DEFAULT_PREFERENCES.threadListFilters,
     ),
-    threadSearchHistory: readSearchQueryHistory(record.threadSearchHistory),
+    threadSearchHistory: Array.isArray(record.threadSearchHistory)
+      ? readSearchQueryHistory(record.threadSearchHistory)
+      : [],
     pullRequestListFilters: fieldOr(
       PullRequestListPreferences,
       record.pullRequestListFilters,

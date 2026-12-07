@@ -8,6 +8,7 @@ import {
 import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
 import type { AssetResource, EnvironmentId } from "@t3tools/contracts";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import { AsyncResult, Atom } from "effect/reactivity";
 
 import { connectionAtomRuntime } from "../connection/runtime.ts";
@@ -45,9 +46,10 @@ export function useAssetUrlState(
       : NONE_CONNECTION_ATOM,
   );
 
+  // SAFETY: `result` is either the createUrl atom's own result or IDLE_RESULT_ATOM's `AsyncResult.initial()`, which carries no value or error, so it fits the parameter type of assetUrlStateFromResult.
   return assetUrlStateFromResult(
     result as Parameters<typeof assetUrlStateFromResult>[0],
-    connection._tag === "Some" ? connection.value.httpBaseUrl : null,
+    Option.isSome(connection) ? connection.value.httpBaseUrl : null,
   );
 }
 
@@ -58,7 +60,7 @@ export function useAssetUrl(
 ): string | null {
   const state = useAssetUrlState(environmentId, resource);
 
-  return state._tag === "Success" ? state.url : null;
+  return Predicate.isTagged(state, "Success") ? state.url : null;
 }
 
 /** Mints `resource`'s URL again, as apps/mobile's refreshAssetUrl; null when it cannot. */
@@ -68,7 +70,7 @@ export async function refreshAssetUrl(
 ): Promise<string | null> {
   const connectionAtom = environmentSession.preparedConnectionValueAtom(environmentId);
 
-  if (appAtomRegistry.get(connectionAtom)._tag === "None") return null;
+  if (Option.isNone(appAtomRegistry.get(connectionAtom))) return null;
   const atom = assetEnvironment.createUrl({ environmentId, input: { resource } });
 
   const result = await executeAtomQuery(appAtomRegistry, atom, {
@@ -77,11 +79,11 @@ export async function refreshAssetUrl(
     reportFailure: false,
   });
 
-  if (result._tag === "Failure") return null;
+  if (AsyncResult.isFailure(result)) return null;
   const connection = appAtomRegistry.get(connectionAtom);
 
-  if (connection._tag === "None") return null;
+  if (Option.isNone(connection)) return null;
   const state = assetUrlStateFromResult(result, connection.value.httpBaseUrl);
 
-  return state._tag === "Success" ? state.url : null;
+  return Predicate.isTagged(state, "Success") ? state.url : null;
 }

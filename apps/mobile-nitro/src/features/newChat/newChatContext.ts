@@ -4,7 +4,6 @@ import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import {
   resolveWorktreeRepositorySelection,
-  type WorktreeRepositoryChoice,
   worktreeRepositoryChoices,
 } from "@t3tools/client-runtime/state/thread-repositories";
 import { AuthFilesystemReadScope, type EnvironmentId } from "@t3tools/contracts";
@@ -61,11 +60,7 @@ function useDefaultProject(
  * useWorktreeRepositoryChoices. `choices` is null while they load or cannot be read; the server
  * then decides, so a worktree it cannot serve fails there rather than in the original checkouts.
  */
-function useWorktreeRepositoryChoices(project: EnvironmentProject | null): {
-  readonly choices: ReadonlyArray<WorktreeRepositoryChoice> | null;
-  readonly tracksGitRepositories: boolean;
-  readonly refresh: () => void;
-} {
+function useWorktreeRepositoryChoices(project: EnvironmentProject | null) {
   const tracksFolders = (project?.trackedFolders?.length ?? 0) > 0;
   const canReadFiles = useEnvironmentScope(project?.environmentId ?? null, AuthFilesystemReadScope);
 

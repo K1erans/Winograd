@@ -16,6 +16,7 @@ import type {
   PullRequestReviewerCandidate,
   PullRequestReviewerCandidateList,
 } from "@t3tools/contracts";
+import * as Predicate from "effect/Predicate";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg, select } from "gt-i18n";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -66,6 +67,7 @@ const NO_CANDIDATES = Atom.make(
 export function PullRequestReviewersScreen() {
   const theme = useTheme();
   const m = useMessages();
+  // SAFETY: this screen is only registered as the PullRequestReviewers detail route, so its params are that route's.
   const params = useRoute().params as DetailRoutes["PullRequestReviewers"];
   const target = pullRequestTarget(params);
   const pr = AsyncResult.getOrElse(useAtomValue(pullRequests.detail(target)), () => null);
@@ -102,8 +104,10 @@ export function PullRequestReviewersScreen() {
     ...searchInput,
     search: {
       data: searched,
-      isPending: searchResult.waiting || searchResult._tag === "Initial",
-      error: searchResult._tag === "Failure" ? formatQueryError(searchResult.cause) : null,
+      isPending: searchResult.waiting || Predicate.isTagged(searchResult, "Initial"),
+      error: Predicate.isTagged(searchResult, "Failure")
+        ? formatQueryError(searchResult.cause)
+        : null,
     },
   });
 
@@ -112,12 +116,18 @@ export function PullRequestReviewersScreen() {
   );
 
   const loadError =
-    result._tag === "Failure" && loaded === null ? formatQueryError(result.cause) : null;
+    Predicate.isTagged(result, "Failure") && loaded === null
+      ? formatQueryError(result.cause)
+      : null;
 
   const queryError = loadError ?? view.searchError;
   const [draft, setDraft] = useState(emptySelection<PullRequestReviewerCandidate>);
 
-  const latest = useRef({ draft, known: [] as ReadonlyArray<PullRequestReviewerCandidate> });
+  const latest = useRef<{
+    draft: typeof draft;
+    known: ReadonlyArray<PullRequestReviewerCandidate>;
+  }>({ draft, known: [] });
+
   useLayoutEffect(() => {
     latest.current = {
       draft,

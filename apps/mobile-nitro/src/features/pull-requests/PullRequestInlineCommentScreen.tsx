@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import * as Predicate from "effect/Predicate";
 import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { useRef, useState } from "react";
@@ -29,6 +30,7 @@ export function PullRequestInlineCommentScreen() {
   const theme = useTheme();
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  // SAFETY: this screen is only registered as the PullRequestInlineComment detail route, so its params are that route's.
   const params = useRoute().params as DetailRoutes["PullRequestInlineComment"];
   const store = usePullRequestReviewDraft(params);
   const saved = store.draft.comments.find((draft) => draft.id === params.draftId);
@@ -40,7 +42,9 @@ export function PullRequestInlineCommentScreen() {
   const pr = AsyncResult.getOrElse(detailResult, () => null);
 
   const detailError =
-    detailResult._tag === "Failure" && pr === null ? formatQueryError(detailResult.cause) : null;
+    Predicate.isTagged(detailResult, "Failure") && pr === null
+      ? formatQueryError(detailResult.cause)
+      : null;
 
   const permissions = usePullRequestPermissions(params.environmentId, pr);
 
@@ -68,20 +72,22 @@ export function PullRequestInlineCommentScreen() {
     pending.current = true;
     dismissKeyboard();
     setBusy(true);
+    const identity = { id: commentId, path: params.path };
+
+    const placement = {
+      position: params.position,
+      headSha: params.headSha,
+      code: params.code,
+      body,
+    };
+
+    const comment = params.oldPath
+      ? { ...identity, oldPath: params.oldPath, ...placement }
+      : { ...identity, ...placement };
+
     store.update((draft) => ({
       ...draft,
-      comments: [
-        ...draft.comments.filter((comment) => comment.id !== commentId),
-        {
-          id: commentId,
-          path: params.path,
-          ...(params.oldPath ? { oldPath: params.oldPath } : {}),
-          position: params.position,
-          headSha: params.headSha,
-          code: params.code,
-          body,
-        },
-      ],
+      comments: [...draft.comments.filter((existing) => existing.id !== commentId), comment],
     }));
     // false when the write failed; the store's error says why.
     const written = await store.flush();

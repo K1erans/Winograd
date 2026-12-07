@@ -10,10 +10,12 @@ import {
   type EnvironmentId,
   type PreviewEvent,
   type PreviewListResult,
+  type PreviewNavStatus,
   type PreviewSessionSnapshot,
   type ThreadId,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
+import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -46,6 +48,8 @@ const emptyTabsAtom = Atom.make(EMPTY_TABS).pipe(Atom.withLabel("nitro-preview-t
 
 const MAX_REPLAY_EVENTS = 200;
 
+const NavStatus = Data.taggedEnum<PreviewNavStatus>();
+
 function applyEvent(current: ThreadPreviewTabs, event: PreviewEvent): ThreadPreviewTabs {
   if (event.revision <= current.revision) return current;
   const index = current.sessions.findIndex((session) => session.tabId === event.tabId);
@@ -59,13 +63,12 @@ function applyEvent(current: ThreadPreviewTabs, event: PreviewEvent): ThreadPrev
     if (existing) {
       sessions[index] = {
         ...existing,
-        navStatus: {
-          _tag: "LoadFailed",
+        navStatus: NavStatus.LoadFailed({
           url: event.url,
           title: event.title,
           code: event.code,
           description: event.description,
-        },
+        }),
         updatedAt: event.createdAt,
       };
     }
@@ -262,7 +265,7 @@ export function usePreviewStreamAccess(environmentId: EnvironmentId) {
   const refresh = useAtomRefresh(atom);
   const m = useMessages();
   const prepared = useAtomValue(environmentSession.preparedConnectionValueAtom(environmentId));
-  const failure = result._tag === "Failure" ? Cause.squash(result.cause) : null;
+  const failure = AsyncResult.isFailure(result) ? Cause.squash(result.cause) : null;
 
   const error =
     failure === null

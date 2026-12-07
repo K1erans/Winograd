@@ -159,7 +159,7 @@ export function TerminalSurface(
   // Output goes through the view's method; as a prop it would resend the whole history.
   useEffect(() => {
     if (view === null || props.output === null) return;
-    void writer.current?.write(props.output).catch((error: unknown) => {
+    void writer.current?.write(props.output).catch((error) => {
       console.error("Terminal output delivery failed", error);
     });
   }, [view, props.output]);

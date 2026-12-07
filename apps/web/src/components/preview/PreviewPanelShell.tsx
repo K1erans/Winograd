@@ -1,3 +1,4 @@
+import { Predicate } from "effect";
 import { useGT } from "gt-react";
 import {
   type CSSProperties,
@@ -168,7 +169,7 @@ function PreviewPanelShellFrame(
         if (active === host.ownerDocument.body || (toggle !== null && active === toggle)) {
           returnFocus(
             host,
-            typeof restoreFocusOnUnmount === "function" ? restoreFocusOnUnmount(origin) : origin,
+            Predicate.isFunction(restoreFocusOnUnmount) ? restoreFocusOnUnmount(origin) : origin,
           );
         }
       });

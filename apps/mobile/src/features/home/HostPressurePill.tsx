@@ -17,6 +17,7 @@ import {
   hostPressureRanking,
 } from "@t3tools/contracts";
 import { formatBytes } from "@t3tools/shared/formatBytes";
+import { Predicate } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { useGT } from "gt-react-native";
 import { useState } from "react";
@@ -377,7 +378,7 @@ function HostPressureAgentRow(props: {
 
     setStopping(false);
 
-    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+    if (Predicate.isTagged(result, "Failure") && !isAtomCommandInterrupted(result)) {
       Dialog.alert(gt`Could not force stop the agent`);
     }
   };

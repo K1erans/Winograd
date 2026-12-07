@@ -449,6 +449,11 @@ export interface ThreadListSearchOptions<T> {
   readonly titleLimit?: number;
 }
 
+interface ThreadListSearchResults<T> {
+  readonly titleMatches: T[];
+  readonly contentMatches: T[];
+}
+
 /**
  * Thread list search results: title, branch, project, environment, and pull
  * request matches ranked as the command palette ranks them, then threads listed
@@ -466,7 +471,7 @@ export function searchThreadList<
   // @effect-diagnostics-next-line globalDate:off -- Search recency uses wall-clock time outside an Effect runtime.
   now = Date.now(),
   searchOptions?: ThreadListSearchOptions<T>,
-): { readonly titleMatches: T[]; readonly contentMatches: T[] } {
+): ThreadListSearchResults<T> {
   const normalizedQuery = foldSearchQuery(query);
 
   if (normalizedQuery.length === 0) return { titleMatches: [], contentMatches: [] };

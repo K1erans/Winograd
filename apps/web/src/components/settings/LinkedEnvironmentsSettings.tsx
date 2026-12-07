@@ -53,7 +53,7 @@ import {
   DialogTrigger,
 } from "../ui/dialog";
 import { Input } from "../ui/input";
-import { stackedThreadToast, toastManager } from "../ui/toast";
+import { stackedThreadToast, toastManager, type StackedThreadToastOptions } from "../ui/toast";
 import { ITEM_ROW_CLASSNAME, ITEM_ROW_INNER_CLASSNAME } from "./itemRows";
 import { LinkAccessPicker } from "./LinkAccessPicker";
 import { LinkAddressWarning, LinkMachineSelect } from "./LinkMachineSelect";
@@ -68,27 +68,13 @@ import { useSearchableSetting } from "./settingsSearch";
 const UNLINK_COMMAND_LABEL = "unlink environment";
 const LINK_COMMAND_LABEL = "link environment";
 
-const failureToast = (title: string, description: string, fullDescription?: boolean) =>
-  toastManager.add(
-    stackedThreadToast({
-      type: "error",
-      title,
-      description,
-      ...(fullDescription ? { data: { fullDescription } } : {}),
-    }),
-  );
+const failureToast = (title: string, description: string, fullDescription?: boolean) => {
+  const options: StackedThreadToastOptions = { type: "error", title, description };
 
-// A PeerLinkError is the linking server's advice, such as how to turn linking on at the peer:
-// it is shown whole, since the part a user needs to act on can come last.
-const linkFailureToast = (title: string, failure: unknown) =>
-  failureToast(
-    title,
-    String(failure),
-    typeof failure === "object" &&
-      failure !== null &&
-      "_tag" in failure &&
-      failure._tag === "PeerLinkError",
-  );
+  if (fullDescription) options.data = { fullDescription };
+
+  return toastManager.add(stackedThreadToast(options));
+};
 
 export function LinkedEnvironmentsSettings({
   environmentId,
@@ -568,7 +554,15 @@ export function LinkEnvironmentDialog({
 
       handleOpenChange(false);
     } else if (!isAtomCommandInterrupted(result)) {
-      linkFailureToast(gt`Could not link the environment`, squashAtomCommandFailure(result));
+      const failure = squashAtomCommandFailure(result);
+
+      // A PeerLinkError is the linking server's advice, such as how to turn linking on at the peer:
+      // it is shown whole, since the part a user needs to act on can come last.
+      failureToast(
+        gt`Could not link the environment`,
+        String(failure),
+        Predicate.isTagged(failure, "PeerLinkError"),
+      );
     }
   };
 

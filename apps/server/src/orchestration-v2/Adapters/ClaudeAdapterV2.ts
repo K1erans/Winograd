@@ -3475,6 +3475,11 @@ type ClaudeHttpMcpServer = Extract<
   { type: "http" }
 >;
 
+interface ClaudeOAuthClient {
+  readonly clientId: string;
+  readonly clientSecret?: string;
+}
+
 /**
  * The CLI reads a pre-registered OAuth client from `oauth` (`claude mcp add --client-id` writes
  * the same shape), though the SDK's config type does not list it yet.
@@ -3482,19 +3487,20 @@ type ClaudeHttpMcpServer = Extract<
 function claudeHttpMcpServer(transport: Extract<ResolvedMcpServer["transport"], { type: "http" }>) {
   const { oauth } = transport;
 
-  return {
+  const server: ClaudeHttpMcpServer = {
     type: "http" as const,
     url: transport.url,
     headers: mcpServerVariableRecord(transport.headers),
-    ...(oauth === undefined
-      ? {}
-      : {
-          oauth: {
-            clientId: oauth.clientId,
-            ...(oauth.clientSecret?.value ? { clientSecret: oauth.clientSecret.value } : {}),
-          },
-        }),
-  } as ClaudeHttpMcpServer;
+  };
+
+  if (oauth === undefined) return server;
+
+  const oauthClient: Types.Mutable<ClaudeOAuthClient> = { clientId: oauth.clientId };
+
+  if (oauth.clientSecret?.value) oauthClient.clientSecret = oauth.clientSecret.value;
+
+  // SAFETY: only `oauth` is added to an otherwise complete http server config, and the CLI reads it even though the SDK type does not list it.
+  return { ...server, oauth: oauthClient } as ClaudeHttpMcpServer;
 }
 
 function providerSession(input: {
@@ -11866,16 +11872,22 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           messageId: MessageId,
           status: "pending" | "completed" | "cancelled",
           atPromptStart = false,
-        ) =>
-          emitProviderEvent({
+        ) => {
+          const event: Types.Mutable<
+            Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "steer.updated" }>
+          > = {
             type: "steer.updated",
             driver: CLAUDE_PROVIDER,
             threadId: context.input.threadId,
             runId: context.input.runId,
             messageId,
             status,
-            ...(atPromptStart ? { atPromptStart: true } : {}),
-          });
+          };
+
+          if (atPromptStart) event.atPromptStart = true;
+
+          return emitProviderEvent(event);
+        };
 
         // A held result's usage joins the steered segments once another result settles the turn.
         const absorbHeldResult = (context: ActiveClaudeTurnContext) => {
@@ -12286,35 +12298,38 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             terminalEvent = settledEvent;
           }
 
+          const settledProviderTurn: Types.Mutable<OrchestrationV2ProviderTurn> = {
+            ...providerTurnPayload({
+              context: input.context,
+              status: input.status,
+              completedAt: input.completedAt,
+            }),
+          };
+
+          if (promptDropped) settledProviderTurn.promptDropped = true;
+
+          settledProviderTurn.turnTokenUsage = normalizeClaudeTurnTokenUsage(
+            input.result,
+            input.context.subagentsByTaskId.size > 0 || input.context.subagentsByToolUseId.size > 0,
+            input.status,
+            input.context.steeredSegmentUsage,
+            input.result === undefined
+              ? { rootModels: input.context.rootModels }
+              : {
+                  rootModels: input.context.rootModels,
+                  ledger: addClaudeLedgerUsage(
+                    input.context.steeredLedgerUsage,
+                    resultLedgerUsage.get(input.result),
+                  ),
+                },
+          );
+
           yield* Effect.all(
             [
               emitProviderEvent({
                 type: "provider_turn.updated",
                 driver: CLAUDE_PROVIDER,
-                providerTurn: {
-                  ...providerTurnPayload({
-                    context: input.context,
-                    status: input.status,
-                    completedAt: input.completedAt,
-                  }),
-                  ...(promptDropped ? { promptDropped: true as const } : {}),
-                  turnTokenUsage: normalizeClaudeTurnTokenUsage(
-                    input.result,
-                    input.context.subagentsByTaskId.size > 0 ||
-                      input.context.subagentsByToolUseId.size > 0,
-                    input.status,
-                    input.context.steeredSegmentUsage,
-                    input.result === undefined
-                      ? { rootModels: input.context.rootModels }
-                      : {
-                          rootModels: input.context.rootModels,
-                          ledger: addClaudeLedgerUsage(
-                            input.context.steeredLedgerUsage,
-                            resultLedgerUsage.get(input.result),
-                          ),
-                        },
-                  ),
-                },
+                providerTurn: settledProviderTurn,
               }),
               // Emit the roster before root settlement so writeFinalRunEvents preserves it.
               Effect.gen(function* () {
@@ -18063,7 +18078,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             effect.pipe(
               Effect.scoped,
               Effect.mapError((cause) =>
-                cause._tag === "ProviderAdapterSteerDeclinedError"
+                Predicate.isTagged(cause, "ProviderAdapterSteerDeclinedError")
                   ? cause
                   : new ProviderAdapter.ProviderAdapterSteerRunError({
                       driver: CLAUDE_PROVIDER,

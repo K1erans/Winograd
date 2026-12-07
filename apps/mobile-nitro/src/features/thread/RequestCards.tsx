@@ -11,6 +11,7 @@ import {
 } from "@t3tools/client-runtime/state/thread-requests";
 import { buildPendingUserInputAnswers } from "@t3tools/client-runtime/state/pending-user-input";
 import type { ProviderApprovalOption, ScopedThreadRef } from "@t3tools/contracts";
+import * as Match from "effect/Match";
 import { msg, plural, part as gtPart } from "gt-i18n";
 import { useState } from "react";
 import { Text, TextInput, View } from "nitro-ui-renderer";
@@ -254,13 +255,11 @@ export function PendingApprovalCard(props: {
           <Button
             key={option.decision}
             label={option.label}
-            tone={
-              option.decision === "accept"
-                ? "primary"
-                : option.decision === "decline"
-                  ? "danger"
-                  : "secondary"
-            }
+            tone={Match.value(option.decision).pipe(
+              Match.when("accept", () => "primary" as const),
+              Match.when("decline", () => "danger" as const),
+              Match.orElse(() => "secondary" as const),
+            )}
             disabled={!canRespond || responding || !props.canOperate}
             onPress={() =>
               void respondToApproval(props.threadRef, approval.requestId, option.decision)

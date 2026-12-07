@@ -11,6 +11,7 @@ import {
   presentPendingBackgroundWork,
 } from "@t3tools/client-runtime/state/thread-execution";
 import type { ScopedThreadRef } from "@t3tools/contracts";
+import * as Predicate from "effect/Predicate";
 import { msg } from "gt-i18n";
 import { useEffect, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
@@ -99,6 +100,7 @@ export function ThreadBackgroundWorkScreen() {
   const theme = useTheme();
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  // SAFETY: this screen is only registered as the ThreadBackgroundWork detail route, so its params are that route's.
   const params = useRoute().params as DetailRoutes["ThreadBackgroundWork"];
 
   const [threadRef] = useState<ScopedThreadRef>(() => ({
@@ -189,7 +191,7 @@ export function BackgroundWorkLine(props: {
       { reportFailure: false },
     );
 
-    if (result._tag === "Success") {
+    if (Predicate.isTagged(result, "Success")) {
       setStop((current) => (current === null ? null : { ...current, accepted: true }));
 
       return;

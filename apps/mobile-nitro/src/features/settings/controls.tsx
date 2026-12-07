@@ -1,3 +1,4 @@
+import * as Predicate from "effect/Predicate";
 import { Platform } from "nitro-ui-core";
 import { msg } from "gt-i18n";
 import { useState, type ReactNode } from "react";
@@ -330,7 +331,7 @@ export function TextBlock(props: {
   const theme = useTheme();
 
   const lines = props.lines.filter(
-    (line): line is string => typeof line === "string" && line !== "",
+    (line): line is string => Predicate.isString(line) && line !== "",
   );
 
   return (

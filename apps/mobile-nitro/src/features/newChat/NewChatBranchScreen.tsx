@@ -8,6 +8,7 @@ import {
   type VcsRef,
 } from "@t3tools/contracts";
 import { sanitizeNewRefName } from "@t3tools/shared/git";
+import * as Predicate from "effect/Predicate";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { useEffect, useMemo, useState } from "react";
@@ -73,21 +74,19 @@ function useBranchPages(project: EnvironmentProject | null, query: string) {
     () =>
       project === null || project.workspaceRoot === ""
         ? NO_PAGES
-        : Atom.make((get) =>
-            cursors.map((cursor) =>
+        : Atom.make((get) => {
+            const base = { cwd: project.workspaceRoot, limit: PAGE_SIZE };
+            const queried = query.length > 0 ? { ...base, query } : base;
+
+            return cursors.map((cursor) =>
               get(
                 vcsEnvironment.listRefs({
                   environmentId: project.environmentId,
-                  input: {
-                    cwd: project.workspaceRoot,
-                    limit: PAGE_SIZE,
-                    ...(query.length > 0 ? { query } : {}),
-                    ...(cursor === undefined ? {} : { cursor }),
-                  },
+                  input: cursor === undefined ? queried : { ...queried, cursor },
                 }),
               ),
-            ),
-          ),
+            );
+          }),
     [cursors, project, query],
   );
 
@@ -102,7 +101,7 @@ function useBranchPages(project: EnvironmentProject | null, query: string) {
   const refs = new Map<string, VcsRef>();
 
   for (const page of pages) for (const ref of page.refs) refs.set(ref.name, ref);
-  const failed = results.find((result) => result._tag === "Failure");
+  const failed = results.find((result) => Predicate.isTagged(result, "Failure"));
   const nextCursor = pages.length === results.length ? (pages.at(-1)?.nextCursor ?? null) : null;
 
   return {
@@ -240,7 +239,7 @@ function BranchPicker(props: { readonly draft: NewChatDraft }) {
 
     setSwitching(null);
 
-    if (result._tag === "Success") {
+    if (Predicate.isTagged(result, "Success")) {
       navigation.goBack();
 
       return;

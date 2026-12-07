@@ -182,6 +182,7 @@ export function HardwareKeyboardCommandProvider() {
 
   useEffect(() => {
     setHardwareKeyboardCommands(enabledCommands, (raw) => {
+      // SAFETY: the native layer only reports ids from the shortcut list it was configured with, and enabledCommands is a ReadonlyArray<HardwareKeyboardCommand>.
       onCommand(raw as HardwareKeyboardCommand);
     });
   }, [enabledCommands, onCommand]);

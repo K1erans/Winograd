@@ -1,5 +1,6 @@
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import type { AppShortcutItem } from "app-t3platform";
+import * as Predicate from "effect/Predicate";
 import { msg } from "gt-i18n";
 
 import { m, type MessageResolver } from "../../i18n/messages.ts";
@@ -29,7 +30,7 @@ function threadShortcutLabel(thread: RecentThreadShortcut, resolve: MessageResol
 
 /** Launcher shortcuts survive updates; allowlist destinations so malformed or stale paths cannot navigate. */
 export function shortcutHref(href: string | null | undefined): string | null {
-  if (typeof href !== "string") return null;
+  if (!Predicate.isString(href)) return null;
   const trimmed = href.trim();
 
   return trimmed === NEW_TASK_SHORTCUT_HREF || THREAD_SHORTCUT_HREF_PATTERN.test(trimmed)

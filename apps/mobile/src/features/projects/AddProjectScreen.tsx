@@ -119,7 +119,7 @@ import {
   setComposerDraftText,
   waitForComposerDraftsLoaded,
 } from "../../state/use-composer-drafts";
-import { Predicate } from "effect";
+import { Match, Predicate } from "effect";
 
 interface EnvironmentOption {
   readonly environmentId: EnvironmentId;
@@ -1716,13 +1716,11 @@ export function AddProjectLocalFolderScreen(props: {
 
   return (
     <AddProjectShell
-      title={
-        workspace?.mode === "project-directory"
-          ? gt`Change project folder`
-          : workspace?.mode === "directory"
-            ? gt`Choose a workspace folder`
-            : gt`Local folder`
-      }
+      title={Match.value(workspace?.mode).pipe(
+        Match.when("project-directory", () => gt`Change project folder`),
+        Match.when("directory", () => gt`Choose a workspace folder`),
+        Match.orElse(() => gt`Local folder`),
+      )}
     >
       {error ? <ErrorBanner message={error} /> : null}
       {environment ? (
@@ -1848,14 +1846,18 @@ export function AddProjectDestinationScreen(props: {
         return;
       }
 
+      const handoffInput = {
+        threadId: handoff.threadId,
+        environmentId: targetId,
+        projectId,
+      };
+
       const result = await startHandoff({
         environmentId: handoff.environmentId,
-        input: {
-          threadId: handoff.threadId,
-          environmentId: targetId,
-          projectId,
-          ...(handoff.turnItemId === undefined ? {} : { turnItemId: handoff.turnItemId }),
-        },
+        input:
+          handoff.turnItemId === undefined
+            ? handoffInput
+            : { ...handoffInput, turnItemId: handoff.turnItemId },
       });
 
       if (AsyncResult.isFailure(result)) setError(errorMessage(result.cause));

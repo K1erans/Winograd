@@ -1,3 +1,4 @@
+import type * as Types from "effect/Types";
 import { msg } from "gt-i18n";
 import type { ReactNode } from "react";
 import { Text, View } from "nitro-ui-renderer";
@@ -16,6 +17,18 @@ export interface IssueCandidate {
   readonly subtitle?: string;
   readonly leading: ReactNode;
   readonly selected: boolean;
+}
+
+/** A picker row that carries a subtitle only when the host sent a non-empty one. */
+export function issueCandidate(
+  fields: Omit<IssueCandidate, "subtitle">,
+  subtitle: string | null | undefined,
+): IssueCandidate {
+  const candidate: Types.Mutable<IssueCandidate> = { ...fields };
+
+  if (subtitle) candidate.subtitle = subtitle;
+
+  return candidate;
 }
 
 function CandidateRow(props: {
@@ -96,10 +109,11 @@ export function IssueCandidatesScreen(props: {
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       <NavigationBar
-        title={{
-          text: props.title,
-          ...(props.subtitle === undefined ? {} : { subtitle: props.subtitle }),
-        }}
+        title={
+          props.subtitle === undefined
+            ? { text: props.title }
+            : { text: props.title, subtitle: props.subtitle }
+        }
         search={{
           placeholder: labels ? m(msg("Search labels")) : m(msg("Search people")),
           onChange: props.onQueryChange,

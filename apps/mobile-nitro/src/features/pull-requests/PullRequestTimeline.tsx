@@ -9,6 +9,8 @@ import type {
   PullRequestReactionContent,
 } from "@t3tools/contracts";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
+import * as Match from "effect/Match";
+import * as Predicate from "effect/Predicate";
 import { memo, type ReactNode } from "react";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
@@ -161,22 +163,22 @@ export function PullRequestReactionPills(props: {
   const target = pullRequestTarget(props.params);
 
   const onReact = async (content: PullRequestReactionContent, reacted: boolean) => {
+    const reaction = { content, reacted };
+
     const result = await runAtomCommand(
       appAtomRegistry,
       pullRequests.setReaction,
       {
         ...target,
-        input: {
-          ...target.input,
-          ...(props.subjectId === undefined ? {} : { subjectId: props.subjectId }),
-          content,
-          reacted,
-        },
+        input:
+          props.subjectId === undefined
+            ? { ...target.input, ...reaction }
+            : { ...target.input, subjectId: props.subjectId, ...reaction },
       },
       { reportFailure: false },
     );
 
-    if (result._tag === "Failure") return false;
+    if (Predicate.isTagged(result, "Failure")) return false;
     appAtomRegistry.refresh(pullRequests.activity(target));
 
     return true;
@@ -217,19 +219,21 @@ export function CommentFooter(props: {
       {canEdit && editableKind !== null ? <View layout={FLEX_1} /> : null}
       {canEdit && editableKind !== null ? (
         <Pressable
-          onPress={() =>
+          onPress={() => {
+            const editing = {
+              id: comment.id,
+              kind: editableKind,
+              body: comment.body,
+              author: comment.author,
+            };
+
             navigation.push("PullRequestEdit", {
               ...props.params,
               field: "comment",
-              comment: {
-                id: comment.id,
-                kind: editableKind,
-                body: comment.body,
-                author: comment.author,
-                ...(comment.canEdit === undefined ? {} : { canEdit: comment.canEdit }),
-              },
-            })
-          }
+              comment:
+                comment.canEdit === undefined ? editing : { ...editing, canEdit: comment.canEdit },
+            });
+          }}
           layout={EDIT_BUTTON_LAYOUT}
         >
           <Icon name="pencil" size={13} color={theme.iconMuted} />
@@ -259,13 +263,11 @@ function TimelineEvent(props: {
           <Icon
             name={props.icon}
             size={15}
-            color={
-              props.tone === "success"
-                ? theme.done
-                : props.tone === "danger"
-                  ? theme.danger
-                  : theme.iconMuted
-            }
+            color={Match.value(props.tone).pipe(
+              Match.when("success", () => theme.done),
+              Match.when("danger", () => theme.danger),
+              Match.orElse(() => theme.iconMuted),
+            )}
           />
         </View>
       </View>

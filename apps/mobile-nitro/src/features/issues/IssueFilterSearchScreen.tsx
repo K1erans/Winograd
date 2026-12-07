@@ -12,7 +12,7 @@ import { Icon } from "../../ui/Icon.tsx";
 import { RemoteImage } from "../../ui/RemoteImage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { labelColor } from "../forge/ForgeUI.tsx";
-import { IssueCandidatesScreen } from "./IssueCandidatesScreen.tsx";
+import { issueCandidate, IssueCandidatesScreen } from "./IssueCandidatesScreen.tsx";
 import { issueListFiltersAtom } from "./issueListFilters.ts";
 import { LabelDot } from "./IssuePickerScreens.tsx";
 
@@ -24,6 +24,7 @@ export function IssueFilterSearchScreen() {
   const theme = useTheme();
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  // SAFETY: IssueFilterSearchScreen is only registered for the IssueFilterSearch route, so its params are the DetailRoutes["IssueFilterSearch"] payload.
   const { kind, scopes } = useRoute().params as DetailRoutes["IssueFilterSearch"];
   const known = useAtomValue(mergedIssueCandidates.atom(scopes));
   const [filters, setFilters] = useAtom(issueListFiltersAtom);
@@ -36,31 +37,43 @@ export function IssueFilterSearchScreen() {
     ? [
         ...unoffered.labels.map((name) => ({ name, description: null, color: null })),
         ...known.labels,
-      ]
-        .filter((label) => matches(needle, label.name, label.description))
-        .map((label) => ({
-          key: label.name,
-          title: label.name,
-          ...(label.description ? { subtitle: label.description } : {}),
-          leading: <LabelDot color={labelColor(label.color)} />,
-          selected: filters.labels.includes(label.name),
-        }))
+      ].flatMap((label) =>
+        matches(needle, label.name, label.description)
+          ? [
+              issueCandidate(
+                {
+                  key: label.name,
+                  title: label.name,
+                  leading: <LabelDot color={labelColor(label.color)} />,
+                  selected: filters.labels.includes(label.name),
+                },
+                label.description,
+              ),
+            ]
+          : [],
+      )
     : [
         ...(unoffered.assignee ? [{ ...unoffered.assignee, avatarUrl: null }] : []),
         ...known.assignees,
-      ]
-        .filter((actor) => matches(needle, actor.login, actor.name))
-        .map((actor) => ({
-          key: actor.login,
-          title: actor.login,
-          ...(actor.name ? { subtitle: actor.name } : {}),
-          leading: actor.avatarUrl ? (
-            <RemoteImage url={actor.avatarUrl} size={24} />
-          ) : (
-            <Icon name="person.crop.circle" size={24} color={theme.iconMuted} />
-          ),
-          selected: filters.assignee?.login === actor.login,
-        }));
+      ].flatMap((actor) =>
+        matches(needle, actor.login, actor.name)
+          ? [
+              issueCandidate(
+                {
+                  key: actor.login,
+                  title: actor.login,
+                  leading: actor.avatarUrl ? (
+                    <RemoteImage url={actor.avatarUrl} size={24} />
+                  ) : (
+                    <Icon name="person.crop.circle" size={24} color={theme.iconMuted} />
+                  ),
+                  selected: filters.assignee?.login === actor.login,
+                },
+                actor.name,
+              ),
+            ]
+          : [],
+      );
 
   const loaded = labels ? known.labels.length > 0 : known.assignees.length > 0;
 

@@ -546,6 +546,35 @@ describe("AcpSessionRuntime", () => {
     ({ acceptsUnadvertisedHttpMcp }) => {
       const requestEvents: Array<AcpSessionRuntime.AcpSessionRequestLogEvent> = [];
 
+      const runtimeOptions: AcpSessionRuntime.AcpSessionRuntimeOptions = {
+        spawn: { command: mockAgentCommand, args: mockAgentArgs },
+        cwd: process.cwd(),
+        clientInfo: { name: "t3-test", version: "0.0.0" },
+        authMethodId: "test",
+        mcpServers: [
+          { name: "t3-code", command: "/usr/bin/node", args: [], env: [] },
+          {
+            type: "http",
+            name: "better-auth",
+            url: "https://mcp.better-auth.com/mcp",
+            headers: [],
+          },
+        ],
+        httpMcpServers: [
+          { type: "http", name: "t3-code", url: "http://127.0.0.1:1/mcp", headers: [] },
+          {
+            type: "http",
+            name: "better-auth",
+            url: "https://mcp.better-auth.com/mcp",
+            headers: [],
+          },
+        ],
+        requestLogger: (event) =>
+          Effect.sync(() => {
+            requestEvents.push(event);
+          }),
+      };
+
       return Effect.gen(function* () {
         const runtime = yield* AcpSessionRuntime.AcpSessionRuntime;
         yield* runtime.start();
@@ -554,6 +583,8 @@ describe("AcpSessionRuntime", () => {
           (event) => event.method === "session/new" && event.status === "started",
         );
 
+        // SAFETY: a started session/new event logs the ACP new-session request, whose optional
+        // mcpServers entries, in every transport variant, carry a name.
         const names = (
           (created?.payload as { mcpServers?: ReadonlyArray<{ name: string }> } | undefined)
             ?.mcpServers ?? []
@@ -564,35 +595,11 @@ describe("AcpSessionRuntime", () => {
         );
       }).pipe(
         Effect.provide(
-          AcpSessionRuntime.layer({
-            spawn: { command: mockAgentCommand, args: mockAgentArgs },
-            cwd: process.cwd(),
-            clientInfo: { name: "t3-test", version: "0.0.0" },
-            authMethodId: "test",
-            ...(acceptsUnadvertisedHttpMcp ? { acceptsUnadvertisedHttpMcp } : {}),
-            mcpServers: [
-              { name: "t3-code", command: "/usr/bin/node", args: [], env: [] },
-              {
-                type: "http",
-                name: "better-auth",
-                url: "https://mcp.better-auth.com/mcp",
-                headers: [],
-              },
-            ],
-            httpMcpServers: [
-              { type: "http", name: "t3-code", url: "http://127.0.0.1:1/mcp", headers: [] },
-              {
-                type: "http",
-                name: "better-auth",
-                url: "https://mcp.better-auth.com/mcp",
-                headers: [],
-              },
-            ],
-            requestLogger: (event) =>
-              Effect.sync(() => {
-                requestEvents.push(event);
-              }),
-          }),
+          AcpSessionRuntime.layer(
+            acceptsUnadvertisedHttpMcp
+              ? { ...runtimeOptions, acceptsUnadvertisedHttpMcp }
+              : runtimeOptions,
+          ),
         ),
         Effect.scoped,
         Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),

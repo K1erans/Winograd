@@ -5,6 +5,7 @@ import { expect, it, vi } from "vite-plus/test";
 
 import { render } from "../../test/render";
 
+// SAFETY: both fields start as `undefined`, which their declared types admit; tests assign values of those types before they are read.
 const state = vi.hoisted(() => ({
   preview: vi.fn(),
   openLink: vi.fn(),

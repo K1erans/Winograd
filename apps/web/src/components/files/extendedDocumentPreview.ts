@@ -810,10 +810,10 @@ export function openNotebook(bytes: ArrayBuffer): OfficeWorkerResult {
   const kernelspec = record(metadata.kernelspec);
 
   const explicitLanguage = [record(metadata.language_info).name, kernelspec.language].find(
-    (value): value is string => typeof value === "string" && value !== "",
+    (value): value is string => Predicate.isString(value) && value !== "",
   );
 
-  const kernelName = typeof kernelspec.name === "string" ? kernelspec.name.toLowerCase() : "";
+  const kernelName = Predicate.isString(kernelspec.name) ? kernelspec.name.toLowerCase() : "";
 
   // ipykernel names its kernel "python3"; IJulia writes "julia-<spec>-<debug>-<major>.<minor>".
   const language =
@@ -967,6 +967,8 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
 
   if (!source.startsWith("{\\rtf")) throw new PreviewError({ code: "rtf-invalid" });
 
+  // SAFETY: null is a member of the asserted union, so the assertion only widens the initial
+  // value to the "sup", "sub" or null that the \super, \sub and \up controls assign later.
   let state = {
     skip: false,
     nestedTableProperties: false,

@@ -27,6 +27,7 @@ const { command, newThread, permissions, prepareThread, reads, shown } = vi.hois
   shown: { detail: null as PullRequestDetailView | null },
 }));
 
+// SAFETY: the panel only calls the new-thread handler this hook returns, and newThread records it.
 vi.mock(import("~/hooks/useHandleNewThread"), () => ({
   useNewThreadHandler: (() => newThread) as never,
 }));

@@ -32,7 +32,7 @@ vi.mock("./peerLinks", () => ({
 }));
 
 vi.mock("./use-atom-command", () => ({
-  useAtomCommand: (command: unknown) => {
+  useAtomCommand: (command: string) => {
     if (command === "connect") return pairing.finish;
 
     if (command === "reaches") return async () => ({ _tag: "Success", value: true });

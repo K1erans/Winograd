@@ -23,6 +23,7 @@ import {
   type ServerProvider,
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
+import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { useRef, useState } from "react";
 import { Text, View } from "nitro-ui-renderer";
@@ -49,7 +50,7 @@ function failureText(
   result: AtomCommandResult<unknown, unknown>,
   resolve: MessageResolver,
 ): string | null {
-  if (result._tag === "Success") return null;
+  if (AsyncResult.isSuccess(result)) return null;
   const failure = squashAtomCommandFailure(result);
 
   return failure instanceof Error
@@ -220,7 +221,7 @@ export function ServerUpdateSection(props: {
         props.environmentId,
       );
 
-      if (described._tag !== "Success") {
+      if (!AsyncResult.isSuccess(described)) {
         setBusy(null);
         setError(failureText(described, mNow));
 
@@ -233,7 +234,7 @@ export function ServerUpdateSection(props: {
     const result = await runAtomCommand(appAtomRegistry, checkEnvironmentUpdate, fromVersion);
     setBusy(null);
 
-    if (result._tag === "Success") setCheck({ fromVersion, targetVersion: result.value });
+    if (AsyncResult.isSuccess(result)) setCheck({ fromVersion, targetVersion: result.value });
     else setError(failureText(result, mNow));
   };
 
@@ -255,7 +256,8 @@ export function ServerUpdateSection(props: {
 
     setBusy(null);
 
-    if (result._tag === "Success") setNotice(mNow(msg`Updated to ${{ version: targetVersion }}.`));
+    if (AsyncResult.isSuccess(result))
+      setNotice(mNow(msg`Updated to ${{ version: targetVersion }}.`));
     else setError(failureText(result, mNow));
   };
 

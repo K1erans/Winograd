@@ -8,8 +8,10 @@ import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Schedule from "effect/Schedule";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
@@ -61,6 +63,13 @@ function stableScopeKey(environmentId: EnvironmentId, scope: BackgroundScope): s
   }
 }
 
+const VcsStatusObservationInput = Schema.Struct({
+  cwd: Schema.String,
+  includeRemote: Schema.optional(Schema.Unknown),
+});
+
+const decodeVcsStatusObservationInput = Schema.decodeUnknownOption(VcsStatusObservationInput);
+
 function scopeForSubscription(
   observation: EnvironmentRpcSubscriptionObservation,
 ): BackgroundScope | null {
@@ -69,11 +78,11 @@ function scopeForSubscription(
   }
 
   if (observation.method !== WS_METHODS.subscribeVcsStatus) return null;
-  const input = observation.input as { readonly cwd?: unknown; readonly includeRemote?: unknown };
+  const input = decodeVcsStatusObservationInput(observation.input);
 
-  if (input.includeRemote === false) return null;
+  if (Option.isNone(input) || input.value.includeRemote === false) return null;
 
-  return typeof input.cwd === "string" ? { type: "vcs-status", cwd: input.cwd } : null;
+  return { type: "vcs-status", cwd: input.value.cwd };
 }
 
 /**

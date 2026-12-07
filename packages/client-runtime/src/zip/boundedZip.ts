@@ -6,6 +6,7 @@ import JSZipBrowser from "jszip/dist/jszip.min.js";
 import { checkZipDirectory } from "./zipDirectory.ts";
 import { ZipError } from "./zipError.ts";
 
+// SAFETY: jszip/dist/jszip.min.js is the browser bundle of the same JSZip constructor that the package's own declarations describe; only the dist subpath lacks types.
 const JSZip = JSZipBrowser as typeof JSZipType;
 
 const CP437_HIGH_BYTES =

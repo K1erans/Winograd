@@ -18,7 +18,7 @@ const mocks = vi.hoisted(() => ({
   searchEntriesAtom: {},
   pendingSearchAtom: {},
   pullRequestListAtom: {},
-  searchEntries: vi.fn((): unknown => mocks.searchEntriesAtom),
+  searchEntries: vi.fn(() => mocks.searchEntriesAtom),
   pullRequestList: vi.fn(() => mocks.pullRequestListAtom),
   listRefs: vi.fn(),
   threadSearch: vi.fn(),
@@ -120,7 +120,7 @@ function setup() {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   vi.useFakeTimers();
   mocks.searchEntries.mockReset();
-  mocks.searchEntries.mockImplementation((): unknown => mocks.searchEntriesAtom);
+  mocks.searchEntries.mockImplementation(() => mocks.searchEntriesAtom);
   const root = createRoot(document.createElement("div"));
   let latest: ReturnType<typeof useComposerPathSearch> | null = null;
 
@@ -297,6 +297,7 @@ it("keeps compiled branch results stable and resets pagination for a new target 
 });
 
 it("keeps ordering unlocked through the final environment response and resets after clearing", () => {
+  // SAFETY: React reads this optional test-environment flag from globalThis; setting it opts into act().
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   vi.useFakeTimers();
   const registry = AtomRegistry.make();

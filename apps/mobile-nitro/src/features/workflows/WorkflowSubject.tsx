@@ -56,30 +56,33 @@ export function useWorkflowSubjectOpener(environmentId: EnvironmentId) {
     const issue = workflowReferenceIssue(subject);
 
     if (issue !== null) {
+      const head = { environmentId, projectId: issue.projectId, tracker: issue.tracker };
+      const tail = { scope: issue.scope, issueKey: issue.key, title };
+
       return () =>
-        navigation.push("Issue", {
-          environmentId,
-          projectId: issue.projectId,
-          tracker: issue.tracker,
-          ...(issue.host === undefined ? {} : { host: issue.host }),
-          scope: issue.scope,
-          issueKey: issue.key,
-          title,
-        });
+        navigation.push(
+          "Issue",
+          issue.host === undefined ? { ...head, ...tail } : { ...head, host: issue.host, ...tail },
+        );
     }
 
     const pullRequest = workflowReferencePullRequest(subject);
 
     if (pullRequest !== null) {
+      const head = {
+        environmentId,
+        projectId: pullRequest.projectId,
+        repository: pullRequest.repository,
+        number: pullRequest.number,
+      };
+
       return () =>
-        navigation.push("PullRequest", {
-          environmentId,
-          projectId: pullRequest.projectId,
-          repository: pullRequest.repository,
-          number: pullRequest.number,
-          ...(pullRequest.host === undefined ? {} : { host: pullRequest.host }),
-          title,
-        });
+        navigation.push(
+          "PullRequest",
+          pullRequest.host === undefined
+            ? { ...head, title }
+            : { ...head, host: pullRequest.host, title },
+        );
     }
 
     const threadId = workflowReferenceThreadId(subject);

@@ -2,6 +2,7 @@ import { CommandId, type ModelSelection, type ThreadId } from "@t3tools/contract
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import type * as Types from "effect/Types";
 import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
 import {
   ORCHESTRATION_V2_WS_METHODS,
@@ -89,6 +90,20 @@ export type LoadEarlierThreadHistoryInput = {
   readonly gapSeamItemId?: string;
 };
 
+function historyRangeRequest(
+  input: LoadEarlierThreadHistoryInput,
+): ThreadHistoryController.ThreadHistoryRangeRequest | undefined {
+  if (input.detach === undefined && input.gapSeamItemId === undefined) return undefined;
+
+  const range: Types.Mutable<ThreadHistoryController.ThreadHistoryRangeRequest> = {};
+
+  if (input.detach !== undefined) range.detach = input.detach;
+
+  if (input.gapSeamItemId !== undefined) range.gapSeamItemId = input.gapSeamItemId;
+
+  return range;
+}
+
 function applySettle(
   thread: OrchestrationV2ThreadShell,
   now: DateTime.Utc,
@@ -163,12 +178,7 @@ export function createThreadEnvironmentAtoms<R, E>(
       input.threadId,
       input.throughEntryId,
       input.workAnchorId,
-      input.detach === undefined && input.gapSeamItemId === undefined
-        ? undefined
-        : {
-            ...(input.detach === undefined ? {} : { detach: input.detach }),
-            ...(input.gapSeamItemId === undefined ? {} : { gapSeamItemId: input.gapSeamItemId }),
-          },
+      historyRangeRequest(input),
     );
   });
 

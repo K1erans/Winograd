@@ -1193,7 +1193,7 @@ function visitLinkTails(
       openers.push(match[0] === "![" ? { imageStart: match.index } : generation);
     } else if (openers.length > 0) {
       const opener = openers.pop()!;
-      const imageStart = typeof opener === "number" ? undefined : opener.imageStart;
+      const imageStart = Predicate.isNumber(opener) ? undefined : opener.imageStart;
 
       if (imageStart === undefined && opener !== generation) continue;
       const destination = scanDestination(match.index + 1);

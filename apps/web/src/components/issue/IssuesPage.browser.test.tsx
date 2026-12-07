@@ -22,13 +22,15 @@ const selectedIssue = {
   key: "7",
 } as const;
 
+// SAFETY: each cast only gives an initial value its wider field type; setup() replaces the
+// registry, the detail reads and the search before any test or mock reads them.
 const state = vi.hoisted(() => ({
   navigate: vi.fn(),
   loadPage:
     vi.fn<
       (request: { input: IssueListInput }) => Promise<AsyncResult.AsyncResult<IssueListResult>>
     >(),
-  registry: null as unknown as AtomRegistry.AtomRegistry,
+  registry: null as AtomRegistry.AtomRegistry | null,
   detailReads: [] as Array<string>,
   search: null as Record<string, string> | null,
 }));
@@ -90,7 +92,7 @@ vi.mock(import("~/state/issues"), async (original) => {
     },
     useIssueList: () => ({
       answers: useAtomValue(answers),
-      readAnswers: () => state.registry.get(answers),
+      readAnswers: () => state.registry!.get(answers),
       isPending: false,
       error: null,
       refresh: () => {},
@@ -211,6 +213,7 @@ describe("IssuesPage selection", () => {
       selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, ISSUES_PANEL_REF)
         .isOpen;
 
+    // SAFETY: the row is matched by the button role, so its element is an HTMLButtonElement.
     await act(() => (row.element() as HTMLButtonElement).click());
     state.search = selectedIssue;
     await screen.rerender(ui());

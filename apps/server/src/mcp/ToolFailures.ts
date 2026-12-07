@@ -4,6 +4,7 @@
 import { OrchestratorMcpFailure, type ThreadId } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Layer from "effect/Layer";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 
 const isOrchestratorFailure = Schema.is(OrchestratorMcpFailure);
@@ -18,18 +19,18 @@ export const FailureCode: unique symbol = Symbol.for("t3/mcp/FailureCode");
  * A declared failure's closed code: the orchestrator's `code`, else the code the error declares
  * under `FailureCode`, else its tag. Any other field can hold a value, so none is read.
  */
-export const declaredFailureCode = (error: unknown) => {
+export const declaredFailureCode = <E>(error: E) => {
   if (isOrchestratorFailure(error)) return error.code;
 
-  if (typeof error === "object" && error !== null && FailureCode in error) {
+  if (Predicate.isObjectOrArray(error) && FailureCode in error) {
     const code = error[FailureCode];
 
-    if (typeof code === "string") return code;
+    if (Predicate.isString(code)) return code;
   }
 
-  const tag = typeof error === "object" && error !== null && "_tag" in error ? error._tag : null;
+  const tag = Predicate.isObjectOrArray(error) && "_tag" in error ? error._tag : null;
 
-  return typeof tag === "string" ? tag : undefined;
+  return Predicate.isString(tag) ? tag : undefined;
 };
 
 /** How long after a tool failed a feedback report about that tool is taken to mean that failure. */

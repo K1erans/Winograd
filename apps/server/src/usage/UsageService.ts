@@ -49,7 +49,7 @@ import type {
 import { grokUsageFormat } from "./grokTranscriptUsage.ts";
 import {
   canonicalModelFilter,
-  makeUsageDayFormatter,
+  createUsageDayFormatter,
   preAggregateFileRecords,
   resolveModelAliases,
   usageTimestampFilter,
@@ -1049,11 +1049,7 @@ export const make = Effect.gen(function* () {
     usageModelAliases: settings.usageModelAliases,
     providerInstances: Object.entries(settings.providerInstances)
       .map(([id, instance]) => {
-        const instanceConfig =
-          typeof instance.config === "object" && instance.config !== null
-            ? // SAFETY: provider instance config is a JSON object, checked just above.
-              (instance.config as Record<string, unknown>)
-            : undefined;
+        const instanceConfig = Predicate.isObject(instance.config) ? instance.config : undefined;
 
         const normalizeEnvName = (name: string) =>
           hostPlatform === "win32" ? name.toUpperCase() : name;
@@ -1066,7 +1062,7 @@ export const make = Effect.gen(function* () {
           if (!SAFE_USAGE_ENV_KEYS.has(normalizedName)) continue;
 
           // Like mergeProviderInstanceEnvironment, an unresolved secret reference unsets the name.
-          if (typeof variable.value !== "string") {
+          if (!Predicate.isString(variable.value)) {
             safeEnvMap.set(normalizedName, null);
             continue;
           }
@@ -1081,7 +1077,7 @@ export const make = Effect.gen(function* () {
         const safeEnv = [...safeEnvMap.entries()].sort(([a], [b]) => a.localeCompare(b));
 
         const piSessionDir =
-          instance.driver === "pi" && typeof instanceConfig?.["launchArgs"] === "string"
+          instance.driver === "pi" && Predicate.isString(instanceConfig?.["launchArgs"])
             ? (piLaunchSessionDir(instanceConfig["launchArgs"]) ?? null)
             : null;
 
@@ -1092,11 +1088,11 @@ export const make = Effect.gen(function* () {
               )
             : undefined;
 
-        const cursorKey = typeof cursorKeyVar?.value === "string" ? cursorKeyVar.value.trim() : "";
+        const cursorKey = Predicate.isString(cursorKeyVar?.value) ? cursorKeyVar.value.trim() : "";
 
         // An unresolved secret unsets the name instead of inheriting it, so it needs its own key.
         const cursorAccountDiscriminator =
-          cursorKeyVar !== undefined && typeof cursorKeyVar.value !== "string"
+          cursorKeyVar !== undefined && !Predicate.isString(cursorKeyVar.value)
             ? "unresolved"
             : cursorKey.length > 0
               ? `sha256:${hashCacheDiscriminator(cursorKey)}`
@@ -1109,9 +1105,9 @@ export const make = Effect.gen(function* () {
             ? grokInstanceEnabled(instance)
             : resolveProviderInstanceEnabled(instance),
           instance.usageAccess ?? null,
-          typeof instanceConfig?.["setupMode"] === "string" ? instanceConfig["setupMode"] : null,
-          typeof instanceConfig?.["homePath"] === "string" ? instanceConfig["homePath"] : null,
-          typeof instanceConfig?.["binaryPath"] === "string" ? instanceConfig["binaryPath"] : null,
+          Predicate.isString(instanceConfig?.["setupMode"]) ? instanceConfig["setupMode"] : null,
+          Predicate.isString(instanceConfig?.["homePath"]) ? instanceConfig["homePath"] : null,
+          Predicate.isString(instanceConfig?.["binaryPath"]) ? instanceConfig["binaryPath"] : null,
           piSessionDir,
           cursorAccountDiscriminator,
           safeEnv,
@@ -1680,18 +1676,23 @@ export const make = Effect.gen(function* () {
       scanReaders,
       ({ driver, reader }) =>
         usageInstances(driver, settings).pipe(
-          Effect.flatMap((instances) =>
-            reader.scan({
+          Effect.flatMap((instances) => {
+            const scanInput = {
               instances,
               settings,
               windowStartMs,
               retentionCutoffMs,
               awaitRefresh,
               fromMemory: scansFromMemory,
-              ...(scanReadersCouldReuse && maxStaleMs !== undefined ? { maxStaleMs } : {}),
               stateDir: config.stateDir,
-            }),
-          ),
+            };
+
+            return reader.scan(
+              scanReadersCouldReuse && maxStaleMs !== undefined
+                ? { ...scanInput, maxStaleMs }
+                : scanInput,
+            );
+          }),
           Effect.flatMap((sources) =>
             Effect.forEach(sources, ({ volumeId, ...source }) =>
               Effect.map(
@@ -2363,7 +2364,7 @@ export const make = Effect.gen(function* () {
         ])
       : "";
 
-    const rollupDayFormatter = isDaily ? makeUsageDayFormatter(input.timeZone) : undefined;
+    const rollupDayFormatter = isDaily ? createUsageDayFormatter(input.timeZone) : undefined;
 
     const getOrBuildRollup = (entry: CachedFile): PreAggregatedFileRollup => {
       let byContext = fileRollupCache.get(entry);

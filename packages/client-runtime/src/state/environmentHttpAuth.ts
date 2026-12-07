@@ -129,10 +129,10 @@ const HTTP_ORIGIN_REPORT_TIMEOUT_MS = 5_000;
 
 function isHttpOriginTransportFailure(error: RemoteEnvironmentRequestError): boolean {
   return (
-    error._tag === "RemoteEnvironmentAuthTimeoutError" ||
-    (error._tag === "RemoteEnvironmentAuthFetchError" &&
+    Predicate.isTagged(error, "RemoteEnvironmentAuthTimeoutError") ||
+    (Predicate.isTagged(error, "RemoteEnvironmentAuthFetchError") &&
       HttpClientError.isHttpClientError(error.cause) &&
-      error.cause.reason._tag === "TransportError")
+      Predicate.isTagged(error.cause.reason, "TransportError"))
   );
 }
 
@@ -228,7 +228,7 @@ const executeEnvironmentRequest = Effect.fnUntraced(function* <
       return checkForSupervisor(supervisor.value);
     }
 
-    if (Option.isSome(registry) && typeof registry.value.run === "function") {
+    if (Option.isSome(registry) && Predicate.isFunction(registry.value.run)) {
       return Effect.forkDetach(
         registry.value
           .run(

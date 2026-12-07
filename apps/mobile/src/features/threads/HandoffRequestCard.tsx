@@ -21,6 +21,7 @@ import {
   type OrchestrationV2ProjectedTurnItem,
   type ProjectId,
 } from "@t3tools/contracts";
+import { Predicate } from "effect";
 import * as Result from "effect/Result";
 import { T, msg, useGT, useMessages } from "gt-react-native";
 import { useRef, useState } from "react";
@@ -44,6 +45,9 @@ import { LINK_ACCESS_CHOICES } from "./LinkRequestCard";
 
 const TITLE = msg("Move this thread");
 const LOCK_SYMBOL: AppSymbolName = { ios: "lock", android: "lock" };
+
+/** Why linking stopped: left alone because the attempt was interrupted, or a message to show. */
+type LinkAttemptFailure = "interrupted" | { readonly message: string };
 
 /** An agent's ask to move its thread: the user picks the machine and moves it, or declines. */
 export function HandoffRequestCard(props: {
@@ -147,16 +151,14 @@ function PendingHandoffRequest(props: {
     item.id,
   );
 
-  const move = (environmentId: EnvironmentId, projectId?: ProjectId) =>
-    start({
+  const move = (environmentId: EnvironmentId, projectId?: ProjectId) => {
+    const input = { threadId: item.threadId, environmentId, turnItemId: item.id };
+
+    return start({
       environmentId: props.environmentId,
-      input: {
-        threadId: item.threadId,
-        environmentId,
-        turnItemId: item.id,
-        ...(projectId === undefined ? {} : { projectId }),
-      },
+      input: projectId === undefined ? input : { ...input, projectId },
     });
+  };
 
   const answer = async (
     key: "move" | "decline",
@@ -172,25 +174,35 @@ function PendingHandoffRequest(props: {
       setBusy(null);
     });
 
-    if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
+    if (!Predicate.isTagged(result, "Failure") || isAtomCommandInterrupted(result)) return;
     const failure = squashAtomCommandFailure(result);
     setError(failure instanceof Error ? failure.message : gt`The thread could not be moved.`);
   };
 
+  // A raw failure that is null reads as no failure, and the string "interrupted" as an interruption.
+  const linkFailure = <E,>(failure: E): LinkAttemptFailure | null => {
+    if (failure === null) return null;
+
+    return failure === "interrupted"
+      ? "interrupted"
+      : { message: linkRequestFailureMessage(failure, m) };
+  };
+
   /** Links the thread's environment to `machine`; resolves to what went wrong, or null. */
-  const linkTo = async (machine: LinkableMachine): Promise<unknown> => {
+  const linkTo = async (machine: LinkableMachine): Promise<LinkAttemptFailure | null> => {
     const [url, ...alternateUrls] = machine.urls;
 
     if (url === undefined) return "interrupted";
     const code = await mintPairingCodeOn(machine.environmentId, access);
 
-    if (Result.isFailure(code)) return code.failure;
+    if (Result.isFailure(code)) return linkFailure(code.failure);
+
+    const primaryUrl = { url };
 
     const linked = await link({
       environmentId: props.environmentId,
       input: {
-        url,
-        ...(alternateUrls.length === 0 ? {} : { alternateUrls }),
+        ...(alternateUrls.length === 0 ? primaryUrl : { ...primaryUrl, alternateUrls }),
         pairingCode: code.success,
         access,
         expectedEnvironmentId: machine.environmentId,
@@ -198,9 +210,11 @@ function PendingHandoffRequest(props: {
       },
     });
 
-    if (linked._tag !== "Failure") return null;
+    if (!Predicate.isTagged(linked, "Failure")) return null;
 
-    return isAtomCommandInterrupted(linked) ? "interrupted" : squashAtomCommandFailure(linked);
+    if (isAtomCommandInterrupted(linked)) return "interrupted";
+
+    return linkFailure(squashAtomCommandFailure(linked));
   };
 
   /** Links to a machine this client is connected to, then moves the thread there. */
@@ -214,7 +228,7 @@ function PendingHandoffRequest(props: {
     setBusy(null);
 
     if (failure !== null) {
-      if (failure !== "interrupted") setError(linkRequestFailureMessage(failure, m));
+      if (failure !== "interrupted") setError(failure.message);
 
       return;
     }

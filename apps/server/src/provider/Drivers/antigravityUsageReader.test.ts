@@ -6,6 +6,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import type * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { parseRateTable, priceUsage } from "../../usage/usagePricing.ts";
@@ -362,8 +363,10 @@ describe("readAntigravityUsage", () => {
         assert.strictEqual(diskShared?.sessionId, "nested");
         assert.strictEqual(diskShared?.model, "claude-opus-4-6");
 
+        // SAFETY: encodeAntigravityUsageCache serializes `databases` as a record of entries whose
+        // optional `c` holds candidate rows, which this test reads and rewrites as plain JSON.
         const encodedPayload = JSON.parse(encodeAntigravityUsageCache(firstCache)) as {
-          readonly databases: Record<string, { readonly c?: unknown[][] }>;
+          readonly databases: Record<string, { readonly c?: Schema.Json[][] }>;
         };
 
         const reloadedCache = createAntigravityUsageCache();

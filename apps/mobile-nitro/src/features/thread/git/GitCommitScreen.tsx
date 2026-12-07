@@ -1,4 +1,6 @@
 import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
+import type { GitActionRequestInput } from "@t3tools/client-runtime/state/vcs";
+import type * as Types from "effect/Types";
 import { msg } from "gt-i18n";
 import { useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
@@ -26,6 +28,7 @@ export function GitCommitScreen() {
   const theme = useTheme();
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  // SAFETY: this screen is only registered as the GitCommit detail route, so its params are that route's.
   const params = useRoute().params as DetailRoutes["GitCommit"];
 
   const [threadRef] = useState(() => ({
@@ -56,16 +59,13 @@ export function GitCommitScreen() {
     returnToThread(navigation, threadRef);
     const commitMessage = message.trim();
 
-    const result = await runThreadGitAction(
-      target,
-      {
-        action: "commit",
-        featureBranch,
-        ...(commitMessage ? { commitMessage } : {}),
-        ...(excluded.size > 0 ? { filePaths: selected.map((file) => file.path) } : {}),
-      },
-      navigation,
-    );
+    const input: Types.Mutable<GitActionRequestInput> = { action: "commit", featureBranch };
+
+    if (commitMessage) input.commitMessage = commitMessage;
+
+    if (excluded.size > 0) input.filePaths = selected.map((file) => file.path);
+
+    const result = await runThreadGitAction(target, input, navigation);
 
     if (key !== null && result?.commit.status === "created" && retainedDrafts.get(key) === draft)
       retainedDrafts.delete(key);

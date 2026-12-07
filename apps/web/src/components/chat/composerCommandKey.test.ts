@@ -78,6 +78,8 @@ function setup(prompt: string, composerRichTextEnabled: boolean) {
 }
 
 function keyEvent(key: string, shiftKey: boolean) {
+  // SAFETY: the handler reads only the modifier flags, isComposing, keyCode and target; the
+  // missing ones are undefined, which reads as a plain key press outside any composition.
   return { key, shiftKey, ctrlKey: false, metaKey: false, altKey: false } as KeyboardEvent;
 }
 

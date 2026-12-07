@@ -1,4 +1,5 @@
 import { useNavigate, useRouter, type AnyRouter } from "@tanstack/react-router";
+import { Predicate } from "effect";
 
 import { GUEST_PAGE_PATH } from "../../guestPage";
 import { withoutAssistantCitationHash } from "../../lib/assistantCitationNavigation";
@@ -35,7 +36,7 @@ function readDismissedAppModalEntryKeys(): string[] {
       sessionStorage.getItem(DISMISSED_APP_MODAL_ENTRIES_KEY) ?? "[]",
     );
 
-    return Array.isArray(keys) ? keys.filter((key) => typeof key === "string") : [];
+    return Array.isArray(keys) ? keys.filter(Predicate.isString) : [];
   } catch {
     return [];
   }

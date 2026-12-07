@@ -49,7 +49,7 @@ const { getMediaAccessStatus, askForMediaAccess } = vi.hoisted(() => ({
 
 const electronApp = vi.hoisted(() => ({
   userAgentFallback: "",
-  preferredSystemLanguages: [] as string[],
+  preferredSystemLanguages: new Array<string>(),
 }));
 
 const defaultSession = vi.hoisted(() => ({ setUserAgent: vi.fn() }));
@@ -289,14 +289,14 @@ describe("BrowserSession", () => {
         assert.strictEqual(browserSession.getUserAgent(), chromeUserAgent);
         assert.strictEqual(browserSession.setUserAgent.mock.calls.length, 0);
         const [, listener] = browserSession.webRequest.onBeforeSendHeaders.mock.calls[0] ?? [];
-        let response: unknown;
+        let response: Electron.BeforeSendResponse | undefined;
         listener(
           {
             url: "https://teams.microsoft.com/v2/",
             resourceType: "xhr",
             requestHeaders: { "User-Agent": chromeUserAgent },
           },
-          (next: unknown) => {
+          (next: Electron.BeforeSendResponse) => {
             response = next;
           },
         );

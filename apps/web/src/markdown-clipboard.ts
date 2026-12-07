@@ -850,7 +850,7 @@ function tableGrid(table: Element): Array<Array<{ text: string; cell: Element }>
     });
   }
 
-  return grid.filter((gridRow) => gridRow.hasCells).map((gridRow) => gridRow.slots);
+  return grid.flatMap((gridRow) => (gridRow.hasCells ? [gridRow.slots] : []));
 }
 
 /**
@@ -872,6 +872,8 @@ export function serializeTableElementForChat(table: Element): MarkdownClipboardP
   );
 
   const aligns = widths.map((_, column) => {
+    // SAFETY: HTMLElement only adds `style` to Element, and it is read through optional chaining, so a
+    // non-HTML element (SVG, or a test double without `style`) falls through to its `align` attribute.
     const header = rows[0]?.[column]?.cell as HTMLElement | undefined;
 
     return header?.style?.textAlign || header?.getAttribute("align") || "";

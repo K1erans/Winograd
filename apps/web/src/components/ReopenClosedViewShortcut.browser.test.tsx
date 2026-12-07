@@ -14,6 +14,7 @@ import {
   RouterProvider,
 } from "@tanstack/react-router";
 import * as Cause from "effect/Cause";
+import * as Match from "effect/Match";
 import { AsyncResult, type Atom } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 
@@ -33,8 +34,12 @@ const state = vi.hoisted(() => ({
 }));
 
 // The server mock serves this one writable atom for every environment's workflow runs.
+interface WorkflowsAtomRef {
+  current: Atom.Writable<unknown> | null;
+}
+
 const workflowsAtom = vi.hoisted(() => {
-  const ref: { current: Atom.Writable<unknown> | null } = { current: null };
+  const ref: WorkflowsAtomRef = { current: null };
 
   return ref;
 });
@@ -120,6 +125,7 @@ vi.mock(import("../state/server"), async (original) => {
     ...actual,
     serverEnvironment: {
       ...actual.serverEnvironment,
+      // SAFETY: the shortcut reads only the workflow runs atom, and this returns the writable atom that `setWorkflowRuns` fills.
       workflowsLive: (() => workflows) as never,
     },
   };
@@ -162,15 +168,17 @@ const snapshot = {
 function setWorkflowRuns(result: readonly string[] | "pending" | "failed") {
   appAtomRegistry.set(
     workflowsAtom.current!,
-    result === "pending"
-      ? AsyncResult.initial(true)
-      : result === "failed"
-        ? AsyncResult.failure(Cause.fail(new Error("offline")))
-        : AsyncResult.success({
-            runs: result.map((runId) => ({ runId })),
-            workflows: [],
-            questions: [],
-          }),
+    Match.value(result).pipe(
+      Match.when("pending", () => AsyncResult.initial(true)),
+      Match.when("failed", () => AsyncResult.failure(Cause.fail(new Error("offline")))),
+      Match.orElse((runIds) =>
+        AsyncResult.success({
+          runs: runIds.map((runId) => ({ runId })),
+          workflows: [],
+          questions: [],
+        }),
+      ),
+    ),
   );
 }
 

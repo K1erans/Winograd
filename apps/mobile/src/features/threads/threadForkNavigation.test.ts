@@ -4,6 +4,7 @@ import { watchShownPage } from "./threadForkNavigation";
 
 type Route = { key: string; name: string; params?: object };
 
+// SAFETY: the mock starts with no current route; each test assigns a Route before reading it.
 const navigation = vi.hoisted(() => ({ route: undefined as Route | undefined }));
 
 vi.mock("../../lib/rootNavigation", () => ({

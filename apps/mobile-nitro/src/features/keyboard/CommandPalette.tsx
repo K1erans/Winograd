@@ -27,6 +27,7 @@ import {
 import { searchMatchHintLabel } from "@t3tools/shared/paletteSearchCopy";
 import { T3UIKit } from "app-t3uikit";
 import { Atom } from "effect/reactivity";
+import type * as Types from "effect/Types";
 import { msg } from "gt-i18n";
 import {
   createContext,
@@ -102,34 +103,34 @@ const queryAtom = Atom.make("").pipe(Atom.keepAlive);
 const openedAtAtom = Atom.make(0).pipe(Atom.keepAlive);
 const selectionAtom = Atom.make<string | null>(null).pipe(Atom.keepAlive);
 
-const ACTION_ICONS: Readonly<Record<string, string>> = {
-  newTask: "square.and.pencil",
-  newThread: "square.and.pencil",
-  addProject: "folder.badge.plus",
-  settings: "gearshape",
-  appearance: "paintbrush",
-  threadRows: "text.alignleft",
-  environments: "desktopcomputer",
-  scheduledTasks: "clock",
-  usage: "chart.bar.xaxis",
-  archive: "archivebox",
-  triage: "stethoscope",
-  files: "doc.text",
-  terminal: "terminal",
-  review: "doc.plaintext",
-  copyThreadReference: "link",
-  shareWithGuest: "person.badge.plus",
-  moveWorkspace: "folder",
-  toggleSidebar: "sidebar.left",
-  toggleInspector: "sidebar.right",
-};
+const ACTION_ICONS: ReadonlyMap<string, string> = new Map([
+  ["newTask", "square.and.pencil"],
+  ["newThread", "square.and.pencil"],
+  ["addProject", "folder.badge.plus"],
+  ["settings", "gearshape"],
+  ["appearance", "paintbrush"],
+  ["threadRows", "text.alignleft"],
+  ["environments", "desktopcomputer"],
+  ["scheduledTasks", "clock"],
+  ["usage", "chart.bar.xaxis"],
+  ["archive", "archivebox"],
+  ["triage", "stethoscope"],
+  ["files", "doc.text"],
+  ["terminal", "terminal"],
+  ["review", "doc.plaintext"],
+  ["copyThreadReference", "link"],
+  ["shareWithGuest", "person.badge.plus"],
+  ["moveWorkspace", "folder"],
+  ["toggleSidebar", "sidebar.left"],
+  ["toggleInspector", "sidebar.right"],
+]);
 
 const ROW_MIN_HEIGHT = 50;
 
 function itemIcon(item: CommandPaletteItem): string {
   if (item.kind === "thread") return "text.bubble";
 
-  return ACTION_ICONS[item.key] ?? "ellipsis";
+  return ACTION_ICONS.get(item.key) ?? "ellipsis";
 }
 
 function scopedKey(environmentId: EnvironmentId, id: string): string {
@@ -592,7 +593,7 @@ function CommandPaletteContent() {
       const environment =
         labelByEnvironmentId.get(thread.environmentId) ?? String(thread.environmentId);
 
-      return {
+      const item: Types.Mutable<CommandPaletteItem> = {
         key: scopedKey(thread.environmentId, thread.id),
         kind: "thread",
         title: thread.title || m(msg("Untitled thread")),
@@ -603,9 +604,6 @@ function CommandPaletteContent() {
           project?.isScratch ? null : project?.title,
           presentations.length > 1 ? environment : null,
         ),
-        ...(thread.environmentId === activeThread?.environmentId && thread.id === activeThread.id
-          ? { secondary: true }
-          : {}),
         run: () =>
           openAppLink({
             kind: "thread",
@@ -613,6 +611,12 @@ function CommandPaletteContent() {
             threadId: thread.id,
           }),
       };
+
+      if (thread.environmentId === activeThread?.environmentId && thread.id === activeThread.id) {
+        item.secondary = true;
+      }
+
+      return item;
     });
 
     threadItems.sort(

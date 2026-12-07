@@ -13,6 +13,7 @@ import {
   parsePullRequestQuery,
   pullRequestMenuFilters,
 } from "@t3tools/client-runtime/pull-request-query";
+import * as Schema from "effect/Schema";
 import { msg } from "gt-i18n";
 import {
   createContext,
@@ -82,6 +83,14 @@ type Rows = {
   skeleton: { readonly index: number };
   more: { readonly loading: boolean; readonly error: string | null };
 };
+
+const isSelectedPullRequestParams = Schema.is(
+  Schema.Struct({
+    environmentId: Schema.String,
+    repository: Schema.String,
+    number: Schema.Number,
+  }),
+);
 
 const FiltersBarContext = createContext<ReactNode>(null);
 
@@ -188,9 +197,7 @@ export function PullRequestsScreen() {
   const selectedPrKey =
     splitRole === "sidebar" &&
     selectedSplitDetail?.name === "PullRequest" &&
-    typeof selectedSplitDetail.params.environmentId === "string" &&
-    typeof selectedSplitDetail.params.repository === "string" &&
-    typeof selectedSplitDetail.params.number === "number"
+    isSelectedPullRequestParams(selectedSplitDetail.params)
       ? `${selectedSplitDetail.params.environmentId}:${selectedSplitDetail.params.repository}:${selectedSplitDetail.params.number}`
       : null;
 
@@ -262,7 +269,9 @@ export function PullRequestsScreen() {
       source: listing,
       authors: distinctIgnoringCase([...(same ? known.authors : []), ...facets.authors]).sort(),
       labels: distinctIgnoringCase([...(same ? known.labels : []), ...facets.labels]).sort(),
-      labelColors: { ...facets.labelColors, ...(same ? known.labelColors : {}) },
+      labelColors: same
+        ? { ...facets.labelColors, ...known.labelColors }
+        : { ...facets.labelColors },
     });
   }
 

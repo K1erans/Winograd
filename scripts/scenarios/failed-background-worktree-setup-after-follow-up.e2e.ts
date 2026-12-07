@@ -87,6 +87,7 @@ test(
 
     const socket = await connected.promise;
     using _socket = { [Symbol.dispose]: () => socket.destroy() };
+    // SAFETY: `thread start --wait --json` prints one JSON object whose `threadId` is the thread id string (the finishRun summary or the launch result in apps/server/src/cli/thread.ts).
     const thread = JSON.parse(stdout) as { threadId: string };
     await t3.open(thread);
     await runPromise(cli(["thread", "send", thread.threadId, "Check the demo again", "--wait"]));

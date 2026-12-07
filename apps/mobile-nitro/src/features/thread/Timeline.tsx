@@ -38,6 +38,7 @@ import {
   toolGroupAction,
 } from "@t3tools/client-runtime/work-log/presentation";
 import {
+  AssetResource,
   type AssistantCitation,
   type ChatAttachment,
   type EnvironmentId,
@@ -56,6 +57,8 @@ import {
 import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { proposedPlanTitle, stripDisplayedPlanMarkdown } from "@t3tools/shared/proposedPlanText";
+import * as Match from "effect/Match";
+import * as Predicate from "effect/Predicate";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg, plural, part } from "gt-i18n";
 import { createContext, memo, useContext, useRef, useState } from "react";
@@ -353,17 +356,16 @@ export const CopyButton = memo(function CopyButton(props: {
   const copied = copiedText === props.text && props.text.length > 0;
   const size = props.size ?? 28;
 
-  const layout =
-    size === 28
-      ? COPY_LAYOUT_28
-      : size === 30
-        ? COPY_LAYOUT_30
-        : {
-            width: size,
-            height: size,
-            alignItems: "center" as const,
-            justifyContent: "center" as const,
-          };
+  const layout = Match.value(size).pipe(
+    Match.when(28, () => COPY_LAYOUT_28),
+    Match.when(30, () => COPY_LAYOUT_30),
+    Match.orElse(() => ({
+      width: size,
+      height: size,
+      alignItems: "center" as const,
+      justifyContent: "center" as const,
+    })),
+  );
 
   return (
     <Pressable
@@ -385,14 +387,18 @@ export const CopyButton = memo(function CopyButton(props: {
   );
 });
 
+const AttachmentAssetResource = AssetResource.members[3];
+
 function attachmentResource(attachment: ChatAttachment) {
-  return {
-    _tag: "attachment",
-    attachmentId: attachment.id,
-    fileName: attachment.name,
-    mimeType: attachment.mimeType,
-    disposition: "inline",
-  } as const;
+  return AttachmentAssetResource.make(
+    {
+      attachmentId: attachment.id,
+      fileName: attachment.name,
+      mimeType: attachment.mimeType,
+      disposition: "inline",
+    },
+    { disableChecks: true },
+  );
 }
 
 function AttachmentImage(props: {
@@ -518,18 +524,22 @@ const UserMessage = memo(function UserMessage(props: {
         />
       ) : null}
       <View layout={USER_OUTER_LAYOUT}>
-        {presentation.attribution === "t3code" ? (
-          <Text
-            fontSize={11}
-            fontWeight="medium"
-            color={theme.muted}
-            layout={USER_ATTRIBUTION_LAYOUT}
-          >
-            {m(msg("Sent by T3 Code"))}
-          </Text>
-        ) : presentation.attribution === "guest" ? (
-          <GuestMessageName name={presentation.guestName ?? m(msg("Guest"))} />
-        ) : null}
+        {Match.value(presentation.attribution).pipe(
+          Match.when("t3code", () => (
+            <Text
+              fontSize={11}
+              fontWeight="medium"
+              color={theme.muted}
+              layout={USER_ATTRIBUTION_LAYOUT}
+            >
+              {m(msg("Sent by T3 Code"))}
+            </Text>
+          )),
+          Match.when("guest", () => (
+            <GuestMessageName name={presentation.guestName ?? m(msg("Guest"))} />
+          )),
+          Match.orElse(() => null),
+        )}
         {images.length > 0 ? (
           <View layout={USER_IMAGES_LAYOUT}>
             {images.map((attachment) => (
@@ -775,8 +785,7 @@ const WorkToggle = memo(function WorkToggle(props: {
   const { entry } = props;
 
   const icon = entry.toolSurface
-    ? (ACTIVITY_SYMBOL[entry.toolSurface as ThreadFeedActivity["icon"]] ??
-      summarySymbol(entry.summaryKind))
+    ? (ACTIVITY_SYMBOL[entry.toolSurface] ?? summarySymbol(entry.summaryKind))
     : summarySymbol(entry.summaryKind);
 
   return (
@@ -841,12 +850,11 @@ function DetailText(props: {
 }) {
   const theme = useTheme();
 
-  const color =
-    props.tone === "danger"
-      ? theme.danger
-      : props.tone === "foreground"
-        ? theme.foreground
-        : theme.muted;
+  const color = Match.value(props.tone).pipe(
+    Match.when("danger", () => theme.danger),
+    Match.when("foreground", () => theme.foreground),
+    Match.orElse(() => theme.muted),
+  );
 
   return (
     <Text fontSize={12} lineHeight={17} color={color}>
@@ -1221,7 +1229,7 @@ function ProposedPlan(props: { readonly planId: string; readonly markdown: strin
       setSaving(false);
     });
 
-    if (result._tag === "Success") {
+    if (Predicate.isTagged(result, "Success")) {
       alert(mNow(msg("Plan saved to workspace")), result.value.relativePath);
     } else if (!isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);

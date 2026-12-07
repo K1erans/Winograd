@@ -98,7 +98,7 @@ function renderHighlightsData(data: Awaited<ReturnType<typeof computeHighlightsD
   return [
     `// ${generatedBanner(data.source)}`,
     "",
-    `export const HIGHLIGHTS_LANGUAGE_IDS: Readonly<Record<string, number>> = ${JSON.stringify(data.languageIds)};`,
+    `export const HIGHLIGHTS_LANGUAGE_IDS = ${JSON.stringify(data.languageIds)} satisfies Readonly<Record<string, number>>;`,
     "",
     "/** `[color, fontStyle]` by token ID. fontStyle bits: italic 1, bold 2. */",
     `export const HIGHLIGHTS_THEME_STYLES: Readonly<Record<"light" | "dark", ReadonlyArray<readonly [string, number]>>> = ${JSON.stringify(data.themeStyles)};`,

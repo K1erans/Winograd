@@ -290,7 +290,7 @@ export function HostedBrowserWebview(props: {
   const content = presentation.content;
   const windowSize = useViewportSize();
   // A streamed viewer's size is a page size at zoom 1, as a server-rendered tab applies it.
-  const watchedSize = shown || viewport._tag !== "fill" ? null : viewerSize;
+  const watchedSize = shown || !isFillViewport(viewport) ? null : viewerSize;
 
   const { width: hiddenWidth, height: hiddenHeight } = watchedSize
     ? {

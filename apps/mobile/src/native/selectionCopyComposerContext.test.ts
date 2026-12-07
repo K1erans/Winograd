@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 import {
   type ComposerContextClipboardFragment,
-  type ComposerContextId,
+  ComposerContextId,
   EnvironmentId,
 } from "@t3tools/contracts";
 import { writeCopiedSelectionComposerContext } from "./selectionCopyComposerContext";
@@ -13,7 +13,7 @@ const fragment: ComposerContextClipboardFragment = {
     {
       version: 1,
       kind: "file",
-      contextId: "file_1" as ComposerContextId,
+      contextId: ComposerContextId.make("file_1"),
       label: "index.ts",
       name: "index.ts",
       mimeType: "text/typescript",

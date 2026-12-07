@@ -1,4 +1,5 @@
 /// <reference lib="dom" />
+import type { Browser } from "@e2e-dev/web";
 import { expect } from "e2e";
 
 import { test, WEB } from "./t3.ts";
@@ -15,12 +16,7 @@ const centre = (box: { x: number; y: number; width: number; height: number }): P
 
 // `mouse.move` jumps straight to its target and takes tens of milliseconds a call, which the
 // safe polygon reads as a resting pointer. Queue the steps together so they arrive like a real glide.
-async function glide(
-  mouse: { move(x: number, y: number): Promise<unknown> },
-  from: Point,
-  to: Point,
-  count: number,
-) {
+async function glide(mouse: Browser["mouse"], from: Point, to: Point, count: number) {
   await Promise.all(
     Array.from({ length: count }, (_, step) =>
       mouse.move(

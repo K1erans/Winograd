@@ -456,6 +456,8 @@ export function ThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
 }
 
 const linkedOpenCountAtom = Atom.family((key: string) => {
+  // SAFETY: the only caller builds the key with JSON.stringify of [environmentId, entries], where
+  // each entry is a [reference or null, state] pair; the family only serves that key.
   const [environmentId, entries] = JSON.parse(key) as [
     EnvironmentId,
     ReadonlyArray<readonly [PullRequestRef | null, PullRequestSummary["state"]]>,

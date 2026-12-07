@@ -386,32 +386,31 @@ function transcriptLineGate(markers: readonly [string, ...string[]]) {
   return (line: Buffer) => needles.some((needle) => line.includes(needle));
 }
 
-interface CompiledFormatHelpers<State = unknown> {
-  readonly decodeState: ((input: unknown) => Option.Option<State>) | undefined;
-  readonly encodeState: ((input: State) => unknown) | undefined;
-  readonly mightCarryUsage: (line: Buffer) => boolean;
-  readonly selectPath: (path: ReadonlyArray<string | number | null>) => boolean;
-}
-
-const formatHelpersCache = new WeakMap<object, CompiledFormatHelpers<never>>();
-
-function formatHelpersFor<State>(
-  format: TranscriptUsageFormat<State>,
-): CompiledFormatHelpers<State> {
-  const cached = formatHelpersCache.get(format) as CompiledFormatHelpers<State> | undefined;
-
-  if (cached !== undefined) return cached;
+function compileFormatHelpers<State>(format: TranscriptUsageFormat<State>) {
   const codec = format.state;
   const encodeState = codec === undefined ? undefined : Schema.encodeSync(codec.schema);
 
-  const created: CompiledFormatHelpers<State> = {
+  return {
     decodeState: codec === undefined ? undefined : Schema.decodeUnknownOption(codec.schema),
-    encodeState: encodeState === undefined ? undefined : (value) => encodeState(value),
+    encodeState: encodeState === undefined ? undefined : (value: State) => encodeState(value),
     mightCarryUsage: transcriptLineGate(format.usageMarkers),
     selectPath: selectUsageFields(format.selectFields),
   };
+}
 
-  formatHelpersCache.set(format, created as unknown as CompiledFormatHelpers<never>);
+type CompiledFormatHelpers<State> = ReturnType<typeof compileFormatHelpers<State>>;
+
+const formatHelpersCache = new WeakMap<object, CompiledFormatHelpers<never>>();
+
+function formatHelpersFor<State>(format: TranscriptUsageFormat<State>) {
+  // SAFETY: entries are keyed by the format object and compiled from that same format, so an entry found for it was built with this call's `State`.
+  const cached = formatHelpersCache.get(format) as CompiledFormatHelpers<State> | undefined;
+
+  if (cached !== undefined) return cached;
+  const created = compileFormatHelpers(format);
+
+  // SAFETY: the entry is only read back through `formatHelpersFor` with the `State` of the format it is keyed by.
+  formatHelpersCache.set(format, created as CompiledFormatHelpers<never>);
 
   return created;
 }
@@ -446,7 +445,7 @@ export async function readTranscriptRecords<State>(
     const savedState =
       resumeFrom === undefined || decodeState === undefined || resumeFrom.state === null
         ? Option.none()
-        : (decodeState(resumeFrom.state) as Option.Option<State>);
+        : decodeState(resumeFrom.state);
 
     if (
       !compressed &&
@@ -557,7 +556,7 @@ export async function readTranscriptRecords<State>(
     const tailRecords: UsageRecord[] = [];
 
     const tailState =
-      decodeState === undefined ? state : (Option.getOrThrow(decodeState(encodedState)) as State);
+      decodeState === undefined ? state : Option.getOrThrow(decodeState(encodedState));
 
     finish(tailState, tailRecords);
 

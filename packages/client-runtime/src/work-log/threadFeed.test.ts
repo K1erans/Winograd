@@ -336,7 +336,7 @@ it("folds a stopped run once a newer run has finished after it", () => {
     label: "You stopped after 1s",
   });
   expect(rows.find((entry) => entry.id === "run-fold:run-2")).toMatchObject({
-    label: "Worked for 3s",
+    label: workedTurnLabel("run-2", "3s"),
   });
 });
 
@@ -588,7 +588,10 @@ describe("buildThreadFeed", () => {
       (entry) => entry.type === "run-fold",
     );
 
-    expect(fold).toMatchObject({ label: "Worked for 1s", createdAt: "2026-06-20T00:00:02.000Z" });
+    expect(fold).toMatchObject({
+      label: workedTurnLabel(later, "1s"),
+      createdAt: "2026-06-20T00:00:02.000Z",
+    });
   });
 
   it("keeps async answers in question history instead of user bubbles", () => {

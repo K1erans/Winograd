@@ -518,16 +518,20 @@ export function decodePipelineStageChecksJson(
       // Stage jobs also include external commit statuses and bridges with job-shaped URLs.
       // Only a native build has a trace and retry endpoint on the pipeline's project (possibly a fork).
       const jobId = /^gid:\/\/gitlab\/Ci::Build\/([1-9]\d*)$/.exec(job.id ?? "")?.[1];
-      checks.push({
+
+      const check: ProviderCheck = {
         name: `${name} / ${trimmed(job.name)}`,
         // The same reading as `manual`: GitLab was told this failure does not fail the pipeline.
         status: status === "failure" && job.allowFailure === true ? "neutral" : status,
         description: downstream ? "Downstream pipeline" : trimmed(job.detailedStatus?.label),
         url: link(trimmed(downstream ? downstream.path : job.webPath)),
-        ...(downstream || projectId === undefined || jobId === undefined
-          ? {}
-          : { nativeId: `${projectId}/${jobId}` }),
-      });
+      };
+
+      checks.push(
+        downstream || projectId === undefined || jobId === undefined
+          ? check
+          : { ...check, nativeId: `${projectId}/${jobId}` },
+      );
     }
   }
 

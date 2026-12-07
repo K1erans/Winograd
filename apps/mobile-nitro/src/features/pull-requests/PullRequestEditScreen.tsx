@@ -1,5 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import * as Match from "effect/Match";
+import * as Predicate from "effect/Predicate";
 import { AsyncResult } from "effect/reactivity";
 import { msg, select } from "gt-i18n";
 import { useRef, useState } from "react";
@@ -28,6 +30,7 @@ export function PullRequestEditScreen() {
   const theme = useTheme();
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  // SAFETY: this screen is only registered as the PullRequestEdit detail route, so its params are that route's.
   const params = useRoute().params as DetailRoutes["PullRequestEdit"];
   const target = pullRequestTarget(params);
   const detailResult = useAtomValue(pullRequests.detail(target));
@@ -40,12 +43,11 @@ export function PullRequestEditScreen() {
     ),
   );
 
-  const original =
-    params.field === "comment"
-      ? params.comment.body
-      : params.field === "title"
-        ? (pr?.title ?? null)
-        : (pr?.body ?? null);
+  const original = Match.value(params).pipe(
+    Match.when({ field: "comment" }, (commentParams) => commentParams.comment.body),
+    Match.when({ field: "title" }, () => pr?.title ?? null),
+    Match.orElse(() => pr?.body ?? null),
+  );
 
   const [draft, setDraft] = useState<string | null>(null);
   const value = draft ?? original ?? "";
@@ -136,14 +138,15 @@ export function PullRequestEditScreen() {
   };
 
   const loadError =
-    detailResult._tag === "Failure" && pr === null ? formatQueryError(detailResult.cause) : null;
+    Predicate.isTagged(detailResult, "Failure") && pr === null
+      ? formatQueryError(detailResult.cause)
+      : null;
 
-  const title =
-    params.field === "title"
-      ? m(msg("Edit title"))
-      : params.field === "body"
-        ? m(msg("Edit description"))
-        : m(msg("Edit comment"));
+  const title = Match.value(params.field).pipe(
+    Match.when("title", () => m(msg("Edit title"))),
+    Match.when("body", () => m(msg("Edit description"))),
+    Match.orElse(() => m(msg("Edit comment"))),
+  );
 
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>

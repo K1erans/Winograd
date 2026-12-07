@@ -8,6 +8,7 @@ import {
   type PullRequestListResult,
 } from "@t3tools/contracts";
 import { foldPullRequestCompletionSearch } from "@t3tools/shared/pullRequestComposerTrigger";
+import * as Match from "effect/Match";
 import * as Schema from "effect/Schema";
 
 import { pullRequestFilterProjects } from "./pullRequestProjectFilter.ts";
@@ -264,13 +265,16 @@ export function filterPullRequestList<
     if (!held || (!reachable(held) && reachable(entry))) unique.set(key, entry);
   }
 
-  return [...unique.values()].sort((a, b) =>
-    controls.sort === "created"
-      ? compareTimestamps(b.createdAt, a.createdAt)
-      : controls.sort === "oldest"
-        ? compareTimestamps(a.updatedAt, b.updatedAt)
-        : compareTimestamps(b.updatedAt, a.updatedAt),
+  const compareEntries = Match.value(controls.sort).pipe(
+    Match.when(
+      "created",
+      () => (a: Entry, b: Entry) => compareTimestamps(b.createdAt, a.createdAt),
+    ),
+    Match.when("oldest", () => (a: Entry, b: Entry) => compareTimestamps(a.updatedAt, b.updatedAt)),
+    Match.orElse(() => (a: Entry, b: Entry) => compareTimestamps(b.updatedAt, a.updatedAt)),
   );
+
+  return [...unique.values()].sort(compareEntries);
 }
 
 export type PullRequestSavedViewScope = Pick<

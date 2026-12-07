@@ -152,6 +152,7 @@ vi.mock(import("../../state/server"), async (original) => {
       configValueAtom: (() => state.config) as never,
       // SAFETY: the mocked useAtomCommand maps this name to its test double.
       refreshProviders: "refreshProviders" as never,
+      // SAFETY: the mocked useAtomCommand maps this name to its test double.
       mutateProviderInstance: "mutateProviderInstance" as never,
     },
   };

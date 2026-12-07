@@ -12,6 +12,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { useAtomValue } from "@effect/atom-react";
+import { Predicate } from "effect";
 import { T, useGT, useMessages } from "gt-react";
 import { useState } from "react";
 
@@ -107,16 +108,13 @@ function useUsageAccessChoices(prompts: readonly UsageAccessPrompt[], onAnswered
     setSaving(false);
 
     const failure = results.find(
-      (result) => result._tag === "Failure" && !isAtomCommandInterrupted(result),
+      (result) => Predicate.isTagged(result, "Failure") && !isAtomCommandInterrupted(result),
     );
 
-    if (failure !== undefined && failure._tag === "Failure") {
+    if (failure !== undefined && Predicate.isTagged(failure, "Failure")) {
       const cause = squashAtomCommandFailure(failure);
-      toastManager.add({
-        type: "error",
-        title: gt`Could not save usage access`,
-        ...(cause instanceof Error ? { description: cause.message } : {}),
-      });
+      const toast = { type: "error" as const, title: gt`Could not save usage access` };
+      toastManager.add(cause instanceof Error ? { ...toast, description: cause.message } : toast);
 
       return;
     }

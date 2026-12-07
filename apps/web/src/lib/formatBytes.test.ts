@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { formatBytes } from "./formatBytes";
 
+// SAFETY: "en" is a string, so widening it to `string | undefined` only admits the `undefined` that tests may assign.
 const runtime = vi.hoisted(() => ({ formattingLocale: "en" as string | undefined }));
 
 vi.mock("../i18n/runtime", () => ({ getFormattingLocale: () => runtime.formattingLocale }));

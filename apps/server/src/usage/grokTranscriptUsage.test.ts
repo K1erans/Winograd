@@ -8,8 +8,8 @@ describe("parseGrokLine", () => {
     promptId?: string;
     timestamp?: number;
     agentTimestampMs?: number;
-    usage?: Record<string, unknown>;
-    modelUsage?: Record<string, Record<string, unknown>> | null;
+    usage?: Record<string, number>;
+    modelUsage?: Record<string, Record<string, number>> | null;
   }): string {
     const modelUsage =
       overrides && "modelUsage" in overrides
@@ -26,6 +26,21 @@ describe("parseGrokLine", () => {
             },
           };
 
+    const turnUsage = {
+      inputTokens: 20_272,
+      outputTokens: 272,
+      totalTokens: 20_544,
+      cachedReadTokens: 11_264,
+      cacheCreationTokens: 0,
+      reasoningTokens: 180,
+      costUsdTicks: 230_272_000,
+    };
+
+    const usage =
+      modelUsage === null
+        ? { ...turnUsage, ...overrides?.usage }
+        : { ...turnUsage, modelUsage, ...overrides?.usage };
+
     return JSON.stringify({
       timestamp: overrides?.timestamp ?? 1_786_372_566,
       method: "_x.ai/session/update",
@@ -35,17 +50,7 @@ describe("parseGrokLine", () => {
           sessionUpdate: "turn_completed",
           prompt_id: overrides?.promptId ?? "prompt-1",
           stop_reason: "end_turn",
-          usage: {
-            inputTokens: 20_272,
-            outputTokens: 272,
-            totalTokens: 20_544,
-            cachedReadTokens: 11_264,
-            cacheCreationTokens: 0,
-            reasoningTokens: 180,
-            costUsdTicks: 230_272_000,
-            ...(modelUsage === null ? {} : { modelUsage }),
-            ...overrides?.usage,
-          },
+          usage,
         },
         _meta: {
           eventId: "event-1",

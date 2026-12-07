@@ -16,6 +16,7 @@ import {
   type PullRequestListResult,
   type PullRequestListStatsInput,
 } from "@t3tools/contracts";
+import type * as Types from "effect/Types";
 
 export { pullRequestListKey };
 
@@ -59,6 +60,11 @@ export const EMPTY_PULL_REQUEST_STATS_CACHE: PullRequestStatsCache = {
   updatedAt: new Map(),
 };
 
+interface ListedPullRequests {
+  readonly cache: PullRequestStatsCache;
+  readonly refresh: ReadonlyArray<PullRequestListStatsInput>;
+}
+
 /**
  * Records the rows a list answered. Stats carry no head, so a row whose `updatedAt` moved drops
  * its cached stat, and the stats queries that answered it are returned to refresh.
@@ -68,10 +74,7 @@ export function withListedPullRequests(
   entries: ReadonlyArray<
     Pick<PullRequestListEntry, "projectId" | "host" | "repository" | "number" | "updatedAt">
   >,
-): {
-  readonly cache: PullRequestStatsCache;
-  readonly refresh: ReadonlyArray<PullRequestListStatsInput>;
-} {
+): ListedPullRequests {
   const moved = entries.filter(
     (entry) => cache.updatedAt.get(pullRequestStatKey(entry)) !== entry.updatedAt,
   );
@@ -218,14 +221,18 @@ export function pullRequestListInput(
 ): PullRequestListInput {
   const parsed = parsePullRequestQuery(query);
 
-  return {
+  const input: Types.Mutable<PullRequestListInput> = {
     state: controls.state,
     involvement: controls.involvement,
     filters: boundPullRequestFilters(combinePullRequestFilters(controls.filters, parsed.filters)),
     limit: PR_LIST_PAGE_SIZE,
-    ...(controls.projectId ? { projectId: ProjectId.make(controls.projectId) } : {}),
-    ...(parsed.text ? { query: parsed.text } : {}),
   };
+
+  if (controls.projectId) input.projectId = ProjectId.make(controls.projectId);
+
+  if (parsed.text) input.query = parsed.text;
+
+  return input;
 }
 
 export function nextPullRequestListInput(

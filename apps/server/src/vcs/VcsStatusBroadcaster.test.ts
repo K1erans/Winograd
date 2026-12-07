@@ -333,7 +333,7 @@ describe("VcsStatusBroadcaster", () => {
         displayed = applyGitStatusStreamEvent(displayed, update);
         assert.equal(displayed?.refName, "feature/new-branch");
 
-        if (update._tag === "localUpdated" && update.local.hasWorkingTreeChanges) break;
+        if (Predicate.isTagged(update, "localUpdated") && update.local.hasWorkingTreeChanges) break;
         update = yield* Queue.take(messages);
       }
     }).pipe(Effect.provide(layerTestFor(state)));

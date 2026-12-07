@@ -2,6 +2,7 @@ import { msg } from "gt-i18n";
 import type { EnvironmentId, ProjectEntry, ScopedThreadRef, ThreadId } from "@t3tools/contracts";
 import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
 import { fileBasename } from "@t3tools/shared/path";
+import * as Predicate from "effect/Predicate";
 import { AsyncResult } from "effect/reactivity";
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { Platform } from "nitro-ui-core";
@@ -150,6 +151,7 @@ const renderers: ListRenderers<Rows> = {
  */
 export function ThreadFilesScreen() {
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  // SAFETY: detailScreens registers this component as the ThreadFiles screen, so its route params are that route's.
   const params = useRoute().params as DetailRoutes["ThreadFiles"];
 
   return (
@@ -213,6 +215,14 @@ function initialExpandedSet(
   return expanded;
 }
 
+type TreeState = {
+  readonly workspaceKey: string;
+  readonly revealedSelectedPath: string | null;
+  readonly expandedPaths: ReadonlySet<string>;
+  readonly directoryEntries: ReadonlyMap<string, ReadonlyArray<ProjectEntry>>;
+  readonly loadingDirectories: ReadonlySet<string>;
+};
+
 function ThreadFilesBrowser(props: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
@@ -237,15 +247,12 @@ function ThreadFilesBrowser(props: {
   const readable = access.canReadFiles ? cwd : null;
   const workspaceKey = `${props.environmentId}:${readable ?? ""}`;
 
-  const [treeState, setTreeState] = useState(() => ({
+  const [treeState, setTreeState] = useState<TreeState>(() => ({
     workspaceKey,
     revealedSelectedPath: props.selectedPath ?? null,
     expandedPaths: initialExpandedSet(props.initialDirectory, props.selectedPath),
-    directoryEntries: new Map<string, ReadonlyArray<ProjectEntry>>() as ReadonlyMap<
-      string,
-      ReadonlyArray<ProjectEntry>
-    >,
-    loadingDirectories: new Set<string>() as ReadonlySet<string>,
+    directoryEntries: new Map(),
+    loadingDirectories: new Set(),
   }));
 
   if (treeState.workspaceKey !== workspaceKey) {
@@ -317,7 +324,7 @@ function ThreadFilesBrowser(props: {
       if (controller.signal.aborted || activeWorkspaceRef.current !== workspaceKey) return;
       pendingDirsRef.current.delete(directoryPath);
 
-      if (res._tag === "Success") {
+      if (Predicate.isTagged(res, "Success")) {
         loadedDirsRef.current.add(directoryPath);
       }
 
@@ -325,7 +332,7 @@ function ThreadFilesBrowser(props: {
         const loading = new Set(current.loadingDirectories);
         loading.delete(directoryPath);
 
-        if (res._tag !== "Success") {
+        if (!Predicate.isTagged(res, "Success")) {
           return { ...current, loadingDirectories: loading };
         }
 
@@ -415,7 +422,7 @@ function ThreadFilesBrowser(props: {
 
     const activeResult = search !== "" ? searchResult : rootResult;
 
-    if (activeResult === null || activeResult._tag === "Initial") {
+    if (activeResult === null || AsyncResult.isInitial(activeResult)) {
       rows.replaceData([
         message("ellipsis", search === "" ? m(msg("Loading files…")) : m(msg("Searching files…"))),
       ]);
@@ -430,7 +437,7 @@ function ThreadFilesBrowser(props: {
         message(
           "exclamationmark.triangle",
           m(msg("Couldn't load files")),
-          activeResult._tag === "Failure" ? formatQueryError(activeResult.cause) : "",
+          AsyncResult.isFailure(activeResult) ? formatQueryError(activeResult.cause) : "",
         ),
       ]);
 

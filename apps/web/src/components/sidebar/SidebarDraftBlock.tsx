@@ -251,6 +251,7 @@ const SidebarDraftRow = memo(function SidebarDraftRow(props: {
       >
         <div
           className="relative z-10 h-(--sidebar-card-height) px-(--sidebar-row-content-inset) py-(--sidebar-content-inset)"
+          // SAFETY: CSSProperties has no custom properties; React sets this one on the style as is.
           style={{ "--sidebar-card-height": props.cardHeight } as CSSProperties}
         >
           <div className="flex h-5 min-w-0 items-center gap-1.5">

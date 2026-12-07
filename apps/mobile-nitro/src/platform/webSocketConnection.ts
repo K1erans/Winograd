@@ -1,3 +1,4 @@
+import * as Predicate from "effect/Predicate";
 import * as Socket from "effect/socket/Socket";
 
 type EventType = "open" | "message" | "error" | "close";
@@ -14,6 +15,11 @@ export interface NativeSocket {
   addOnMessageReceivedListener(listener: (data: string | ArrayBuffer) => void): Subscription;
   addOnClosedListener(listener: () => void): Subscription;
   addOnErrorListener(listener: (error: Error) => void): Subscription;
+}
+
+interface DispatchedEvent extends Socket.WebSocketEvent {
+  readonly message?: string;
+  readonly wasClean?: boolean;
 }
 
 interface Listener {
@@ -91,7 +97,7 @@ export class Connection implements Socket.WebSocketLike {
     // Browsers drop writes after close instead of throwing.
     if (this.readyState !== OPEN) return;
     this.#outbox.push(
-      typeof data === "string"
+      Predicate.isString(data)
         ? data
         : data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength),
     );
@@ -225,7 +231,7 @@ export class Connection implements Socket.WebSocketLike {
     this.#dispatch("close", { type: "close", code, reason: "", wasClean: !this.#failed });
   }
 
-  #dispatch(type: EventType, event: Socket.WebSocketEvent & Record<string, unknown>): void {
+  #dispatch(type: EventType, event: DispatchedEvent): void {
     const entries = this.#listeners.get(type);
 
     if (entries === undefined || entries.length === 0) return;
@@ -245,7 +251,7 @@ export class Connection implements Socket.WebSocketLike {
   }
 }
 
-export const makeConstructor =
+export const nativeWebSocketConstructor =
   (
     open: (url: string, headers?: Readonly<Record<string, string>>) => NativeSocket,
     connectionOptions?: ConnectionOptions,
@@ -256,7 +262,7 @@ export const makeConstructor =
     }
 
     if (
-      typeof options === "object" &&
+      !Predicate.isString(options) &&
       !Array.isArray(options) &&
       (options.protocols === undefined ||
         (Array.isArray(options.protocols) && options.protocols.length === 0))

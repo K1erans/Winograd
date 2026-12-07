@@ -429,8 +429,10 @@ export function ImageAnnotationOverlay({
       return;
     }
 
-    if (Object.hasOwn(TOOL_SHORTCUTS, key))
+    if (Object.hasOwn(TOOL_SHORTCUTS, key)) {
+      // SAFETY: `Object.hasOwn` just confirmed `key` is one of the own keys of `TOOL_SHORTCUTS`.
       selectTool(TOOL_SHORTCUTS[key as keyof typeof TOOL_SHORTCUTS]);
+    }
   });
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listens for drawing keys anywhere in the preview and moves focus to Done so Enter saves
@@ -589,14 +591,14 @@ export function ImageAnnotationOverlay({
     ]);
   };
 
-  const colorLabels: Record<string, string> = {
-    [PRIMARY_COLOR]: gt`Theme color`,
-    "#ef4444": gt({ context: "stroke color" })`Red`,
-    "#f59e0b": gt({ context: "stroke color" })`Orange`,
-    "#22c55e": gt({ context: "stroke color" })`Green`,
-    "#ffffff": gt({ context: "stroke color" })`White`,
-    "#000000": gt({ context: "stroke color" })`Black`,
-  };
+  const colorLabels = new Map([
+    [PRIMARY_COLOR, gt`Theme color`],
+    ["#ef4444", gt({ context: "stroke color" })`Red`],
+    ["#f59e0b", gt({ context: "stroke color" })`Orange`],
+    ["#22c55e", gt({ context: "stroke color" })`Green`],
+    ["#ffffff", gt({ context: "stroke color" })`White`],
+    ["#000000", gt({ context: "stroke color" })`Black`],
+  ]);
 
   return (
     <>
@@ -688,7 +690,10 @@ export function ImageAnnotationOverlay({
             onValueChange={(values) => {
               const next = values[0];
 
-              if (next) selectTool(next as AnnotationTool);
+              if (next) {
+                // SAFETY: the only toggle items rendered in this group have the values draw, arrow, text and erase, which are exactly the `AnnotationTool` members.
+                selectTool(next as AnnotationTool);
+              }
             }}
           >
             <ToggleGroupItem value="draw" aria-label={gt`Draw freehand (D)`}>
@@ -719,7 +724,7 @@ export function ImageAnnotationOverlay({
                 type="button"
                 role="radio"
                 aria-checked={color === swatch}
-                aria-label={colorLabels[swatch]}
+                aria-label={colorLabels.get(swatch)}
                 onClick={() => {
                   setColor(swatch);
 

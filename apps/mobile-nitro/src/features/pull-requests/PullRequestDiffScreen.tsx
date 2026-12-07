@@ -46,6 +46,7 @@ export function PullRequestDiffScreen() {
   const theme = useTheme();
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  // SAFETY: detailScreens registers this component as the PullRequestDiff screen, so the route's params are DetailRoutes["PullRequestDiff"].
   const params = useRoute().params as DetailRoutes["PullRequestDiff"];
   const pullRequest = pullRequestTarget(params);
   const detail = AsyncResult.getOrElse(useAtomValue(pullRequests.detail(pullRequest)), () => null);
@@ -134,11 +135,11 @@ export function PullRequestDiffScreen() {
         ? parsed.files.find((entry) => entry.id === file.id)?.previousPath
         : null;
 
+    const draftScope = replacingDraftId ? { ...params, draftId: replacingDraftId } : params;
+    const located = { ...draftScope, path: file.path };
+
     navigation.push("PullRequestInlineComment", {
-      ...params,
-      ...(replacingDraftId ? { draftId: replacingDraftId } : {}),
-      path: file.path,
-      ...(oldPath ? { oldPath } : {}),
+      ...(oldPath ? { ...located, oldPath } : located),
       position,
       headSha: diffHead.sha,
       code: row.content ?? "",

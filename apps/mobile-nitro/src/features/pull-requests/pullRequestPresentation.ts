@@ -233,7 +233,7 @@ export function pullRequestReviewSummary(
 
   const reviews: ReadonlyArray<ReviewEntry> = [
     ...[...latest.values()].filter((review) => review.reviewState !== "DISMISSED"),
-    ...[...comments.entries()].filter(([key]) => !latest.has(key)).map(([, review]) => review),
+    ...[...comments.entries()].flatMap(([key, review]) => (latest.has(key) ? [] : [review])),
   ].map((review) => ({
     ...review,
     outdated: review.reviewState === "APPROVED" && Date.parse(review.createdAt) < newestCommit,

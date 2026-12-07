@@ -1,6 +1,7 @@
 import { EnvironmentId } from "@t3tools/contracts";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { refreshUsageLimits } from "@t3tools/client-runtime/state/usage";
+import * as Predicate from "effect/Predicate";
 import { Atom, type AtomRegistry } from "effect/reactivity";
 
 import { serverEnvironment } from "../../state/server.ts";
@@ -33,7 +34,7 @@ export async function refreshEnvironmentLimits(
   );
 
   if (result === undefined) return;
-  registry.set(limitsRefreshFailedAtom(environmentId), result._tag === "Failure");
+  registry.set(limitsRefreshFailedAtom(environmentId), Predicate.isTagged(result, "Failure"));
 }
 
 // Mounting starts an automatic refresh, which refreshUsageLimits throttles to

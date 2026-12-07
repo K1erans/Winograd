@@ -8,6 +8,7 @@ import {
 } from "@t3tools/shared/filePreview";
 import { fileBasename, isAbsolutePath, resolveWorkspaceFilePath } from "@t3tools/shared/path";
 import * as Cause from "effect/Cause";
+import * as Match from "effect/Match";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
@@ -104,6 +105,7 @@ function workspaceAssetResource(
  */
 export function ThreadFileScreen() {
   const navigation = useNavigation<StackNavigationProp<DetailRoutes, "ThreadFile">>();
+  // SAFETY: detailScreens registers this component as the ThreadFile screen, so its route params are that route's.
   const params = useRoute().params as DetailRoutes["ThreadFile"];
 
   const [threadRef] = useState<ScopedThreadRef>(() => ({
@@ -266,25 +268,21 @@ function AssetFile(props: FileProps & { readonly view: AssetViewKind }) {
           ],
         }}
       />
-      {props.view === "image" ? (
-        <FittedImage url={url} />
-      ) : props.view === "pdf" ? (
-        <PdfFilePreview url={url} />
-      ) : props.view === "video" ? (
-        <VideoFilePreview url={url} media={{ name: props.title }} />
-      ) : props.view === "audio" ? (
-        <AudioFilePreview url={url} />
-      ) : props.view === "epub" ? (
-        <EpubFilePreview url={url} name={props.title} />
-      ) : props.view === "zip" ? (
-        <ZipArchiveView name={props.title} url={url} />
-      ) : (
-        <ExternalFilePreview
-          url={url}
-          icon="doc.richtext"
-          title={m(msg("Preview not available here"))}
-          detail={m(msg("Open it in Safari or share it to another app."))}
-        />
+      {Match.value(props.view).pipe(
+        Match.when("image", () => <FittedImage url={url} />),
+        Match.when("pdf", () => <PdfFilePreview url={url} />),
+        Match.when("video", () => <VideoFilePreview url={url} media={{ name: props.title }} />),
+        Match.when("audio", () => <AudioFilePreview url={url} />),
+        Match.when("epub", () => <EpubFilePreview url={url} name={props.title} />),
+        Match.when("zip", () => <ZipArchiveView name={props.title} url={url} />),
+        Match.orElse(() => (
+          <ExternalFilePreview
+            url={url}
+            icon="doc.richtext"
+            title={m(msg("Preview not available here"))}
+            detail={m(msg("Open it in Safari or share it to another app."))}
+          />
+        )),
       )}
     </View>
   );
@@ -326,16 +324,15 @@ function TextFile(
   const separator = Math.max(absolutePath.lastIndexOf("/"), absolutePath.lastIndexOf("\\"));
   const fileDirectory = separator > 0 ? absolutePath.slice(0, separator) : cwd;
 
-  const fileError =
-    fileResult._tag === "Failure"
-      ? (() => {
-          const error = Cause.squash(fileResult.cause);
+  const fileError = AsyncResult.isFailure(fileResult)
+    ? (() => {
+        const error = Cause.squash(fileResult.cause);
 
-          return isProjectReadFileError(error) && error.failure === "binary_file"
-            ? m(msg("This file contains binary data and cannot be shown as text."))
-            : formatQueryError(fileResult.cause);
-        })()
-      : null;
+        return isProjectReadFileError(error) && error.failure === "binary_file"
+          ? m(msg("This file contains binary data and cannot be shown as text."))
+          : formatQueryError(fileResult.cause);
+      })()
+    : null;
 
   const menu: MenuItem[] = [
     ...(hasRenderedView

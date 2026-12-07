@@ -10,6 +10,7 @@ import {
   type TurnItemId,
 } from "@t3tools/contracts";
 import { withoutRemoteUrlCredentials } from "@t3tools/shared/cloneUrl";
+import type * as Types from "effect/Types";
 import { msg } from "gt-i18n";
 import { useState } from "react";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
@@ -122,18 +123,24 @@ export function useHandoffProject(
     projectId: project?.id,
     clone:
       needsProject && project === undefined && targetId && mayClone && mayCreate && remoteUrl
-        ? () =>
+        ? () => {
+            const handoff: Types.Mutable<
+              NonNullable<DetailRoutes["AddProjectDestination"]["handoff"]>
+            > = {
+              environmentId: threadRef.environmentId,
+              threadId: threadRef.threadId,
+            };
+
+            if (turnItemId !== undefined) handoff.turnItemId = turnItemId;
+
             navigation.push("AddProjectDestination", {
               environmentId: targetId,
               remoteUrl,
               repositoryTitle: source?.title ?? getCloneDirectoryName(remoteUrl),
               repositoryName: getCloneDirectoryName(remoteUrl),
-              handoff: {
-                environmentId: threadRef.environmentId,
-                threadId: threadRef.threadId,
-                ...(turnItemId === undefined ? {} : { turnItemId }),
-              },
-            })
+              handoff,
+            });
+          }
         : undefined,
     picker:
       needsProject && candidates.length > 0 ? (

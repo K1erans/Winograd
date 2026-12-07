@@ -92,7 +92,8 @@ test(
           document.documentElement.dataset.recoveredOverview = "true";
         }
 
-        Reflect.apply(postMessage, this, [request, options]);
+        // A transfer list is the same as `{ transfer }` to postMessage.
+        postMessage.call(this, request, Array.isArray(options) ? { transfer: options } : options);
       };
 
       return null;

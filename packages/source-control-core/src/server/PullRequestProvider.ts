@@ -247,10 +247,7 @@ export function gitHubActionsJobId(url: string | null): string | null {
 const LOG_TAIL_MAX_CHARS = 32_000;
 
 /** The last `lines` lines of a log, where a failure usually is. */
-export function tailLogLines(
-  text: string,
-  lines: number,
-): { readonly log: string; readonly truncated: boolean } {
+export function tailLogLines(text: string, lines: number) {
   const all = text.replace(/\n$/, "").split("\n");
   const log = all.slice(-lines).join("\n");
 

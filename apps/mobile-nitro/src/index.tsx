@@ -1,5 +1,6 @@
 // Must stay first: installs the globals the shared runtime expects.
 import "./platform/globals.ts";
+import * as Predicate from "effect/Predicate";
 import { Component, type ComponentType, type ReactNode, useEffect, useState } from "react";
 import { registerApp, ScrollView, ScrollViewContent, Text } from "nitro-ui-renderer";
 
@@ -29,14 +30,18 @@ function FailureScreen(props: { readonly error: unknown }) {
   );
 }
 
-class Boundary extends Component<{ readonly children: ReactNode }, { error: unknown }> {
-  override state = { error: undefined as unknown };
-  static getDerivedStateFromError(error: unknown) {
-    return { error };
+interface BoundaryState {
+  error: unknown;
+}
+
+class Boundary extends Component<{ readonly children: ReactNode }, BoundaryState> {
+  override state: BoundaryState = { error: undefined };
+  static getDerivedStateFromError(cause: unknown) {
+    return { error: cause };
   }
-  override componentDidCatch(error: unknown, info: { readonly componentStack?: string | null }) {
+  override componentDidCatch(cause: unknown, info: { readonly componentStack?: string | null }) {
     void import("./features/settings/crashLog.ts")
-      .then(({ recordStartupCrash }) => recordStartupCrash(error, info.componentStack ?? undefined))
+      .then(({ recordStartupCrash }) => recordStartupCrash(cause, info.componentStack ?? undefined))
       .catch(() => undefined);
   }
   override render() {
@@ -94,12 +99,12 @@ const appLoad = Promise.all([import("./state/environments.ts"), import("./state/
             }
 
             if (!cloudStarted && entries.length > 0) {
-              const hasEnabledRelay = enabled.some(
-                (entry) => entry.target._tag === "RelayConnectionTarget",
+              const hasEnabledRelay = enabled.some((entry) =>
+                Predicate.isTagged(entry.target, "RelayConnectionTarget"),
               );
 
               const hasEnabledDirect = enabled.some(
-                (entry) => entry.target._tag !== "RelayConnectionTarget",
+                (entry) => !Predicate.isTagged(entry.target, "RelayConnectionTarget"),
               );
 
               if (hasEnabledRelay || !hasEnabledDirect) {
@@ -156,12 +161,12 @@ const appLoad = Promise.all([import("./state/environments.ts"), import("./state/
       }
     },
   )
-  .catch((error: unknown): AppLoad => {
+  .catch((cause: unknown): AppLoad => {
     void import("./features/settings/crashLog.ts")
-      .then(({ recordStartupCrash }) => recordStartupCrash(error))
+      .then(({ recordStartupCrash }) => recordStartupCrash(cause))
       .catch(() => undefined);
 
-    return { error };
+    return { error: cause };
   });
 
 function Root() {

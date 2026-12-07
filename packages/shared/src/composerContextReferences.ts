@@ -717,18 +717,22 @@ export function reidentifyComposerContext(
     ),
     context: {
       version: 1 as const,
-      records: records.map((record) => ({
-        ...record,
-        contextId: ids.get(record.contextId)!,
-        ...(record.kind === "preview-annotation" &&
-        "screenshotContextId" in record &&
-        record.screenshotContextId
-          ? {
-              screenshotContextId:
-                ids.get(record.screenshotContextId) ?? record.screenshotContextId,
-            }
-          : {}),
-      })),
+      records: records.map((record) => {
+        const reidentified = { ...record, contextId: ids.get(record.contextId)! };
+
+        if (
+          record.kind === "preview-annotation" &&
+          "screenshotContextId" in record &&
+          record.screenshotContextId
+        ) {
+          return {
+            ...reidentified,
+            screenshotContextId: ids.get(record.screenshotContextId) ?? record.screenshotContextId,
+          };
+        }
+
+        return reidentified;
+      }),
     },
   };
 }

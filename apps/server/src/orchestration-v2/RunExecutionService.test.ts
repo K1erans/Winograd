@@ -4945,6 +4945,7 @@ it.effect.each<{
       const stored = yield* Ref.make<ReadonlyArray<string>>([]);
       const sharedCommits = yield* Ref.make(0);
 
+      // SAFETY: the object literals are overrides of union-typed fixtures. The turn item is spread from makeLinkedChildTurnItemFixture called with type "assistant_message", which returns an assistant_message item, so `text`, `streaming` and `status` are that variant's own fields. The node spreads makeRunOwnedSubagentNodeFixture, whose fields all belong to the flat execution-node shape, and overrides only `kind` and `status`. The compiler cannot narrow the union that the fixture functions return, so it cannot see this through the spread.
       const reply = (text: string, streaming: boolean) =>
         [
           {

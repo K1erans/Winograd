@@ -18,6 +18,9 @@ import type {
   IssueListSort,
   IssueListState,
 } from "@t3tools/contracts";
+import * as Match from "effect/Match";
+import * as Predicate from "effect/Predicate";
+import type * as Types from "effect/Types";
 import { msg, type Msg } from "gt-i18n";
 import { createContext, type ReactNode, useContext, useEffect, useMemo, useState } from "react";
 import { Platform } from "nitro-ui-core";
@@ -271,15 +274,15 @@ export function IssuesScreen() {
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const [{ labels, assignee }, setFilters] = useAtom(issueListFiltersAtom);
 
-  const input: IssueListInput = {
-    state,
-    involvement,
-    limit: 50,
-    ...(query ? { query } : {}),
-    ...(labels.length > 0 ? { labels } : {}),
-    ...(assignee === null ? {} : { assignee: assignee.login }),
-    ...(sort === "updated" ? {} : { sort }),
-  };
+  const input: Types.Mutable<IssueListInput> = { state, involvement, limit: 50 };
+
+  if (query) input.query = query;
+
+  if (labels.length > 0) input.labels = labels;
+
+  if (assignee !== null) input.assignee = assignee.login;
+
+  if (sort !== "updated") input.sort = sort;
 
   const capable = environments.filter((environment) => environment.issues);
 
@@ -327,7 +330,7 @@ export function IssuesScreen() {
           environmentId,
           continueIssuePage(
             page,
-            result._tag === "Success"
+            Predicate.isTagged(result, "Success")
               ? result.value
               : { failure: failure ?? mNow(msg("The next page failed.")) },
           ),
@@ -415,12 +418,11 @@ export function IssuesScreen() {
       <ButtonChip
         chip={{
           id: "labels",
-          label:
-            labels.length === 0
-              ? m(msg("Labels"))
-              : labels.length === 1
-                ? labels[0]!
-                : m(msg`Labels ${{ count: labels.length }}`),
+          label: Match.value(labels.length).pipe(
+            Match.when(0, () => m(msg("Labels"))),
+            Match.when(1, () => labels[0]!),
+            Match.orElse((count) => m(msg`Labels ${{ count }}`)),
+          ),
           active: labels.length > 0,
           onPress: () =>
             navigation.push("IssueFilterSearch", { kind: "labels", scopes: filterScopes }),
@@ -471,9 +473,9 @@ export function IssuesScreen() {
   const selectedIssueKey =
     splitRole === "sidebar" &&
     selectedSplitDetail?.name === "Issue" &&
-    typeof selectedSplitDetail.params.environmentId === "string" &&
-    typeof selectedSplitDetail.params.scope === "string" &&
-    typeof selectedSplitDetail.params.issueKey === "string"
+    Predicate.isString(selectedSplitDetail.params.environmentId) &&
+    Predicate.isString(selectedSplitDetail.params.scope) &&
+    Predicate.isString(selectedSplitDetail.params.issueKey)
       ? `${selectedSplitDetail.params.environmentId}:${selectedSplitDetail.params.scope}:${selectedSplitDetail.params.issueKey}`
       : null;
 

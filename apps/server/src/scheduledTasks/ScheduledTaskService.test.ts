@@ -327,6 +327,7 @@ const restartAfterInterruptedOnceRun = (accepted: boolean) =>
             Layer.mergeAll(
               ManagedPolicy.layerTest(),
               Layer.mock(ThreadLaunchService.ThreadLaunchService)({
+                // SAFETY: the service only reads threadId from the launch result, and it is set here.
                 launch: (input) =>
                   Ref.update(launches, (all) => [...all, input.initialMessage?.text ?? ""]).pipe(
                     Effect.as({
@@ -430,6 +431,7 @@ const restartAfterInterruptedFixedTimeRun = (options: {
             Layer.mergeAll(
               ManagedPolicy.layerTest(),
               Layer.mock(ThreadLaunchService.ThreadLaunchService)({
+                // SAFETY: the service only reads threadId from the launch result, and it is set here.
                 launch: (input) =>
                   Ref.update(launches, (all) => [...all, input.initialMessage?.text ?? ""]).pipe(
                     Effect.as({

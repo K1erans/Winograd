@@ -3,7 +3,10 @@
  * the wire, as `{value: "", valueRedacted: true}`; sending that back keeps the secret.
  * Servers sit in the environment's `mcpServers` and each project's entry; helpers walk both.
  */
+import type * as Types from "effect/Types";
+
 import type {
+  McpHttpTransport,
   McpServerConfig,
   McpServerOAuth,
   McpServerProjectOverride,
@@ -43,22 +46,34 @@ interface VariableSite {
 type OAuthClientSecret = NonNullable<McpServerOAuth["clientSecret"]>;
 
 /** As a variable, an OAuth client secret shares a header's handling. */
-const oauthSecretVariable = (secret: OAuthClientSecret): McpServerVariable => ({
-  name: "clientSecret",
-  value: secret.value,
-  sensitive: secret.sensitive,
-  ...(secret.valueRedacted === undefined ? {} : { valueRedacted: secret.valueRedacted }),
-  ...(secret.storedAs === undefined
-    ? {}
-    : { storedAs: { server: secret.storedAs.server, variable: "clientSecret" } }),
-});
+const oauthSecretVariable = (secret: OAuthClientSecret): McpServerVariable => {
+  const variable: Types.Mutable<McpServerVariable> = {
+    name: "clientSecret",
+    value: secret.value,
+    sensitive: secret.sensitive,
+  };
 
-const oauthSecretOf = (variable: McpServerVariable): OAuthClientSecret => ({
-  value: variable.value,
-  sensitive: variable.sensitive,
-  ...(variable.valueRedacted === undefined ? {} : { valueRedacted: variable.valueRedacted }),
-  ...(variable.storedAs === undefined ? {} : { storedAs: { server: variable.storedAs.server } }),
-});
+  if (secret.valueRedacted !== undefined) variable.valueRedacted = secret.valueRedacted;
+
+  if (secret.storedAs !== undefined) {
+    variable.storedAs = { server: secret.storedAs.server, variable: "clientSecret" };
+  }
+
+  return variable;
+};
+
+const oauthSecretOf = (variable: McpServerVariable): OAuthClientSecret => {
+  const secret: Types.Mutable<OAuthClientSecret> = {
+    value: variable.value,
+    sensitive: variable.sensitive,
+  };
+
+  if (variable.valueRedacted !== undefined) secret.valueRedacted = variable.valueRedacted;
+
+  if (variable.storedAs !== undefined) secret.storedAs = { server: variable.storedAs.server };
+
+  return secret;
+};
 
 function variablesOf(
   entry: ServerEntry,
@@ -140,55 +155,57 @@ function mapVariables(
 
     if (transport.headers.length === 0 && secret === undefined) return entry;
 
-    return {
-      ...entry,
-      transport: {
-        ...transport,
-        headers: transport.headers.map((variable) =>
-          map({ owner, server, variableKind: "header", variable }),
-        ),
-        ...(transport.oauth === undefined || secret === undefined
-          ? {}
-          : {
-              oauth: {
-                ...transport.oauth,
-                clientSecret: oauthSecretOf(
-                  map({
-                    owner,
-                    server,
-                    variableKind: "oauth",
-                    variable: oauthSecretVariable(secret),
-                  }),
-                ),
-              },
-            }),
-      },
+    const mappedTransport: Types.Mutable<McpHttpTransport> = {
+      ...transport,
+      headers: transport.headers.map((variable) =>
+        map({ owner, server, variableKind: "header", variable }),
+      ),
     };
+
+    if (transport.oauth !== undefined && secret !== undefined) {
+      mappedTransport.oauth = {
+        ...transport.oauth,
+        clientSecret: oauthSecretOf(
+          map({
+            owner,
+            server,
+            variableKind: "oauth",
+            variable: oauthSecretVariable(secret),
+          }),
+        ),
+      };
+    }
+
+    return { ...entry, transport: mappedTransport };
   };
 
   const mcpServers = Object.fromEntries(
-    Object.entries(settings.mcpServers).map(([server, entry]) => [
+    Object.entries(settings.mcpServers).map(([server, entry]): [string, McpServerConfig] => [
       server,
       mapEntry({ kind: "environment" }, server, entry),
     ]),
-  ) as ServerSettings["mcpServers"];
+  );
 
   const projectSettingsOverrides = Object.fromEntries(
-    Object.entries(settings.projectSettingsOverrides).map(([id, overrides]) => [
-      id,
-      overrides.mcpServers === undefined
-        ? overrides
-        : ({
-            ...overrides,
-            mcpServers: Object.fromEntries(
-              Object.entries(overrides.mcpServers).map(([server, entry]) => [
-                server,
-                mapEntry({ kind: "project", id }, server, entry),
-              ]),
-            ),
-          } satisfies ProjectSettingsOverrides),
-    ]),
-  ) as ServerSettings["projectSettingsOverrides"];
+    Object.entries(settings.projectSettingsOverrides).map(
+      ([id, overrides]): [string, ProjectSettingsOverrides] => [
+        id,
+        overrides.mcpServers === undefined
+          ? overrides
+          : {
+              ...overrides,
+              mcpServers: Object.fromEntries(
+                Object.entries(overrides.mcpServers).map(
+                  ([server, entry]): [string, McpServerProjectOverride] => [
+                    server,
+                    mapEntry({ kind: "project", id }, server, entry),
+                  ],
+                ),
+              ),
+            },
+      ],
+    ),
+  );
 
   return { ...settings, mcpServers, projectSettingsOverrides };
 }
@@ -202,11 +219,11 @@ export function redactMcpServerSecrets(settings: ServerSettings): ServerSettings
       return rest;
     }
 
-    return {
-      ...variable,
-      value: "",
-      ...(variable.value.length > 0 || variable.valueRedacted ? { valueRedacted: true } : {}),
-    };
+    const redacted: Types.Mutable<McpServerVariable> = { ...variable, value: "" };
+
+    if (variable.value.length > 0 || variable.valueRedacted) redacted.valueRedacted = true;
+
+    return redacted;
   });
 }
 
@@ -214,6 +231,11 @@ export type McpSecretChange =
   | { readonly kind: "write"; readonly secretName: string; readonly value: string }
   | { readonly kind: "copy"; readonly secretName: string; readonly from: string }
   | { readonly kind: "remove"; readonly secretName: string };
+
+export interface McpServerSecretPlan {
+  readonly settings: ServerSettings;
+  readonly changes: ReadonlyArray<McpSecretChange>;
+}
 
 /**
  * The secret-store changes from `current` to `next`, and the redacted settings to persist.
@@ -223,7 +245,7 @@ export type McpSecretChange =
 export function planMcpServerSecrets(
   current: ServerSettings,
   next: ServerSettings,
-): { readonly settings: ServerSettings; readonly changes: ReadonlyArray<McpSecretChange> } {
+): McpServerSecretPlan {
   const stored = new Map<string, McpServerVariable>();
 
   for (const site of variableSites(current)) {
@@ -279,6 +301,11 @@ export function planMcpServerSecrets(
   return { settings, changes };
 }
 
+export interface MissingMcpServerSecrets {
+  readonly settings: ServerSettings;
+  readonly missing: ReadonlyArray<string>;
+}
+
 /**
  * Each redacted variable with no stored secret shown as empty, with its `server variable`. A server
  * renamed by hand in settings.json leaves its secrets under the old name.
@@ -286,7 +313,7 @@ export function planMcpServerSecrets(
 export function forgetMissingMcpServerSecrets(
   settings: ServerSettings,
   stored: ReadonlySet<string>,
-): { readonly settings: ServerSettings; readonly missing: ReadonlyArray<string> } {
+): MissingMcpServerSecrets {
   const missing: string[] = [];
 
   const next = mapVariables(settings, (site) => {

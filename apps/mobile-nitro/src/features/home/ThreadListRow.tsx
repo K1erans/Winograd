@@ -44,6 +44,9 @@ import {
 import { type EnvironmentId, type EnvironmentMachineKind } from "@t3tools/contracts";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import { findSearchTokenRanges, splitSearchText } from "@t3tools/shared/paletteSearch";
+import * as Match from "effect/Match";
+import * as Predicate from "effect/Predicate";
+import type * as Types from "effect/Types";
 import { msg, type Msg } from "gt-i18n";
 import { memo } from "react";
 import { useNavigation } from "nitro-ui-navigation";
@@ -240,6 +243,7 @@ export function sameProjects(
 }
 
 function threadRowContextsEqual(left: ThreadRowContext, right: ThreadRowContext) {
+  // SAFETY: ThreadRowContext is a closed interface and both operands are built as that type, so Object.keys(left) only yields declared ThreadRowContext members, which are then read from both sides.
   return (Object.keys(left) as Array<keyof ThreadRowContext>).every((key) =>
     // The fallback lists are rebuilt whenever any project changes; their projects are not.
     key === "projectIconFallbacks"
@@ -486,16 +490,24 @@ type RowMenuAction = ThreadListMenuAction & {
 function toMenuEntry(action: ThreadListMenuGroup<RowMenuAction>): MenuEntry {
   const children = action.subactions?.map(toMenuEntry);
 
-  return {
+  const entry: Types.Mutable<MenuEntry> = {
     id: action.id ?? action.title,
     title: action.title,
-    ...(action.image === undefined ? {} : { systemImage: action.image }),
-    ...("subtitle" in action && action.subtitle !== undefined ? { subtitle: action.subtitle } : {}),
-    ...("destructive" in action && action.destructive === true ? { destructive: true } : {}),
-    ...("disabled" in action && action.disabled === true ? { disabled: true } : {}),
-    ...("on" in action && action.on === true ? { on: true } : {}),
-    ...(children === undefined ? {} : { children }),
   };
+
+  if (action.image !== undefined) entry.systemImage = action.image;
+
+  if ("subtitle" in action && action.subtitle !== undefined) entry.subtitle = action.subtitle;
+
+  if ("destructive" in action && action.destructive === true) entry.destructive = true;
+
+  if ("disabled" in action && action.disabled === true) entry.disabled = true;
+
+  if ("on" in action && action.on === true) entry.on = true;
+
+  if (children !== undefined) entry.children = children;
+
+  return entry;
 }
 
 function filterMenu(entries: ReadonlyArray<MenuEntry>, keep: (id: string) => boolean) {
@@ -638,12 +650,18 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
         pr:
           pr === null
             ? null
-            : {
-                icon: pr.icon,
-                label: pr.label,
-                color: prColor(theme, pr),
-                ...(live ? { onPress: () => live.onOpenPullRequest(pr) } : {}),
-              },
+            : live
+              ? {
+                  icon: pr.icon,
+                  label: pr.label,
+                  color: prColor(theme, pr),
+                  onPress: () => live.onOpenPullRequest(pr),
+                }
+              : {
+                  icon: pr.icon,
+                  label: pr.label,
+                  color: prColor(theme, pr),
+                },
         environmentLabel: context.environmentLabel,
         environmentMachine: context.machine,
         agents: provider,
@@ -1110,11 +1128,11 @@ function ThreadListRowView(props: ThreadRowData) {
       resolve: m,
     });
 
-    if (selection._tag === "selected") {
+    if (Predicate.isTagged(selection, "selected")) {
       return Actions.snoozeThread(thread, selection.preset.snoozedUntil);
     }
 
-    if (selection._tag === "expired") {
+    if (Predicate.isTagged(selection, "expired")) {
       alert(
         m(msg("Could not snooze thread")),
         m(msg("That snooze time has passed. Choose another time.")),
@@ -1416,7 +1434,11 @@ const PRIMARY_SWIPE = {
 function prColor(theme: Theme, pr: NonNullable<ReturnType<typeof threadPrBadge>>) {
   if (pr.state === null || pr.isDraft) return theme.muted;
 
-  return pr.state === "open" ? theme.online : pr.state === "closed" ? theme.closed : theme.merged;
+  return Match.value(pr.state).pipe(
+    Match.when("open", () => theme.online),
+    Match.when("closed", () => theme.closed),
+    Match.orElse(() => theme.merged),
+  );
 }
 
 /** apps/mobile's row menu, nested the way it nests it on iOS. */

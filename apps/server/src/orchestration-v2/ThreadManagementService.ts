@@ -1557,13 +1557,18 @@ const make = Effect.gen(function* () {
     }
 
     if (input.followRestart === true && explicitRun !== undefined) {
-      const result = yield* orchestrator.interruptRunFollowingRestart({
-        type: "run.interrupt",
+      const interruptCommand = {
+        type: "run.interrupt" as const,
         threadId: input.threadId,
         commandId: input.commandId,
         runId: explicitRun.id,
-        ...(input.reason === undefined ? {} : { reason: input.reason }),
-      });
+      };
+
+      const result = yield* orchestrator.interruptRunFollowingRestart(
+        input.reason === undefined
+          ? interruptCommand
+          : { ...interruptCommand, reason: input.reason },
+      );
 
       if (result.dispatch !== undefined) {
         return { type: "interrupt_requested", run: result.run, dispatch: result.dispatch } as const;

@@ -6,6 +6,8 @@
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
+import * as Predicate from "effect/Predicate";
+
 import {
   isMonochromeSourceControlIcon,
   sourceControlClients,
@@ -13,7 +15,7 @@ import {
 } from "@t3tools/client-runtime/source-control-clients";
 
 // apps/mobile/src/features/settings/components/IssueTrackerSection.tsx's TRACKER_MARKS.
-const TRACKER_MARKS: Record<string, { readonly box: number; readonly path: string }> = {
+const TRACKER_MARKS = {
   jira: {
     box: 24,
     path: "M11.571 11.513H0a5.218 5.218 0 0 0 5.232 5.215h2.13v2.057A5.215 5.215 0 0 0 12.575 24V12.518a1.005 1.005 0 0 0-1.005-1.005zm5.723-5.756H5.736a5.215 5.215 0 0 0 5.215 5.214h2.129v2.058a5.218 5.218 0 0 0 5.215 5.214V6.758a1.001 1.001 0 0 0-1.001-1.001zM23.013 0H11.455a5.215 5.215 0 0 0 5.215 5.215h2.129v2.057A5.215 5.215 0 0 0 24 12.483V1.005A1.001 1.001 0 0 0 23.013 0Z",
@@ -27,7 +29,7 @@ const TRACKER_MARKS: Record<string, { readonly box: number; readonly path: strin
 const paint = (value: string | { readonly gradient: string } | undefined) =>
   value === undefined
     ? "none"
-    : typeof value === "string"
+    : Predicate.isString(value)
       ? value === "currentColor"
         ? "#000000"
         : value
@@ -107,9 +109,16 @@ NodeFS.writeFileSync(
     'import type { ImageLoader } from "nitro-ui-renderer/hybrids";\n\n' +
     imports.join("\n") +
     "\n\n/** Host kinds, and `tracker-<kind>` for issue trackers. A tinted mark is drawn as a mask. */\n" +
-    "export const sourceControlMarks: Record<string, { image: ImageLoader; tinted: boolean }> = {\n" +
+    "const sourceControlMarks = {\n" +
     entries.join("\n") +
-    "\n};\n",
+    "\n} satisfies Record<string, { image: ImageLoader; tinted: boolean }>;\n\n" +
+    // A table keeps the keys it was written with (`satisfies`), so a runtime string reads it
+    // through a lookup that narrows the string to one of them first.
+    "const isSourceControlMarkName = (name: string): name is keyof typeof sourceControlMarks =>\n" +
+    "  name in sourceControlMarks;\n\n" +
+    "/** The mark named `name`, if there is one. */\n" +
+    "export const sourceControlMark = (name: string) =>\n" +
+    "  isSourceControlMarkName(name) ? sourceControlMarks[name] : undefined;\n",
 );
 
 console.log(`Wrote ${marks.size} source control marks to ${directory}`);

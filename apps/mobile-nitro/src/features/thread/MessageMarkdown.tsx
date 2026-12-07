@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { AssetResource, EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
+import { AssetResource, type EnvironmentId, type ScopedThreadRef } from "@t3tools/contracts";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
 import { resolveLinkedThreadOpen } from "@t3tools/client-runtime/linked-thread";
 import { formatFilePathForClipboard } from "@t3tools/client-runtime/media-actions";
@@ -19,6 +19,7 @@ import {
   type ThreadLink,
   threadLinkCandidates,
 } from "@t3tools/shared/threadLinks";
+import * as Predicate from "effect/Predicate";
 import { msg } from "gt-i18n";
 import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
@@ -87,6 +88,7 @@ const WEB_URL = /^(?:https?:)?\/\//i;
 const HOME_PATH = /^~[\\/]/;
 const IMAGE_BLOCK_LAYOUT = { gap: 6, alignItems: "flex-start" } as const;
 const CAPTION_LAYOUT = { flexShrink: 1 } as const;
+const MediaFileResource = AssetResource.members[1];
 
 /**
  * apps/mobile's resolveFileChipTarget: `~/` expands against the workspace's home. A path inside
@@ -197,13 +199,12 @@ function openThreadLink(navigation: Navigation, via: ScopedThreadRef, link: Thre
       }),
       { label: "thread link target", reportFailure: false },
     ).then((result) => {
-      const target =
-        result._tag === "Success"
-          ? candidates.find((candidate) => result.value[candidate.threadId] !== undefined)
-          : ref;
+      const target = Predicate.isTagged(result, "Success")
+        ? candidates.find((candidate) => result.value[candidate.threadId] !== undefined)
+        : ref;
 
       const found =
-        result._tag === "Success" && target !== undefined
+        Predicate.isTagged(result, "Success") && target !== undefined
           ? result.value[target.threadId]
           : undefined;
 
@@ -247,12 +248,13 @@ function openThreadLink(navigation: Navigation, via: ScopedThreadRef, link: Thre
     });
 
     if (how === "linked" && label !== undefined) {
-      navigation.push("LinkedThread", {
+      const params = {
         viaEnvironmentId: via.environmentId,
         ...ref,
         label,
-        ...(title === "" ? {} : { title }),
-      });
+      };
+
+      navigation.push("LinkedThread", title === "" ? params : { ...params, title });
     } else if (how === "direct") {
       openDirect();
     } else {
@@ -274,7 +276,7 @@ function openThreadLink(navigation: Navigation, via: ScopedThreadRef, link: Thre
     { label: "thread link environments", reportFailure: false },
   ).then((result) =>
     open(
-      result._tag === "Success"
+      Predicate.isTagged(result, "Success")
         ? result.value.links.find((entry) => entry.environmentId === ref.environmentId)?.label
         : undefined,
     ),
@@ -340,11 +342,15 @@ function openMessageLink(
       const paths = threadFilePaths(path, threadWorkspaceRoot(threadRef));
 
       if (paths !== null) {
-        navigation.push("ThreadFile", {
+        const params = {
           ...threadRef,
           path: paths.open,
-          ...(target.line === undefined ? {} : { line: target.line }),
-        });
+        };
+
+        navigation.push(
+          "ThreadFile",
+          target.line === undefined ? params : { ...params, line: target.line },
+        );
       }
 
       return;
@@ -493,6 +499,8 @@ function runLinkMenuAction(
       ? messageLinkTarget(trimmed, tunnelOff)
       : written;
 
+  // SAFETY: `id` is echoed back by the native menu from the `items` that threadLinkMenusJson built
+  // out of messageLinkMenuItems, so it is a MessageLinkMenuItemId; any other string matches no case.
   switch (id as MessageLinkMenuItemId) {
     case "open-thread":
       open(target === written ? url : trimmed);
@@ -527,11 +535,13 @@ function runLinkMenuAction(
       const fullPath = fileLinkPaths(target, directory, threadWorkspaceRoot(threadRef))?.fullPath;
 
       if (fullPath == null) return;
-      void refreshAssetUrl(threadRef.environmentId, {
-        _tag: "media-file",
-        threadId: threadRef.threadId,
-        path: fullPath,
-      })
+      void refreshAssetUrl(
+        threadRef.environmentId,
+        MediaFileResource.make(
+          { threadId: threadRef.threadId, path: fullPath },
+          { disableChecks: true },
+        ),
+      )
         .then(async (url) => {
           if (url === null) return;
           // The file itself, not its link: a share target wants the document.
@@ -627,7 +637,7 @@ function InlineImageAssetResolver(props: {
   readonly onResolved: (href: string, signedUrl: string | null) => void;
 }) {
   const state = useAssetUrlState(props.environmentId, props.resource);
-  const signedUrl = state._tag === "Success" ? state.url + props.srcFragment : null;
+  const signedUrl = Predicate.isTagged(state, "Success") ? state.url + props.srcFragment : null;
   const { href, onResolved } = props;
   useEffect(() => {
     onResolved(href, signedUrl);
@@ -1079,7 +1089,7 @@ function EnvironmentVideoEmbed(props: {
   readonly alt: string;
 }) {
   const state = useAssetUrlState(props.environmentId, props.resource);
-  const url = state._tag === "Success" ? state.url + props.srcFragment : null;
+  const url = Predicate.isTagged(state, "Success") ? state.url + props.srcFragment : null;
 
   return (
     <View layout={IMAGE_BLOCK_LAYOUT}>
@@ -1109,12 +1119,12 @@ function EnvironmentMessageImage(props: {
   const state = useAssetUrlState(props.environmentId, props.resource);
   const cacheKey = `${props.environmentId}:${props.resource._tag}:${props.resource.path}`;
 
-  if (state._tag === "Success" && state.imageDimensions !== undefined) {
+  if (Predicate.isTagged(state, "Success") && state.imageDimensions !== undefined) {
     rememberImageDimensions(cacheKey, state.imageDimensions);
   }
 
-  const url = state._tag === "Success" ? state.url + props.srcFragment : null;
-  const serverDimensions = state._tag === "Success" ? state.imageDimensions : undefined;
+  const url = Predicate.isTagged(state, "Success") ? state.url + props.srcFragment : null;
+  const serverDimensions = Predicate.isTagged(state, "Success") ? state.imageDimensions : undefined;
 
   const [measured, setMeasured] = useState<{
     readonly key: string;
@@ -1150,7 +1160,7 @@ function EnvironmentMessageImage(props: {
     };
   }, [cacheKey, knownDimensions, props.svg, url]);
 
-  if (state._tag === "Failure") {
+  if (Predicate.isTagged(state, "Failure")) {
     const detail =
       state.reason === "missing-file-access"
         ? m(msg("This connection cannot read host files. Pair again with a new link to view it."))
@@ -1227,11 +1237,13 @@ function DirectMessageImage(props: {
   const effectiveUrl = resolved.uri;
   const cacheKey = props.uri;
 
-  if (forgeAsset._tag === "Success" && forgeAsset.imageDimensions !== undefined) {
+  if (Predicate.isTagged(forgeAsset, "Success") && forgeAsset.imageDimensions !== undefined) {
     rememberImageDimensions(cacheKey, forgeAsset.imageDimensions);
   }
 
-  const serverDimensions = forgeAsset._tag === "Success" ? forgeAsset.imageDimensions : undefined;
+  const serverDimensions = Predicate.isTagged(forgeAsset, "Success")
+    ? forgeAsset.imageDimensions
+    : undefined;
 
   const [measured, setMeasured] = useState<{
     readonly key: string;

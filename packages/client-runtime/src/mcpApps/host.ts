@@ -590,7 +590,7 @@ export function makeMcpAppHost(options: McpAppHostOptions): McpAppHost {
       disposed = true;
 
       // A disposed host drops the app's replies, so nothing else would end their waits.
-      for (const finish of [...hostRequests.values()]) finish();
+      for (const finish of hostRequests.values()) finish();
       hostRequests.clear();
     },
   };

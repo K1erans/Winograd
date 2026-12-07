@@ -197,18 +197,21 @@ it.effect("keeps a next turn started during capture behind that capture", () => 
   });
 });
 
-const rollbackEffect = (restoreFiles: boolean | undefined) => ({
-  id: `effect:finalization-queue:rollback:${restoreFiles}`,
-  commandId: CommandId.make("command:finalization-queue:rollback"),
-  threadId,
-  request: {
+const rollbackEffect = (restoreFiles: boolean | undefined) => {
+  const request = {
     type: "provider-thread.rollback" as const,
-    ...(restoreFiles === undefined ? {} : { restoreFiles }),
     providerThreadId: ProviderThreadId.make("provider-thread:finalization-queue"),
     checkpointId: CheckpointId.make("checkpoint:finalization-queue"),
     scopeId,
-  },
-});
+  };
+
+  return {
+    id: `effect:finalization-queue:rollback:${restoreFiles}`,
+    commandId: CommandId.make("command:finalization-queue:rollback"),
+    threadId,
+    request: restoreFiles === undefined ? request : { ...request, restoreFiles },
+  };
+};
 
 const claimRollbackDuringCapture = (restoreFiles: boolean | undefined) => {
   const calls: string[] = [];

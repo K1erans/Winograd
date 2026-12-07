@@ -101,7 +101,9 @@ export function usePullRequestAgent(params: PullRequestParams, pr: PullRequestDe
     pr && supported
       ? pullRequests.linkedThreads({
           ...target,
-          input: { ...target.input, ...(parsed ? normalizeThreadPullRequestKey(parsed) : {}) },
+          input: parsed
+            ? { ...target.input, ...normalizeThreadPullRequestKey(parsed) }
+            : target.input,
         })
       : NO_THREADS,
   );
@@ -239,7 +241,7 @@ export function usePullRequestAgent(params: PullRequestParams, pr: PullRequestDe
           const title = thread.title || mNow(msg("Untitled thread"));
 
           return {
-            id: thread.id as string,
+            id: thread.id,
             title: thread.archivedAt
               ? mNow(msg`${{ title }} · Archived`)
               : thread.settled

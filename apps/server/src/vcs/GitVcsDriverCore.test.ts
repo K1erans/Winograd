@@ -29,6 +29,7 @@ import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as Tracer from "effect/Tracer";
+import type * as Types from "effect/Types";
 import { ChildProcess, ChildProcessSpawner, CommandLine } from "effect/process";
 
 import {
@@ -5819,6 +5820,15 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
 
           const lines = yield* Ref.make<ReadonlyArray<string>>([]);
 
+          const createProgress: Types.Mutable<GitVcsDriver.CreateWorktreeProgress> = {
+            onSubmodulesFinished: (result) => Ref.update(finished, (items) => [...items, result]),
+          };
+
+          if (progress) {
+            createProgress.onSubmoduleLine = (line) =>
+              Ref.update(lines, (items) => [...items, line]);
+          }
+
           const worktreePath = pathService.join(
             yield* makeTmpDir("git-worktrees-"),
             "submodule-worktree",
@@ -5834,16 +5844,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
               },
               {
                 submodules,
-                progress: {
-                  onSubmodulesFinished: (result) =>
-                    Ref.update(finished, (items) => [...items, result]),
-                  ...(progress
-                    ? {
-                        onSubmoduleLine: (line: string) =>
-                          Ref.update(lines, (items) => [...items, line]),
-                      }
-                    : {}),
-                },
+                progress: createProgress,
               },
             )
             .pipe(Effect.forkChild);

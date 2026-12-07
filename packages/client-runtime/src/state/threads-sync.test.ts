@@ -921,17 +921,19 @@ describe("EnvironmentThreads", () => {
       items: ReadonlyArray<ReturnType<typeof localRow>>,
       nextCursor: string | null,
       hasEarlierUserMessage = false,
-    ) =>
-      HttpClientResponse.fromWeb(
+    ) => {
+      const page = {
+        snapshotSequence: CACHED_SNAPSHOT_SEQUENCE,
+        items,
+        nextCursor,
+        hasMoreHistory: nextCursor !== null,
+      };
+
+      return HttpClientResponse.fromWeb(
         request,
-        Response.json({
-          snapshotSequence: CACHED_SNAPSHOT_SEQUENCE,
-          items,
-          nextCursor,
-          hasMoreHistory: nextCursor !== null,
-          ...(hasEarlierUserMessage ? { hasEarlierUserMessage: true } : {}),
-        }),
+        Response.json(hasEarlierUserMessage ? { ...page, hasEarlierUserMessage: true } : page),
       );
+    };
 
     it.effect("loads a long unwrapped turn through its user message and resumes failed pages", () =>
       Effect.gen(function* () {
@@ -1086,28 +1088,22 @@ describe("EnvironmentThreads", () => {
               const ordinal = Number(cursor);
               const isPrompt = ordinal === 1;
 
+              // SAFETY: userPrompt is a command fixture overlaid with every user_message field, so it carries the id, ordinal and type that history paging reads; the leftover command fields are not read.
+              const item = (
+                isPrompt ? userPrompt : command(`step-${ordinal}`, "completed", 0, ordinal)
+              ) as OrchestrationV2TurnItem;
+
+              const page = {
+                snapshotSequence: CACHED_SNAPSHOT_SEQUENCE,
+                items: [localRow(item, 0)],
+                nextCursor: isPrompt ? null : String(ordinal - 1),
+                hasMoreHistory: !isPrompt,
+              };
+
               return Effect.succeed(
                 HttpClientResponse.fromWeb(
                   request,
-                  Response.json({
-                    snapshotSequence: CACHED_SNAPSHOT_SEQUENCE,
-                    items: [
-                      localRow(
-                        (isPrompt
-                          ? userPrompt
-                          : command(
-                              `step-${ordinal}`,
-                              "completed",
-                              0,
-                              ordinal,
-                            )) as OrchestrationV2TurnItem,
-                        0,
-                      ),
-                    ],
-                    nextCursor: isPrompt ? null : String(ordinal - 1),
-                    hasMoreHistory: !isPrompt,
-                    ...(isPrompt ? {} : { hasEarlierUserMessage: true }),
-                  }),
+                  Response.json(isPrompt ? page : { ...page, hasEarlierUserMessage: true }),
                 ),
               );
             }),
@@ -1543,16 +1539,19 @@ describe("EnvironmentThreads", () => {
             detach: url.searchParams.get("detach"),
           });
 
+          const targetPage = {
+            items: [projected(target)],
+            nextCursor: reachesStart ? null : "before-target",
+          };
+
           const page =
             through === between.id
               ? cursor === "before-late"
                 ? { items: [projected(between)], nextCursor: "before-between" }
                 : { items: [projected(late)], nextCursor: "before-late" }
-              : {
-                  items: [projected(target)],
-                  nextCursor: reachesStart ? null : "before-target",
-                  ...(through === null ? {} : { detached: true }),
-                };
+              : through === null
+                ? targetPage
+                : { ...targetPage, detached: true };
 
           return Effect.succeed(
             HttpClientResponse.fromWeb(

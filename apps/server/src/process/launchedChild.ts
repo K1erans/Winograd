@@ -155,6 +155,9 @@ export const makeLaunch =
 
       if (child.pendingSignal !== undefined) child.kill(child.pendingSignal);
 
+      // SAFETY: the cause is read only through optional chaining and String(), so a non-Error
+      // cause yields no match; SIGNAL_EXIT captures the signal name Effect copied from Node's exit
+      // report, and the fallback is the SIGKILL literal.
       const [code, exitSignal] = yield* handle.exitCode.pipe(
         Effect.map((code): [number | null, NodeJS.Signals | null] => [code, null]),
         Effect.catch((error) =>

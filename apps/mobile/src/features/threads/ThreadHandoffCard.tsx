@@ -6,6 +6,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import { threadAwaitsAdoption } from "@t3tools/client-runtime/state/peerLinks";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import { Match, Predicate } from "effect";
 import { useGT } from "gt-react-native";
 import { useEffect, useEffectEvent, useState } from "react";
 import { View } from "react-native";
@@ -45,7 +46,7 @@ function AdoptMovedThread(props: {
 
     setAdopting(false);
 
-    if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
+    if (!Predicate.isTagged(result, "Failure") || isAtomCommandInterrupted(result)) return;
     const failure = squashAtomCommandFailure(result);
     Dialog.alert(
       gt`Could not make it a normal thread`,
@@ -157,7 +158,7 @@ export function ThreadHandoffCard({ thread }: { readonly thread: EnvironmentThre
 
     setCancelling(false);
 
-    if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
+    if (!Predicate.isTagged(result, "Failure") || isAtomCommandInterrupted(result)) return;
     const failure = squashAtomCommandFailure(result);
     Dialog.alert(
       gt`Could not cancel the move`,
@@ -182,25 +183,23 @@ export function ThreadHandoffCard({ thread }: { readonly thread: EnvironmentThre
     );
   };
 
-  const title =
-    handoff.state === "pending"
-      ? gt`Moving to ${{ machine }} when this turn ends`
-      : handoff.state === "departing"
-        ? gt`Moving to ${{ machine }}…`
-        : handoff.state === "departed"
-          ? connection.state.phase === "connecting"
-            ? gt`Connecting to ${{ machine }}…`
-            : gt`This thread continues on ${{ machine }}`
-          : gt`Could not move to ${{ machine }}`;
+  const title = Match.value(handoff.state).pipe(
+    Match.when("pending", () => gt`Moving to ${{ machine }} when this turn ends`),
+    Match.when("departing", () => gt`Moving to ${{ machine }}…`),
+    Match.when("departed", () =>
+      connection.state.phase === "connecting"
+        ? gt`Connecting to ${{ machine }}…`
+        : gt`This thread continues on ${{ machine }}`,
+    ),
+    Match.orElse(() => gt`Could not move to ${{ machine }}`),
+  );
 
-  const detail =
-    handoff.state === "pending"
-      ? gt`Sending a message keeps it here instead.`
-      : handoff.state === "departed"
-        ? gt`This copy is read-only.`
-        : handoff.state === "failed"
-          ? handoff.lastError
-          : null;
+  const detail = Match.value(handoff).pipe(
+    Match.when({ state: "pending" }, () => gt`Sending a message keeps it here instead.`),
+    Match.when({ state: "departed" }, () => gt`This copy is read-only.`),
+    Match.when({ state: "failed" }, (failed) => failed.lastError),
+    Match.orElse(() => null),
+  );
 
   return (
     <View className="mx-3 mb-2 gap-2 rounded-xl border border-border-subtle bg-screen p-3">
@@ -213,43 +212,48 @@ export function ThreadHandoffCard({ thread }: { readonly thread: EnvironmentThre
         {title}
       </Text>
       {detail === null ? null : <Text className="text-sm text-foreground-secondary">{detail}</Text>}
-      {handoff.state === "pending" ? (
-        <Button
-          label={gt`Keep it here`}
-          size="compact"
-          loading={cancelling}
-          disabled={!canMove}
-          onPress={() => void keepHere()}
-        />
-      ) : handoff.state === "departed" ? (
-        <Button
-          label={gt`Open on ${{ machine }}`}
-          size="compact"
-          icon="arrow.up.right"
-          onPress={openThere}
-        />
-      ) : handoff.state === "failed" ? (
-        <View className="flex-row gap-2">
-          {canMove ? (
-            <Button
-              label={gt`Try again`}
-              size="compact"
-              onPress={() =>
-                navigation.navigate("ThreadHandoff", {
-                  environmentId: thread.environmentId,
-                  threadId: thread.id,
-                })
-              }
-            />
-          ) : null}
+      {Match.value(handoff.state).pipe(
+        Match.when("pending", () => (
           <Button
-            label={gt`Dismiss`}
+            label={gt`Keep it here`}
             size="compact"
-            tone="text"
-            onPress={() => setDismissed(handoff.handoffId)}
+            loading={cancelling}
+            disabled={!canMove}
+            onPress={() => void keepHere()}
           />
-        </View>
-      ) : null}
+        )),
+        Match.when("departed", () => (
+          <Button
+            label={gt`Open on ${{ machine }}`}
+            size="compact"
+            icon="arrow.up.right"
+            onPress={openThere}
+          />
+        )),
+        Match.when("failed", () => (
+          <View className="flex-row gap-2">
+            {canMove ? (
+              <Button
+                label={gt`Try again`}
+                size="compact"
+                onPress={() =>
+                  navigation.navigate("ThreadHandoff", {
+                    environmentId: thread.environmentId,
+                    threadId: thread.id,
+                  })
+                }
+              />
+            ) : null}
+            <Button
+              label={gt`Dismiss`}
+              size="compact"
+              tone="text"
+              onPress={() => setDismissed(handoff.handoffId)}
+            />
+          </View>
+        )),
+        Match.orElse(() => null),
+      )}
     </View>
   );
 }

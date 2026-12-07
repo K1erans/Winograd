@@ -49,6 +49,7 @@ const state = vi.hoisted(() => ({
   // SAFETY: widens the empty request lists to the PendingThreadRequests type tests later assign.
   pendingRequests: { approvals: [], userInputs: [] } as PendingThreadRequests,
   enqueue: vi.fn(async () => undefined),
+  // SAFETY: widens an initial value to the type later writes use, which is always sound.
   queuedEdit: null as QueuedRunEdit | null,
   editQueuedRun: vi.fn(),
   freshPending: false,

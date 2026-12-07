@@ -736,16 +736,17 @@ export const make = Effect.gen(function* () {
     // Lets open branch pickers reload once a background fetch has moved refs.
     const refsRevision = poll?.refsGeneration ?? previousRemote?.value?.refsRevision;
 
-    const value =
-      remote === null
-        ? remote
-        : {
-            ...remote,
-            ...(refreshed?.refName === branch
-              ? { aheadCount: refreshed.aheadCount, behindCount: refreshed.behindCount }
-              : {}),
-            ...(refsRevision === undefined ? {} : { refsRevision }),
-          };
+    const value: Types.Mutable<NonNullable<typeof remote>> | null =
+      remote === null ? null : { ...remote };
+
+    if (value !== null) {
+      if (refreshed?.refName === branch) {
+        value.aheadCount = refreshed.aheadCount;
+        value.behindCount = refreshed.behindCount;
+      }
+
+      if (refsRevision !== undefined) value.refsRevision = refsRevision;
+    }
 
     const currentBranch = yield* workflow.currentBranch(cwd);
     const cached = yield* getCachedStatus(cwd);
@@ -1332,11 +1333,13 @@ export const make = Effect.gen(function* () {
     return yield* fs.watch(cwd, { onReady: () => Deferred.doneUnsafe(ready, Exit.void) }).pipe(
       // On Windows a watch outlives its deleted directory and reports it ~150k times a second.
       Stream.takeUntilEffect((event) =>
-        event._tag === "Remove"
+        Predicate.isTagged(event, "Remove")
           ? fs.exists(cwd).pipe(Effect.map((exists) => !exists))
           : Effect.succeed(false),
       ),
-      Stream.filter((event) => path.basename(event.path) === ".git" && event._tag !== "Remove"),
+      Stream.filter(
+        (event) => path.basename(event.path) === ".git" && !Predicate.isTagged(event, "Remove"),
+      ),
       Stream.map(() => GIT_INIT_PROBE_RETRY),
       // A repository created before the watch registered sent it no event, and may still be partial.
       (events) =>
@@ -1363,10 +1366,7 @@ export const make = Effect.gen(function* () {
       Stream.runHead,
       Effect.map(Option.getOrNull),
       // A folder that is gone, such as a removed worktree, has nothing to watch.
-      Effect.catchIf(
-        (error) => error._tag === "PlatformError" && error.reason._tag === "NotFound",
-        () => Effect.succeed(null),
-      ),
+      Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(null)),
     );
   });
 
@@ -1416,13 +1416,15 @@ export const make = Effect.gen(function* () {
     const watchReftable = (dir: string) =>
       fs.watch(dir, { onReady: () => markReady(dir) }).pipe(
         Stream.takeUntilEffect((e) =>
-          e._tag === "Remove"
+          Predicate.isTagged(e, "Remove")
             ? fs.exists(dir).pipe(Effect.map((ok) => !ok))
             : Effect.succeed(false),
         ),
-        Stream.filter((e) => path.basename(e.path) === "tables.list" && e._tag !== "Remove"),
+        Stream.filter(
+          (e) => path.basename(e.path) === "tables.list" && !Predicate.isTagged(e, "Remove"),
+        ),
         Stream.catchIf(
-          (e) => e.reason._tag === "NotFound",
+          (e) => Predicate.isTagged(e.reason, "NotFound"),
           () => Stream.empty,
         ),
         Stream.catchCause((cause) =>
@@ -1458,7 +1460,9 @@ export const make = Effect.gen(function* () {
           const name = path.basename(event.path);
 
           return (
-            name === "HEAD" || name === "index" || (name === "HEAD.lock" && event._tag === "Remove")
+            name === "HEAD" ||
+            name === "index" ||
+            (name === "HEAD.lock" && Predicate.isTagged(event, "Remove"))
           );
         }),
         // Reftable repos keep a static HEAD placeholder and replace tables.list (and commondir's in worktrees).

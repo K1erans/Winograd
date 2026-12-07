@@ -12,6 +12,7 @@ import {
   useCommandPaletteStore,
 } from "../commandPaletteStore";
 import { registerThreadOverlay } from "../components/chat/threadOverlayRetention";
+import { CommandPaletteUiAction } from "../components/CommandPalette.logic";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { projectEnvironment } from "./projects";
 import { serverEnvironment } from "./server";
@@ -48,7 +49,7 @@ registerThreadOverlay((threadKey) => {
     palette.openIntent?.kind === "change-workspace-folder" &&
     scopedThreadKey(palette.openIntent.target.thread) !== threadKey
   ) {
-    dispatchCommandPalette({ _tag: "SetOpen", open: false });
+    dispatchCommandPalette(CommandPaletteUiAction.SetOpen({ open: false }));
   }
 });
 
@@ -58,7 +59,9 @@ export function openThreadWorkspaceDialog(
 ) {
   if (mode === "directory" || mode === "project-directory") {
     if (isCommandPaletteMounted()) {
-      dispatchCommandPalette({ _tag: "OpenWorkspaceFolder", target: { thread, mode } });
+      dispatchCommandPalette(
+        CommandPaletteUiAction.OpenWorkspaceFolder({ target: { thread, mode } }),
+      );
     }
 
     return;

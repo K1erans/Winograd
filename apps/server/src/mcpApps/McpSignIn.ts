@@ -27,6 +27,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
 import * as McpClientOAuth from "../mcp/McpClientOAuth.ts";
@@ -339,7 +340,7 @@ const make = Effect.gen(function* () {
       if (target !== undefined) {
         const started = yield* target.oauth.start(target.server).pipe(Effect.result);
 
-        if (started._tag === "Success") {
+        if (Result.isSuccess(started)) {
           owners.set(key, { owner: "t3" });
 
           return { authorizationUrl: started.success.authorizationUrl, signedInAt: null };
@@ -611,11 +612,12 @@ const make = Effect.gen(function* () {
           const stillHolds =
             holds && Option.isSome(oauth) ? yield* oauth.value.holdsToken(server) : holds;
 
+          const named = { name: server.name, summary: summaries.get(server.name) ?? "" };
+          const withIcon = icon === undefined ? named : { ...named, icon };
+          const withReason = unavailable === undefined ? withIcon : { ...withIcon, unavailable };
+
           return {
-            name: server.name,
-            summary: summaries.get(server.name) ?? "",
-            ...(icon === undefined ? {} : { icon }),
-            ...(unavailable === undefined ? {} : { unavailable }),
+            ...withReason,
             signIn:
               signIn === "signedIn" && stillHolds
                 ? ("signed-in" as const)

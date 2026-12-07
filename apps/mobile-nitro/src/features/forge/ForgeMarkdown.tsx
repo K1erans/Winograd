@@ -10,6 +10,8 @@ import {
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
 import { normalizeMarkdownLinkDestination } from "@t3tools/shared/markdownLinks";
 import { msg } from "gt-i18n";
+import * as Predicate from "effect/Predicate";
+import { Atom } from "effect/reactivity";
 import { createContext, memo, useCallback, useContext, useMemo, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { Image, Text, View } from "nitro-ui-renderer";
@@ -62,11 +64,14 @@ function findMarkdownReferenceDefinitions(markdown: string): string[] {
   return definitions;
 }
 
+const NO_PROJECT = Atom.make(null);
+
 export const ForgeMediaContext = createContext<ForgeMediaLocation | null>(null);
 
 function useForgeMediaLocation(): ForgeMediaLocation | null {
   const explicit = useContext(ForgeMediaContext);
 
+  // SAFETY: routes that render forge markdown declare environmentId as EnvironmentId, projectId as ProjectId and repository as string in routes.ts; every field is optional here and read only after an undefined check, so routes without them yield undefined.
   const params = useRoute().params as
     | {
         readonly environmentId?: EnvironmentId;
@@ -80,18 +85,18 @@ function useForgeMediaLocation(): ForgeMediaLocation | null {
   const project = useAtomValue(
     environmentId !== undefined && params?.projectId !== undefined
       ? projectAtomOrNone(environmentId, params.projectId)
-      : projectAtomOrNone(undefined as unknown as EnvironmentId, undefined),
+      : NO_PROJECT,
   );
 
   if (explicit !== null) return explicit;
 
   if (environmentId === undefined || project?.workspaceRoot === undefined) return null;
 
-  return {
-    environmentId,
-    cwd: project.workspaceRoot,
-    ...(params?.repository ? { repository: params.repository } : {}),
-  };
+  if (params?.repository) {
+    return { environmentId, cwd: project.workspaceRoot, repository: params.repository };
+  }
+
+  return { environmentId, cwd: project.workspaceRoot };
 }
 
 function useForgeMediaUrl(url: string, location: ForgeMediaLocation | null) {
@@ -103,7 +108,7 @@ function useForgeMediaUrl(url: string, location: ForgeMediaLocation | null) {
   return {
     ...resolved,
     source,
-    dimensions: asset._tag === "Success" ? asset.imageDimensions : undefined,
+    dimensions: Predicate.isTagged(asset, "Success") ? asset.imageDimensions : undefined,
   };
 }
 
@@ -206,7 +211,7 @@ function ForgeMediaAttachment(props: {
   const [knownKind, setKnownKind] = useState<"image" | "video" | null>(null);
   const kind = props.kind === "unknown" ? knownKind : props.kind;
   const detected = useAtomValue(pullRequestMediaKind(kind === null ? media.uri : null));
-  const detectedKind = detected._tag === "Success" ? detected.value : null;
+  const detectedKind = Predicate.isTagged(detected, "Success") ? detected.value : null;
 
   if (kind === null && detectedKind !== null) setKnownKind(detectedKind);
 
@@ -243,13 +248,15 @@ function ForgeMediaAttachment(props: {
   );
 }
 
+interface CollectedGalleryItems {
+  readonly items: ReadonlyArray<ImageGalleryItem>;
+  readonly indexByUrl: ReadonlyMap<string, number>;
+}
+
 function collectGalleryItems(
   segments: ReadonlyArray<PullRequestBodySegment>,
   location: ForgeMediaLocation | null,
-): {
-  readonly items: ReadonlyArray<ImageGalleryItem>;
-  readonly indexByUrl: ReadonlyMap<string, number>;
-} {
+): CollectedGalleryItems {
   const items: ImageGalleryItem[] = [];
   const indexByUrl = new Map<string, number>();
 
@@ -289,6 +296,7 @@ export const ForgeMarkdown = memo(function ForgeMarkdown(props: {
 }) {
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
 
+  // SAFETY: routes that render forge markdown declare environmentId as EnvironmentId and projectId as a string id in routes.ts; both fields are optional here and read only after an undefined check, so routes without them yield undefined.
   const params = useRoute().params as
     | { readonly environmentId?: EnvironmentId; readonly projectId?: string }
     | undefined;

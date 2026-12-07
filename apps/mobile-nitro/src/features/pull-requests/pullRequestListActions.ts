@@ -1,6 +1,7 @@
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { executeAtomQuery, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts";
+import * as Predicate from "effect/Predicate";
 import { Atom } from "effect/reactivity";
 import { msg, select } from "gt-i18n";
 import type { StackNavigationProp } from "nitro-ui-navigation";
@@ -121,7 +122,7 @@ async function act(
       reportFailure: false,
     });
 
-    if (response._tag === "Failure") return commandError(response);
+    if (Predicate.isTagged(response, "Failure")) return commandError(response);
     const pr = response.value;
 
     if (action === "request-review") {

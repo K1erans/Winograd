@@ -54,24 +54,33 @@ export const newVariableDraft = (): McpVariableDraft => ({
 export function draftOf(name: string, transport?: McpServerTransport): McpServerDraft {
   const variables = (
     transport === undefined ? [] : transport.type === "stdio" ? transport.env : transport.headers
-  ).map((variable) => ({
-    id: nextVariableId++,
-    name: variable.name,
-    value: variable.value,
-    sensitive: variable.sensitive,
-    ...(variable.valueRedacted === true ? { savedAs: variable.name } : {}),
-  }));
+  ).map((variable): McpVariableDraft => {
+    const draft = {
+      id: nextVariableId++,
+      name: variable.name,
+      value: variable.value,
+      sensitive: variable.sensitive,
+    };
 
-  return {
+    return variable.valueRedacted === true ? { ...draft, savedAs: variable.name } : draft;
+  });
+
+  const head = {
     name,
     kind: transport?.type ?? "stdio",
     command: transport?.type === "stdio" ? transport.command : "",
     args: transport?.type === "stdio" ? transport.args.join("\n") : "",
-    ...(transport?.type === "stdio" ? { savedArgs: transport.args } : {}),
+  };
+
+  const tail = {
     url: transport?.type === "http" ? transport.url : "",
     variables,
     oauth: oauthDraftOf(transport?.type === "http" ? transport.oauth : undefined),
   };
+
+  return transport?.type === "stdio"
+    ? { ...head, savedArgs: transport.args, ...tail }
+    : { ...head, ...tail };
 }
 
 function oauthDraftOf(
@@ -191,14 +200,12 @@ function variableOf(serverName: string, variable: McpVariableDraft): McpServerVa
     return { name, value: variable.value, sensitive: variable.sensitive };
   }
 
-  return {
-    name,
-    value: "",
-    sensitive: true,
-    valueRedacted: true,
-    // A renamed variable tells the server where its secret was saved, so the save moves it.
-    ...(savedAs === name ? {} : { storedAs: { server: serverName, variable: savedAs } }),
-  };
+  const redacted: McpServerVariable = { name, value: "", sensitive: true, valueRedacted: true };
+
+  if (savedAs === name) return redacted;
+
+  // A renamed variable tells the server where its secret was saved, so the save moves it.
+  return { ...redacted, storedAs: { server: serverName, variable: savedAs } };
 }
 
 /** The registered client, or none: T3 then registers one itself when the server allows it. */
@@ -214,14 +221,13 @@ function oauthOf(oauth: McpOAuthDraft): Extract<McpServerTransport, { type: "htt
         ? { value: "", sensitive: true, valueRedacted: true }
         : undefined;
 
-  return {
-    clientId,
-    ...(oauth.issuer.trim().length === 0 ? {} : { issuer: oauth.issuer.trim() }),
-    ...(oauth.tokenEndpoint.trim().length === 0
-      ? {}
-      : { tokenEndpoint: oauth.tokenEndpoint.trim() }),
-    ...(clientSecret === undefined ? {} : { clientSecret }),
-  };
+  const issuer = oauth.issuer.trim();
+  const tokenEndpoint = oauth.tokenEndpoint.trim();
+  const withClientId = { clientId };
+  const withIssuer = issuer.length === 0 ? withClientId : { ...withClientId, issuer };
+  const withEndpoint = tokenEndpoint.length === 0 ? withIssuer : { ...withIssuer, tokenEndpoint };
+
+  return clientSecret === undefined ? withEndpoint : { ...withEndpoint, clientSecret };
 }
 
 /** The config to save. `previous` is the server being edited: its on/off switch carries over. */

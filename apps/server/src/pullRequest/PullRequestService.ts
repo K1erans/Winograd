@@ -1772,26 +1772,27 @@ export const make = Effect.gen(function* () {
                     : null,
               };
             }),
-            Effect.catch((error): Effect.Effect<RepositoryBatch> =>
-              Effect.succeed({
+            Effect.catch((error): Effect.Effect<RepositoryBatch> => {
+              const readError: Types.Mutable<PullRequestListProjectError> = {
+                projectId: project.project.id,
+                projectTitle: project.project.title,
+                message:
+                  error.accessHint === undefined
+                    ? `${project.repository} could not be read.`
+                    : `${project.repository} could not be read. ${error.accessHint}`,
+              };
+
+              if (error.reason !== "failed") readError.reason = error.reason;
+
+              return Effect.succeed({
                 key,
                 entries: [],
-                errors: [
-                  {
-                    projectId: project.project.id,
-                    projectTitle: project.project.title,
-                    message:
-                      error.accessHint === undefined
-                        ? `${project.repository} could not be read.`
-                        : `${project.repository} could not be read. ${error.accessHint}`,
-                    ...(error.reason === "failed" ? {} : { reason: error.reason }),
-                  },
-                ],
+                errors: [readError],
                 // A continuation keeps its cursor so the next load retries the slice that failed.
                 truncated: cursor !== undefined,
                 nextCursor: cursor === undefined ? null : (input.cursors?.[key] ?? null),
-              }),
-            ),
+              });
+            }),
           );
       }
     };
@@ -3876,12 +3877,15 @@ export const make = Effect.gen(function* () {
     {
       capacity: LIST_CACHE_CAPACITY,
       // A continuation that failed somewhere is retried with the same cursors, so it must read again.
-      timeToLive: (exit, key) =>
-        Exit.isSuccess(exit) &&
-        (exit.value.errors.length === 0 ||
-          (JSON.parse(key) as ReadonlyArray<unknown>).at(-1) === null)
-          ? LIST_CACHE_TTL
-          : Duration.zero,
+      timeToLive: (exit, key) => {
+        if (!Exit.isSuccess(exit)) return Duration.zero;
+
+        if (exit.value.errors.length === 0) return LIST_CACHE_TTL;
+
+        const cursors: unknown = JSON.parse(key);
+
+        return Array.isArray(cursors) && cursors.at(-1) === null ? LIST_CACHE_TTL : Duration.zero;
+      },
     },
   );
 
@@ -4655,11 +4659,9 @@ export const make = Effect.gen(function* () {
       });
     }
 
-    return matches.map(({ name, url, nativeId }) => ({
-      name,
-      url,
-      ...(nativeId === undefined ? {} : { nativeId }),
-    }));
+    return matches.map(({ name, url, nativeId }) =>
+      nativeId === undefined ? { name, url } : { name, url, nativeId },
+    );
   });
 
   const DEFAULT_CHECK_LOGS = 5;

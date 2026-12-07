@@ -2,6 +2,8 @@ import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import { normalizeMarkdownLinkDestination } from "@t3tools/shared/markdownLinks";
 import { parseThreadLinkHref } from "@t3tools/shared/threadLinks";
 import { relabelThreadLinks } from "@t3tools/shared/threadLinksCopy";
+import * as Predicate from "effect/Predicate";
+import type * as Types from "effect/Types";
 import { msg } from "gt-i18n";
 
 import type { MessageResolver } from "../../i18n/messages.ts";
@@ -40,7 +42,7 @@ export function liveThreadLinkMarkdown(
     (ref, label) => {
       const title = titles.get(threadLinkKey(ref));
 
-      if (title === undefined || typeof title === "string") return title;
+      if (title === undefined || Predicate.isString(title)) return title;
 
       // A thread only the message's environment can reach keeps its written name.
       if ("machine" in title) {
@@ -65,13 +67,12 @@ export function threadLinkEntries(
 
   for (const url of markdownLinkUrls(markdown)) {
     if (parseThreadLinkHref(normalizeMarkdownLinkDestination(url)) === null) continue;
-    entries.push({
-      url,
-      color: look.color,
-      ...(look.fontFamily === "" ? {} : { fontFamily: look.fontFamily }),
-      icon: THREAD_CHIP_ICON,
-      iconTint: look.color,
-    });
+    const entry: Types.Mutable<MarkdownLinkEntry> = { url, color: look.color };
+
+    if (look.fontFamily !== "") entry.fontFamily = look.fontFamily;
+    entry.icon = THREAD_CHIP_ICON;
+    entry.iconTint = look.color;
+    entries.push(entry);
   }
 
   return entries;

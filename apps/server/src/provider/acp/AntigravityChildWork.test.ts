@@ -428,7 +428,7 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
       const path = yield* Path.Path;
       const profile = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-idle-" });
 
-      const writeJson = (segments: ReadonlyArray<string>, value: unknown) => {
+      const writeJson = (segments: ReadonlyArray<string>, value: Schema.Json) => {
         const file = path.join(profile, "antigravity-acp", "brain", ...segments);
 
         return fs

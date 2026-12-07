@@ -40,7 +40,7 @@ function queuedEditInput(
 ): StashInput {
   const environmentId = EnvironmentId.make("stash-env");
 
-  return {
+  const input: StashInput = {
     environmentId,
     composerDraftTarget: target,
     promptRef,
@@ -65,8 +65,9 @@ function queuedEditInput(
     setComposerTrigger: vi.fn(),
     importContextRecords: () => new Map(),
     expandMobileComposer: vi.fn(),
-    ...(editingQueuedMessage ? { editingQueuedMessage } : {}),
   };
+
+  return editingQueuedMessage ? { ...input, editingQueuedMessage } : input;
 }
 
 function pressStashShortcut() {

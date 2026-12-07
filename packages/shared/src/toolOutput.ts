@@ -249,11 +249,11 @@ export function compactDynamicToolOutput(
       output.thread = { threadId: nestedThreadId };
 
       if (readsThread && !result.failed && thread !== undefined) {
-        const title = typeof thread.title === "string" ? thread.title.trim() : "";
+        const title = Predicate.isString(thread.title) ? thread.title.trim() : "";
 
         if (title.length > 0 && title.length <= 1024) output.thread.title = title;
 
-        if (typeof thread.link === "string" && thread.link.length <= 2048) {
+        if (Predicate.isString(thread.link) && thread.link.length <= 2048) {
           output.thread.link = thread.link;
         }
       }

@@ -18,8 +18,12 @@ function restoreIntlProperty(
   key: "DisplayNames" | "PluralRules",
   descriptor: PropertyDescriptor | undefined,
 ) {
-  if (descriptor) Object.defineProperty(Intl, key, descriptor);
-  else delete (Intl as Partial<typeof Intl>)[key];
+  if (descriptor) {
+    Object.defineProperty(Intl, key, descriptor);
+  } else {
+    // SAFETY: `Intl.DisplayNames` and `Intl.PluralRules` are configurable own properties of `Intl`; `Partial` only makes them optional so `delete` type-checks.
+    delete (Intl as Partial<typeof Intl>)[key];
+  }
 }
 
 describe("intl-polyfills", () => {
@@ -46,7 +50,9 @@ describe("intl-polyfills", () => {
     expect(
       Boolean(require.cache[require.resolve("@formatjs/intl-pluralrules/should-polyfill")]),
     ).toBe(false);
+    // SAFETY: the FormatJS polyfill sets `polyfilled` on the constructor it installs; Intl's own types do not declare it.
     expect((Intl.DisplayNames as { polyfilled?: boolean }).polyfilled).toBe(true);
+    // SAFETY: the FormatJS polyfill sets `polyfilled` on the constructor it installs; Intl's own types do not declare it.
     expect((Intl.PluralRules as { polyfilled?: boolean }).polyfilled).toBe(true);
     expect(new Intl.DisplayNames(["en"], { type: "language" }).of("fr")).toBe("French");
     expect(new Intl.PluralRules("pl").select(2)).toBe("few");

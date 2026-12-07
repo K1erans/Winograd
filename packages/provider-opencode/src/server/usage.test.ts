@@ -520,27 +520,29 @@ describe("openCodeUsageReader", () => {
       if (openCodeUsageReader.kind !== "scan") throw new Error("Expected an OpenCode scan reader");
       const reader = openCodeUsageReader;
 
-      const scan = (maxStaleMs?: number) =>
-        reader
-          .scan({
-            instances: [
-              {
-                instanceId: ProviderInstanceId.make("opencode"),
-                config: undefined,
-                environment: { OPENCODE_DATA_DIR: dir },
-                configured: true,
-              },
-            ],
-            settings: DEFAULT_SERVER_SETTINGS,
-            windowStartMs: 0,
-            retentionCutoffMs: 0,
-            awaitRefresh: true,
-            ...(maxStaleMs === undefined ? {} : { maxStaleMs }),
-          })
+      const scan = (maxStaleMs?: number) => {
+        const input = {
+          instances: [
+            {
+              instanceId: ProviderInstanceId.make("opencode"),
+              config: undefined,
+              environment: { OPENCODE_DATA_DIR: dir },
+              configured: true,
+            },
+          ],
+          settings: DEFAULT_SERVER_SETTINGS,
+          windowStartMs: 0,
+          retentionCutoffMs: 0,
+          awaitRefresh: true,
+        };
+
+        return reader
+          .scan(maxStaleMs === undefined ? input : { ...input, maxStaleMs })
           .pipe(
             Effect.provideService(HostProcess.Environment, {}),
             Effect.provideService(HostProcess.HomeDirectory, dir),
           );
+      };
 
       assert.strictEqual((yield* scan())[0]?.status, "ok");
 
@@ -602,27 +604,34 @@ describe("openCodeUsageReader", () => {
           throw new Error("Expected an OpenCode scan reader");
         const scanReader = openCodeUsageReader;
 
-        const runScan = (dir: string, options?: { windowStartMs?: number; fromMemory?: boolean }) =>
-          scanReader
-            .scan({
-              instances: [
-                {
-                  instanceId: ProviderInstanceId.make("opencode"),
-                  config: undefined,
-                  environment: { OPENCODE_DATA_DIR: dir },
-                  configured: true,
-                },
-              ],
-              settings: DEFAULT_SERVER_SETTINGS,
-              windowStartMs: options?.windowStartMs ?? 0,
-              retentionCutoffMs: 0,
-              awaitRefresh: true,
-              ...(options?.fromMemory === undefined ? {} : { fromMemory: options.fromMemory }),
-            })
+        const runScan = (
+          dir: string,
+          options?: { windowStartMs?: number; fromMemory?: boolean },
+        ) => {
+          const input = {
+            instances: [
+              {
+                instanceId: ProviderInstanceId.make("opencode"),
+                config: undefined,
+                environment: { OPENCODE_DATA_DIR: dir },
+                configured: true,
+              },
+            ],
+            settings: DEFAULT_SERVER_SETTINGS,
+            windowStartMs: options?.windowStartMs ?? 0,
+            retentionCutoffMs: 0,
+            awaitRefresh: true,
+          };
+
+          const fromMemory = options?.fromMemory;
+
+          return scanReader
+            .scan(fromMemory === undefined ? input : { ...input, fromMemory })
             .pipe(
               Effect.provideService(HostProcess.Environment, {}),
               Effect.provideService(HostProcess.HomeDirectory, parentDir),
             );
+        };
 
         // Populate dbSnapshotCache with the nested database while parentDir has no DBs yet.
         const nestedScan = yield* runScan(nestedDir);

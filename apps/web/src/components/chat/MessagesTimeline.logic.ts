@@ -1319,6 +1319,11 @@ interface TurnGroup {
   steerSegments: Array<{ startIndex: number; steer: TimelineEntry }>;
 }
 
+interface TurnGrouping {
+  groupsByRunId: Map<RunId, TurnGroup>;
+  runlessKey: RunId | null;
+}
+
 /**
  * Groups each turn's output under the run it folds with. `foldRunId` picks the
  * entries that take part. Also returns the last prompt's runless key.
@@ -1330,7 +1335,7 @@ function groupTimelineEntriesByTurn(
     runlessKey: RunId | null,
     responseKey: RunId | null,
   ) => RunId | null = timelineEntryFoldRunId,
-): { groupsByRunId: Map<RunId, TurnGroup>; runlessKey: RunId | null } {
+): TurnGrouping {
   const promptIndexByRunId = new Map<RunId, number>();
 
   for (const [index, entry] of timelineEntries.entries()) {
@@ -2675,14 +2680,15 @@ export function deriveMessagesTimelineRows(
               ? summarizeToolGroup(visibleGroupedEntries, resolve).summary
               : singleToolCallLabel(singleEntry, resolve);
 
-          nextRows.push({
-            kind: "work",
+          const workRow = {
+            kind: "work" as const,
             id: timelineEntry.id,
             createdAt: timelineEntry.createdAt,
             groupedEntries: visibleGroupedEntries,
             isExpandedToolGroup: false,
-            ...(displayLabel === undefined ? {} : { displayLabel }),
-          });
+          };
+
+          nextRows.push(displayLabel === undefined ? workRow : { ...workRow, displayLabel });
         } else {
           const groupId = workGroupId(timelineEntry.id);
           const expanded = input.expandedWorkGroupIds?.has(groupId) ?? false;

@@ -12,6 +12,7 @@ import {
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
+import * as Predicate from "effect/Predicate";
 import { msg, plural, part } from "gt-i18n";
 import { useState } from "react";
 import { useNavigation, useRoute } from "nitro-ui-navigation";
@@ -91,7 +92,7 @@ export function ProjectsScreen() {
 }
 
 function failureText(result: AtomCommandResult<unknown, unknown>): string | null {
-  if (result._tag === "Success") return null;
+  if (Predicate.isTagged(result, "Success")) return null;
   const failure = squashAtomCommandFailure(result);
 
   return failure instanceof Error
@@ -100,6 +101,7 @@ function failureText(result: AtomCommandResult<unknown, unknown>): string | null
 }
 
 export function ProjectScreen() {
+  // SAFETY: ProjectScreen is mounted only as the "Project" route in SettingsTab, and every push to it supplies { groupKey }.
   const { groupKey } = useRoute().params as SettingsRoutes["Project"];
   const m = useMessages();
   const group = useAtomValue(projectGroupsAtom).find((entry) => entry.key === groupKey);

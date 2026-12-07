@@ -47,6 +47,7 @@ import {
 } from "@t3tools/contracts";
 import { resolvePastedPath } from "@t3tools/shared/path";
 import * as Cause from "effect/Cause";
+import * as Predicate from "effect/Predicate";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { type Ref, useRef, useState } from "react";
@@ -165,6 +166,7 @@ function EnvironmentChoices(props: {
 export function AddProjectScreen() {
   const m = useMessages();
   const navigation = useNavigation<AnyStack>();
+  // SAFETY: addProjectScreens registers this component as the AddProject screen, so the route's params are AddProjectRoutes["AddProject"], which is optional and read here with `?.`.
   const params = useRoute().params as AddProjectRoutes["AddProject"];
   const environments = useAtomValue(addProjectEnvironmentsAtom);
   const [chosen, setChosen] = useState(params?.environmentId ?? null);
@@ -277,7 +279,7 @@ export function AddProjectScreen() {
           })}
         </GroupedSection>
       )}
-      {discovery.waiting || (discovery._tag === "Initial" && connected) ? (
+      {discovery.waiting || (Predicate.isTagged(discovery, "Initial") && connected) ? (
         <View key="discovering" layout={{ alignItems: "center" }}>
           <ActivityIndicator />
         </View>
@@ -290,6 +292,7 @@ export function AddProjectScreen() {
 export function AddProjectRepositoryScreen() {
   const m = useMessages();
   const navigation = useNavigation<AnyStack>();
+  // SAFETY: addProjectScreens registers this component as the AddProjectRepository screen, so the route's params are AddProjectRoutes["AddProjectRepository"].
   const params = useRoute().params as AddProjectRoutes["AddProjectRepository"];
   const environment = useEnvironmentFromParam(params.environmentId);
   const source = parseAddProjectRemoteSource(params.source);
@@ -337,7 +340,7 @@ export function AddProjectRepositoryScreen() {
 
     setSubmitting(false);
 
-    if (result._tag === "Failure") {
+    if (Predicate.isTagged(result, "Failure")) {
       setError(failureMessage(result));
 
       return;
@@ -435,7 +438,7 @@ function usePathInput(environment: AddProjectEnvironment | null, cloneDirectoryP
       { reportFailure: false },
     );
 
-    return home._tag === "Success"
+    return Predicate.isTagged(home, "Success")
       ? `${home.value.parentPath.replace(/[\\/]+$/, "")}${value.slice(1)}`
       : value;
   };
@@ -475,15 +478,14 @@ function FolderBrowser(props: {
     pinnedMatches ? "" : browsePath.filterQuery,
   );
 
-  const failure =
-    browseResult._tag === "Failure"
-      ? isMissingCloneParentBrowseFailure({
-          cloning: pinned !== "",
-          failure: Cause.squash(browseResult.cause),
-        })
-        ? { missing: true, text: m(msg("This folder does not exist yet. Cloning creates it.")) }
-        : { missing: false, text: formatQueryError(browseResult.cause) }
-      : null;
+  const failure = Predicate.isTagged(browseResult, "Failure")
+    ? isMissingCloneParentBrowseFailure({
+        cloning: pinned !== "",
+        failure: Cause.squash(browseResult.cause),
+      })
+      ? { missing: true, text: m(msg("This folder does not exist yet. Cloning creates it.")) }
+      : { missing: false, text: formatQueryError(browseResult.cause) }
+    : null;
 
   const open = (name: string) => {
     const next = pinned
@@ -527,7 +529,7 @@ function FolderBrowser(props: {
           {failure.text}
         </Text>
       )}
-      {access.isPending || browseResult._tag === "Initial" ? (
+      {access.isPending || Predicate.isTagged(browseResult, "Initial") ? (
         <View key="loading" layout={{ alignItems: "center", padding: 18 }}>
           <ActivityIndicator />
         </View>
@@ -627,7 +629,7 @@ function LocalFolderScreen(props: {
 
       setSubmitting(false);
 
-      if (result._tag === "Failure") {
+      if (Predicate.isTagged(result, "Failure")) {
         setError(failureMessage(result));
       } else if (focused) {
         navigation.goBack();
@@ -660,7 +662,7 @@ function LocalFolderScreen(props: {
       { reportFailure: false },
     );
 
-    if (result._tag === "Failure") {
+    if (Predicate.isTagged(result, "Failure")) {
       setSubmitting(false);
       setError(failureMessage(result));
 
@@ -739,6 +741,7 @@ function LocalFolderScreen(props: {
 
 /** apps/mobile's AddProjectLocal: a folder on the host, typed or browsed. */
 export function AddProjectLocalScreen() {
+  // SAFETY: addProjectScreens registers this component as the AddProjectLocal screen, so the route's params are AddProjectRoutes["AddProjectLocal"].
   const params = useRoute().params as AddProjectRoutes["AddProjectLocal"];
 
   return <LocalFolderScreen environmentId={params.environmentId} />;
@@ -746,6 +749,7 @@ export function AddProjectLocalScreen() {
 
 /** apps/mobile's ThreadWorkspaceFolderRoute: picks a replacement folder for a missing workspace. */
 export function ThreadWorkspaceFolderScreen() {
+  // SAFETY: detailScreens registers this component as the ThreadWorkspaceFolder screen, so the route's params are DetailRoutes["ThreadWorkspaceFolder"].
   const params = useRoute().params as WorkspaceFolderTarget;
 
   return <LocalFolderScreen environmentId={params.environmentId} workspace={params} />;
@@ -756,6 +760,7 @@ export function AddProjectDestinationScreen() {
   const theme = useTheme();
   const m = useMessages();
   const navigation = useNavigation<AnyStack>();
+  // SAFETY: addProjectScreens registers this component as the AddProjectDestination screen, so the route's params are AddProjectRoutes["AddProjectDestination"].
   const params = useRoute().params as AddProjectRoutes["AddProjectDestination"];
   const environment = useEnvironmentFromParam(params.environmentId);
 
@@ -835,22 +840,26 @@ export function AddProjectDestinationScreen() {
     const finishHandoff = async (projectId: ProjectId) => {
       if (!handoff) return;
 
+      const handoffInput = {
+        threadId: handoff.threadId,
+        environmentId: environment.environmentId,
+        projectId,
+      };
+
       const result = await runAtomCommand(
         appAtomRegistry,
         threadHandoffEnvironment.start,
         {
           environmentId: handoff.environmentId,
-          input: {
-            threadId: handoff.threadId,
-            environmentId: environment.environmentId,
-            projectId,
-            ...(handoff.turnItemId === undefined ? {} : { turnItemId: handoff.turnItemId }),
-          },
+          input:
+            handoff.turnItemId === undefined
+              ? handoffInput
+              : { ...handoffInput, turnItemId: handoff.turnItemId },
         },
         { reportFailure: false },
       );
 
-      if (result._tag === "Failure") {
+      if (Predicate.isTagged(result, "Failure")) {
         setError(failureMessage(result));
       } else {
         navigation.goBack();
@@ -914,7 +923,7 @@ export function AddProjectDestinationScreen() {
       { reportFailure: false },
     );
 
-    if (started._tag === "Failure") {
+    if (Predicate.isTagged(started, "Failure")) {
       setSubmitting(false);
       setError(failureMessage(started));
 
@@ -949,11 +958,12 @@ export function AddProjectDestinationScreen() {
       return;
     }
 
-    openNewChatOnProject(navigation, {
-      environmentId: environment.environmentId,
-      projectId,
-      ...(params.prompt ? { prompt: params.prompt } : {}),
-    });
+    const newChatTarget = { environmentId: environment.environmentId, projectId };
+
+    openNewChatOnProject(
+      navigation,
+      params.prompt ? { ...newChatTarget, prompt: params.prompt } : newChatTarget,
+    );
   };
 
   return (
@@ -1013,6 +1023,7 @@ export function AddProjectNewScreen() {
   const theme = useTheme();
   const m = useMessages();
   const navigation = useNavigation<AnyStack>();
+  // SAFETY: addProjectScreens registers this component as the AddProjectNew screen, so the route's params are AddProjectRoutes["AddProjectNew"], which is optional and read here with `?.`.
   const params = useRoute().params as AddProjectRoutes["AddProjectNew"];
 
   const environments = useAtomValue(addProjectEnvironmentsAtom).filter(
@@ -1064,7 +1075,7 @@ export function AddProjectNewScreen() {
       { reportFailure: false },
     );
 
-    if (result._tag === "Failure") {
+    if (Predicate.isTagged(result, "Failure")) {
       submittingRef.current = false;
       setSubmitting(false);
       setError(failureMessage(result));
@@ -1093,7 +1104,7 @@ export function AddProjectNewScreen() {
         },
         { reportFailure: false },
       ).then((published) => {
-        if (published._tag === "Failure") {
+        if (Predicate.isTagged(published, "Failure")) {
           alert(
             mNow(
               msg`Could not create the ${{ provider: publishTarget.definition.label }} repository`,

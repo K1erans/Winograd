@@ -7,6 +7,7 @@ import {
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
+import * as Predicate from "effect/Predicate";
 import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { useEffect, useRef, useState, type RefObject } from "react";
@@ -48,6 +49,7 @@ export interface DevicePreviewInspectorProps {
 /** apps/mobile's DevicePreviewRouteScreen: live iOS Simulator / Android Emulator stream with shake-to-toggle controls. */
 export function DevicePreviewScreen(props?: { readonly inspector?: DevicePreviewInspectorProps }) {
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  // SAFETY: detailScreens registers this component as the ThreadDevicePreview screen, so its route params are that route's; when rendered as an inspector the params are never read because every access is guarded by `inspector`.
   const routeParams = useRoute().params as DetailRoutes["ThreadDevicePreview"];
   const inspector = props?.inspector;
   const environmentId = inspector?.environmentId ?? routeParams.environmentId;
@@ -72,8 +74,9 @@ export function DevicePreviewScreen(props?: { readonly inspector?: DevicePreview
   const refreshState = useAtomRefresh(stateAtom);
   const stateData = AsyncResult.getOrElse(stateResult, () => null);
 
-  const stateError =
-    stateResult._tag === "Failure" ? String(Cause.squash(stateResult.cause)) : null;
+  const stateError = Predicate.isTagged(stateResult, "Failure")
+    ? String(Cause.squash(stateResult.cause))
+    : null;
 
   const previews = threadDevicePreviews(stateData, threadId);
   const preview = selectedThreadDevicePreview(previews, selectedKey);
@@ -124,7 +127,7 @@ export function DevicePreviewScreen(props?: { readonly inspector?: DevicePreview
       { reportFailure: false },
     ).finally(() => setShuttingDown(false));
 
-    if (result._tag === "Failure") {
+    if (Predicate.isTagged(result, "Failure")) {
       alert(mNow(msg("Could not shut down device")), String(Cause.squash(result.cause)));
     }
   };

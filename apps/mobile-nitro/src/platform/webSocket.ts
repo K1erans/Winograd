@@ -1,11 +1,12 @@
 import { T3WebSocket } from "app-t3platform";
 import * as Layer from "effect/Layer";
+import * as Predicate from "effect/Predicate";
 import * as Socket from "effect/socket/Socket";
 import { ORCHESTRATION_V2_WS_METHODS } from "@t3tools/contracts";
 import { WebSocket as NitroWebSocket } from "nitro-networking";
 import { markStartupPhase, startupTraceIsActive } from "./startupTrace.ts";
 
-import { makeConstructor, type NativeSocket } from "./webSocketConnection.ts";
+import { nativeWebSocketConstructor, type NativeSocket } from "./webSocketConnection.ts";
 
 function openHeaderSocket(url: string, headers: Readonly<Record<string, string>>): NativeSocket {
   const socket = new T3WebSocket(url, { ...headers });
@@ -36,7 +37,7 @@ function openHeaderSocket(url: string, headers: Readonly<Record<string, string>>
   };
 }
 
-const openSocket = makeConstructor((url, headers) =>
+const openSocket = nativeWebSocketConstructor((url, headers) =>
   headers !== undefined && Object.keys(headers).length > 0
     ? openHeaderSocket(url, headers)
     : new NitroWebSocket(url),
@@ -62,7 +63,7 @@ export const layer: Layer.Layer<Socket.WebSocketConstructor> = Layer.succeed(
 
       if (!startupTraceIsActive()) {
         socket.send = send;
-      } else if (typeof data === "string" && data.includes(shellRequestTag)) {
+      } else if (Predicate.isString(data) && data.includes(shellRequestTag)) {
         socket.send = send;
         markStartupPhase(`WebSocket shell subscription sent #${socketId}`);
       }

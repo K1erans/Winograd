@@ -90,7 +90,7 @@ import * as PortScanner from "../preview/PortScanner.ts";
 import * as NativeTelemetryClient from "../resourceTelemetry/NativeTelemetryClient.ts";
 import { terminalOutputStream } from "./OutputProtocol.ts";
 import * as PtyAdapter from "@t3tools/shared/PtyAdapter";
-import { Predicate } from "effect";
+import { Match, Predicate } from "effect";
 
 export {
   TerminalCwdError,
@@ -2165,10 +2165,14 @@ export const resolveProviderInstanceTerminalEnvironment = Effect.fn(
       Object.entries(resolved).filter((entry): entry is [string, string] => entry[1] !== undefined),
     ),
     unset: (instance.environment ?? []).flatMap((variable) =>
-      typeof variable.value === "string" ? [] : [variable.name],
+      Predicate.isString(variable.value) ? [] : [variable.name],
     ),
   } satisfies ProviderInstanceTerminalEnvironment;
 });
+
+interface TerminalWriteHold {
+  release?: (written: boolean) => void;
+}
 
 /** @public */
 export const make = Effect.fn("TerminalManager.make")(function* (
@@ -2455,7 +2459,11 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
 
   // A terminal nobody reads raw yet keeps this many bytes of an input line and drops the rest
   // (Linux N_TTY, MAX_CANON elsewhere), so a longer command typed into a starting shell is cut.
-  const canonicalLineBytes = platform === "win32" ? undefined : platform === "linux" ? 4095 : 1023;
+  const canonicalLineBytes = Match.value(platform).pipe(
+    Match.when("win32", () => undefined),
+    Match.when("linux", () => 4095),
+    Match.orElse(() => 1023),
+  );
 
   const exceedsCanonicalLine = (data: string) =>
     canonicalLineBytes !== undefined &&
@@ -4654,7 +4662,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
   const writeInput = Effect.fnUntraced(function* (
     input: TerminalWriteInput,
     viewerId: string | undefined,
-    hold: { release?: (written: boolean) => void },
+    hold: TerminalWriteHold,
     canWrite: Effect.Effect<boolean> | undefined,
   ) {
     const terminalId = input.terminalId;
@@ -4898,7 +4906,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     viewerId?: string,
     canWrite?: Effect.Effect<boolean>,
   ) {
-    const hold: { release?: (written: boolean) => void } = {};
+    const hold: TerminalWriteHold = {};
 
     // A held line lets later input through only once it is written or has failed.
     return yield* writeInput(input, viewerId, hold, canWrite).pipe(

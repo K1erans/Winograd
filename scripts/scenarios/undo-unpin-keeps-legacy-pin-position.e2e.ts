@@ -15,7 +15,7 @@ test(
     const startThread = (title: string) => {
       const input = { project, title, messages: ["Start"] };
 
-      return t3.thread({ ...input, model: "default" }).catch((error: unknown) => {
+      return t3.thread({ ...input, model: "default" }).catch((error) => {
         if (!String(error).includes("Model default is not advertised by provider devReplay.")) {
           throw error;
         }

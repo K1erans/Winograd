@@ -6,6 +6,7 @@ import {
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import { Predicate } from "effect";
 import { msg } from "gt-react";
 import { useEffect } from "react";
 
@@ -212,7 +213,7 @@ const fileSaveSessions = createFileSaveSessions({
     confirmProjectFileQueryData(environmentId, cwd, relativePath, contents),
   reportFailure: (_target, result, onDismissed) => {
     const reason =
-      result._tag === "Failure" && !isAtomCommandInterrupted(result)
+      Predicate.isTagged(result, "Failure") && !isAtomCommandInterrupted(result)
         ? thrownErrorMessage(squashAtomCommandFailure(result), m)
         : null;
 

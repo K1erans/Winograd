@@ -33,14 +33,14 @@ export function compactFrame(line: string): string {
 }
 
 export function createStartupCrashRecord(
-  error: unknown,
+  cause: unknown,
   componentStack?: string,
   now = Date.now(),
 ): StartupCrashRecord {
   const description =
-    error instanceof Error ? `${error.name}: ${error.message}`.trim() : String(error);
+    cause instanceof Error ? `${cause.name}: ${cause.message}`.trim() : String(cause);
 
-  const rawStack = [error instanceof Error ? (error.stack ?? "") : "", componentStack ?? ""]
+  const rawStack = [cause instanceof Error ? (cause.stack ?? "") : "", componentStack ?? ""]
     .filter((part) => part.trim().length > 0)
     .join("\n");
 

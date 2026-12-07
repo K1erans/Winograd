@@ -1,3 +1,5 @@
+import { flow, Option, Predicate, Schema } from "effect";
+
 import {
   BUILT_IN_THEMES,
   T3_CHAT_THEME,
@@ -26,6 +28,8 @@ export type MobileThemeMode = MobileThemeAppearance | "system";
 
 export type MobileThemeIds = Readonly<Record<MobileThemeAppearance, MobileThemeId>>;
 
+// SAFETY: BUILT_IN_THEMES holds only the t3-chat, grove, ocean, ember and iris palettes, whose ids
+// are BUILT_IN_THEME_IDS and so members of MOBILE_THEME_IDS; `ThemeDefinition.id` is just typed string.
 export const MOBILE_THEME_OPTIONS: ReadonlyArray<{
   readonly id: MobileThemeId;
   readonly label: string;
@@ -39,15 +43,15 @@ export type MobileThemeVariable = keyof ReturnType<typeof createMobileThemeVaria
 
 export type MobileThemeVariables = Readonly<Record<MobileThemeVariable, string>>;
 
-function normalizeMobileThemeId(value: unknown): MobileThemeId {
-  return typeof value === "string" && (MOBILE_THEME_IDS as readonly string[]).includes(value)
-    ? (value as MobileThemeId)
-    : DEFAULT_MOBILE_THEME_ID;
-}
+const normalizeMobileThemeId = flow(
+  Schema.decodeUnknownOption(Schema.Literals(MOBILE_THEME_IDS)),
+  Option.getOrElse((): MobileThemeId => DEFAULT_MOBILE_THEME_ID),
+);
 
-export function normalizeMobileThemeMode(value: unknown): MobileThemeMode {
-  return value === "light" || value === "dark" || value === "system" ? value : "system";
-}
+export const normalizeMobileThemeMode = flow(
+  Schema.decodeUnknownOption(Schema.Literals(["light", "dark", "system"])),
+  Option.getOrElse((): MobileThemeMode => "system"),
+);
 
 export function resolveMobileThemeIds(preferences: {
   readonly themeId?: unknown;
@@ -138,6 +142,8 @@ export function themeColorToNativeColor(value: string): string {
 }
 
 export function nativeColors(colors: ThemeColors): ThemeColors {
+  // SAFETY: `colors` is a complete ThemeColors record and the entries are remapped one to one, each
+  // role key kept and only its string color converted, so every ThemeColorRole is still present.
   return Object.fromEntries(
     Object.entries(colors).map(([role, color]) => [role, themeColorToNativeColor(color)]),
   ) as ThemeColors;
@@ -250,7 +256,7 @@ export function themeColorWithContrast(
 ): string {
   const accentChannels = rgbChannels(accent);
 
-  const surfaceChannels = (typeof surface === "string" ? [surface] : surface)
+  const surfaceChannels = (Predicate.isString(surface) ? [surface] : surface)
     .map(rgbChannels)
     .filter((channels) => channels !== null);
 
@@ -303,7 +309,12 @@ export function themeAccentWithContrast(
   minimum = 4.5,
 ): string {
   const accentChannels = rgbChannels(accent);
-  const surfaceChannels = surfaces.map(rgbChannels).filter((channels) => channels !== null);
+
+  const surfaceChannels = surfaces.flatMap((surface) => {
+    const channels = rgbChannels(surface);
+
+    return channels === null ? [] : [channels];
+  });
 
   const minimumContrast = (channels: readonly [number, number, number]) =>
     Math.min(...surfaceChannels.map((surface) => contrastRatio(channels, surface)));
@@ -554,7 +565,7 @@ export function getMobileThemeVariables(
         : undefined,
   );
 
-  return overrides ? ({ ...baseVariables, ...overrides } as MobileThemeVariables) : baseVariables;
+  return overrides ? { ...baseVariables, ...overrides } : baseVariables;
 }
 
 export function getMobileThemePreviewColors(

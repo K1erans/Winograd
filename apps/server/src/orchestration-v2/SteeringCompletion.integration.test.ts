@@ -599,12 +599,11 @@ const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(function*
     turns: nativeGoals === undefined ? turns : { ...turns, supportsNativeGoals: nativeGoals },
   };
 
-  const adapter: ProviderAdapter.ProviderAdapterV2["Service"] = {
+  const baseAdapter: ProviderAdapter.ProviderAdapterV2["Service"] = {
     instanceId,
     driver,
     getCapabilities: () => Effect.succeed(capabilities),
     planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
-    ...(needsOwnTurn === undefined ? {} : { needsOwnTurn }),
     openSession: (input) =>
       Effect.gen(function* () {
         const now = yield* DateTime.now;
@@ -719,6 +718,9 @@ const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(function*
         };
       }),
   };
+
+  const adapter: ProviderAdapter.ProviderAdapterV2["Service"] =
+    needsOwnTurn === undefined ? baseAdapter : { ...baseAdapter, needsOwnTurn };
 
   const layer = ProviderReplayHarness.layerWithRegistry(
     { name },

@@ -1,3 +1,4 @@
+import { Predicate } from "effect";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
@@ -239,7 +240,7 @@ describe("serializeRenderedMarkdownFragment", () => {
   it("escapes literal block starts across containers without escaping real blocks or verbatim spans", () => {
     const el = (tag: string, ...children: Array<FakeElement | string>) =>
       new FakeElement(tag).append(
-        ...children.map((c) => (typeof c === "string" ? new FakeText(c) : c)),
+        ...children.map((c) => (Predicate.isString(c) ? new FakeText(c) : c)),
       );
 
     const copy = (node: FakeElement) => serializeRenderedMarkdownFragment(asNode(node));
@@ -289,7 +290,7 @@ describe("serializeRenderedMarkdownFragment", () => {
 
     const expectedTable = "| - col | # col |\n| --- | --- |\n| - cell | 1. cell |";
 
-    for (const [node, expected] of [
+    const copyCases: Array<[FakeElement, string]> = [
       [el("DIV", el("H2", "Title", el("BR"), "- x")), "## Title - x"],
       [el("BODY", "- item"), "\\- item"],
       [
@@ -305,13 +306,18 @@ describe("serializeRenderedMarkdownFragment", () => {
       [el("DIV", displayMath, "- after"), "\\[\n- x\n\\]\n\n\\- after"],
       [el("P", "See ", el("CODE", "x"), " - not a list"), "See `x` - not a list"],
       [el("P", "intro", el("BR"), el("BR"), "    - literal"), "intro\n\n    - literal"],
-      ...["#123", "-flag", "1.5", "1234567890. ten", "= foo"].map((s) => [el("DIV", s), s]),
+      ...["#123", "-flag", "1.5", "1234567890. ten", "= foo"].map((s): [FakeElement, string] => [
+        el("DIV", s),
+        s,
+      ]),
       [el("DIV", table), expectedTable],
-    ] as Array<[FakeElement, string]>) {
+    ];
+
+    for (const [node, expected] of copyCases) {
       expect(copy(node)).toBe(expected);
     }
 
-    expect(serializeTableElementToMarkdown(table as unknown as Element)).toBe(expectedTable);
+    expect(serializeTableElementToMarkdown(asElement(table))).toBe(expectedTable);
   });
 
   it("copies a bare web address as shown when its destination is the normalized spelling", () => {
@@ -525,7 +531,7 @@ describe("copying a table as CSV", () => {
       ),
     );
 
-    const { text, html } = serializeTableElementForChat(table as unknown as Element);
+    const { text, html } = serializeTableElementForChat(asElement(table));
 
     const aligned = ["Name  Amount", "----  ------", "Ada    1,200", "東京       5", "```"].join(
       "\n",

@@ -71,6 +71,7 @@ const layerFor = (dispatched: Ref.Ref<ReadonlyArray<CommandId>>, rejectContinuat
 
           return Layer.mock(ThreadManagement.ThreadManagementService)({
             getThreadShell: (threadId) => projections.getThreadShell(threadId).pipe(Effect.orDie),
+            // SAFETY: ThreadImportService discards the dispatch result (the next step is Effect.flatMap(() => ...)), so the empty object is never read.
             dispatch: (command) =>
               Ref.update(dispatched, (seen) => [...seen, command.commandId]).pipe(
                 Effect.andThen(
@@ -85,6 +86,7 @@ const layerFor = (dispatched: Ref.Ref<ReadonlyArray<CommandId>>, rejectContinuat
                     : Effect.succeed({} as never),
                 ),
               ),
+            // SAFETY: ThreadImportService reads only `runs[].id` and `runs[].userMessageId` from the records, and both are supplied here.
             getThreadRecords: (threadId) =>
               Effect.succeed({
                 runs: [

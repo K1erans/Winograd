@@ -10,7 +10,9 @@ import * as HttpServer from "effect/http/HttpServer";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Predicate from "effect/Predicate";
 
 import * as VcsProcess from "../../vcs/VcsProcess.ts";
 import * as HandoffGit from "./HandoffGit.ts";
@@ -130,7 +132,7 @@ const serveGitRoot = (root: string) =>
 
       const bytes = yield* fileSystem.readFile(target).pipe(Effect.option);
 
-      return bytes._tag === "None"
+      return Option.isNone(bytes)
         ? HttpServerResponse.empty({ status: 404 })
         : HttpServerResponse.uint8Array(bytes.value, { status: 200 });
     });
@@ -143,7 +145,8 @@ const serveGitRoot = (root: string) =>
 
     const address = Context.get(ctx, HttpServer.HttpServer).address;
 
-    if (address._tag === "UnixPathAddress") return yield* Effect.die("expected a TCP address");
+    if (Predicate.isTagged(address, "UnixPathAddress"))
+      return yield* Effect.die("expected a TCP address");
 
     return `http://127.0.0.1:${address.port}`;
   });

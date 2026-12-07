@@ -948,14 +948,12 @@ const modelItems = (
   const keyPrefix = options?.keyPrefix ?? "model";
   const showProvider = options?.showProvider === true;
 
-  return models.map((option, index) => ({
-    kind: "model" as const,
-    key: `${keyPrefix}:${option.key}`,
-    option,
-    ...(showProvider ? { showProvider: true } : {}),
-    isFirst: index === 0,
-    isLast: index === models.length - 1,
-  }));
+  return models.map((option, index) => {
+    const item = { kind: "model" as const, key: `${keyPrefix}:${option.key}`, option };
+    const edges = { isFirst: index === 0, isLast: index === models.length - 1 };
+
+    return showProvider ? { ...item, showProvider: true, ...edges } : { ...item, ...edges };
+  });
 };
 
 /**

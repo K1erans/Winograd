@@ -103,6 +103,10 @@ describe("resolveEnvironmentMachineKind", () => {
   });
 });
 
+interface CapabilitiesInput {
+  readonly optionDescriptors: ReadonlyArray<{ readonly id: string }>;
+}
+
 describe("model capability profiles", () => {
   const effort = {
     id: "effort",
@@ -114,7 +118,7 @@ describe("model capability profiles", () => {
     ],
   };
 
-  const model = (slug: string, capabilities: unknown) => ({
+  const model = (slug: string, capabilities: CapabilitiesInput | null) => ({
     slug,
     name: slug,
     isCustom: false,

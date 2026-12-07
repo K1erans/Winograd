@@ -6,6 +6,8 @@ import {
   workflowResultLines,
   workflowRunChildren,
 } from "@t3tools/client-runtime/workflows";
+import * as Match from "effect/Match";
+import * as Predicate from "effect/Predicate";
 import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
@@ -33,6 +35,8 @@ export function WorkflowStepScreen() {
   const theme = useTheme();
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  // SAFETY: WorkflowStepScreen is mounted only as the "WorkflowStep" screen of DetailStack
+  // (detailScreens.tsx), so the route's params are always DetailRoutes["WorkflowStep"].
   const params = useRoute().params as DetailRoutes["WorkflowStep"];
   const { environmentId, runId, step } = params;
   const sessionId = useWorkflowSessionId(environmentId);
@@ -56,7 +60,13 @@ export function WorkflowStepScreen() {
   const feed = node === undefined || detail === null ? [] : workflowRunFeedOf(node, detail);
 
   const beat = feed
-    .flatMap((row) => (row.kind === "quick" ? [] : row.kind === "together" ? row.beats : [row]))
+    .flatMap((row) =>
+      Match.value(row).pipe(
+        Match.when({ kind: "quick" }, () => []),
+        Match.when({ kind: "together" }, (together) => together.beats),
+        Match.orElse((single) => [single]),
+      ),
+    )
     .find((candidate) => candidate.name === step);
 
   // A pill of quick steps is opened by its first one, and a step can join a pill once it ends.
@@ -81,12 +91,11 @@ export function WorkflowStepScreen() {
       ),
     });
 
-  const error =
-    detailResult._tag === "Failure"
-      ? workflowQueryError(detailResult.cause, m)
-      : liveResult._tag === "Failure"
-        ? workflowQueryError(liveResult.cause, m)
-        : null;
+  const error = Predicate.isTagged(detailResult, "Failure")
+    ? workflowQueryError(detailResult.cause, m)
+    : Predicate.isTagged(liveResult, "Failure")
+      ? workflowQueryError(liveResult.cause, m)
+      : null;
 
   const thread = beat?.thread == null ? null : threadTarget(beat.thread);
 

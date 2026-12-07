@@ -688,35 +688,27 @@ export function encodeAntigravityUsageCache(cache: AntigravityUsageCache): strin
 const isFiniteNumber = (value: unknown): value is number =>
   Predicate.isNumber(value) && Number.isFinite(value);
 
-export function decodeAntigravityUsageCache(document: unknown): Map<string, CachedDatabase> {
+export function decodeAntigravityUsageCache<D>(document: D): Map<string, CachedDatabase> {
   const databases = new Map<string, CachedDatabase>();
 
-  if (typeof document !== "object" || document === null) return databases;
+  if (!Predicate.isObject(document)) return databases;
 
-  const root = document as {
-    readonly version?: unknown;
-    readonly strings?: unknown;
-    readonly databases?: unknown;
-  };
-
-  const strings = root.strings;
+  const { version, strings, databases: rawDatabases } = document;
 
   if (
-    root.version !== ANTIGRAVITY_CACHE_VERSION ||
+    version !== ANTIGRAVITY_CACHE_VERSION ||
     !Array.isArray(strings) ||
     !strings.every(Predicate.isString) ||
-    typeof root.databases !== "object" ||
-    root.databases === null
+    !Predicate.isObjectOrArray(rawDatabases)
   ) {
     return databases;
   }
 
-  const stringAt = (index: unknown): string | undefined =>
+  const stringAt = <I>(index: I): string | undefined =>
     Predicate.isNumber(index) ? strings[index] : undefined;
 
-  for (const [canonical, raw] of Object.entries(root.databases as Record<string, unknown>)) {
-    if (typeof raw !== "object" || raw === null) continue;
-    const entry = raw as Partial<SerializedDatabaseEntry>;
+  for (const [canonical, entry] of Object.entries(rawDatabases)) {
+    if (!Predicate.isObject(entry)) continue;
 
     if (!Predicate.isString(entry.f)) continue;
 
@@ -768,7 +760,7 @@ export function decodeAntigravityUsageCache(document: unknown): Map<string, Cach
         modelQuality,
         timestampQuality,
         keys,
-      ] = row as readonly unknown[];
+      ] = row;
 
       const model = stringAt(modelIndex);
       const sessionId = stringAt(sessionIndex);
@@ -957,7 +949,7 @@ const resolveCandidates = Effect.fn("readAntigravityUsage.resolveCandidates")(fu
     }
   }
 
-  return files as readonly AntigravityUsageFile[];
+  return files;
 });
 
 function filterFilesBySinceMs(
@@ -1013,6 +1005,8 @@ async function statDatabases(discovered: readonly DiscoveredDb[]): Promise<reado
 
   await Promise.all(Array.from({ length: Math.min(STAT_CONCURRENCY, discovered.length) }, worker));
 
+  // SAFETY: `discovered.entries()` hands every index to exactly one worker, and each worker
+  // assigns that index in either the try or the catch branch, so no slot is left undefined.
   return results as readonly StattedDb[];
 }
 
@@ -1092,10 +1086,11 @@ export const readAntigravityUsageFromCache = Effect.fn("readAntigravityUsageFrom
   }
 
   const files = yield* resolveCandidates(pending);
+  const errors: readonly string[] = [];
 
   return {
     files: filterFilesBySinceMs(files, sinceMs),
-    errors: [] as readonly string[],
+    errors,
     existingDirs,
   };
 });
@@ -1156,10 +1151,7 @@ export const readAntigravityUsage = Effect.fn("readAntigravityUsage")(function* 
           };
         });
       } catch (cause: unknown) {
-        const code =
-          typeof cause === "object" && cause !== null && "code" in cause
-            ? (cause as { readonly code?: unknown }).code
-            : undefined;
+        const code = Predicate.isObjectOrArray(cause) && "code" in cause ? cause.code : undefined;
 
         // If readdir({ withFileTypes: true }) raced with a vanishing child, fall back to a
         // names-only listing so per-entry lstat handles the race without dropping siblings.
@@ -1176,8 +1168,8 @@ export const readAntigravityUsage = Effect.fn("readAntigravityUsage")(function* 
             }));
           } catch (retryCause: unknown) {
             const retryCode =
-              typeof retryCause === "object" && retryCause !== null && "code" in retryCause
-                ? (retryCause as { readonly code?: unknown }).code
+              Predicate.isObjectOrArray(retryCause) && "code" in retryCause
+                ? retryCause.code
                 : undefined;
 
             if (retryCode !== "ENOENT") errors.push(directory);

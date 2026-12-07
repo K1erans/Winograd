@@ -75,8 +75,10 @@ export function createApprovalPromptQueue<P extends { readonly pairingLinkId: st
     });
   };
 
+  const knownIds: ReadonlySet<string> = known;
+
   return {
-    known: known as ReadonlySet<string>,
+    known: knownIds,
     drop(matches: (prompt: P) => boolean) {
       if (showing && matches(showing.prompt)) {
         showing.dropped = true;

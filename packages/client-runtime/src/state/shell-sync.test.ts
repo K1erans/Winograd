@@ -1286,7 +1286,7 @@ describe("environment shell cold start", () => {
           const releaseLoad = yield* Deferred.make<void>();
 
           const client = fakeRpcClient({
-            [ORCHESTRATION_V2_WS_METHODS.subscribeShell]: (input: unknown) =>
+            [ORCHESTRATION_V2_WS_METHODS.subscribeShell]: (input: Parameters<ShellSubscribe>[0]) =>
               Stream.unwrap(
                 Effect.gen(function* () {
                   const events = yield* Queue.unbounded<OrchestrationV2ShellStreamItem>();
@@ -1373,7 +1373,7 @@ describe("environment shell cold start", () => {
 
         // 1. Wrong environmentId on opening session must not publish or cache rows.
         const wrongConfig = yield* Deferred.make<never>();
-        const wrong = yield* makeOpeningHarness(Deferred.await(wrongConfig) as never);
+        const wrong = yield* makeOpeningHarness(Deferred.await(wrongConfig));
         const wrongSub = yield* Queue.take(wrong.subscriptions);
         expect(wrongSub.input).toEqual({ ...FAMILY_FLAGS, requestCompletionMarker: true });
         yield* Queue.offerAll(wrongSub.events, [
@@ -1382,6 +1382,7 @@ describe("environment shell cold start", () => {
         ]);
         yield* TestClock.adjust("1 millis");
         expect((yield* SubscriptionRef.get(wrong.shellState)).snapshot).toEqual(Option.none());
+        // SAFETY: the shell reads only config.environment (environmentId, serverVersion, databaseMigration) and the shell family flags, which FAMILY_CONFIG supplies.
         yield* Deferred.succeed(wrongConfig, {
           ...FAMILY_CONFIG,
           environment: {
@@ -1396,12 +1397,13 @@ describe("environment shell cold start", () => {
         // 2. Descriptor/config mismatch resolved while awaitEarlyLoad is suspended uses live flags.
         const mismatchConfig = yield* Deferred.make<never>();
 
-        const preMismatch = yield* makeOpeningHarness(Deferred.await(mismatchConfig) as never, {
+        const preMismatch = yield* makeOpeningHarness(Deferred.await(mismatchConfig), {
           relay: true,
           holdEarlyLoad: true,
         });
 
         yield* TestClock.adjust("1 millis");
+        // SAFETY: the shell reads only config.environment (environmentId, serverVersion, databaseMigration) and the shell family flags, which FAMILY_CONFIG supplies.
         yield* Deferred.succeed(mismatchConfig, {
           ...FAMILY_CONFIG,
           environment: {
@@ -1430,7 +1432,7 @@ describe("environment shell cold start", () => {
 
         // 3. Descriptor/config mismatch resolved after registration discards stale items and reloads.
         const lateMismatchConfig = yield* Deferred.make<never>();
-        const lateMismatch = yield* makeOpeningHarness(Deferred.await(lateMismatchConfig) as never);
+        const lateMismatch = yield* makeOpeningHarness(Deferred.await(lateMismatchConfig));
         const firstSub = yield* Queue.take(lateMismatch.subscriptions);
         expect(firstSub.input).toEqual({ ...FAMILY_FLAGS, requestCompletionMarker: true });
         yield* Queue.offerAll(firstSub.events, [
@@ -1441,6 +1443,7 @@ describe("environment shell cold start", () => {
         expect((yield* SubscriptionRef.get(lateMismatch.shellState)).snapshot).toEqual(
           Option.none(),
         );
+        // SAFETY: the shell reads only config.environment (environmentId, serverVersion, databaseMigration) and the shell family flags, which FAMILY_CONFIG supplies.
         yield* Deferred.succeed(lateMismatchConfig, {
           ...FAMILY_CONFIG,
           environment: {
@@ -1474,6 +1477,7 @@ describe("environment shell cold start", () => {
         ]);
         yield* TestClock.adjust("1 millis");
         expect((yield* SubscriptionRef.get(cancelled.shellState)).snapshot).toEqual(Option.none());
+        // SAFETY: the shell reads only config.environment (environmentId, serverVersion, databaseMigration) and the shell family flags, which FAMILY_CONFIG supplies.
         yield* SubscriptionRef.set(
           cancelled.openingSession,
           Option.some({
@@ -1528,7 +1532,7 @@ describe("environment shell cold start", () => {
         }>();
 
         const client = fakeRpcClient({
-          [ORCHESTRATION_V2_WS_METHODS.subscribeShell]: (input: unknown) =>
+          [ORCHESTRATION_V2_WS_METHODS.subscribeShell]: (input: Parameters<ShellSubscribe>[0]) =>
             Stream.unwrap(
               Effect.gen(function* () {
                 const events = yield* Queue.unbounded<OrchestrationV2ShellStreamItem>();
@@ -1629,7 +1633,7 @@ describe("environment shell cold start", () => {
         const subscriptions = yield* Queue.unbounded<unknown>();
 
         const client = fakeRpcClient({
-          [ORCHESTRATION_V2_WS_METHODS.subscribeShell]: (input: unknown) =>
+          [ORCHESTRATION_V2_WS_METHODS.subscribeShell]: (input: Parameters<ShellSubscribe>[0]) =>
             Stream.unwrap(
               Effect.gen(function* () {
                 attempt += 1;
@@ -1725,7 +1729,7 @@ describe("environment shell cold start", () => {
         const subscriptions = yield* Queue.unbounded<unknown>();
 
         const client = fakeRpcClient({
-          [ORCHESTRATION_V2_WS_METHODS.subscribeShell]: (input: unknown) =>
+          [ORCHESTRATION_V2_WS_METHODS.subscribeShell]: (input: Parameters<ShellSubscribe>[0]) =>
             Stream.unwrap(
               Queue.offer(subscriptions, input).pipe(Effect.as(Stream.fromQueue(events))),
             ),
@@ -1744,6 +1748,7 @@ describe("environment shell cold start", () => {
           Option.some(relayPrepared),
         );
 
+        // SAFETY: the shell reads only config.environment (environmentId, serverVersion, databaseMigration) and the shell family flags, which FAMILY_CONFIG supplies.
         const promotedSession: RpcSession.RpcSession = {
           ...session(client),
           initialConfig: Effect.succeed({

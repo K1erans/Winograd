@@ -1,6 +1,7 @@
 import { OrchestratorMcpFailure } from "@t3tools/contracts";
 import { OrchestratorToolkit } from "./tools.ts";
 import * as Effect from "effect/Effect";
+import * as Match from "effect/Match";
 
 import * as PeerForwarding from "../../../peer/PeerForwarding.ts";
 import * as PeerLinkRequests from "../../../peer/PeerLinkRequests.ts";
@@ -83,12 +84,11 @@ const handlers = {
           Effect.mapError(
             (cause) =>
               new OrchestratorMcpFailure({
-                code:
-                  cause.reason === "unmatched"
-                    ? "task_not_found"
-                    : cause.reason === "unsupported"
-                      ? "invalid_request"
-                      : "orchestration_error",
+                code: Match.value(cause.reason).pipe(
+                  Match.when("unmatched", () => "task_not_found" as const),
+                  Match.when("unsupported", () => "invalid_request" as const),
+                  Match.orElse(() => "orchestration_error" as const),
+                ),
                 message: cause.message,
               }),
           ),
@@ -239,12 +239,11 @@ const handlers = {
             Effect.mapError(
               (error) =>
                 new OrchestratorMcpFailure({
-                  code:
-                    error.reason === "not_found"
-                      ? "thread_not_found"
-                      : error.reason === "refused"
-                        ? "invalid_request"
-                        : "orchestration_error",
+                  code: Match.value(error.reason).pipe(
+                    Match.when("not_found", () => "thread_not_found" as const),
+                    Match.when("refused", () => "invalid_request" as const),
+                    Match.orElse(() => "orchestration_error" as const),
+                  ),
                   message: error.message,
                 }),
             ),

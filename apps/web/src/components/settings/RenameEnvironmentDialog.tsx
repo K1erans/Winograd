@@ -4,6 +4,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts";
+import { Predicate } from "effect";
 import { useRef, useState } from "react";
 import { T, useGT } from "gt-react";
 
@@ -47,7 +48,7 @@ function RenameEnvironmentForm({
     const result = await setEnvironmentLabel({ environmentId, label });
     setSaving(false);
 
-    if (result._tag === "Success") {
+    if (Predicate.isTagged(result, "Success")) {
       onDone();
 
       return;

@@ -201,12 +201,12 @@ const resolveGithubReleaseAssets = Effect.fn("cloud.pinned_runtime.resolve_githu
         Effect.mapError(
           (cause) =>
             new PinnedRuntimeInstallError({
-              step:
-                cause._tag === "TimeoutError"
-                  ? "listing t3 releases (timed out)"
-                  : "listing t3 releases",
+              step: Predicate.isTagged(cause, "TimeoutError")
+                ? "listing t3 releases (timed out)"
+                : "listing t3 releases",
               httpStatus:
-                HttpClientError.isHttpClientError(cause) && cause.reason._tag === "StatusCodeError"
+                HttpClientError.isHttpClientError(cause) &&
+                Predicate.isTagged(cause.reason, "StatusCodeError")
                   ? cause.reason.response.status
                   : undefined,
               downloadHost: URL.parse(
@@ -393,11 +393,12 @@ const fetchNamedReleaseAsset = Effect.fn("cloud.pinned_runtime.fetch_named_relea
         });
       }
 
-      const headers: Record<string, string> = { Accept: "application/octet-stream" };
+      const baseHeaders = { Accept: "application/octet-stream" };
 
-      if (input.githubToken !== undefined && URL.parse(assetUrl)?.origin === GITHUB_API_ORIGIN) {
-        headers["Authorization"] = `Bearer ${input.githubToken}`;
-      }
+      const headers =
+        input.githubToken !== undefined && URL.parse(assetUrl)?.origin === GITHUB_API_ORIGIN
+          ? { ...baseHeaders, Authorization: `Bearer ${input.githubToken}` }
+          : baseHeaders;
 
       return yield* fetchReleaseAsset(
         input.httpClient,

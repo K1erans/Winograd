@@ -39,7 +39,7 @@ export const reviewCommentSelectionAtom = Atom.make(EMPTY_REVIEW_COMMENT_SELECTI
 
 /** A pending comment as the diff draws it under its lines. */
 export function inlineReviewComment({ record }: PendingReviewComment): ReviewInlineComment {
-  return {
+  const comment: ReviewInlineComment = {
     id: record.contextId,
     sectionId: record.sectionId,
     sectionTitle: record.sectionTitle,
@@ -49,6 +49,9 @@ export function inlineReviewComment({ record }: PendingReviewComment): ReviewInl
     rangeLabel: record.rangeLabel,
     text: record.text,
     diff: record.diff,
-    ...(record.fenceLanguage === undefined ? {} : { fenceLanguage: record.fenceLanguage }),
   };
+
+  return record.fenceLanguage === undefined
+    ? comment
+    : { ...comment, fenceLanguage: record.fenceLanguage };
 }

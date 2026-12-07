@@ -9,6 +9,7 @@ import {
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import * as Environment from "../../../environment/ServerEnvironment.ts";
 import * as HostResources from "../../../resourceTelemetry/HostResources.ts";
 import * as ThreadCommandExecutor from "../../../orchestration-v2/ThreadCommandExecutor.ts";
@@ -57,38 +58,44 @@ function mcpServersView(servers: { readonly [name: string]: McpServerEntry }) {
       ]),
     );
 
+  const serverView = (enabled: boolean, transport: McpServerEntry["transport"]) => {
+    if (transport === undefined) return { enabled };
+
+    if (transport.type === "stdio") {
+      return {
+        enabled,
+        command: transport.command,
+        args: transport.args,
+        env: values(transport.env),
+      };
+    }
+
+    const remote = { enabled, url: transport.url, headers: values(transport.headers) };
+    const { oauth } = transport;
+
+    if (oauth === undefined) return remote;
+
+    const { clientId, clientSecret } = oauth;
+
+    return {
+      ...remote,
+      oauth:
+        clientSecret === undefined
+          ? { clientId }
+          : {
+              clientId,
+              clientSecret: clientSecret.sensitive
+                ? { stored: clientSecret.value !== "" }
+                : clientSecret.value,
+            },
+    };
+  };
+
   return {
     servers: Object.fromEntries(
       Object.entries(servers).map(([name, { enabled, transport }]) => [
         name,
-        transport === undefined
-          ? { enabled }
-          : transport.type === "stdio"
-            ? {
-                enabled,
-                command: transport.command,
-                args: transport.args,
-                env: values(transport.env),
-              }
-            : {
-                enabled,
-                url: transport.url,
-                headers: values(transport.headers),
-                ...(transport.oauth === undefined
-                  ? {}
-                  : {
-                      oauth: {
-                        clientId: transport.oauth.clientId,
-                        ...(transport.oauth.clientSecret === undefined
-                          ? {}
-                          : {
-                              clientSecret: transport.oauth.clientSecret.sensitive
-                                ? { stored: transport.oauth.clientSecret.value !== "" }
-                                : transport.oauth.clientSecret.value,
-                            }),
-                      },
-                    }),
-              },
+        serverView(enabled, transport),
       ]),
     ),
   };
@@ -151,7 +158,7 @@ const mcpServerConfig = Effect.fn("EnvironmentToolkit.mcpServerConfig")(function
 
   // Checked before any secretRef is used: each one is good for a single save.
   for (const [name, value] of entries) {
-    if (typeof value === "string") continue;
+    if (Predicate.isString(value)) continue;
 
     if ("stored" in value && !stored.has(name)) {
       return yield* invalid(`No secret is stored for ${name}.`);
@@ -169,7 +176,7 @@ const mcpServerConfig = Effect.fn("EnvironmentToolkit.mcpServerConfig")(function
     transport.oauth?.clientSecret?.sensitive === true &&
     transport.oauth.clientSecret.value !== "";
 
-  if (oauthSecret !== undefined && typeof oauthSecret !== "string") {
+  if (oauthSecret !== undefined && !Predicate.isString(oauthSecret)) {
     if ("stored" in oauthSecret && !storedOAuthSecret) {
       return yield* invalid("No OAuth client secret is stored for this server.");
     }
@@ -184,7 +191,7 @@ const mcpServerConfig = Effect.fn("EnvironmentToolkit.mcpServerConfig")(function
   const variables = yield* Effect.forEach(
     entries,
     ([name, value]): Effect.Effect<McpServerVariable, OrchestratorMcpFailure> =>
-      typeof value === "string"
+      Predicate.isString(value)
         ? Effect.succeed({ name, value, sensitive: false })
         : "stored" in value
           ? Effect.succeed({ name, value: "", sensitive: true, valueRedacted: true })
@@ -201,7 +208,7 @@ const mcpServerConfig = Effect.fn("EnvironmentToolkit.mcpServerConfig")(function
   const clientSecret =
     oauthSecret === undefined
       ? undefined
-      : typeof oauthSecret === "string"
+      : Predicate.isString(oauthSecret)
         ? { value: oauthSecret, sensitive: false }
         : "stored" in oauthSecret
           ? { value: "", sensitive: true, valueRedacted: true }
@@ -219,10 +226,10 @@ const mcpServerConfig = Effect.fn("EnvironmentToolkit.mcpServerConfig")(function
     server.oauth === undefined
       ? {}
       : {
-          oauth: {
-            clientId: server.oauth.clientId,
-            ...(clientSecret === undefined ? {} : { clientSecret }),
-          },
+          oauth:
+            clientSecret === undefined
+              ? { clientId: server.oauth.clientId }
+              : { clientId: server.oauth.clientId, clientSecret },
         };
 
   return {
@@ -401,7 +408,7 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
           .saveServer({ threadId: scope.thread?.threadId, name, config })
           .pipe(
             Effect.mapError((error) =>
-              error._tag === "ProviderMcpSignInError"
+              Predicate.isTagged(error, "ProviderMcpSignInError")
                 ? new OrchestratorMcpFailure({ code: "orchestration_error", message: error.detail })
                 : unavailable(),
             ),

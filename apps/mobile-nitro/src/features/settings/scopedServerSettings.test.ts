@@ -20,9 +20,9 @@ import {
 } from "./scopedServerSettings.ts";
 
 function makeConfig(overrides: Partial<ServerSettings> = {}): ServerConfig {
+  // SAFETY: the fixture is a partial ServerConfig; the planners under test read only `settings` (set here) and the optional `managedPolicy` (absent), never `providers` or the other fields.
   return {
     settings: { ...DEFAULT_SERVER_SETTINGS, ...overrides },
-    providers: [],
     environment: {
       environmentId: EnvironmentId.make("env-a"),
       label: "Mac",
@@ -30,7 +30,7 @@ function makeConfig(overrides: Partial<ServerSettings> = {}): ServerConfig {
       platform: { os: "darwin", arch: "arm64" },
       capabilities: {},
     },
-  } as unknown as ServerConfig;
+  } as ServerConfig;
 }
 
 describe("scopedServerSettings", () => {

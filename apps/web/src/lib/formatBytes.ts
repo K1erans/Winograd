@@ -19,7 +19,12 @@ function formatFixed(value: number, digits: number): string {
   return format.format(value);
 }
 
-function roundScaled(value: number): { readonly rounded: number; readonly digits: number } {
+interface ScaledBytes {
+  readonly rounded: number;
+  readonly digits: number;
+}
+
+function roundScaled(value: number): ScaledBytes {
   const twoDecimals = Number(value.toFixed(2));
 
   if (twoDecimals < 10) return { rounded: twoDecimals, digits: 2 };

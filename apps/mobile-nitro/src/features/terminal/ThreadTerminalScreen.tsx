@@ -7,10 +7,13 @@ import {
   DEFAULT_TERMINAL_ID,
   type EnvironmentId,
   sessionGrantsScope,
+  type TerminalAttachInput,
   type TerminalWriteInput,
   type ThreadId,
 } from "@t3tools/contracts";
+import * as Predicate from "effect/Predicate";
 import { AsyncResult } from "effect/reactivity";
+import type * as Types from "effect/Types";
 import { msg } from "gt-i18n";
 import { useMemo, useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
@@ -120,7 +123,7 @@ function pickRunningTerminalSessionForBootstrap(
 function useTerminalAccess(environmentId: EnvironmentId) {
   const result = useAtomValue(environmentSession.sessionStateAtom(environmentId));
   const session = AsyncResult.getOrElse(result, () => null);
-  const failed = result._tag === "Failure";
+  const failed = Predicate.isTagged(result, "Failure");
   const isAuthenticated = !failed && session?.authenticated === true;
 
   return {
@@ -165,6 +168,7 @@ export interface ThreadTerminalInspectorProps {
 export function ThreadTerminalScreen(props?: {
   readonly inspector?: ThreadTerminalInspectorProps;
 }) {
+  // SAFETY: detailScreens registers this component as the ThreadTerminal screen, so its route params are that route's; when rendered as an inspector the params are never read because every access is guarded by `inspector`.
   const routeParams = useRoute().params as DetailRoutes["ThreadTerminal"];
   const inspector = props?.inspector;
   const environmentId = inspector?.environmentId ?? routeParams.environmentId;
@@ -347,30 +351,34 @@ function ThreadTerminal(props: {
         : null,
   });
 
-  const terminalAttachInput = useMemo(
-    () =>
-      launchLocation !== null && isEnvironmentReady
-        ? {
-            threadId,
-            terminalId,
-            cwd: launchLocation.cwd,
-            worktreePath: launchLocation.worktreePath,
-            cols: initialAttachGridSize.cols,
-            rows: initialAttachGridSize.rows,
-            ...(pendingLaunch?.env ? { env: pendingLaunch.env } : {}),
-            ...(pendingLaunch ? { stopOnSettle: pendingLaunch.stopOnSettle ?? false } : {}),
-            ...(pendingLaunch ? { restartIfNotRunning: true } : {}),
-          }
-        : null,
-    [
-      initialAttachGridSize,
-      isEnvironmentReady,
-      launchLocation,
-      pendingLaunch,
+  const terminalAttachInput = useMemo(() => {
+    if (launchLocation === null || !isEnvironmentReady) return null;
+
+    const input: Types.Mutable<TerminalAttachInput> = {
       threadId,
       terminalId,
-    ],
-  );
+      cwd: launchLocation.cwd,
+      worktreePath: launchLocation.worktreePath,
+      cols: initialAttachGridSize.cols,
+      rows: initialAttachGridSize.rows,
+    };
+
+    if (pendingLaunch?.env) input.env = pendingLaunch.env;
+
+    if (pendingLaunch) {
+      input.stopOnSettle = pendingLaunch.stopOnSettle ?? false;
+      input.restartIfNotRunning = true;
+    }
+
+    return input;
+  }, [
+    initialAttachGridSize,
+    isEnvironmentReady,
+    launchLocation,
+    pendingLaunch,
+    threadId,
+    terminalId,
+  ]);
 
   const observing = !canOperate && canRead && hasTerminalTarget;
 
@@ -471,12 +479,16 @@ function ThreadTerminal(props: {
   ): Promise<boolean> => {
     if (!isRunning || !readEnvironmentScope(environmentId, AuthTerminalOperateScope)) return false;
 
+    const input: Types.Mutable<TerminalWriteInput> = { threadId, terminalId, data };
+
+    if (plainWrite) input.plainWrite = plainWrite;
+
     const result = await runAtomCommand(appAtomRegistry, terminalEnvironment.write, {
       environmentId,
-      input: { threadId, terminalId, data, ...(plainWrite ? { plainWrite } : {}) },
+      input,
     });
 
-    return result._tag === "Success";
+    return Predicate.isTagged(result, "Success");
   };
 
   const pasteText = (readText: () => Promise<string>) =>
@@ -536,14 +548,16 @@ function ThreadTerminal(props: {
 
   const openNewTerminal = () => {
     if (!readEnvironmentScope(environmentId, AuthTerminalOperateScope)) return;
+    const listedTerminalIds = menuSessions.map((session) => session.terminalId);
+
     replaceTerminal(
-      nextOpenTerminalId({
-        listedTerminalIds: menuSessions.map((session) => session.terminalId),
-        activeRouteTerminalId: terminalId,
-        ...(knownSessions === null || !readEnvironmentScope(environmentId, AuthTerminalReadScope)
-          ? { uniqueSuffix: randomUUID() }
-          : {}),
-      }),
+      knownSessions === null || !readEnvironmentScope(environmentId, AuthTerminalReadScope)
+        ? nextOpenTerminalId({
+            listedTerminalIds,
+            activeRouteTerminalId: terminalId,
+            uniqueSuffix: randomUUID(),
+          })
+        : nextOpenTerminalId({ listedTerminalIds, activeRouteTerminalId: terminalId }),
     );
   };
 
@@ -562,7 +576,7 @@ function ThreadTerminal(props: {
       input: { threadId, terminalId, deleteHistory: true },
     });
 
-    if (result._tag === "Success") exitNavigation.exited();
+    if (Predicate.isTagged(result, "Success")) exitNavigation.exited();
     else alert(m(msg("Couldn't close terminal")), m(msg("Check the connection and try again.")));
   };
 

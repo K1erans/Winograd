@@ -2,10 +2,11 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as PlatformError from "effect/PlatformError";
+import * as Predicate from "effect/Predicate";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- types the unpatched `original-fs` module.
 import type * as NodeFS from "node:fs";
 
-const errorTag = (code: unknown): PlatformError.SystemErrorTag => {
+const errorTag = (code: string | undefined): PlatformError.SystemErrorTag => {
   switch (code) {
     case "ENOENT":
       return "NotFound";
@@ -36,6 +37,7 @@ export const layer = Layer.effect(
   FileSystem.FileSystem,
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
+    // SAFETY: Electron's `original-fs` is node:fs without the asar patch, so it has the same shape as `typeof NodeFS`; outside Electron getBuiltinModule returns undefined, which the next check handles.
     const originalFs = process.getBuiltinModule("original-fs") as typeof NodeFS | undefined;
 
     if (originalFs === undefined) return fileSystem;
@@ -50,7 +52,9 @@ export const layer = Layer.effect(
               catch: (cause) =>
                 PlatformError.systemError({
                   _tag: errorTag(
-                    cause instanceof Error && "code" in cause ? cause.code : undefined,
+                    cause instanceof Error && "code" in cause && Predicate.isString(cause.code)
+                      ? cause.code
+                      : undefined,
                   ),
                   module: "FileSystem",
                   method: "remove",

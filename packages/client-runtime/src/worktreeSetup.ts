@@ -1,5 +1,6 @@
 import type { OrchestrationV2Run, WorktreeSetupSnapshot } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
+import * as Predicate from "effect/Predicate";
 
 type SetupRun = Pick<OrchestrationV2Run, "startedAt" | "status" | "userMessageId" | "requestedAt">;
 
@@ -56,7 +57,7 @@ function worktreeSetupSettledAfter(
   snapshot: WorktreeSetupSnapshot,
   sentAt: string | number,
 ): boolean {
-  const sent = typeof sentAt === "number" ? sentAt : Date.parse(sentAt);
+  const sent = Predicate.isNumber(sentAt) ? sentAt : Date.parse(sentAt);
 
   return snapshot.endedAt !== null && Date.parse(snapshot.endedAt) > sent;
 }

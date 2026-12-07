@@ -8,6 +8,7 @@ import * as PlatformError from "effect/PlatformError";
 import { Predicate } from "effect";
 
 const MAX_SYMLINK_HOPS = 40;
+const UNKNOWN_ERROR_TAG: PlatformError.SystemErrorTag = "Unknown";
 
 const isNotFound = (error: PlatformError.PlatformError) =>
   Predicate.isTagged(error.reason, "NotFound");
@@ -51,7 +52,7 @@ export const resolveSymlinkTarget = Effect.fn("symlink.resolveSymlinkTarget")(fu
           try: () => NodeFS.promises.realpath(traversal),
           catch: (cause) =>
             PlatformError.systemError({
-              _tag: "Unknown",
+              _tag: UNKNOWN_ERROR_TAG,
               module: "FileSystem",
               method: "realPath",
               pathOrDescriptor: traversal,
@@ -73,10 +74,8 @@ export const resolveSymlinkTarget = Effect.fn("symlink.resolveSymlinkTarget")(fu
     current = path.resolve(linkDirectory, link.value);
   }
 
-  const tag: PlatformError.SystemErrorTag = "Unknown";
-
   return yield* PlatformError.systemError({
-    _tag: tag,
+    _tag: UNKNOWN_ERROR_TAG,
     module: "FileSystem",
     method: "readLink",
     description: "Too many levels of symbolic links",

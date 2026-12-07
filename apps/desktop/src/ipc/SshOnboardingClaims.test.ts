@@ -9,9 +9,13 @@ import * as Claims from "./SshOnboardingClaims.ts";
 function openRenderer() {
   const events = new NodeEvents.EventEmitter();
 
-  const renderer = Object.assign(events, {
-    isDestroyed: () => false,
-  }) as unknown as Parameters<typeof Claims.watchDocument>[0];
+  // The three members the claims code takes from a WebContents, which is itself a Node emitter.
+  const listeners: Pick<NodeEvents.EventEmitter, "on" | "removeListener"> & {
+    readonly isDestroyed: () => boolean;
+  } = Object.assign(events, { isDestroyed: () => false });
+
+  // SAFETY: the parameter is a Pick of WebContents' on, removeListener and isDestroyed, and `listeners` implements all three; only WebContents' per-event overloads, which return the full WebContents, keep TypeScript from seeing that.
+  const renderer = listeners as Parameters<typeof Claims.watchDocument>[0];
 
   return {
     renderer,

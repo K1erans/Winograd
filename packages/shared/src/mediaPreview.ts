@@ -1,3 +1,5 @@
+import { Predicate } from "effect";
+
 import { videoMimeType } from "./video.ts";
 
 const ICON_EXTENSION_BY_MIME_TYPE = new Map<string, string>([
@@ -132,8 +134,8 @@ export function isWorkspaceImagePreviewPath(path: string): boolean {
 }
 
 /** The trimmed path a tool's viewed image previews from, when clients can load it. */
-export function viewedImagePreviewPath(path: unknown): string | undefined {
-  const trimmed = typeof path === "string" ? path.trim() : "";
+export function viewedImagePreviewPath(path: string | undefined): string | undefined {
+  const trimmed = Predicate.isString(path) ? path.trim() : "";
 
   return trimmed.length <= 4096 &&
     !/[\r\n]/.test(trimmed) &&

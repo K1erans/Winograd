@@ -147,12 +147,13 @@ export function resolveDescriptorPreset(
 ): DescriptorPreset {
   const { choices, ...rest } = preset;
 
+  const resolved = { ...rest, label: resolve(preset.label) };
+
+  if (!choices) return resolved;
+
   return {
-    ...rest,
-    label: resolve(preset.label),
-    ...(choices
-      ? { choices: choices.map((choice) => ({ ...choice, label: resolve(choice.label) })) }
-      : {}),
+    ...resolved,
+    choices: choices.map((choice) => ({ ...choice, label: resolve(choice.label) })),
   };
 }
 

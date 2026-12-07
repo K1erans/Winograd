@@ -43,6 +43,10 @@ const BADGE_PILL_LAYOUT = {
   justifyContent: "center" as const,
 };
 
+function isProviderIconKey(driver: string): driver is keyof typeof providerIcons {
+  return driver in providerIcons;
+}
+
 const OPACITY_STYLE_06 = { opacity: 0.6 } as const;
 const OPACITY_STYLE_03 = { opacity: 0.3 } as const;
 const acpStyleCache = new Map<string, ImageStyleProps>();
@@ -96,7 +100,7 @@ export const ProviderIcon = memo(function ProviderIcon(props: {
     );
   }
 
-  const icon = providerIcons[props.driver];
+  const icon = isProviderIconKey(props.driver) ? providerIcons[props.driver] : undefined;
 
   if (icon === undefined) {
     return <Icon name="cpu" size={props.size} color={theme.secondary} opacity={props.opacity} />;
@@ -142,6 +146,12 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
   const accentColor = normalizeProviderAccentColor(props.accentColor);
   const badgeDim = props.opacity !== undefined && props.opacity !== 1;
 
+  const badgeStyle = {
+    background: accentColor ?? theme.card,
+    borderColor: theme.screen,
+    cornerRadius: 6,
+  };
+
   return (
     <View layout={boxLayout(props.size)}>
       <ProviderIcon
@@ -153,12 +163,7 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
       <View layout={BADGE_ANCHOR_LAYOUT}>
         <View
           layout={BADGE_PILL_LAYOUT}
-          style={{
-            background: accentColor ?? theme.card,
-            borderColor: theme.screen,
-            cornerRadius: 6,
-            ...(badgeDim ? { opacity: props.opacity } : {}),
-          }}
+          style={badgeDim ? { ...badgeStyle, opacity: props.opacity } : badgeStyle}
         >
           <Text
             fontSize={7}

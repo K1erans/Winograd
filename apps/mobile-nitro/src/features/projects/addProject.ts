@@ -14,9 +14,10 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import * as Predicate from "effect/Predicate";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
-import type { StackNavigationProp } from "nitro-ui-navigation";
+import type { ParamListBase, StackNavigationProp } from "nitro-ui-navigation";
 
 import { m } from "../../i18n/messages.ts";
 import { openAppLink } from "../../navigation/rootNavigation.ts";
@@ -32,7 +33,7 @@ import { environmentProjects } from "../../state/threads.ts";
 import { alert, showAlert } from "../../ui/uikit.ts";
 
 /** Add project's screens sit in the Chats and Settings stacks, so they navigate by name. */
-export type AnyStack = StackNavigationProp<Record<string, object | undefined>>;
+export type AnyStack = StackNavigationProp<ParamListBase>;
 
 /** A machine a project can be added on, with the server settings Add project reads. */
 export interface AddProjectEnvironment {
@@ -90,7 +91,7 @@ export const addProjectEnvironmentsAtom = Atom.make((get) =>
 ).pipe(Atom.withLabel("nitro:add-project-environments"));
 
 export function failureMessage(result: AtomCommandResult<unknown, unknown>): string | null {
-  if (result._tag === "Success") return null;
+  if (Predicate.isTagged(result, "Success")) return null;
   const error = squashAtomCommandFailure(result);
 
   return (
@@ -170,7 +171,7 @@ export async function openExistingProject(
 
   const unarchived =
     existing.archivedAt == null ||
-    (
+    Predicate.isTagged(
       await runAtomCommand(
         appAtomRegistry,
         projectEnvironment.update,
@@ -179,8 +180,9 @@ export async function openExistingProject(
           input: { projectId: existing.id, archived: false },
         },
         { reportFailure: false },
-      )
-    )._tag === "Success";
+      ),
+      "Success",
+    );
 
   alert(
     m(msg("Project already exists")),
@@ -215,7 +217,7 @@ export async function suggestAppAccessForRemote(
     { reportFailure: false, reportDefect: false },
   );
 
-  if (result._tag !== "Success" || result.value.status !== "not-covered") return;
+  if (!Predicate.isTagged(result, "Success") || result.value.status !== "not-covered") return;
   const owner = target.input.repository.split("/")[0] ?? target.input.repository;
 
   const index = await showAlert(

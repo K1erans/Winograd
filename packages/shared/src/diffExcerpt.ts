@@ -16,10 +16,7 @@ export function diffChangeMarker(change: DiffExcerptLine["change"]): string {
   return " ";
 }
 
-function diffRange(
-  lines: ReadonlyArray<DiffExcerptLine>,
-  side: "old" | "new",
-): { start: number; count: number } {
+function diffRange(lines: ReadonlyArray<DiffExcerptLine>, side: "old" | "new") {
   const [numberKey, positionKey] =
     side === "old"
       ? (["oldLineNumber", "oldPosition"] as const)

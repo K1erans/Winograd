@@ -15,7 +15,7 @@ type CommandResult = AtomCommandResult<{ readonly refName: string } | undefined,
 const state = vi.hoisted(() => ({
   childThreadInputs: [] as EnvironmentThreadShell[],
   switchRef: (async () => undefined) as (input: CommandInput) => Promise<CommandResult | undefined>,
-  threadActions: {} as Record<string, unknown>,
+  threadActions: {},
 }));
 
 // SAFETY: these mocks stand in for hooks with the matching call signatures.

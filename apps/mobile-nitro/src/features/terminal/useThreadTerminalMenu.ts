@@ -91,11 +91,12 @@ export function useThreadTerminalMenu(input: {
       return;
     }
 
-    navigation.push("ThreadTerminal", {
-      environmentId,
-      threadId,
-      ...(terminalId === undefined ? {} : { terminalId }),
-    });
+    navigation.push(
+      "ThreadTerminal",
+      terminalId === undefined
+        ? { environmentId, threadId }
+        : { environmentId, threadId, terminalId },
+    );
   };
 
   const runScript = (script: ProjectScript) => {

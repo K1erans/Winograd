@@ -430,7 +430,7 @@ export function isAtomCommandInterrupted(result: AtomCommandResult<unknown, unkn
 
 /** The command may have been applied even though its reply was lost with the socket. */
 export function isAtomCommandOutcomeUnknown(result: AtomCommandResult<unknown, unknown>): boolean {
-  return result._tag === "Failure" && isLostTransportCause(result.cause);
+  return Predicate.isTagged(result, "Failure") && isLostTransportCause(result.cause);
 }
 
 export function squashAtomCommandFailure(result: {

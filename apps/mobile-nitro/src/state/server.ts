@@ -38,7 +38,7 @@ export function sessionHasScope(
 ): boolean {
   const session = AsyncResult.getOrElse(result, () => null);
 
-  return result._tag !== "Failure" && session !== null && sessionGrantsScope(session, scope);
+  return !AsyncResult.isFailure(result) && session !== null && sessionGrantsScope(session, scope);
 }
 
 export function readEnvironmentScope(

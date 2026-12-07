@@ -20,6 +20,7 @@ import {
   resolveEnvironmentMachineKind,
   type ServerProvider,
 } from "@t3tools/contracts";
+import * as Predicate from "effect/Predicate";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { type ReactNode, useMemo } from "react";
@@ -233,10 +234,7 @@ export function ThreadHandoffDivider(props: {
   const providers: ReadonlyArray<HandoffProvider> = (config?.providers ?? []).map((provider) => {
     const rawConfig = config?.settings.providerInstances[provider.instanceId]?.config;
 
-    const instanceConfig =
-      rawConfig !== null && typeof rawConfig === "object"
-        ? (rawConfig as Readonly<Record<string, unknown>>)
-        : null;
+    const instanceConfig = Predicate.isObject(rawConfig) ? rawConfig : null;
 
     const agentId = instanceConfig?.source === "local" ? undefined : instanceConfig?.agentId;
 
@@ -244,7 +242,7 @@ export function ThreadHandoffDivider(props: {
       ...provider,
       driverKind: provider.driver,
       accentColor: normalizeProviderAccentColor(provider.accentColor),
-      acpRegistryAgentId: typeof agentId === "string" ? agentId.trim() || undefined : undefined,
+      acpRegistryAgentId: Predicate.isString(agentId) ? agentId.trim() || undefined : undefined,
     };
   });
 

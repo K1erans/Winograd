@@ -3589,19 +3589,21 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
                 ? clearStaleFileUploadMetadata(existingDraft, nextProjectRef.environmentId)
                 : undefined;
 
+            const draftThreadsByThreadKey = {
+              ...state.draftThreadsByThreadKey,
+              [threadKey]: nextDraftThread,
+            };
+
+            if (nextDraft === undefined || nextDraft === existingDraft) {
+              return { draftThreadsByThreadKey };
+            }
+
             return {
-              draftThreadsByThreadKey: {
-                ...state.draftThreadsByThreadKey,
-                [threadKey]: nextDraftThread,
+              draftThreadsByThreadKey,
+              draftsByThreadKey: {
+                ...state.draftsByThreadKey,
+                [threadKey]: nextDraft,
               },
-              ...(nextDraft !== undefined && nextDraft !== existingDraft
-                ? {
-                    draftsByThreadKey: {
-                      ...state.draftsByThreadKey,
-                      [threadKey]: nextDraft,
-                    },
-                  }
-                : {}),
             };
           });
         },

@@ -85,8 +85,8 @@ const advertisedOptions = (
 
   for (const key of path) {
     node =
-      typeof node === "object" && node !== null && "properties" in node
-        ? (node as { properties?: Record<string, unknown> }).properties?.[key]
+      Predicate.hasProperty(node, "properties") && Predicate.hasProperty(node.properties, key)
+        ? node.properties[key]
         : undefined;
   }
 

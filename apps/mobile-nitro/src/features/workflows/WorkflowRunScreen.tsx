@@ -14,6 +14,8 @@ import {
   withWorkflowRun,
 } from "@t3tools/client-runtime/workflows";
 import type { EnvironmentId, WorkflowQuestion } from "@t3tools/contracts";
+import * as Match from "effect/Match";
+import * as Predicate from "effect/Predicate";
 import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { useRef, useState } from "react";
@@ -89,17 +91,14 @@ function QuestionCard(props: {
 
     setBusy(choice);
 
+    const answer = { runId: question.runId, name: question.name, choice };
+
     const result = await runAtomCommand(
       appAtomRegistry,
       serverEnvironment.answerWorkflowQuestion,
       {
         environmentId: props.environmentId,
-        input: {
-          runId: question.runId,
-          name: question.name,
-          choice,
-          ...(given === "" ? {} : { reason: given }),
-        },
+        input: given === "" ? answer : { ...answer, reason: given },
       },
       { reportFailure: false },
     );
@@ -208,8 +207,9 @@ function RunBody(props: { readonly environmentId: EnvironmentId; readonly node: 
 
   const detail = AsyncResult.getOrElse(detailResult, () => null);
 
-  const detailError =
-    detailResult._tag === "Failure" ? workflowQueryError(detailResult.cause, m) : null;
+  const detailError = Predicate.isTagged(detailResult, "Failure")
+    ? workflowQueryError(detailResult.cause, m)
+    : null;
 
   const canOperate = useAtomValue(
     serverEnvironment.cancelWorkflowRun.permissionAtom(environmentId),
@@ -270,7 +270,11 @@ function RunBody(props: { readonly environmentId: EnvironmentId; readonly node: 
   const feed = detail === null ? null : workflowRunFeedOf(node, detail);
 
   const beats = (feed ?? []).flatMap((row) =>
-    row.kind === "quick" ? [] : row.kind === "together" ? row.beats : [row],
+    Match.value(row).pipe(
+      Match.when({ kind: "quick" }, () => []),
+      Match.when({ kind: "together" }, (together) => together.beats),
+      Match.orElse((beat) => [beat]),
+    ),
   );
 
   const questionOf = (beat: WorkflowBeat) =>
@@ -463,6 +467,8 @@ function CenteredMessage(props: { readonly title: string; readonly detail: strin
 export function WorkflowRunScreen() {
   const theme = useTheme();
   const m = useMessages();
+  // SAFETY: WorkflowRunScreen is mounted only as the "WorkflowRun" screen of DetailStack
+  // (detailScreens.tsx), so the route's params are always DetailRoutes["WorkflowRun"].
   const params = useRoute().params as DetailRoutes["WorkflowRun"];
   const { environmentId, runId } = params;
   const liveResult = useAtomValue(serverEnvironment.workflowsLive({ environmentId, input: {} }));
@@ -477,7 +483,7 @@ export function WorkflowRunScreen() {
   const lookingUp =
     live !== null &&
     !live.runs.some((run) => run.runId === runId) &&
-    detailResult._tag === "Initial";
+    Predicate.isTagged(detailResult, "Initial");
 
   const snapshot =
     live === null || lookingUp
@@ -487,10 +493,13 @@ export function WorkflowRunScreen() {
           AsyncResult.getOrElse(detailResult, () => null),
         );
 
-  const liveError = liveResult._tag === "Failure" ? workflowQueryError(liveResult.cause, m) : null;
+  const liveError = Predicate.isTagged(liveResult, "Failure")
+    ? workflowQueryError(liveResult.cause, m)
+    : null;
 
-  const unlistedError =
-    detailResult._tag === "Failure" ? workflowQueryError(detailResult.cause, m) : null;
+  const unlistedError = Predicate.isTagged(detailResult, "Failure")
+    ? workflowQueryError(detailResult.cause, m)
+    : null;
 
   const node =
     snapshot === null

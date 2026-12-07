@@ -1879,6 +1879,7 @@ it.effect("admits an MCP request while the thread's forge lookup has not answere
             Layer.mock(Orchestrator.OrchestratorV2)({}),
             Layer.mock(ProjectionStore.ProjectionStoreV2)({
               getThreadShell: () =>
+                // SAFETY: the forge lookup in McpHttpServer reads only `projectId` from the thread shell, and the stub supplies it.
                 Effect.succeed({ projectId: ProjectId.make("project-1") } as never),
             }),
             NodeServices.layer,

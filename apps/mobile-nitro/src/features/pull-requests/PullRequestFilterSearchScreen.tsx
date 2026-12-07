@@ -6,6 +6,7 @@ import {
 } from "@t3tools/client-runtime/pull-request-list";
 import { EnvironmentId, ProjectId, type PullRequestFilterOptionsInput } from "@t3tools/contracts";
 import * as Option from "effect/Option";
+import type * as Types from "effect/Types";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { useState } from "react";
@@ -81,6 +82,7 @@ export function PullRequestFilterSearchScreen() {
   const theme = useTheme();
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  // SAFETY: this screen is only registered as the PullRequestFilterSearch detail route, so its params are that route's.
   const params = useRoute().params as DetailRoutes["PullRequestFilterSearch"];
   const { kind, environmentId, environmentIds, suggestions, labelColors } = params;
   const listControls = usePullRequestListControls();
@@ -89,14 +91,15 @@ export function PullRequestFilterSearchScreen() {
   const sent = query.trim().slice(0, 100);
 
   const key = JSON.stringify(
-    environmentIds.map((id) => ({
-      environmentId: EnvironmentId.make(id),
-      input: {
-        kind,
-        ...(controls.projectId ? { projectId: ProjectId.make(controls.projectId) } : {}),
-        ...(sent ? { query: sent } : {}),
-      },
-    })),
+    environmentIds.map((id) => {
+      const input: Types.Mutable<PullRequestFilterOptionsInput> = { kind };
+
+      if (controls.projectId) input.projectId = ProjectId.make(controls.projectId);
+
+      if (sent) input.query = sent;
+
+      return { environmentId: EnvironmentId.make(id), input };
+    }),
   );
 
   const hosted = useAtomValue(optionsFamily(key));
@@ -123,7 +126,7 @@ export function PullRequestFilterSearchScreen() {
     setSeenColors((previous) => ({ ...previous, ...hostedColors }));
   }
 
-  const colors: Readonly<Record<string, string>> = { ...seenColors, ...labelColors };
+  const colors = { ...seenColors, ...labelColors };
 
   const isSelected = (value: string) =>
     selected.some((held) => held.toLowerCase() === value.toLowerCase());

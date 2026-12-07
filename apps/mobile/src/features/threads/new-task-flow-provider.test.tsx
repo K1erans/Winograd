@@ -20,7 +20,7 @@ import { expect, it, vi } from "vite-plus/test";
 import type { ComposerDraft } from "../../state/use-composer-drafts";
 
 const mocks = vi.hoisted(() => ({
-  restoreModelOptions: vi.fn((value: unknown) => value),
+  restoreModelOptions: vi.fn(<T,>(value: T) => value),
   projects: vi.fn(),
   status: vi.fn(),
   refs: vi.fn(),

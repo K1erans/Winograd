@@ -563,9 +563,10 @@ export const make = Effect.gen(function* () {
         { concurrency: 2 },
       );
 
+      const listed = autoMergeEnabled === undefined ? summary : { ...summary, autoMergeEnabled };
+
       return {
-        ...summary,
-        ...(autoMergeEnabled === undefined ? {} : { autoMergeEnabled }),
+        ...listed,
         headSha: pr.head.sha,
         mergeCommitSha: pr.merge_commit_sha || null,
         mergedBy: forgejoActor(pr.merged_by),

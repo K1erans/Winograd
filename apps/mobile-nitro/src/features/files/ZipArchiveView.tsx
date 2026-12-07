@@ -13,6 +13,7 @@ import {
   filePreviewKind,
   hostPreviewMimeTypeFromExtension,
 } from "@t3tools/shared/filePreview";
+import * as Predicate from "effect/Predicate";
 import { msg, part, plural } from "gt-i18n";
 import { useEffect, useRef, useState } from "react";
 import { ScrollView, ScrollViewContent, Text, TextInput, View } from "nitro-ui-renderer";
@@ -230,7 +231,7 @@ function ZipArchiveSession(props: {
 
       let buffer: ArrayBuffer;
 
-      if (response.body && typeof response.body.getReader === "function") {
+      if (response.body && Predicate.isFunction(response.body.getReader)) {
         const reader = response.body.getReader();
         const chunks: Uint8Array[] = [];
         let received = 0;

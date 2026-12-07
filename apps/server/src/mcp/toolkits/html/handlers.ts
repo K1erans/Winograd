@@ -1,5 +1,6 @@
 import { OrchestratorMcpFailure } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Predicate from "effect/Predicate";
 
 import * as HtmlRender from "../../../htmlRender/HtmlRender.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -18,12 +19,11 @@ const INVALID_PAGE_ERRORS = new Set([
 
 const toFailure = (error: { readonly _tag: string; readonly message: string }) =>
   new OrchestratorMcpFailure({
-    code:
-      error._tag === "HtmlRenderLocalImagesDeniedError"
-        ? "capability_denied"
-        : INVALID_PAGE_ERRORS.has(error._tag)
-          ? "invalid_request"
-          : "orchestration_error",
+    code: Predicate.isTagged(error, "HtmlRenderLocalImagesDeniedError")
+      ? "capability_denied"
+      : INVALID_PAGE_ERRORS.has(error._tag)
+        ? "invalid_request"
+        : "orchestration_error",
     message: error.message,
   });
 

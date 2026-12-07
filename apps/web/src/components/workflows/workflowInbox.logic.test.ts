@@ -70,6 +70,7 @@ describe("workflow inbox queue", () => {
   });
 
   it("advances to the next open row, then back, then to nothing at the end", () => {
+    // SAFETY: `rows` is built from the snapshot's three runs, each with an open question, so it has three rows.
     const [a, b, c] = keys(rows) as [string, string, string];
     expect(workflowInboxNext(rows, a, (key) => key !== a)).toBe(b);
     // The last row resolved: the nearest open one before it.

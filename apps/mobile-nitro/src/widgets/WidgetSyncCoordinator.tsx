@@ -66,12 +66,11 @@ const shellSettledAtom = Atom.family((environmentId: EnvironmentId) =>
 );
 
 const refreshableEnvironmentsAtom = Atom.make((get) =>
-  [...get(environmentPresentations.presentationsAtom)]
-    .filter(
-      ([environmentId, presentation]) =>
-        presentation.connection.phase === "connected" && get(shellSettledAtom(environmentId)),
-    )
-    .map(([environmentId]) => environmentId),
+  [...get(environmentPresentations.presentationsAtom)].flatMap(([environmentId, presentation]) =>
+    presentation.connection.phase === "connected" && get(shellSettledAtom(environmentId))
+      ? [environmentId]
+      : [],
+  ),
 );
 
 function installSubscriptionUsageRefresh(): () => void {

@@ -80,16 +80,19 @@ export function createPendingThreadOrderHold(input: {
       const threads = registry.get(input.threadsAtom);
       const nowMs = Date.now();
 
-      const ordered = getThreadListV2OrderedSection({
+      const section = {
         threads,
         section: current.section,
         now: new Date(nowMs).toISOString(),
-        ...(input.queuedThreadKeysAtom
-          ? { queuedThreadKeys: registry.get(input.queuedThreadKeysAtom) }
-          : {}),
         settlementEnvironmentIds: loaded,
         snoozeEnvironmentIds: loaded,
-      });
+      };
+
+      const ordered = getThreadListV2OrderedSection(
+        input.queuedThreadKeysAtom
+          ? { ...section, queuedThreadKeys: registry.get(input.queuedThreadKeysAtom) }
+          : section,
+      );
 
       const next = reconcilePendingThreadOrder(current, ordered);
 

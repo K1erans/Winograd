@@ -3086,7 +3086,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           fingerprint: "a",
         },
       });
-      const requests: Array<{ readonly config: Record<string, unknown> }> = [];
+      const requests: Array<{ readonly config: Schema.JsonObject }> = [];
       yield* makeCodexReplayHarness(
         makeCodexReplayTranscript({
           scenario,
@@ -3119,7 +3119,8 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         (method, params) =>
           Effect.sync(() => {
             if (method === "thread/start") {
-              requests.push(params as { readonly config: Record<string, unknown> });
+              // SAFETY: a thread/start request carries `config`, a plain JSON object built from CODEX_THREAD_CONFIG and the thread's MCP servers.
+              requests.push(params as { readonly config: Schema.JsonObject });
             }
           }),
       );
@@ -5029,8 +5030,9 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           ]),
         );
 
+        // SAFETY: the onRequest hook above stored the JSON params of the thread/start request, whose optional `config` is a JSON object.
         const threadStart = requests.get("thread/start") as {
-          readonly config?: Record<string, unknown>;
+          readonly config?: Schema.JsonObject;
         };
 
         assert.equal(threadStart.config?.["model_reasoning_effort"], "medium");
@@ -5046,6 +5048,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           )
           .pipe(Effect.ignore);
 
+        // SAFETY: the onRequest hook above stored the JSON params of the turn/start request, which carry `effort` and `collaborationMode`.
         const turnStart = requests.get("turn/start") as {
           readonly effort?: string;
           readonly collaborationMode?: {
@@ -6535,7 +6538,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         durationMs: null,
       });
 
-      const frame = (method: string, params: Record<string, unknown>) => ({
+      const frame = (method: string, params: Schema.JsonObject) => ({
         type: "emit_inbound" as const,
         label: method,
         frame: { method, params: { threadId: nativeThreadId, turnId: nativeTurnId, ...params } },
@@ -7082,7 +7085,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         );
 
         assert.deepEqual(
-          [...latest.values()].filter((item) => item.text).map((item) => item.text),
+          [...latest.values()].flatMap((item) => (item.text ? [item.text] : [])),
           ["Checking the sources", "The completed reply"],
         );
         assert.isTrue([...latest.values()].every((item) => !item.streaming));
@@ -13013,17 +13016,17 @@ describe("CodexAdapterV2 post-settle continuation", () => {
 
         const harness = yield* makeCodexReplayHarness(transcript);
 
-        const providerThread = {
-          ...harness.providerThread,
-          goal: {
-            objective,
-            status: "paused" as const,
-            tokensUsed: 10,
-            tokenBudget: null,
-            timeUsedSeconds: 3,
-            ...(scenario.resumeOnWake ? { resumeOnWake: true as const } : {}),
-          },
+        const goal: Types.Mutable<NonNullable<typeof harness.providerThread.goal>> = {
+          objective,
+          status: "paused",
+          tokensUsed: 10,
+          tokenBudget: null,
+          timeUsedSeconds: 3,
         };
+
+        if (scenario.resumeOnWake) goal.resumeOnWake = true;
+
+        const providerThread = { ...harness.providerThread, goal };
 
         yield* harness.runtime.startTurn(
           yield* goalTurnInput({ ...harness, providerThread }, text),

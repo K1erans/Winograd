@@ -773,6 +773,7 @@ describe("V2 history materialization", () => {
           const [query, params] = statement.compile();
 
           if (query.includes("SELECT item.thread_id, item.turn_item_id, item.payload_json")) {
+            // SAFETY: the matched query binds `sources`, a JSON array string built by encodeSources, as its first parameter.
             fullPayloadReads.push((JSON.parse(String(params[0])) as unknown[]).length);
           }
 
@@ -826,6 +827,7 @@ describe("V2 history materialization", () => {
               const [query, params] = statement.compile();
 
               if (query.includes("SELECT item.thread_id, item.turn_item_id, item.payload_json")) {
+                // SAFETY: the matched query binds `sources`, a JSON array of { threadId, id } objects built by encodeSources, as its first parameter.
                 for (const source of JSON.parse(String(params[0])) as Array<{ id: string }>)
                   payloadIds.add(source.id);
               }

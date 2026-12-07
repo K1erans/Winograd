@@ -5197,6 +5197,7 @@ describe("AcpAdapterV2", () => {
         const sessionId = "acp-can-resume-session";
         const instanceId = ProviderInstanceId.make("acp-test-can-resume");
 
+        // SAFETY: `never` only satisfies the ProviderReplayTranscript parameter type; decodeAcpReplayTranscript decodes the fixture against the AcpReplayTranscript schema and fails the test on a mismatch.
         const transcript = yield* decodeAcpReplayTranscript(
           {
             provider: ACP_TEST_DRIVER,

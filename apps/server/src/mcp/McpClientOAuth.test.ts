@@ -7,6 +7,7 @@ import { assert, it } from "@effect/vitest";
 import type { ResolvedMcpServer } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import type * as Schema from "effect/Schema";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
@@ -16,6 +17,16 @@ interface TokenRequest {
   readonly grant: string;
   readonly basic: boolean;
   readonly secretInBody: boolean;
+}
+
+interface OAuthMock {
+  base: string;
+  url: string;
+  readonly grants: Array<string>;
+  readonly tokenRequests: Array<TokenRequest>;
+  /** What the next refresh answers; a normal grant when unset. */
+  refresh: { readonly status: number; readonly body: Schema.Json } | undefined;
+  readonly close: () => void;
 }
 
 /**
@@ -39,15 +50,7 @@ const oauthServer = (
   Effect.acquireRelease(
     Effect.promise(
       () =>
-        new Promise<{
-          readonly base: string;
-          readonly url: string;
-          readonly grants: Array<string>;
-          readonly tokenRequests: Array<TokenRequest>;
-          /** What the next refresh answers; a normal grant when unset. */
-          refresh: { readonly status: number; readonly body: unknown } | undefined;
-          readonly close: () => void;
-        }>((resolve) => {
+        new Promise<OAuthMock>((resolve) => {
           const discovery = options.discovery ?? "standard";
           const grants: Array<string> = [];
           const tokenRequests: Array<TokenRequest> = [];
@@ -56,9 +59,10 @@ const oauthServer = (
             let body = "";
             request.on("data", (chunk) => (body += chunk));
             request.on("end", () => {
+              // SAFETY: the server listens on a TCP port, so address() is an AddressInfo with a port, never a pipe path or null.
               const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
 
-              const json = (status: number, value: unknown) => {
+              const json = (status: number, value: Schema.Json) => {
                 response.writeHead(status, { "content-type": "application/json" });
                 response.end(JSON.stringify(value));
               };
@@ -99,15 +103,22 @@ const oauthServer = (
                   return response.end(JSON.stringify({ issuer, padding: "x".repeat(1024 * 1024) }));
                 }
 
-                return json(200, {
+                const metadataDocument = {
                   issuer,
                   authorization_endpoint: `${base}/authorize`,
                   token_endpoint: `${options.tokenEndpointBase ?? base}/token`,
                   registration_endpoint: `${options.tokenEndpointBase ?? base}/register`,
-                  ...(options.basicOnly
-                    ? { token_endpoint_auth_methods_supported: ["client_secret_basic"] }
-                    : {}),
-                });
+                };
+
+                return json(
+                  200,
+                  options.basicOnly
+                    ? {
+                        ...metadataDocument,
+                        token_endpoint_auth_methods_supported: ["client_secret_basic"],
+                      }
+                    : metadataDocument,
+                );
               }
 
               if (path === "/register") return json(201, { client_id: "registered" });
@@ -138,16 +149,17 @@ const oauthServer = (
             });
           });
 
-          const mock = {
+          const mock: OAuthMock = {
             base: "",
             url: "",
             grants,
             tokenRequests,
-            refresh: undefined as { readonly status: number; readonly body: unknown } | undefined,
+            refresh: undefined,
             close: () => server.close(),
           };
 
           server.listen(0, "127.0.0.1", () => {
+            // SAFETY: the server listens on a TCP port, so address() is an AddressInfo with a port, never a pipe path or null.
             mock.base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
             mock.url = `${mock.base}/mcp`;
             resolve(mock);
@@ -237,19 +249,22 @@ it.effect("sends a configured client secret only to the sign-in server settings 
     const mock = yield* oauthServer({ authorizationServer: elsewhere.base });
     const oauth = yield* McpClientOAuth.McpClientOAuth;
 
-    const confidential = (issuer?: string): ResolvedMcpServer => ({
-      name: "mail",
-      transport: {
-        type: "http",
-        url: mock.url,
-        headers: [],
-        oauth: {
-          clientId: "mine",
-          clientSecret: { value: "client-secret", sensitive: true },
-          ...(issuer === undefined ? {} : { issuer }),
+    const confidential = (issuer?: string): ResolvedMcpServer => {
+      const oauth = {
+        clientId: "mine",
+        clientSecret: { value: "client-secret", sensitive: true },
+      };
+
+      return {
+        name: "mail",
+        transport: {
+          type: "http",
+          url: mock.url,
+          headers: [],
+          oauth: issuer === undefined ? oauth : { ...oauth, issuer },
         },
-      },
-    });
+      };
+    };
 
     // The resource names a sign-in server on another origin, which settings never pinned.
     const refused = yield* Effect.flip(oauth.start(confidential()));
@@ -339,19 +354,22 @@ it.effect("refuses a token endpoint off the trusted issuer's origin unless setti
     const mock = yield* oauthServer({ tokenEndpointBase: elsewhere.base });
     const oauth = yield* McpClientOAuth.McpClientOAuth;
 
-    const server = (tokenEndpoint?: string): ResolvedMcpServer => ({
-      name: "split",
-      transport: {
-        type: "http",
-        url: mock.url,
-        headers: [],
-        oauth: {
-          clientId: "mine",
-          clientSecret: { value: "client-secret", sensitive: true },
-          ...(tokenEndpoint === undefined ? {} : { tokenEndpoint }),
+    const server = (tokenEndpoint?: string): ResolvedMcpServer => {
+      const oauth = {
+        clientId: "mine",
+        clientSecret: { value: "client-secret", sensitive: true },
+      };
+
+      return {
+        name: "split",
+        transport: {
+          type: "http",
+          url: mock.url,
+          headers: [],
+          oauth: tokenEndpoint === undefined ? oauth : { ...oauth, tokenEndpoint },
         },
-      },
-    });
+      };
+    };
 
     // The issuer is the server's own, but its metadata sends the token exchange elsewhere.
     const refused = yield* Effect.flip(oauth.start(server()));

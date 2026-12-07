@@ -1123,14 +1123,17 @@ export const listAcpRegistrySessions = Effect.fn("AcpRegistryProbe.listSessions"
       nextCursor !== null && nextCursor.length > ACP_REGISTRY_LEGACY_SESSION_CURSOR_MAX_LENGTH;
 
     // Uncapped: the driver's session pages split a large agent page into list results.
-    const result: AcpRegistryListSessionsResult = {
-      sessions,
-      nextCursor: isLong ? null : nextCursor,
-      ...(isLong ? { longNextCursor: nextCursor } : {}),
+    const page = { sessions, nextCursor: isLong ? null : nextCursor };
+
+    const capabilities = {
       canLoad: initialized.agentCapabilities?.loadSession === true,
       canResume: initialized.agentCapabilities?.sessionCapabilities?.resume != null,
       canDelete: initialized.agentCapabilities?.sessionCapabilities?.delete != null,
     };
+
+    const result: AcpRegistryListSessionsResult = isLong
+      ? { ...page, longNextCursor: nextCursor, ...capabilities }
+      : { ...page, ...capabilities };
 
     return result;
   },

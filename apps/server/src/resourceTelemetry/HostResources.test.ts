@@ -23,6 +23,7 @@ const host = vi.hoisted(() => ({
   reads: 0,
   load: 0,
   disk: { bavail: 512 * 1024 * 1024, blocks: 1024 * 1024 * 1024, bsize: 512 },
+  // SAFETY: widens the initial null to the disk figures a test later installs for the worktrees volume.
   worktreesDisk: null as { bavail: number; blocks: number; bsize: number } | null,
   hangStatfs: false,
   statfsCalls: 0,

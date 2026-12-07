@@ -7,6 +7,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId, ScopedThreadRef, ThreadGuestShare } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
+import * as Predicate from "effect/Predicate";
 import { msg } from "gt-i18n";
 import { useEffect, useState } from "react";
 import { useRoute } from "nitro-ui-navigation";
@@ -66,6 +67,7 @@ function useDeadlinePassed(deadlineMs: number | null): boolean {
 export function ThreadGuestShareScreen() {
   const theme = useTheme();
   const m = useMessages();
+  // SAFETY: this screen is only registered as the ThreadGuestShare detail route, so its params are that route's.
   const params = useRoute().params as DetailRoutes["ThreadGuestShare"];
   const { environmentId, threadId } = params;
   const [threadRef] = useState<ScopedThreadRef>(() => ({ environmentId, threadId }));
@@ -113,7 +115,7 @@ export function ThreadGuestShareScreen() {
       { reportFailure: false },
     );
 
-    if (result._tag === "Success") {
+    if (Predicate.isTagged(result, "Success")) {
       setState({ status: "created", url: result.value.url, share: result.value.share });
 
       return;

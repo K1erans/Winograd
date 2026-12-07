@@ -38,7 +38,7 @@ export function environmentReferenceNames(servers: ReadonlyArray<ResolvedMcpServ
 export function expandEnvironmentReferences(
   servers: ReadonlyArray<ResolvedMcpServer>,
   lookup: (name: string) => string | undefined,
-): { readonly servers: ReadonlyArray<ResolvedMcpServer>; readonly missing: ReadonlyArray<string> } {
+) {
   const missing: string[] = [];
 
   const expanded = servers.flatMap((server): ReadonlyArray<ResolvedMcpServer> => {
@@ -60,35 +60,42 @@ export function expandEnvironmentReferences(
     const variables = (list: ReadonlyArray<McpServerVariable>) =>
       list.map((variable) => ({ ...variable, value: expand(variable.value) }));
 
-    const transport =
-      server.transport.type === "stdio"
-        ? {
-            ...server.transport,
-            command: expand(server.transport.command),
-            args: server.transport.args.map(expand),
-            env: variables(server.transport.env),
-          }
-        : {
-            ...server.transport,
-            url: expand(server.transport.url),
-            headers: variables(server.transport.headers),
-            ...(server.transport.oauth === undefined
-              ? {}
-              : {
-                  oauth: {
-                    ...server.transport.oauth,
-                    clientId: expand(server.transport.oauth.clientId),
-                    ...(server.transport.oauth.clientSecret === undefined
-                      ? {}
-                      : {
-                          clientSecret: {
-                            ...server.transport.oauth.clientSecret,
-                            value: expand(server.transport.oauth.clientSecret.value),
-                          },
-                        }),
-                  },
-                }),
-          };
+    const expandTransport = (original: ResolvedMcpServer["transport"]) => {
+      if (original.type === "stdio") {
+        return {
+          ...original,
+          command: expand(original.command),
+          args: original.args.map(expand),
+          env: variables(original.env),
+        };
+      }
+
+      const remote = {
+        ...original,
+        url: expand(original.url),
+        headers: variables(original.headers),
+      };
+
+      const { oauth } = original;
+
+      if (oauth === undefined) return remote;
+
+      const expandedOAuth = { ...oauth, clientId: expand(oauth.clientId) };
+      const { clientSecret } = oauth;
+
+      return {
+        ...remote,
+        oauth:
+          clientSecret === undefined
+            ? expandedOAuth
+            : {
+                ...expandedOAuth,
+                clientSecret: { ...clientSecret, value: expand(clientSecret.value) },
+              },
+      };
+    };
+
+    const transport = expandTransport(server.transport);
 
     if (unset.size > 0) {
       missing.push(...[...unset].map((name) => `${server.name} ${name}`));

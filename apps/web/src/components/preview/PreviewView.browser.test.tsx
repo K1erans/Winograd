@@ -7,6 +7,7 @@ import {
   EnvironmentId,
   FILL_PREVIEW_VIEWPORT,
   type PreviewSessionSnapshot,
+  type ScopedThreadRef,
   ThreadId,
 } from "@t3tools/contracts";
 import { type ComponentProps } from "react";
@@ -206,6 +207,7 @@ vi.mock(import("./usePreviewSession"), async (original) => ({
 }));
 
 // Capture toasts belong to the capture's thread and only render while it is open.
+// SAFETY: these are the same strings as TEST_THREAD_REF's ids; branding exists only in the types.
 vi.mock(import("~/hooks/useThreadRouteTarget"), async (original) => ({
   ...(await original()),
   useThreadRouteTarget: () => ({
@@ -314,8 +316,12 @@ describe("PreviewView", () => {
   ] as const)("stages a saved $kind in its chat from Attach to chat", async (capture) => {
     setup();
     const artifact = savedCapture(capture.kind);
-    const attachFilesToThread = vi.fn(async (_threadRef: unknown, _files: File[]) => true);
-    const attachmentLimitFor = vi.fn(() => ({ maxBytes: 1024 }));
+    const attachFilesToThread = vi.fn(async (_threadRef: ScopedThreadRef, _files: File[]) => true);
+
+    const attachmentLimitFor = vi.fn((): { readonly maxBytes: number } | null => ({
+      maxBytes: 1024,
+    }));
+
     await using _screen = await renderWithComposer({ attachFilesToThread, attachmentLimitFor });
     await userEvent.click(page.getByRole("button", { name: capture.capture }));
     await expect.element(page.getByText(capture.saved)).toBeVisible();
@@ -333,7 +339,7 @@ describe("PreviewView", () => {
     expect(threadRef).toBe(TEST_THREAD_REF);
     expect(file).toMatchObject({ name: artifact.path.slice(11), type: artifact.mimeType, size: 3 });
 
-    attachmentLimitFor.mockReturnValue(null as never);
+    attachmentLimitFor.mockReturnValue(null);
     await userEvent.click(page.getByRole("button", { name: "Attach to chat" }));
     await expect
       .element(page.getByText("Open the chat this capture came from and try again."))

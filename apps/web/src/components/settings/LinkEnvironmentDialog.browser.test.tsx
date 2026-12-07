@@ -1,4 +1,5 @@
 import { ANOTHER_ADDRESS } from "@t3tools/client-runtime/link-request";
+import type { AtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { EnvironmentId } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
@@ -10,15 +11,28 @@ import "~/index.css";
 import { render } from "../../../test/render";
 import { AppAtomRegistryProvider } from "../../rpc/atomRegistry";
 
+interface MockedCommandRequest {
+  readonly input: object;
+}
+
+type MockedCommandResult = AsyncResult.AsyncResult<unknown, unknown> | undefined;
+
 const mocks = vi.hoisted(() => ({
-  link: vi.fn(async (_request: unknown): Promise<unknown> => undefined),
-  pairThrough: vi.fn(async (_request: unknown): Promise<unknown> => undefined),
+  link: vi.fn(async (_request: MockedCommandRequest): Promise<MockedCommandResult> => undefined),
+  pairThrough: vi.fn(
+    async (_request: MockedCommandRequest): Promise<MockedCommandResult> => undefined,
+  ),
   through: { allowed: false },
 }));
 
 vi.mock(import("~/state/use-atom-command"), async (original) => ({
   ...(await original()),
-  useAtomCommand: ((_command: unknown, options?: { readonly label?: string }) =>
+  // SAFETY: the mock picks one of two vi.fn commands by label, and each takes a request and
+  // resolves a result, which is the only way the dialog uses what the real hook returns.
+  useAtomCommand: ((
+    _command: AtomCommand<never, never, never>,
+    options?: { readonly label?: string },
+  ) =>
     options?.label === "pair link through a linked environment"
       ? mocks.pairThrough
       : mocks.link) as never,
@@ -39,21 +53,31 @@ vi.mock(import("~/state/peerLinks"), async (original) => {
         permissionAtom: () => (mocks.through.allowed ? allowed : denied),
       },
     },
+    // SAFETY: an empty list is a valid answer from the real hook (no machines to pick), and the
+    // dialog reads nothing else from it.
     useLinkableMachines: (() => []) as never,
+    // SAFETY: an empty map is a valid answer from the real hook (no route through another machine).
     useLinkThroughRoutes: (() => new Map()) as never,
+    // SAFETY: this has the real hook's `source` and `offerFor` shape, and the dialog only tests
+    // the offer's kind for "offered" or "blocked", so "none" shows neither, like "hidden".
     useLinkBackOffers: (() => ({ source: null, offerFor: () => ({ kind: "none" }) })) as never,
   };
 });
 
 vi.mock(import("~/state/environments"), async (original) => ({
   ...(await original()),
+  // SAFETY: the dialog reads only `label` from a presentation, which is all the mock sets besides
+  // the id, and a missing environment is the null the real hook also returns.
   useEnvironment: ((environmentId: string | null) =>
     environmentId === "nucbox" ? { environmentId, label: "nucbox" } : null) as never,
 }));
 
 vi.mock(import("~/state/session"), async (original) => ({
   ...(await original()),
+  // SAFETY: `Option.none()` is a valid value of the real hook's Option result, and the dialog
+  // only asks whether it is `Some`.
   usePreparedConnection: (() => Option.none()) as never,
+  // SAFETY: `false` is a valid value of the real hook's boolean result: no write scope held.
   useEnvironmentScope: (() => false) as never,
 }));
 
@@ -101,8 +125,7 @@ function renderDialog(prefill: Partial<LinkEnvironmentPrefill> = {}) {
   );
 }
 
-const linkInput = () =>
-  (mocks.link.mock.calls[0]![0] as { readonly input: Record<string, unknown> }).input;
+const linkInput = () => mocks.link.mock.calls[0]![0].input;
 
 describe("LinkEnvironmentDialog", () => {
   it("links a map machine at its reported address only if that address answers as it", async () => {

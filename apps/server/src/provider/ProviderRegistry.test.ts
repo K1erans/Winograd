@@ -3412,6 +3412,8 @@ it.layer(
 
         assert.deepStrictEqual(status.skills, []);
 
+        // SAFETY: the draft lacks only instanceId and driver; the workspace probe copies the
+        // snapshot without reading them, and this test reads only the skills the probe adds.
         const workspace = yield* probeClaudeWorkspaceSnapshot(
           settings,
           status as ServerProvider,

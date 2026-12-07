@@ -156,7 +156,7 @@ export function retainPendingPullRequestReactions(
   pending: ReadonlyMap<PullRequestReactionContent, PendingPullRequestReaction>,
 ): ReadonlyMap<PullRequestReactionContent, PendingPullRequestReaction> {
   const reacted = new Set(
-    reactions.filter((reaction) => reaction.viewerHasReacted).map((reaction) => reaction.content),
+    reactions.flatMap((reaction) => (reaction.viewerHasReacted ? [reaction.content] : [])),
   );
 
   return new Map(

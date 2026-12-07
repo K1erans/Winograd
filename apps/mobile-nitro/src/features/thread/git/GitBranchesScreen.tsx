@@ -1,8 +1,14 @@
 import { useAtomValue } from "@effect/atom-react";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import { trimAsciiWhitespace, type VcsRef } from "@t3tools/contracts";
+import {
+  trimAsciiWhitespace,
+  type VcsListRefsInput,
+  type VcsListRefsResult,
+  type VcsRef,
+} from "@t3tools/contracts";
 import { sanitizeFeatureBranchName } from "@t3tools/shared/git";
 import { Atom, AsyncResult } from "effect/reactivity";
+import type * as Types from "effect/Types";
 import { msg } from "gt-i18n";
 import { useEffect, useMemo, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
@@ -28,13 +34,22 @@ import {
 } from "./threadGit.ts";
 
 const PAGE_SIZE = 100;
-const NO_PAGES = Atom.make<ReadonlyArray<AsyncResult.AsyncResult<unknown, unknown>>>([]);
+const NO_PAGES = Atom.make<ReadonlyArray<AsyncResult.AsyncResult<VcsListRefsResult, unknown>>>([]);
+
+function localRefsInput(cwd: string, cursor: number | undefined) {
+  const input: Types.Mutable<VcsListRefsInput> = { cwd, refKind: "local", limit: PAGE_SIZE };
+
+  if (cursor !== undefined) input.cursor = cursor;
+
+  return input;
+}
 
 /** apps/mobile's GitBranchesSheet: a new branch, a new worktree, or an existing local branch. */
 export function GitBranchesScreen() {
   const theme = useTheme();
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  // SAFETY: this screen is only registered as the GitBranches detail route, so its params are that route's.
   const params = useRoute().params as DetailRoutes["GitBranches"];
 
   const [threadRef] = useState(() => ({
@@ -70,12 +85,7 @@ export function GitBranchesScreen() {
               get(
                 vcsEnvironment.listRefs({
                   environmentId: threadRef.environmentId,
-                  input: {
-                    cwd,
-                    refKind: "local",
-                    limit: PAGE_SIZE,
-                    ...(cursor === undefined ? {} : { cursor }),
-                  },
+                  input: localRefsInput(cwd, cursor),
                 }),
               ),
             ),
@@ -84,10 +94,7 @@ export function GitBranchesScreen() {
   );
 
   const pages = useAtomValue(pagesAtom).flatMap((result) => {
-    const page = AsyncResult.getOrElse(result, () => null) as {
-      readonly refs: ReadonlyArray<VcsRef>;
-      readonly nextCursor: number | null;
-    } | null;
+    const page = AsyncResult.getOrElse(result, () => null);
 
     return page === null ? [] : [page];
   });
@@ -106,7 +113,7 @@ export function GitBranchesScreen() {
   const baseBranch = trimAsciiWhitespace(worktreeBaseBranch);
   const [worktreeBranch, setWorktreeBranch] = useState("");
 
-  const finish = (result: unknown) => {
+  const finish = <Result,>(result: Result | null) => {
     if (result !== null) returnToThread(navigation, threadRef);
   };
 

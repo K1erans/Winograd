@@ -211,7 +211,7 @@ const checkProjects = (
     ),
   )
     .then((results) => results.flat())
-    .catch(async (error: unknown) => {
+    .catch(async (error) => {
       // knip only sets an exit code on a failed preprocessor, so stop the
       // siblings or the failed run waits for their work.
       await Promise.allSettled(workers.map((worker) => worker.terminate()));

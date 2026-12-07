@@ -32,6 +32,8 @@ const supabase: McpServerConfig = {
 
 describe("project tools overrides", () => {
   it("merges servers per name so environment servers still reach the project", () => {
+    // SAFETY: `supabase.transport` is declared above as the stdio variant, so spreading it with new
+    // `args` is a valid stdio transport; only the annotation widened it to the http | stdio union.
     const projectSupabase: McpServerConfig = {
       enabled: true,
       transport: { ...supabase.transport, args: ["--project-ref", "project-db"] } as never,

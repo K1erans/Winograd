@@ -495,21 +495,27 @@ describe("ForgejoIssueTracker", () => {
 
         if (route === "repos/acme/web/labels") {
           // Simulates a server with [api] MAX_RESPONSE_ITEMS below PAGE_SIZE (2 per page, 5 total, no Link).
-          const pages: Record<string, ReadonlyArray<{ id: number; name: string }>> = {
-            "page=1": [
-              { id: 1, name: "a" },
-              { id: 2, name: "b" },
+          const pages = new Map<string, ReadonlyArray<{ id: number; name: string }>>([
+            [
+              "page=1",
+              [
+                { id: 1, name: "a" },
+                { id: 2, name: "b" },
+              ],
             ],
-            "page=2": [
-              { id: 3, name: "shared" },
-              { id: 4, name: "d" },
+            [
+              "page=2",
+              [
+                { id: 3, name: "shared" },
+                { id: 4, name: "d" },
+              ],
             ],
-            "page=3": [{ id: 5, name: "repo-p3" }],
-          };
+            ["page=3", [{ id: 5, name: "repo-p3" }]],
+          ]);
 
           const key = /page=\d+/.exec(input.path)?.[0] ?? "";
 
-          return { stdout: encode(pages[key] ?? []), stderr: "x-total-count: 5\n" };
+          return { stdout: encode(pages.get(key) ?? []), stderr: "x-total-count: 5\n" };
         }
 
         if (route === "orgs/acme/labels") {

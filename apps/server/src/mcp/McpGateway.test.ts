@@ -20,6 +20,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import type * as Schema from "effect/Schema";
 import { HttpRouter } from "effect/http";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
@@ -74,9 +75,10 @@ const mockUpstream = Effect.acquireRelease(
           let body = "";
           request.on("data", (chunk) => (body += chunk));
           request.on("end", () => {
+            // SAFETY: the server listens on a TCP port, so address() is an AddressInfo with a port, never a pipe path or null.
             const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
 
-            const json = (status: number, value: unknown, headers = {}) => {
+            const json = (status: number, value: Schema.Json, headers = {}) => {
               response.writeHead(status, { "content-type": "application/json", ...headers });
               response.end(JSON.stringify(value));
             };
@@ -129,6 +131,7 @@ const mockUpstream = Effect.acquireRelease(
               );
             }
 
+            // SAFETY: every request that reaches /mcp is a JSON-RPC message built by rpc() or the gateway, with a string method and optional numeric id and params.
             const message = JSON.parse(body) as {
               id?: number;
               method: string;
@@ -141,7 +144,8 @@ const mockUpstream = Effect.acquireRelease(
               return response.end();
             }
 
-            const event = (value: unknown) => `event: message\ndata: ${JSON.stringify(value)}\n\n`;
+            const event = (value: Schema.Json) =>
+              `event: message\ndata: ${JSON.stringify(value)}\n\n`;
 
             if (message.method === "tools/call" && message.params?.name === "stall") {
               // Answers nothing until the caller goes away.
@@ -212,9 +216,12 @@ const mockUpstream = Effect.acquireRelease(
           });
         });
 
-        server.listen(0, "127.0.0.1", () =>
+        server.listen(0, "127.0.0.1", () => {
+          // SAFETY: the server listens on a TCP port, so address() is an AddressInfo with a port, never a pipe path or null.
+          const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+
           resolve({
-            base: `http://127.0.0.1:${(server.address() as { port: number }).port}`,
+            base,
             hits,
             refused,
             heldClosed,
@@ -224,8 +231,8 @@ const mockUpstream = Effect.acquireRelease(
               held?.destroy();
               server.close();
             },
-          }),
-        );
+          });
+        });
       }),
   ),
   (server) => Effect.sync(server.close),
@@ -265,12 +272,14 @@ const registry = Layer.succeed(
 );
 
 const projections = Layer.mock(ProjectionStore.ProjectionStoreV2)({
+  // SAFETY: the gateway reads only projectId and toolOverrides from a thread shell.
   getThreadShell: (threadId) =>
     Effect.succeed(
       threadId === threadA || threadId === threadB
         ? ({ projectId: null, toolOverrides: undefined } as never)
         : null,
     ),
+  // SAFETY: the sign-in notices read only each run's id, status, rootNodeId, providerThreadId and providerInstanceId.
   getThreadRecords: () =>
     Effect.succeed({
       runs: [
@@ -298,7 +307,9 @@ const eventSink = Layer.mock(EventSink.EventSinkV2)({
 });
 
 const ids = Layer.mock(IdAllocator.IdAllocatorV2)({
+  // SAFETY: the sign-in notices call only allocate.event.
   allocate: { event: () => Effect.succeed(EventId.make(`event-${written.length}`)) } as never,
+  // SAFETY: the sign-in notices call only derive.runSignalTurnItem.
   derive: {
     runSignalTurnItem: ({ runId, signal }: { runId: RunId; signal: string }) =>
       TurnItemId.make(`${runId}:${signal}`),
@@ -345,7 +356,7 @@ const handlerFor = (
     ({ dispose }) => Effect.promise(dispose),
   );
 
-const rpc = (method: string, id = 1, params: object = {}) =>
+const rpc = (method: string, id = 1, params: Readonly<Record<string, Schema.Json>> = {}) =>
   JSON.stringify({ jsonrpc: "2.0", id, method, params });
 
 const signIn = Effect.fn("signIn")(function* (server: ResolvedMcpServer) {
@@ -409,35 +420,56 @@ const call = (
     readonly signal?: AbortSignal;
   } = {},
 ) =>
-  Effect.promise(() =>
-    handler(
-      new Request(`http://t3.local${path}`, {
-        method: "POST",
-        body: init.body ?? rpc("initialize"),
-        // A streamed body has no Content-Length, which is what the size cap must not rely on.
-        ...(init.body instanceof ReadableStream ? { duplex: "half" } : {}),
-        ...(init.signal === undefined ? {} : { signal: init.signal }),
-        headers: {
-          "content-type": "application/json",
-          accept: "application/json, text/event-stream",
-          ...(init.bearer === undefined ? {} : { authorization: `Bearer ${init.bearer}` }),
-          ...init.headers,
-        },
-      } as RequestInit),
-    ),
-  );
+  Effect.promise(() => {
+    const baseHeaders = {
+      "content-type": "application/json",
+      accept: "application/json, text/event-stream",
+    };
+
+    const requestInit: StreamingRequestInit = {
+      method: "POST",
+      body: init.body ?? rpc("initialize"),
+      headers: {
+        ...(init.bearer === undefined
+          ? baseHeaders
+          : { ...baseHeaders, authorization: `Bearer ${init.bearer}` }),
+        ...init.headers,
+      },
+    };
+
+    // A streamed body has no Content-Length, which is what the size cap must not rely on.
+    if (init.body instanceof ReadableStream) {
+      requestInit.duplex = "half";
+    }
+
+    if (init.signal !== undefined) {
+      requestInit.signal = init.signal;
+    }
+
+    return handler(new Request(`http://t3.local${path}`, requestInit));
+  });
+
+/** `duplex` is required to send a streamed body but missing from the DOM `RequestInit`. */
+interface StreamingRequestInit extends RequestInit {
+  duplex?: "half";
+}
 
 /** Opens a held tools/call stream and returns its reader once the first event arrived. */
 const openHeldStream = Effect.fn("openHeldStream")(function* (
   handler: (request: Request) => Promise<Response>,
   signal?: AbortSignal,
 ) {
-  const response = yield* call(handler, "/mcp/up/logs", {
+  const init = {
     bearer: "session-a",
     body: rpc("tools/call", 3, { name: "slow" }),
     headers: { "mcp-session-id": "upstream-session" },
-    ...(signal === undefined ? {} : { signal }),
-  });
+  };
+
+  const response = yield* call(
+    handler,
+    "/mcp/up/logs",
+    signal === undefined ? init : { ...init, signal },
+  );
 
   const reader = response.body!.getReader();
   const first = yield* Effect.promise(() => reader.read());

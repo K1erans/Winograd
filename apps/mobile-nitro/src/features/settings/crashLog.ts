@@ -21,12 +21,12 @@ export async function loadStartupCrashRecords(): Promise<ReadonlyArray<StartupCr
   }
 }
 
-export async function recordStartupCrash(error: unknown, componentStack?: string): Promise<void> {
+export async function recordStartupCrash(cause: unknown, componentStack?: string): Promise<void> {
   try {
     const existing = await loadStartupCrashRecords();
 
     const next = pruneStartupCrashRecords([
-      createStartupCrashRecord(error, componentStack),
+      createStartupCrashRecord(cause, componentStack),
       ...existing,
     ]);
 

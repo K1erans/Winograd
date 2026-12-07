@@ -41,11 +41,15 @@ function scriptPunctuationOffsets(node: RootContent, source: string): number[] {
     return index > 0 && start !== undefined && isBareLink(node, source) ? [start + index] : [];
   }
 
+  // SAFETY: every mdast parent's `children` holds mdast nodes, all RootContent members, and this
+  // only reads them.
   return "children" in node && node.type !== "linkReference"
     ? (node.children as RootContent[]).flatMap((child) => scriptPunctuationOffsets(child, source))
     : [];
 }
 
+// SAFETY: every mdast parent's `children` holds mdast nodes, all RootContent members, and this
+// only reads them.
 const hasReference = (node: RootContent): boolean =>
   node.type === "linkReference" ||
   node.type === "imageReference" ||
@@ -110,6 +114,8 @@ function reparseAtScriptPunctuation(
       .map((start, index) => text.slice(start, marks[index] ?? text.length))
       .join("\t");
 
+    // SAFETY: the processor is the remark pipeline this plugin is attached to, and its markdown
+    // parser always returns an mdast Root.
     const [paragraph, ...rest] = (processor.parse(marked) as Root).children;
 
     if (paragraph?.type !== "paragraph" || rest.length > 0) return false;
@@ -146,9 +152,12 @@ function reparseAtScriptPunctuation(
       }
 
       if (!("children" in node)) return true;
+      // SAFETY: every mdast parent's `children` holds mdast nodes, all RootContent members.
       const children = node.children as RootContent[];
 
       if (!children.every(restore)) return false;
+      // SAFETY: the filter only drops empty text children from the node's own children, so the
+      // remaining elements still satisfy this node's child type.
       node.children = children.filter(
         (child) => child.type !== "text" || child.value !== "",
       ) as typeof node.children;
@@ -168,6 +177,8 @@ function reparseAtScriptPunctuation(
 /** Ends the bare URLs a reparse could not, and those GFM's text pass linked after emphasis. */
 function splitAtScriptPunctuation(node: RootContent, source: string) {
   if (!("children" in node) || node.type === "link" || node.type === "linkReference") return;
+  // SAFETY: every mdast parent's `children` holds mdast nodes, all RootContent members. Only a
+  // link's tail text is inserted, and only into parents that accept phrasing content.
   const children = node.children as RootContent[];
 
   for (let index = 0; index < children.length; index++) {
@@ -219,6 +230,8 @@ export function remarkEndAutolinksAtScriptPunctuation(this: Processor): Transfor
         if (offsets.length > 0) reparseAtScriptPunctuation(this, node, source, offsets);
         splitAtScriptPunctuation(node, source);
       } else if ("children" in node) {
+        // SAFETY: every mdast parent's `children` holds mdast nodes, all RootContent members, and
+        // this only reads them.
         (node.children as RootContent[]).forEach(visit);
       }
     };

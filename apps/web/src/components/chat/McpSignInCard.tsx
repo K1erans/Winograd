@@ -1,5 +1,6 @@
 import type { EnvironmentId, ProviderThreadId, ThreadId } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
+import * as Predicate from "effect/Predicate";
 import { T, useGT, useMessages } from "gt-react";
 import { CheckIcon } from "lucide-react";
 
@@ -55,14 +56,14 @@ export function McpSignInCard({
     start: async () => {
       const result = await start({ environmentId, input });
 
-      return result._tag === "Failure"
+      return Predicate.isTagged(result, "Failure")
         ? { ok: false, message: formatEnvironmentQueryError(result.cause) }
         : { ok: true, value: result.value.authorizationUrl };
     },
     complete: async (callbackUrl) => {
       const result = await complete({ environmentId, input: { ...input, callbackUrl } });
 
-      return result._tag === "Failure"
+      return Predicate.isTagged(result, "Failure")
         ? { ok: false, message: formatEnvironmentQueryError(result.cause) }
         : { ok: true, value: result.value };
     },

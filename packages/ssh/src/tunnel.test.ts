@@ -1597,7 +1597,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("remote stop sc
       yield* fs.writeFileString(`${stateDir}/managed`, "managed\n");
 
       const sshAsLocalShell = ChildProcessSpawner.make((command) => {
-        if (command._tag !== "StandardCommand" || command.command !== "ssh") {
+        if (!Predicate.isTagged(command, "StandardCommand") || command.command !== "ssh") {
           return realSpawner.spawn(command);
         }
 
@@ -1605,7 +1605,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("remote stop sc
         const [remote = "sh", ...remoteArgs] = command.args.slice(command.args.indexOf("--") + 2);
 
         return realSpawner.spawn(
-          ChildProcess.make(remote as string, remoteArgs, {
+          ChildProcess.make(String(remote), remoteArgs, {
             ...command.options,
             env: { PATH: process.env.PATH ?? "", HOME: home },
             extendEnv: false,

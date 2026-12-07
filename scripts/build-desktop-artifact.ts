@@ -4071,14 +4071,18 @@ export const validateLinuxPackagedPayload = Effect.fn(
       readonly missingFiles?: readonly string[];
       readonly wrongArchitectureFiles?: readonly string[];
       readonly cause?: unknown;
-    }) =>
-      new LinuxPackagedPayloadValidationError({
+    }) => {
+      const payload = {
         packagedAppDir,
         targetArch,
         missingFiles: fields.missingFiles ?? [],
         wrongArchitectureFiles: fields.wrongArchitectureFiles ?? [],
-        ...(fields.cause === undefined ? {} : { cause: fields.cause }),
-      });
+      };
+
+      return fields.cause === undefined
+        ? new LinuxPackagedPayloadValidationError(payload)
+        : new LinuxPackagedPayloadValidationError({ ...payload, cause: fields.cause });
+    };
 
     if (expectedMachine === undefined) {
       return yield* invalid({ cause: new Error(`Unsupported Linux architecture ${targetArch}`) });

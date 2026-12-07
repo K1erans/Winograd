@@ -19,6 +19,7 @@ import type {
   PromptLinkRepository,
 } from "@t3tools/shared/promptLinks";
 import { parseNewThreadLink } from "@t3tools/shared/promptLinksCopy";
+import * as Predicate from "effect/Predicate";
 import { Atom, type AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
 
@@ -173,27 +174,28 @@ async function findServerPullRequestThread(
       .map((environment) => environment.environmentId),
   );
 
-  const lookups = projects
-    .filter((project) => connected.has(project.environmentId))
-    .map(async (project) => {
-      const linked = await runQuery(
-        pullRequests.linkedThreadsUncached({
-          environmentId: project.environmentId,
-          input: {
-            projectId: project.id,
-            repository: promptLinkRepositoryName(pullRequest),
-            number: pullRequest.number,
-          },
-        }),
-      );
+  const lookupThread = async (project: EnvironmentProject) => {
+    const linked = await runQuery(
+      pullRequests.linkedThreadsUncached({
+        environmentId: project.environmentId,
+        input: {
+          projectId: project.id,
+          repository: promptLinkRepositoryName(pullRequest),
+          number: pullRequest.number,
+        },
+      }),
+    );
 
-      const thread =
-        linked._tag === "Success"
-          ? linked.value.threads.find((candidate) => candidate.archivedAt === null)
-          : undefined;
+    const thread = Predicate.isTagged(linked, "Success")
+      ? linked.value.threads.find((candidate) => candidate.archivedAt === null)
+      : undefined;
 
-      return thread && { environmentId: project.environmentId, id: thread.id };
-    });
+    return thread && { environmentId: project.environmentId, id: thread.id };
+  };
+
+  const lookups = projects.flatMap((project) =>
+    connected.has(project.environmentId) ? [lookupThread(project)] : [],
+  );
 
   for (const lookup of lookups) {
     const thread = await lookup;
@@ -231,7 +233,7 @@ async function openProjectDraft(project: EnvironmentProject, request: LinkedDraf
       }),
     );
 
-    if (detail._tag === "Success") {
+    if (Predicate.isTagged(detail, "Success")) {
       draft = beginNewChatFromPullRequest({
         environmentId: project.environmentId,
         projectId: project.id,
@@ -300,7 +302,7 @@ async function openScratchDraft(request: LinkedDraftRequest) {
     { reportFailure: false },
   );
 
-  if (result._tag === "Failure") {
+  if (Predicate.isTagged(result, "Failure")) {
     if (!isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
       alert(
@@ -336,13 +338,15 @@ function cloneRepository(
   const hasConfig = appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId)) !== null;
   const prompt = request.pullRequest === null && hasConfig ? request.prompt : null;
   const name = promptLinkRepositoryName(repository);
-  nav.openCloneDestination({
+
+  const destination = {
     environmentId,
     remoteUrl: `https://github.com/${name}.git`,
     repositoryTitle: name,
     repositoryName: repository.name,
-    ...(prompt ? { prompt: prompt.text } : {}),
-  });
+  };
+
+  nav.openCloneDestination(prompt ? { ...destination, prompt: prompt.text } : destination);
 
   if (!request.prompt) return;
   showPromptLinkNotice(

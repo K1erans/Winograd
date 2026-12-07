@@ -1489,7 +1489,7 @@ describe("v2 run and attempt history", () => {
       kind: "message",
       createdAt: at(second),
       message: {
-        id: id as never,
+        id: MessageId.make(id),
         role,
         text,
         runId,
@@ -1499,35 +1499,45 @@ describe("v2 run and attempt history", () => {
       },
     });
 
-    const tool = (id: string, second: number, toolName?: string): TimelineEntry => ({
-      id,
-      kind: "work",
-      createdAt: at(second),
-      entry: {
+    const tool = (id: string, second: number, toolName?: string): TimelineEntry => {
+      const entry: Extract<TimelineEntry, { kind: "work" }>["entry"] = {
         id,
         createdAt: at(second),
         runId,
         label: "Ran tool",
         tone: "tool",
         itemType: toolName === undefined ? "command_execution" : "dynamic_tool",
-        ...(toolName === undefined
-          ? {}
-          : {
-              projectedItem: {
-                item: { id, type: "dynamic_tool", toolName, runId },
-              } as never,
-            }),
-      },
-    });
+      };
 
-    const rowIds = (timelineEntries: TimelineEntry[], toolCallVisibility?: "zen" | "hideAll") =>
-      deriveMessagesTimelineRows({
+      return {
+        id,
+        kind: "work",
+        createdAt: at(second),
+        entry:
+          toolName === undefined
+            ? entry
+            : {
+                ...entry,
+                // SAFETY: a partial projected item; the rows under test read only the fields set here.
+                projectedItem: {
+                  item: { id, type: "dynamic_tool", toolName, runId },
+                } as never,
+              },
+      };
+    };
+
+    const rowIds = (timelineEntries: TimelineEntry[], toolCallVisibility?: "zen" | "hideAll") => {
+      const input = {
         timelineEntries,
         isWorking: false,
         turnDiffSummaries: [],
         supportsConversationRollback: false,
-        ...(toolCallVisibility === undefined ? {} : { toolCallVisibility }),
-      }).map((row) => row.id);
+      };
+
+      return deriveMessagesTimelineRows(
+        toolCallVisibility === undefined ? input : { ...input, toolCallVisibility },
+      ).map((row) => row.id);
+    };
 
     const summary =
       "Closed #25391, #24213, and #16016 as fixed, plus #16252 since it no longer occurs, each with a reason comment; #25623 was already closed, and #25632 is now updated with main merged in at 0a511f7.";
@@ -2098,7 +2108,7 @@ describe("v2 run and attempt history", () => {
         entry: {
           id,
           createdAt: time(second),
-          runId: runId as never,
+          runId: RunId.make(runId),
           label: "Ran command",
           tone: "tool" as const,
         },
@@ -2114,10 +2124,10 @@ describe("v2 run and attempt history", () => {
         kind: "message" as const,
         createdAt: time(second),
         message: {
-          id: id as never,
+          id: MessageId.make(id),
           role,
           text: id,
-          runId: runId as never,
+          runId: runId === null ? null : RunId.make(runId),
           createdAt: time(second),
           updatedAt: time(second),
           streaming: false,
@@ -2131,6 +2141,7 @@ describe("v2 run and attempt history", () => {
         id: type,
         kind: "event" as const,
         createdAt: time(second),
+        // SAFETY: a partial projected item; the rows under test read only the fields set here.
         projectedItem: {
           position: 0,
           visibility: "local" as const,
@@ -2169,7 +2180,7 @@ describe("v2 run and attempt history", () => {
           message("next-reply", "assistant", "turn-2", 14),
         ],
         latestRun: {
-          runId: "turn-2" as never,
+          runId: RunId.make("turn-2"),
           status: "completed",
           startedAt: time(10),
           completedAt: time(14),
@@ -3227,7 +3238,11 @@ it("keeps the working row last across worktree setup handoff", () => {
     ...userEntry,
     id: "follow-up-entry",
     createdAt: "2026-01-01T00:01:00Z",
-    message: { ...userEntry.message, id: "user-2" as never, createdAt: "2026-01-01T00:01:00Z" },
+    message: {
+      ...userEntry.message,
+      id: MessageId.make("user-2"),
+      createdAt: "2026-01-01T00:01:00Z",
+    },
   } as const;
 
   const followUpReply = {
@@ -3236,8 +3251,8 @@ it("keeps the working row last across worktree setup handoff", () => {
     createdAt: "2026-01-01T00:01:20Z",
     message: {
       ...assistantEntry.message,
-      id: "assistant-2" as never,
-      runId: "turn-2" as never,
+      id: MessageId.make("assistant-2"),
+      runId: RunId.make("turn-2"),
       createdAt: "2026-01-01T00:01:20Z",
       streaming: false,
     },
@@ -3247,7 +3262,7 @@ it("keeps the working row last across worktree setup handoff", () => {
     deriveMessagesTimelineRows({
       timelineEntries: [userEntry, assistantEntry, followUpEntry, followUpReply],
       latestRun: {
-        runId: "turn-2" as never,
+        runId: RunId.make("turn-2"),
         status: "completed",
         startedAt: "2026-01-01T00:01:10Z",
         completedAt: "2026-01-01T00:01:30Z",
@@ -3262,7 +3277,11 @@ it("keeps the working row last across worktree setup handoff", () => {
         stages: [{ ...stage("setup-script", "done"), status: "failed" }, stage("agent", "done")],
       },
     }).flatMap((row): string[] =>
-      row.kind === "message" ? [row.message.id] : row.kind === "worktree-setup" ? [row.kind] : [],
+      Match.value(row).pipe(
+        Match.when({ kind: "message" }, (messageRow) => [messageRow.message.id]),
+        Match.when({ kind: "worktree-setup" }, (setupRow) => [setupRow.kind]),
+        Match.orElse(() => []),
+      ),
     );
 
   expect(settledSetupRows("2026-01-01T00:02:00Z")).toEqual([

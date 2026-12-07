@@ -7,7 +7,7 @@ import { quoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
 import * as Arr from "effect/Array";
 import { pipe } from "effect/Function";
 import * as Order from "effect/Order";
-import { msg, plural, part } from "gt-i18n";
+import { msg, plural, part, type Msg } from "gt-i18n";
 
 import { m, type MessageResolver } from "../../i18n/messages.ts";
 
@@ -23,7 +23,7 @@ const GIT_SECTION_KINDS = ["working-tree", "branch-range"] as const;
 const GIT_PLACEHOLDER_TITLES = {
   "working-tree": msg({ context: "diff section: working tree" })`Uncommitted`,
   "branch-range": msg({ context: "diff section: branch changes" })`Changes`,
-} as const satisfies Record<ReviewGitSectionKind, unknown>;
+} as const satisfies Record<ReviewGitSectionKind, string | Msg>;
 
 const UNCOMMITTED_SUBTITLE = msg("Staged, unstaged, and untracked files");
 
@@ -210,10 +210,7 @@ function stripTrailingNewline(value: string): string {
   return value.endsWith("\n") ? value.slice(0, -1) : value;
 }
 
-function splitTruncationMarker(diff: string): {
-  readonly text: string;
-  readonly truncated: boolean;
-} {
+function splitTruncationMarker(diff: string) {
   const marker = /(?:(?:\r?\n){1,2}|^)\[truncated\]\s*$/.exec(diff);
 
   if (!marker) {
@@ -638,16 +635,20 @@ export function buildReviewSectionItems(input: {
         repository.baselineMissing ? [repository.name] : [],
       );
 
-      return {
+      const item: ReviewSectionItem = {
         id,
         kind: "turn",
         title: checkpointTitle(checkpoint, resolve),
         subtitle: checkpointSubtitle(checkpoint, resolve),
         diff: input.turnDiffById[id] ?? null,
         isLoading: false,
-        ...(repositoryGroups.length === 0 ? {} : { repositoryGroups }),
-        ...(unlistedRepositories.length === 0 ? {} : { unlistedRepositories }),
       };
+
+      const withGroups = repositoryGroups.length === 0 ? item : { ...item, repositoryGroups };
+
+      return unlistedRepositories.length === 0
+        ? withGroups
+        : { ...withGroups, unlistedRepositories };
     },
   );
 
@@ -657,19 +658,18 @@ export function buildReviewSectionItems(input: {
     );
 
     if (section) {
-      return [
-        {
-          id: `git:${kind}`,
-          kind,
-          title: section.title,
-          subtitle: gitSubtitle(section, resolve),
-          diff: section.diff,
-          source: section,
-          ...(section.files ? { files: section.files } : {}),
-          truncated: section.truncated,
-          isLoading: false,
-        },
-      ];
+      const item = {
+        id: `git:${kind}`,
+        kind,
+        title: section.title,
+        subtitle: gitSubtitle(section, resolve),
+        diff: section.diff,
+        source: section,
+      };
+
+      const withFiles = section.files ? { ...item, files: section.files } : item;
+
+      return [{ ...withFiles, truncated: section.truncated, isLoading: false }];
     }
 
     const state = input.gitSectionStates[kind];

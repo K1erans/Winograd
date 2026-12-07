@@ -388,13 +388,8 @@ const make = Effect.gen(function* () {
         command: "git",
         cwd,
         args,
+        ...options,
         timeoutMs: options.timeoutMs ?? 120_000,
-        ...(options.env === undefined ? {} : { env: options.env }),
-        ...(options.onStdoutChunk === undefined ? {} : { onStdoutChunk: options.onStdoutChunk }),
-        ...(options.outputMode === undefined ? {} : { outputMode: options.outputMode }),
-        ...(options.allowNonZeroExit === undefined
-          ? {}
-          : { allowNonZeroExit: options.allowNonZeroExit }),
       })
       .pipe(
         Effect.mapError(
@@ -430,9 +425,7 @@ const make = Effect.gen(function* () {
       let partial = "";
 
       return git(cwd, args, {
-        ...(options.allowNonZeroExit === undefined
-          ? {}
-          : { allowNonZeroExit: options.allowNonZeroExit }),
+        ...options,
         onStdoutChunk: (chunk) => {
           const text = partial + decoder.decode(chunk, { stream: true });
           const parts = text.split("\0");
@@ -670,6 +663,7 @@ const make = Effect.gen(function* () {
     );
 
     if (listed.exitCode === 1 && listed.stdout === "") {
+      // SAFETY: an empty array holds no elements, so it satisfies any element type; the assertion only names the tuple type that this function's other return produces.
       return [] as ReadonlyArray<readonly [string, string]>;
     }
 
@@ -795,8 +789,11 @@ const make = Effect.gen(function* () {
   const hasNonEmptyDirectory = (dir: string) =>
     fileSystem.readDirectory(dir).pipe(
       Effect.map((entries) => entries.length > 0),
-      Effect.catch((error) =>
-        error.reason._tag === "NotFound" ? Effect.succeed(false) : Effect.succeed(true),
+      Effect.catchReason(
+        "PlatformError",
+        "NotFound",
+        () => Effect.succeed(false),
+        () => Effect.succeed(true),
       ),
     );
 
@@ -1152,11 +1149,8 @@ const make = Effect.gen(function* () {
 
   const lstatIfExists = (targetPath: string) =>
     fileSystem.lstat(targetPath).pipe(
-      Effect.map((info) => info as FileSystem.File.Info | null),
-      Effect.catchIf(
-        (error) => error.reason._tag === "NotFound",
-        () => Effect.succeed(null),
-      ),
+      Effect.map((info): FileSystem.File.Info | null => info),
+      Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(null)),
       Effect.mapError((cause) => new HandoffGitStepError({ step: "submodule", cause })),
     );
 
@@ -1319,12 +1313,14 @@ const make = Effect.gen(function* () {
       for (const sub of submodules) {
         const displayPath = parentPrefix === "" ? sub.path : `${parentPrefix}/${sub.path}`;
 
-        const timeoutFailure = (cause?: unknown) =>
-          new HandoffGitStepError({
-            step: "submodule",
+        const timeoutFailure = (cause?: unknown) => {
+          const failure = {
+            step: "submodule" as const,
             detail: `Checking out submodule ${displayPath} took too long. Check network speed or repository access on this machine, then move again.`,
-            ...(cause === undefined ? {} : { cause }),
-          });
+          };
+
+          return new HandoffGitStepError(cause === undefined ? failure : { ...failure, cause });
+        };
 
         const remainingTimeout = Effect.gen(function* () {
           const ms = deadlineMs - (yield* Clock.currentTimeMillis);
@@ -1334,14 +1330,16 @@ const make = Effect.gen(function* () {
           return ms;
         });
 
-        const failCheckout = (cause?: unknown) =>
-          isTimeoutError(cause)
-            ? timeoutFailure(cause)
-            : new HandoffGitStepError({
-                step: "submodule",
-                detail: `Submodule ${displayPath} at commit ${sub.sha.slice(0, 12)} could not be checked out here. Push the submodule commits and check repository access on this machine, then move again.`,
-                ...(cause === undefined ? {} : { cause }),
-              });
+        const failCheckout = (cause?: unknown) => {
+          if (isTimeoutError(cause)) return timeoutFailure(cause);
+
+          const failure = {
+            step: "submodule" as const,
+            detail: `Submodule ${displayPath} at commit ${sub.sha.slice(0, 12)} could not be checked out here. Push the submodule commits and check repository access on this machine, then move again.`,
+          };
+
+          return new HandoffGitStepError(cause === undefined ? failure : { ...failure, cause });
+        };
 
         yield* validateSubmoduleCheckoutPaths(parentDir, parentGitDir, sub, displayPath);
         const subDir = path.join(parentDir, ...sub.path.split("/"));

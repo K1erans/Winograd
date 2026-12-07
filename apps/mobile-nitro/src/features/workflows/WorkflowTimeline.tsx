@@ -13,6 +13,7 @@ import {
 } from "@t3tools/client-runtime/workflows";
 import type { WorkflowQuestion } from "@t3tools/contracts";
 import { themeColorWithAlpha } from "@t3tools/shared/mobileTheme";
+import * as Match from "effect/Match";
 import { msg, plural, part } from "gt-i18n";
 import type { ReactNode } from "react";
 import { Text, View } from "nitro-ui-renderer";
@@ -31,13 +32,12 @@ const SUB_ROW = 32;
 const LINE = 2;
 
 const toneColor = (theme: Theme, tone: StepTone) =>
-  tone === "working"
-    ? theme.primary
-    : tone === "input"
-      ? theme.warningForeground
-      : tone === "failed"
-        ? theme.danger
-        : theme.muted;
+  Match.value(tone).pipe(
+    Match.when("working", () => theme.primary),
+    Match.when("input", () => theme.warningForeground),
+    Match.when("failed", () => theme.danger),
+    Match.orElse(() => theme.muted),
+  );
 
 /** A step's place on the rail: a ring, filled while it works, ticked when it is done. */
 function StepMark(props: { readonly tone: StepTone }) {
@@ -120,12 +120,11 @@ function TimelineRow(props: {
   const live = props.tone === "working" || props.tone === "input";
   const verbTone = props.verbTone ?? "working";
 
-  const verbColor =
-    verbTone === "working"
-      ? theme.primary
-      : verbTone === "input"
-        ? theme.warningForeground
-        : theme.muted;
+  const verbColor = Match.value(verbTone).pipe(
+    Match.when("working", () => theme.primary),
+    Match.when("input", () => theme.warningForeground),
+    Match.orElse(() => theme.muted),
+  );
 
   const layout = {
     flexDirection: "row",
@@ -578,13 +577,11 @@ export function WorkflowTimeline(props: {
       body: (
         <TimelineRow
           tone="ended"
-          name={
-            run.status === "stopped"
-              ? m(msg({ context: "how a workflow run ended" })`Stopped`)
-              : run.status === "skipped"
-                ? m(msg({ context: "how a workflow run ended" })`Skipped`)
-                : m(msg({ context: "how a workflow run ended" })`Cancelled`)
-          }
+          name={Match.value(run.status).pipe(
+            Match.when("stopped", () => m(msg({ context: "how a workflow run ended" })`Stopped`)),
+            Match.when("skipped", () => m(msg({ context: "how a workflow run ended" })`Skipped`)),
+            Match.orElse(() => m(msg({ context: "how a workflow run ended" })`Cancelled`)),
+          )}
           aside={run.detail}
           verb={null}
           time={null}

@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { PullRequestDetail } from "@t3tools/contracts";
 import { isTestChangedFile } from "@t3tools/shared/changedFileKind";
+import * as Predicate from "effect/Predicate";
 import { AsyncResult } from "effect/reactivity";
 import { useCallback, useMemo, useState } from "react";
 
@@ -19,14 +20,15 @@ import type { ReviewParsedDiff } from "../review/reviewModel.ts";
 export type PullRequestParams = DetailRoutes["PullRequest"];
 
 export function pullRequestTarget(params: PullRequestParams) {
+  const input = {
+    projectId: params.projectId,
+    repository: params.repository,
+    number: params.number,
+  };
+
   return {
     environmentId: params.environmentId,
-    input: {
-      projectId: params.projectId,
-      repository: params.repository,
-      number: params.number,
-      ...(params.host ? { host: params.host } : {}),
-    },
+    input: params.host ? { ...input, host: params.host } : input,
   };
 }
 
@@ -51,7 +53,7 @@ export function usePullRequestDiff(params: PullRequestParams) {
 
   const pageAtom = pullRequests.diff({
     ...target,
-    input: { ...target.input, ...(cursor ? { cursor } : {}) },
+    input: cursor ? { ...target.input, cursor } : target.input,
   });
 
   const result = useAtomValue(pageAtom);
@@ -71,8 +73,8 @@ export function usePullRequestDiff(params: PullRequestParams) {
   );
 
   const nextCursor = pages.at(-1)?.result.nextCursor ?? null;
-  const pending = result.waiting || result._tag === "Initial";
-  const error = result._tag === "Failure" ? formatQueryError(result.cause) : null;
+  const pending = result.waiting || Predicate.isTagged(result, "Initial");
+  const error = Predicate.isTagged(result, "Failure") ? formatQueryError(result.cause) : null;
 
   const loadMore = useCallback(() => {
     if (nextCursor === null || nextCursor === cursor || pending || error !== null) return;

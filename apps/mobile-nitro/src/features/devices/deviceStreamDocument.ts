@@ -1,6 +1,7 @@
 import type { DeviceHubAccess } from "@t3tools/client-runtime/device/hub-access";
 import { isMarked } from "@t3tools/client-runtime/errors";
 import type { DevicePlatform } from "@t3tools/contracts";
+import * as Predicate from "effect/Predicate";
 
 export interface DeviceStreamConfiguration {
   readonly access: DeviceHubAccess;
@@ -55,7 +56,7 @@ export function deviceStreamMessage(data: string) {
   try {
     const message: unknown = JSON.parse(data);
 
-    if (typeof message !== "object" || message === null || !("type" in message)) return null;
+    if (!Predicate.isObjectOrArray(message) || !("type" in message)) return null;
 
     if (message.type === "unauthorized" || message.type === "retry") {
       return { type: message.type } as const;
@@ -64,7 +65,7 @@ export function deviceStreamMessage(data: string) {
     if (
       message.type === "input" &&
       "connected" in message &&
-      typeof message.connected === "boolean"
+      Predicate.isBoolean(message.connected)
     ) {
       return { type: message.type, connected: message.connected } as const;
     }

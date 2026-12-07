@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { pullRequestConversationThreads, type PullRequestThreadComment } from "@t3tools/contracts";
+import * as Predicate from "effect/Predicate";
 import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { type ReactNode, useEffect, useRef, useState } from "react";
@@ -37,6 +38,7 @@ export function PullRequestDiscussionScreen() {
   const m = useMessages();
   const insets = useSafeArea("left", "right", "bottom");
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  // SAFETY: this screen is only registered as the PullRequestDiscussion detail route, so its params are that route's.
   const params = useRoute().params as DetailRoutes["PullRequestDiscussion"];
   const target = pullRequestTarget(params);
   const activityResult = useAtomValue(pullRequests.activity(target));
@@ -85,7 +87,7 @@ export function PullRequestDiscussionScreen() {
         { reportFailure: false },
       );
 
-      if (result._tag === "Success") refresh();
+      if (Predicate.isTagged(result, "Success")) refresh();
 
       return commandError(result);
     });
@@ -103,7 +105,7 @@ export function PullRequestDiscussionScreen() {
         { reportFailure: false },
       );
 
-      if (result._tag === "Success") {
+      if (Predicate.isTagged(result, "Success")) {
         setExtra((comments) => [...comments, ...result.value.comments]);
         setCursor(result.value.nextCursor);
       }
@@ -141,7 +143,7 @@ export function PullRequestDiscussionScreen() {
   const [nowMs] = useState(() => Date.now());
 
   const loadError =
-    activityResult._tag === "Failure" && activity === null
+    Predicate.isTagged(activityResult, "Failure") && activity === null
       ? formatQueryError(activityResult.cause)
       : null;
 

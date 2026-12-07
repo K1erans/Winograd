@@ -1,4 +1,6 @@
 // Copied from apps/mobile's features/diffs/nativeReviewDiffHighlighter.ts, without its tracing.
+import * as Predicate from "effect/Predicate";
+
 import { tokenizeCode, type HighlightScheme, type TokenizedCode } from "../../lib/highlights.ts";
 import type {
   NativeReviewDiffFile,
@@ -38,14 +40,14 @@ const NATIVE_REVIEW_DIFF_VISIBLE_OVERSCAN_ROWS = 160;
 const NATIVE_REVIEW_DIFF_VISIBLE_MAX_ROWS = 360;
 
 function isHighlightableLineRow(row: NativeReviewDiffRow): row is NativeReviewDiffLineRow {
-  return row.kind === "line" && typeof row.fileId === "string" && typeof row.content === "string";
+  return row.kind === "line" && Predicate.isString(row.fileId) && Predicate.isString(row.content);
 }
 
 function hasConsecutiveLineNumbers(
   previous: number | null | undefined,
   next: number | null | undefined,
 ): boolean {
-  return typeof previous === "number" && typeof next === "number" && next === previous + 1;
+  return Predicate.isNumber(previous) && Predicate.isNumber(next) && next === previous + 1;
 }
 
 // Native lexing is non-incremental. Cache theme-independent raw records, never
@@ -54,11 +56,15 @@ const MAX_TOKEN_CACHE_BYTES = 64 * 1024 * 1024;
 const MAX_TOKEN_CACHE_ENTRIES = 8;
 
 // LRU entries own only token data; source contexts and diff rows can collect independently.
-const tokenCacheKeys = new WeakMap<object, object>();
-const tokenCache = new Map<object, { language: string; tokens: TokenizedCode }>();
+type TokenCacheOwner = FullSourceContext | SourceSegment;
+
+type TokenCacheKey = Readonly<Record<string, never>>;
+
+const tokenCacheKeys = new WeakMap<TokenCacheOwner, TokenCacheKey>();
+const tokenCache = new Map<TokenCacheKey, { language: string; tokens: TokenizedCode }>();
 let tokenCacheBytes = 0;
 
-function getTokenCacheKey(context: object): object {
+function getTokenCacheKey(context: TokenCacheOwner): TokenCacheKey {
   let key = tokenCacheKeys.get(context);
 
   if (!key) {
@@ -70,7 +76,7 @@ function getTokenCacheKey(context: object): object {
 }
 
 function getCachedTokens(
-  cacheKey: object,
+  cacheKey: TokenCacheKey,
   contents: string | (() => string),
   language: string,
 ): TokenizedCode {
@@ -88,7 +94,7 @@ function getCachedTokens(
     }
   }
 
-  const tokens = tokenizeCode(typeof contents === "string" ? contents : contents(), language);
+  const tokens = tokenizeCode(Predicate.isString(contents) ? contents : contents(), language);
 
   if (tokens.byteLength <= MAX_TOKEN_CACHE_BYTES) {
     tokenCache.set(cacheKey, { language, tokens });
@@ -156,7 +162,7 @@ function matchesSourceSide(
     const lineNumber = side === "old" ? row.oldLineNumber : row.newLineNumber;
 
     return (
-      typeof lineNumber === "number" && context.comparisonLines[lineNumber - 1] === row.content
+      Predicate.isNumber(lineNumber) && context.comparisonLines[lineNumber - 1] === row.content
     );
   });
 
@@ -319,7 +325,7 @@ export async function highlightNativeReviewDiffVisibleRows(
   for (let rowIndex = visibleStartIndex; rowIndex <= visibleEndIndex; rowIndex += 1) {
     const fileId = input.rows[rowIndex]?.fileId;
 
-    if (typeof fileId === "string") visibleFileIds.add(fileId);
+    if (Predicate.isString(fileId)) visibleFileIds.add(fileId);
   }
 
   const selectedRows: NativeReviewDiffLineRow[] = [];
@@ -347,7 +353,11 @@ export async function highlightNativeReviewDiffVisibleRows(
   const retryableRowIds: string[] = [];
   const selectedRowIds = new Set(selectedRows.map((row) => row.id));
 
-  const tokenize = (context: object, contents: string | (() => string), language: string) => {
+  const tokenize = (
+    context: TokenCacheOwner,
+    contents: string | (() => string),
+    language: string,
+  ) => {
     const cacheKey = getTokenCacheKey(context);
     const cached = getCachedTokens(cacheKey, contents, language);
 
@@ -483,7 +493,7 @@ export async function highlightNativeReviewDiffVisibleRows(
       for (const row of fileRows) {
         if (displaySide(row) !== side) continue;
         const lineNumber = side === "old" ? row.oldLineNumber : row.newLineNumber;
-        const lineIndex = typeof lineNumber === "number" ? lineNumber - 1 : -1;
+        const lineIndex = Predicate.isNumber(lineNumber) ? lineNumber - 1 : -1;
 
         if (
           lineIndex >= 0 &&

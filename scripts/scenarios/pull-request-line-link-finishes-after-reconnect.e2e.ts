@@ -14,6 +14,7 @@ import { FetchHttpClient } from "effect/http";
 import * as HttpApiClient from "effect/http-api/HttpApiClient";
 
 import { T3_HOME } from "../e2e.config.ts";
+import { rpcExitFrame, rpcSuccessExit } from "./rpc-wire.ts";
 import { run } from "./shell.ts";
 import { environmentId, createState, runPromise, test, WEB } from "./t3.ts";
 
@@ -125,7 +126,7 @@ test(
 
     // Serve a local PR fixture and drop the browser socket during its first full-file read.
     await browser.addInitScript(
-      ({ detail, patch, contents }) => {
+      ({ detail, patch, contents, exitFrame, successExit }) => {
         let dropped: WebSocket | undefined;
         const fetch = window.fetch.bind(window);
         window.fetch = async (input, init) => {
@@ -167,14 +168,14 @@ test(
             return send.call(this, data);
           }
 
-          const reply = (value: unknown) =>
+          const reply = (value: PullRequestDetail | PullRequestActivity | typeof contents | null) =>
             queueMicrotask(() =>
               this.dispatchEvent(
                 new MessageEvent("message", {
                   data: JSON.stringify({
-                    _tag: "Exit",
+                    ...exitFrame,
                     requestId: request.id,
-                    exit: { _tag: "Success", value },
+                    exit: { ...successExit, value },
                   }),
                 }),
               ),
@@ -204,7 +205,7 @@ test(
           }
         };
       },
-      { detail, patch, contents },
+      { detail, patch, contents, exitFrame: rpcExitFrame(), successExit: rpcSuccessExit() },
     );
 
     const digest = NodeCrypto.createHash("sha256").update(path).digest("hex");

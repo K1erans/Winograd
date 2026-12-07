@@ -6,6 +6,7 @@ import {
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { threadPullRequestLinkMode } from "@t3tools/client-runtime/thread-pull-request-compatibility";
 import type { PullRequestDetail, PullRequestStack } from "@t3tools/contracts";
+import * as Match from "effect/Match";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg, select } from "gt-i18n";
 import { useCallback, useMemo, useRef } from "react";
@@ -37,10 +38,11 @@ export function usePullRequestStack(params: PullRequestParams, pr: PullRequestDe
   const host =
     params.host ?? (pr ? sourceControlClients.parseChangeRequestUrl(pr.url)?.link.host : undefined);
 
-  const reference = useMemo(
-    () => ({ ...pullRequestTarget(params).input, ...(host ? { host } : {}) }),
-    [params, host],
-  );
+  const reference = useMemo(() => {
+    const input = pullRequestTarget(params).input;
+
+    return host ? { ...input, host } : input;
+  }, [params, host]);
 
   const lastSavedRef = useRef<{ readonly key: string; readonly value: PullRequestStack | null }>({
     key: "",
@@ -88,9 +90,9 @@ export function usePullRequestStack(params: PullRequestParams, pr: PullRequestDe
 
   const result = useAtomValue(stackAtom);
   const answered = useAtomValue(answeredAtom);
-  const success = result._tag === "Success";
+  const success = AsyncResult.isSuccess(result);
   const stack = success ? result.value : (AsyncResult.getOrElse(result, () => null) ?? saved);
-  const error = result._tag === "Failure" ? m(msg("Couldn't load the stack.")) : null;
+  const error = AsyncResult.isFailure(result) ? m(msg("Couldn't load the stack.")) : null;
   const isFresh = supported && success && !result.waiting && answered;
   const supportsStackActions = supported && pr?.capabilities.stackActions === true;
   const refresh = useCallback(() => appAtomRegistry.refresh(stackAtom), [stackAtom]);
@@ -113,22 +115,28 @@ export function pullRequestStackMerge(
   const term = changeRequestTermKind(changeRequestTerm(provider));
   const { blocker, ...scope } = pullRequestStackMergeScope(stack, number);
 
-  const reason =
-    blocker === "not-in-stack"
-      ? resolve(
-          msg`This ${select({ term }, { mr: "merge request", cr: "change request", other: "pull request" })} is no longer in the stack. Refresh it.`,
-        )
-      : blocker === "no-open-layers"
-        ? resolve(
-            msg`There are no open layers to merge through this ${select({ term }, { mr: "merge request", cr: "change request", other: "pull request" })}.`,
-          )
-        : blocker === "closed-layers"
-          ? resolve(msg("Reopen the closed layers before merging this stack."))
-          : blocker === "draft-layers"
-            ? resolve(msg("Mark every layer being merged ready for review."))
-            : blocker === "missing-revisions"
-              ? resolve(msg("Refresh the stack to load its latest revisions before merging."))
-              : null;
+  const reason = Match.value(blocker).pipe(
+    Match.when("not-in-stack", () =>
+      resolve(
+        msg`This ${select({ term }, { mr: "merge request", cr: "change request", other: "pull request" })} is no longer in the stack. Refresh it.`,
+      ),
+    ),
+    Match.when("no-open-layers", () =>
+      resolve(
+        msg`There are no open layers to merge through this ${select({ term }, { mr: "merge request", cr: "change request", other: "pull request" })}.`,
+      ),
+    ),
+    Match.when("closed-layers", () =>
+      resolve(msg("Reopen the closed layers before merging this stack.")),
+    ),
+    Match.when("draft-layers", () =>
+      resolve(msg("Mark every layer being merged ready for review.")),
+    ),
+    Match.when("missing-revisions", () =>
+      resolve(msg("Refresh the stack to load its latest revisions before merging.")),
+    ),
+    Match.orElse(() => null),
+  );
 
   return { ...scope, reason };
 }

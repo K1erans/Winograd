@@ -3805,12 +3805,12 @@ export const createCursorAdapterV2 = Effect.fn("createCursorAdapterV2")(function
 
               // Every inline server goes only here, read again each turn: Cursor checks an agent's own
               // servers against team MCP policy on every run, even when a send replaces them.
-              const turnMcpServers: Record<string, McpServerConfig> = {
-                ...(yield* resolveWorkspaceMcpServers(turnInput.runtimePolicy)),
-                ...mcpServers,
-              };
-
-              for (const name of blocked) delete turnMcpServers[name];
+              const turnMcpServers = Object.fromEntries(
+                Object.entries<McpServerConfig>({
+                  ...(yield* resolveWorkspaceMcpServers(turnInput.runtimePolicy)),
+                  ...mcpServers,
+                }).filter(([name]) => !blocked.has(name)),
+              );
 
               const sdkRun = yield* agent.session
                 .send({

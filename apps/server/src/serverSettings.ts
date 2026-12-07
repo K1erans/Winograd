@@ -569,7 +569,7 @@ type LegacyProviderSettings = typeof LegacyProviderSettingsJson.Type;
  * and the OAuth client secret read as sensitive: clients see them redacted, and saving the
  * redacted entry moves the value to the secret store.
  */
-function readMcpServerSnippet(entry: unknown): unknown {
+function readMcpServerSnippet(entry: unknown) {
   if (!Predicate.isObject(entry) || "transport" in entry) return entry;
 
   const variables = (values: unknown, sensitive?: true) =>
@@ -583,7 +583,7 @@ function readMcpServerSnippet(entry: unknown): unknown {
 
   const enabled = "enabled" in entry ? { enabled: entry.enabled } : {};
 
-  if (typeof entry.command === "string") {
+  if (Predicate.isString(entry.command)) {
     const { args, env } = entry;
     const transport = { type: "stdio", command: entry.command, args, env: variables(env) };
 
@@ -591,9 +591,9 @@ function readMcpServerSnippet(entry: unknown): unknown {
   }
 
   // Google's docs and some editors write `serverUrl`.
-  const url = typeof entry.url === "string" ? entry.url : entry.serverUrl;
+  const url = Predicate.isString(entry.url) ? entry.url : entry.serverUrl;
 
-  if (typeof url === "string") {
+  if (Predicate.isString(url)) {
     const { oauth } = entry;
 
     const transport = {
@@ -601,7 +601,7 @@ function readMcpServerSnippet(entry: unknown): unknown {
       url,
       headers: variables(entry.headers, true),
       oauth:
-        Predicate.isObject(oauth) && typeof oauth.clientSecret === "string"
+        Predicate.isObject(oauth) && Predicate.isString(oauth.clientSecret)
           ? { ...oauth, clientSecret: { value: oauth.clientSecret, sensitive: true } }
           : oauth,
     };
@@ -644,12 +644,12 @@ function readMcpServerSnippets(file: unknown): unknown {
 }
 
 /** Drivers read `config.binaryPath` only, so one written beside `driver` moves into `config`. */
-function readInstanceBinaryPaths(file: unknown): unknown {
+function readInstanceBinaryPaths(file: unknown) {
   if (!Predicate.isObject(file) || !Predicate.isObject(file.providerInstances)) return file;
 
   const providerInstances = Object.fromEntries(
     Object.entries(file.providerInstances).map(([id, instance]) => {
-      if (!Predicate.isObject(instance) || typeof instance.binaryPath !== "string") {
+      if (!Predicate.isObject(instance) || !Predicate.isString(instance.binaryPath)) {
         return [id, instance];
       }
 

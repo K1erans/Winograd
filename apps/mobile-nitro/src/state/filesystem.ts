@@ -31,7 +31,7 @@ export function useFilesystemReadAccess(environmentId: EnvironmentId) {
       isCatalogReady,
       connection: presentation?.connection ?? null,
       session: AsyncResult.getOrElse(session, () => null),
-      sessionError: session._tag === "Failure" ? formatQueryError(session.cause, m) : null,
+      sessionError: AsyncResult.isFailure(session) ? formatQueryError(session.cause, m) : null,
     },
     m,
   );

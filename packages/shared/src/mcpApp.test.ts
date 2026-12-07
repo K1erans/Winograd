@@ -12,6 +12,18 @@ import {
   readMcpAppReference,
 } from "./mcpApp.ts";
 
+type PortMessage = {
+  readonly alive?: number;
+  readonly message?: string;
+  readonly closed?: boolean;
+};
+
+type PortStub = {
+  onmessage: ((event: { data: PortMessage }) => void) | undefined;
+  postMessage: (data: PortMessage) => number;
+  close: () => void;
+};
+
 describe("mcpAppContentSecurityPolicy", () => {
   it("blocks the network and T3's own origin when the app declares nothing", () => {
     const policy = mcpAppContentSecurityPolicy(undefined);
@@ -54,9 +66,9 @@ describe("injectMcpAppDocumentBootstrap", () => {
     const replies: Array<unknown> = [];
     let closes = 0;
 
-    const port = {
-      onmessage: undefined as ((event: { data: unknown }) => void) | undefined,
-      postMessage: (data: unknown) => replies.push(data),
+    const port: PortStub = {
+      onmessage: undefined,
+      postMessage: (data) => replies.push(data),
       close: () => {
         closes += 1;
       },
@@ -86,7 +98,7 @@ describe("injectMcpAppDocumentBootstrap", () => {
         dispatchEvent: (event: Event) => listeners.get(event.type)?.(event),
       },
     });
-    const receive = (data: unknown) => port.onmessage!({ data });
+    const receive = (data: PortMessage) => port.onmessage!({ data });
     receive({ alive: 1 });
     receive({ message: "hello" });
     expect(replies).toEqual([{ alive: 1 }]);

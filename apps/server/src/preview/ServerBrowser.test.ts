@@ -1418,7 +1418,8 @@ it.effect.each([
         if (kind === "viewer") {
           yield* browser.attachViewer(viewerInput(tabId, false)).pipe(Scope.provide(viewerScope));
         } else {
-          encoderPageOverride = encoder as unknown as Page;
+          // SAFETY: the fake encoder page implements every Page member the recording encoder calls.
+          encoderPageOverride = encoder as never;
           yield* broker.invoke({ scope, tabId, operation: "recordingStart", input: {} });
           encoderPageOverride = undefined;
         }
@@ -1456,9 +1457,7 @@ it.effect.each([
         const captures = () =>
           contexts[0]!.sessions.flatMap((item) =>
             item.send.mock.calls.filter(
-              ([method, input]) =>
-                method === "Page.captureScreenshot" &&
-                (input as { format: string }).format === "png",
+              ([method, input]) => method === "Page.captureScreenshot" && input!.format === "png",
             ),
           ).length;
 

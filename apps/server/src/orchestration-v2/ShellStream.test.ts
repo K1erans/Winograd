@@ -655,6 +655,7 @@ describe("skipUnchangedThreadShells", () => {
     }),
   );
 
+  // SAFETY: toShellApplicationEvent reads only `sequence`, `event.threadId` and `event.type` of a stored event (and tests `"aggregateKind" in stored`, absent here), and the fixture supplies all three.
   const projected = (events: ReadonlyArray<readonly [number, string]>) =>
     coalesceShellApplicationEvents(
       events.map(([sequence, type]) =>

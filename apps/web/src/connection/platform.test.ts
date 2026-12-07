@@ -81,13 +81,16 @@ function makeBridge(
     ) => {
       calls.push("ensure");
 
-      return {
+      const bootstrap = {
         target,
         httpBaseUrl: "http://127.0.0.1:3201/",
         wsBaseUrl: "ws://127.0.0.1:3201/",
         pairingToken: ensureOptions?.issuePairingToken === true ? "pairing-token" : null,
-        ...(ensureOptions?.claimTunnel === true ? { tunnelClaim: "claim" } : {}),
       };
+
+      return ensureOptions?.claimTunnel === true
+        ? { ...bootstrap, tunnelClaim: "claim" }
+        : bootstrap;
     },
     releaseSshTunnelClaim: async (claim: string) => {
       calls.push(`release:${claim}`);

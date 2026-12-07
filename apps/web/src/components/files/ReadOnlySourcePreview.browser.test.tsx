@@ -55,6 +55,7 @@ describe("ReadOnlySourcePreview", () => {
 
       while (active?.shadowRoot?.activeElement) active = active.shadowRoot.activeElement;
       expect(active).toBeInstanceOf(HTMLInputElement);
+      // SAFETY: the expectation above throws unless the active element is an HTMLInputElement.
       findInput = active as HTMLInputElement;
     });
 

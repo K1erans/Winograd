@@ -6,6 +6,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId, ProjectId, ScopedThreadRef } from "@t3tools/contracts";
 import { Link } from "@tanstack/react-router";
+import { Predicate } from "effect";
 import { T, useGT, Var } from "gt-react";
 import { useState } from "react";
 
@@ -28,7 +29,7 @@ import {
 import { Radio, RadioGroup } from "../ui/radio-group";
 import { Spinner } from "../ui/spinner";
 import { useHandoffProject } from "./useHandoffProject";
-import { stackedThreadToast, toastManager } from "../ui/toast";
+import { stackedThreadToast, toastManager, type StackedThreadToastOptions } from "../ui/toast";
 
 export function ThreadHandoffDialogHost() {
   const threadRef = useAtomValue(threadHandoffDialogThreadAtom);
@@ -79,23 +80,22 @@ function ThreadHandoffDialog({
   const move = (projectId?: ProjectId) => {
     if (chosen === undefined) return;
     onClose();
+    const input = { threadId: threadRef.threadId, environmentId: chosen.environmentId };
+
     void start({
       environmentId: threadRef.environmentId,
-      input: {
-        threadId: threadRef.threadId,
-        environmentId: chosen.environmentId,
-        ...(projectId === undefined ? {} : { projectId }),
-      },
+      input: projectId === undefined ? input : { ...input, projectId },
     }).then((result) => {
-      if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
+      if (!Predicate.isTagged(result, "Failure") || isAtomCommandInterrupted(result)) return;
       const error = squashAtomCommandFailure(result);
-      toastManager.add(
-        stackedThreadToast({
-          type: "error",
-          title: gt`Could not move the thread to ${{ machine: chosen.label }}`,
-          ...(error instanceof Error ? { description: error.message } : {}),
-        }),
-      );
+
+      const toast: StackedThreadToastOptions = {
+        type: "error",
+        title: gt`Could not move the thread to ${{ machine: chosen.label }}`,
+      };
+
+      if (error instanceof Error) toast.description = error.message;
+      toastManager.add(stackedThreadToast(toast));
     });
   };
 
@@ -139,6 +139,7 @@ function ThreadHandoffDialog({
             <RadioGroup
               aria-label={gt`Machine to continue on`}
               value={chosen?.environmentId ?? ""}
+              // SAFETY: every Radio in this group takes its value from an option's environmentId.
               onValueChange={(value) => setPicked(value as EnvironmentId)}
             >
               {options.map((option) => (

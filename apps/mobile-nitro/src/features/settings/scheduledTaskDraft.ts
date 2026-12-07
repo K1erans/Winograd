@@ -18,6 +18,7 @@ import {
   type LegacyProjectSettingsFields,
 } from "@t3tools/shared/projectSettings";
 import { Atom } from "effect/reactivity";
+import type * as Types from "effect/Types";
 import { msg } from "gt-i18n";
 
 import type { MessageResolver } from "../../i18n/messages.ts";
@@ -192,13 +193,14 @@ export function moveDraftToThread(
 export function unbindDraftFromThread(draft: ScheduledTaskDraft): ScheduledTaskDraft {
   if (draft.threadId === null) return draft;
 
-  return {
-    ...draft,
-    threadId: null,
-    ...(draft.workspace === "root"
-      ? { workspace: "worktree" as const, startFromOrigin: true }
-      : {}),
-  };
+  const unbound: Types.Mutable<ScheduledTaskDraft> = { ...draft, threadId: null };
+
+  if (draft.workspace === "root") {
+    unbound.workspace = "worktree";
+    unbound.startFromOrigin = true;
+  }
+
+  return unbound;
 }
 
 export function changeDraftProject(

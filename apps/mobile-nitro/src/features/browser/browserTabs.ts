@@ -1,5 +1,6 @@
 import type { PreviewSessionSnapshot } from "@t3tools/contracts";
 import { isLoopbackHost } from "@t3tools/shared/preview";
+import * as Match from "effect/Match";
 import { msg } from "gt-i18n";
 
 import { m, type MessageResolver } from "../../i18n/messages.ts";
@@ -12,19 +13,25 @@ export function latestBrowserTab(tabs: ReadonlyArray<PreviewSessionSnapshot>) {
 }
 
 export function browserTabUrl(tab: PreviewSessionSnapshot) {
-  return tab.navStatus._tag === "Idle" ? "" : tab.navStatus.url;
+  return Match.value(tab.navStatus).pipe(
+    Match.tag("Idle", () => ""),
+    Match.orElse((status) => status.url),
+  );
 }
 
 export function browserTabTitle(tab: PreviewSessionSnapshot, resolve: MessageResolver = m) {
-  if (tab.navStatus._tag === "Idle") return resolve(msg("New tab"));
+  return Match.value(tab.navStatus).pipe(
+    Match.tag("Idle", () => resolve(msg("New tab"))),
+    Match.orElse((status) => {
+      if (status.title.trim()) return status.title;
 
-  if (tab.navStatus.title.trim()) return tab.navStatus.title;
-
-  try {
-    return new URL(tab.navStatus.url).host || tab.navStatus.url;
-  } catch {
-    return tab.navStatus.url;
-  }
+      try {
+        return new URL(status.url).host || status.url;
+      } catch {
+        return status.url;
+      }
+    }),
+  );
 }
 
 /** The tab's URL for this device's tunnelled webview, when it is one of the environment's loopback pages. */

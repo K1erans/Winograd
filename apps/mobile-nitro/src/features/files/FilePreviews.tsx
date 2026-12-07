@@ -1,6 +1,7 @@
 import type { AssetResource, EnvironmentId } from "@t3tools/contracts";
 import { imageMimeType } from "@t3tools/shared/image";
 import { videoMimeType } from "@t3tools/shared/video";
+import * as Predicate from "effect/Predicate";
 import { msg } from "gt-i18n";
 import { useCallback, useEffect, useState } from "react";
 import { Platform } from "nitro-ui-core";
@@ -104,20 +105,20 @@ const SAVED_TOAST_MS = 2_500;
 let savedToastTimer: ReturnType<typeof setTimeout> | undefined;
 let androidShareSequence = 0;
 
-const SHARE_EXTENSION_BY_MIME_TYPE: Readonly<Record<string, string>> = {
-  "video/mp4": ".mp4",
-  "video/quicktime": ".mov",
-  "video/x-m4v": ".m4v",
-  "video/webm": ".webm",
-  "video/x-matroska": ".mkv",
-  "video/3gpp": ".3gp",
-  "image/png": ".png",
-  "image/jpeg": ".jpg",
-  "image/gif": ".gif",
-  "image/webp": ".webp",
-  "image/heic": ".heic",
-  "image/heif": ".heif",
-};
+const SHARE_EXTENSION_BY_MIME_TYPE = new Map([
+  ["video/mp4", ".mp4"],
+  ["video/quicktime", ".mov"],
+  ["video/x-m4v", ".m4v"],
+  ["video/webm", ".webm"],
+  ["video/x-matroska", ".mkv"],
+  ["video/3gpp", ".3gp"],
+  ["image/png", ".png"],
+  ["image/jpeg", ".jpg"],
+  ["image/gif", ".gif"],
+  ["image/webp", ".webp"],
+  ["image/heic", ".heic"],
+  ["image/heif", ".heif"],
+]);
 
 export function inferMediaMimeType(name: string, url: string, mimeType?: string): string | null {
   const trimmed = mimeType?.trim() ?? "";
@@ -144,7 +145,7 @@ function fileNameWithExtension(name: string, mimeType: string | null): string {
 
   if (/\.[a-z0-9]{1,16}$/i.test(base) && !base.startsWith(".")) return base;
   const baseMime = mimeType?.split(";", 1)[0]?.trim().toLowerCase() ?? "";
-  const ext = SHARE_EXTENSION_BY_MIME_TYPE[baseMime] ?? "";
+  const ext = SHARE_EXTENSION_BY_MIME_TYPE.get(baseMime) ?? "";
 
   return `${base}${ext}`;
 }
@@ -234,7 +235,7 @@ async function readBoundedResponseBytes(
   maxBytes: number,
   abort: () => void,
 ): Promise<Uint8Array | null> {
-  if (response.body && typeof response.body.getReader === "function") {
+  if (response.body && Predicate.isFunction(response.body.getReader)) {
     const reader = response.body.getReader();
     const chunks: Uint8Array[] = [];
     let received = 0;
@@ -386,6 +387,7 @@ export function urlMenuItems(url: string | null, resolve: MessageResolver, media
  * Full-screen pinch-to-zoom image viewer and multi-image swipe gallery, matching RN's FilePreviewGallery.
  */
 export function ImagePreviewScreen() {
+  // SAFETY: detailScreens registers this component as the ImagePreview screen, so its route params are that route's.
   const params = useRoute().params as DetailRoutes["ImagePreview"];
 
   if ("items" in params) {
@@ -493,6 +495,7 @@ function GalleryPreview(props: {
   const currentItem = props.items[page] ?? props.items[0];
   const currentUrl = resolvedUrls[page] ?? null;
   const subtitle = props.items.length > 1 ? `${page + 1} / ${props.items.length}` : undefined;
+  const heading = { text: currentItem?.title ?? m(msg("Image")) };
 
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
@@ -508,10 +511,7 @@ function GalleryPreview(props: {
         ) : null,
       )}
       <NavigationBar
-        title={{
-          text: currentItem?.title ?? m(msg("Image")),
-          ...(subtitle === undefined ? {} : { subtitle }),
-        }}
+        title={subtitle === undefined ? heading : { ...heading, subtitle }}
         menu={{
           title: m(msg("Image")),
           items: urlMenuItems(

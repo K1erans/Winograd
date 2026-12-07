@@ -2,9 +2,11 @@ import { CommandId, EnvironmentId, ThreadId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import type { File } from "expo-file-system";
 import { vi } from "vite-plus/test";
 
 const disk = vi.hoisted(() => ({
+  // SAFETY: widens an initial value to the type later writes use, which is always sound.
   text: null as string | null,
   reads: 0,
   failWrites: false,
@@ -25,7 +27,7 @@ vi.mock("expo-file-system", () => ({
 }));
 
 vi.mock("../lib/atomic-file", () => ({
-  writeFileAtomically: async (_file: unknown, contents: string) => {
+  writeFileAtomically: async (_file: File, contents: string) => {
     if (disk.failWrites) throw new Error("disk full");
     disk.text = contents;
   },

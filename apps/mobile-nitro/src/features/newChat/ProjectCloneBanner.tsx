@@ -7,6 +7,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { projectCloneDisplayName, type ProjectCloneSnapshot } from "@t3tools/contracts";
+import * as Predicate from "effect/Predicate";
 import { msg } from "gt-i18n";
 import { Text, View } from "nitro-ui-renderer";
 
@@ -25,7 +26,7 @@ async function runCloneAction(
 ): Promise<boolean> {
   const result = await action();
 
-  if (result._tag === "Success") return true;
+  if (Predicate.isTagged(result, "Success")) return true;
   const error = squashAtomCommandFailure(result);
   alert(
     title,

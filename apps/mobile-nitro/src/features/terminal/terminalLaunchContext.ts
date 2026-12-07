@@ -65,10 +65,7 @@ export function resolveTerminalOpenLocation(input: {
   readonly workspaceRoot: string;
   readonly threadShellWorktreePath: string | null;
   readonly threadDetailWorktreePath: string | null;
-}): {
-  readonly cwd: string;
-  readonly worktreePath: string | null;
-} {
+}): TerminalLocationLike {
   const sessionLocation = input.terminalLocation ?? input.activeSessionLocation;
 
   // Keep cwd paired with its identity; null identifies the project checkout.

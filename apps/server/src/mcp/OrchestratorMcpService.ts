@@ -3555,11 +3555,11 @@ const make = Effect.gen(function* () {
         const scope = yield* requireThreadScope(callerScope, "delegate_task");
 
         // The task's child runs as an ordinary thread there; this thread keeps the task.
-        const { taskId } = yield* remoteDelegation.delegate(scope, {
-          ...input,
-          ...(title === undefined ? {} : { title }),
-          target: { ...input.target, environmentId },
-        });
+        const delegation = { ...input, target: { ...input.target, environmentId } };
+
+        if (title !== undefined) delegation.title = title;
+
+        const { taskId } = yield* remoteDelegation.delegate(scope, delegation);
 
         return yield* input.mode === "wait"
           ? awaitTask(scope, taskId, taskId, input.timeoutMs)
@@ -3647,11 +3647,11 @@ const make = Effect.gen(function* () {
 
         // A plain project folder has no commit of its own: each repository starts from the
         // parent's branch where it has it, and `HEAD` leaves it on its default branch.
-        workspaceStrategy = {
-          type: "worktree",
-          baseRef: parent.thread.branch ?? "HEAD",
-          ...(repositories === undefined ? {} : { repositories }),
-        };
+        const baseRef = parent.thread.branch ?? "HEAD";
+        workspaceStrategy =
+          repositories === undefined
+            ? { type: "worktree", baseRef }
+            : { type: "worktree", baseRef, repositories };
       } else if (input.isolation === "worktree" && !isRetryOfAcceptedDelegation) {
         const project = yield* requireProject(parent.thread.projectId);
 
@@ -4533,15 +4533,21 @@ const make = Effect.gen(function* () {
         }
       }
 
-      return {
+      const result = {
         thread,
         recentRuns,
         items,
         nextPosition: items.at(-1)?.position ?? null,
         hasMore: timeline.hasMore || (!newestFirst && items.length < timeline.items.length),
         earlierPosition: timeline.hasEarlier || start > 0 ? (items[0]?.position ?? null) : null,
-        ...(items.some((item) => item.textTruncated) ? { note: THREAD_READ_TRUNCATED_NOTE } : {}),
       } satisfies OrchestratorMcpThreadReadResult;
+
+      return items.some((item) => item.textTruncated)
+        ? ({
+            ...result,
+            note: THREAD_READ_TRUNCATED_NOTE,
+          } satisfies OrchestratorMcpThreadReadResult)
+        : result;
     }),
     sendToThread: Effect.fn("OrchestratorMcpService.sendToThread")(function* (scope, input) {
       const { parent, limits, target } = yield* loadScopedThread(scope, input.threadId, ["runs"]);

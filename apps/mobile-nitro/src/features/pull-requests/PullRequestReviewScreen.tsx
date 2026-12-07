@@ -3,6 +3,7 @@ import { clearSubmittedReview } from "@t3tools/client-runtime/pull-request-revie
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { PullRequestReviewVerdict } from "@t3tools/contracts";
+import * as Predicate from "effect/Predicate";
 import { AsyncResult } from "effect/reactivity";
 import { msg, part, plural, select, type Msg } from "gt-i18n";
 import { useRef, useState } from "react";
@@ -41,6 +42,7 @@ export function PullRequestReviewScreen() {
   const theme = useTheme();
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  // SAFETY: this screen is only registered as the PullRequestReview detail route, so its params are that route's.
   const params = useRoute().params as DetailRoutes["PullRequestReview"];
   const target = pullRequestTarget(params);
   const detailResult = useAtomValue(pullRequests.detail(target));
@@ -92,7 +94,9 @@ export function PullRequestReviewScreen() {
       : permissions.canComment && body.trim() !== "");
 
   const loadError =
-    detailResult._tag === "Failure" && pr === null ? formatQueryError(detailResult.cause) : null;
+    Predicate.isTagged(detailResult, "Failure") && pr === null
+      ? formatQueryError(detailResult.cause)
+      : null;
 
   const submit = () => {
     if (pending.current) return;
@@ -108,6 +112,11 @@ export function PullRequestReviewScreen() {
     setBusy(true);
     setError(null);
     const submitted = store.draft;
+
+    const reviewedInput = reviewedHeadSha
+      ? { ...target.input, expectedHeadSha: reviewedHeadSha }
+      : target.input;
+
     void (
       reviewing && verdict
         ? runAtomCommand(
@@ -116,8 +125,7 @@ export function PullRequestReviewScreen() {
             {
               ...target,
               input: {
-                ...target.input,
-                ...(reviewedHeadSha ? { expectedHeadSha: reviewedHeadSha } : {}),
+                ...reviewedInput,
                 verdict: verdict.value,
                 body: submitted.summary,
                 comments: submitted.comments.map(

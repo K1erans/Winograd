@@ -3,6 +3,12 @@ import { expect } from "e2e";
 
 import { test, WEB } from "./t3.ts";
 
+declare global {
+  interface Window {
+    pastedDigest?: Promise<string>;
+  }
+}
+
 const rows = Array.from({ length: 6500 }, (_, index) => `Event ${index + 1} ${"x".repeat(180)}`);
 const csv = `Event,Status\n${rows.map((row) => `${row},complete`).join("\n")}`;
 
@@ -78,9 +84,7 @@ test(
         });
         await browser.keyboard.press("ControlOrMeta+v");
 
-        return browser.evaluate(
-          () => (window as { pastedDigest?: Promise<string> }).pastedDigest ?? null,
-        );
+        return browser.evaluate(() => window.pastedDigest ?? null);
       };
 
       await app.screenshot(`pasted-${name}`);

@@ -173,7 +173,7 @@ export function moveDraftAttachments(
   releaseDraftAttachments(attachments.filter(({ id }) => !arrived.has(id)));
   store.removeMovedAttachments(from, new Set(attachments.map(({ id }) => id)));
 
-  return attachments.filter(({ id }) => arrived.has(id)).map(({ id }) => id);
+  return attachments.flatMap(({ id }) => (arrived.has(id) ? [id] : []));
 }
 
 /** The files and images `draft` holds or is still compressing; each takes a send slot. */

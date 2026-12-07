@@ -65,7 +65,7 @@ export function useMissingWorkspace(
   if (!matchesMissing || recoveryAtom === null) return null;
 
   // A failed check, such as on a connection without filesystem read, must not block sending.
-  if (recovery._tag === "Failure") return null;
+  if (AsyncResult.isFailure(recovery)) return null;
   const data = AsyncResult.getOrElse(recovery, () => null);
 
   if (data?.entries[0]?.kind === "directory") return null;

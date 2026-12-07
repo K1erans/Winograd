@@ -16,6 +16,7 @@ export const deviceEnvironment = createDeviceEnvironmentAtoms(connectionAtomRunt
 
 // A number, so a device state read that leaves the thread's previews as they were re-renders nothing.
 const threadDevicePreviewCountAtom = Atom.family((key: string) => {
+  // SAFETY: the only caller builds `key` with JSON.stringify([environmentId, threadId]) in useThreadDevicePreviewCount, so parsing it yields that same pair.
   const [environmentId, threadId] = JSON.parse(key) as [EnvironmentId, ThreadId];
 
   return Atom.make((get) => {
@@ -60,7 +61,7 @@ export function useDeviceHubAccess(environmentId: EnvironmentId, hostId: string,
   const atom = deviceHubAccessAtom(environmentId)(viewer);
   const result = useAtomValue(atom);
   const refresh = useAtomRefresh(atom);
-  const failure = result._tag === "Failure" ? Cause.squash(result.cause) : null;
+  const failure = AsyncResult.isFailure(result) ? Cause.squash(result.cause) : null;
 
   const error =
     failure === null

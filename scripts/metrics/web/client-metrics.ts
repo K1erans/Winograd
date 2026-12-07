@@ -667,15 +667,16 @@ const idleCpu = Effect.fn("clientMetrics.idleCpu")(function* (
   const pct = (name: string) =>
     Math.round((((after.get(name) ?? 0) - (before.get(name) ?? 0)) / seconds) * 1_000) / 10;
 
-  const idle: Idle = {
+  const idle: Mutable<Idle> = {
     label,
     seconds: Math.round(seconds * 10) / 10,
     taskPct: pct("TaskDuration"),
     scriptPct: pct("ScriptDuration"),
     stylePct: pct("RecalcStyleDuration"),
     layoutPct: pct("LayoutDuration"),
-    ...(renders === undefined ? {} : { renders }),
   };
+
+  if (renders !== undefined) idle.renders = renders;
 
   return idle;
 });

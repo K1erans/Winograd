@@ -51,7 +51,7 @@ const listAll = Effect.fn(function* (
   let cursor: string | undefined;
 
   do {
-    const page = yield* pages.list({ cwd, ...(cursor === undefined ? {} : { cursor }) }, fetch);
+    const page = yield* pages.list(cursor === undefined ? { cwd } : { cwd, cursor }, fetch);
     listed.push(page.sessions.map(({ sessionId }) => sessionId));
     cursor = page.nextCursor ?? page.longNextCursor ?? undefined;
   } while (cursor !== undefined && listed.length < 10);

@@ -15,9 +15,11 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
+import type * as Types from "effect/Types";
 import { parse as parseJsonc } from "jsonc-parser";
-import { parse as parseToml } from "smol-toml";
+import { parse as parseToml, type TomlValue } from "smol-toml";
 
 import * as McpServerIcons from "./McpServerIcons.ts";
 
@@ -39,17 +41,35 @@ const decodeTransport = Schema.decodeUnknownOption(McpServerTransport);
 // text beside it can hold the secret itself.
 const REFERENCE = /^(?:(?:Bearer|Basic|Token) )?\$\{(?:env:)?[A-Za-z_][A-Za-z0-9_]*\}$/;
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
+/** A value read from a JSON, JSONC or TOML config file. */
+type ConfigValue =
+  | string
+  | number
+  | boolean
+  | TomlValue
+  | null
+  | undefined
+  | ReadonlyArray<ConfigValue>
+  | ConfigRecord;
 
-const stringOf = (value: unknown) => (typeof value === "string" ? value : undefined);
+interface ConfigRecord {
+  readonly [key: string]: ConfigValue;
+}
+
+const isRecord = (value: ConfigValue): value is ConfigRecord => Predicate.isObject(value);
+
+const stringOf = (value: ConfigValue) => (Predicate.isString(value) ? value : undefined);
 
 /** Written values stay behind for the user to enter again; a plain reference comes along. */
-function variables(record: unknown, valuesToEnter: Array<string>, label = (name: string) => name) {
+function variables(
+  record: ConfigValue,
+  valuesToEnter: Array<string>,
+  label = (name: string) => name,
+) {
   if (!isRecord(record)) return [];
 
   return Object.entries(record).flatMap(([name, value]) => {
-    if (typeof value !== "string") return [];
+    if (!Predicate.isString(value)) return [];
 
     if (REFERENCE.test(value)) return [{ name, value, sensitive: false }];
     valuesToEnter.push(label(name));
@@ -60,7 +80,7 @@ function variables(record: unknown, valuesToEnter: Array<string>, label = (name:
 
 function found(
   name: string,
-  transport: unknown,
+  transport: ConfigValue,
   rest: Omit<FoundMcpServer, "name" | "transport">,
 ): FoundMcpServer | undefined {
   if (rest.unsupported !== undefined) return { name, ...rest };
@@ -83,25 +103,26 @@ const JSON_ENTRY_KEYS = new Set([
   "enabled",
 ]);
 
-function jsonEntry(name: string, entry: unknown, project?: string): FoundMcpServer | undefined {
+function jsonEntry(name: string, entry: ConfigValue, project?: string): FoundMcpServer | undefined {
   if (!isRecord(entry)) return undefined;
   const valuesToEnter: Array<string> = [];
   const dropped = Object.keys(entry).filter((key) => !JSON_ENTRY_KEYS.has(key));
   const disabled = entry.disabled === true || entry.enabled === false;
 
-  const common = {
+  const common: Types.Mutable<Omit<FoundMcpServer, "name" | "transport">> = {
     valuesToEnter,
     dropped,
     disabled,
-    ...(project === undefined ? {} : { project }),
   };
+
+  if (project !== undefined) {
+    common.project = project;
+  }
 
   const command = stringOf(entry.command);
 
   if (command !== undefined) {
-    const args = Array.isArray(entry.args)
-      ? entry.args.filter((arg) => typeof arg === "string")
-      : [];
+    const args = Array.isArray(entry.args) ? entry.args.filter(Predicate.isString) : [];
 
     return found(
       name,
@@ -120,7 +141,7 @@ function jsonEntry(name: string, entry: unknown, project?: string): FoundMcpServ
   return found(name, { type: "http", url, headers }, common);
 }
 
-function jsonServers(servers: unknown, project?: string): ReadonlyArray<FoundMcpServer> {
+function jsonServers(servers: ConfigValue, project?: string): ReadonlyArray<FoundMcpServer> {
   if (!isRecord(servers)) return [];
 
   return Object.entries(servers).flatMap(([name, entry]) => jsonEntry(name, entry, project) ?? []);
@@ -128,14 +149,14 @@ function jsonServers(servers: unknown, project?: string): ReadonlyArray<FoundMcp
 
 /** A JSON (or JSONC) file with a top-level `mcpServers`. */
 function parseMcpServersJson(text: string): ReadonlyArray<FoundMcpServer> {
-  const file: unknown = parseJsonc(text);
+  const file: ConfigValue = parseJsonc(text);
 
   return isRecord(file) ? jsonServers(file.mcpServers) : [];
 }
 
 /** Claude's `.claude.json`: user servers, then each project's own. */
 export function parseClaudeJson(text: string): ReadonlyArray<FoundMcpServer> {
-  const file: unknown = parseJsonc(text);
+  const file: ConfigValue = parseJsonc(text);
 
   if (!isRecord(file)) return [];
   const projects = isRecord(file.projects) ? Object.entries(file.projects) : [];
@@ -179,7 +200,7 @@ function firstByName<A extends { readonly name: string }>(
 
 /** Codex's `config.toml` `[mcp_servers.<name>]` tables. */
 export function parseCodexToml(text: string): ReadonlyArray<FoundMcpServer> {
-  const file: unknown = parseToml(text);
+  const file: ConfigValue = parseToml(text);
 
   if (!isRecord(file) || !isRecord(file.mcp_servers)) return [];
 
@@ -197,15 +218,13 @@ export function parseCodexToml(text: string): ReadonlyArray<FoundMcpServer> {
     // keeps T3 from leaving the whole server out over one.
     const passedThrough = (Array.isArray(entry.env_vars) ? entry.env_vars : []).flatMap(
       (variable) =>
-        typeof variable === "string" ? [{ name: variable, value: `\${${variable}:-}` }] : [],
+        Predicate.isString(variable) ? [{ name: variable, value: `\${${variable}:-}` }] : [],
     );
 
     const command = stringOf(entry.command);
 
     if (command !== undefined) {
-      const args = Array.isArray(entry.args)
-        ? entry.args.filter((arg) => typeof arg === "string")
-        : [];
+      const args = Array.isArray(entry.args) ? entry.args.filter(Predicate.isString) : [];
 
       const env = firstByName([...variables(entry.env, valuesToEnter), ...passedThrough]);
 
@@ -223,7 +242,7 @@ export function parseCodexToml(text: string): ReadonlyArray<FoundMcpServer> {
         ...(bearer === undefined ? [] : [{ name: "Authorization", value: `Bearer \${${bearer}}` }]),
         ...(isRecord(entry.env_http_headers)
           ? Object.entries(entry.env_http_headers).flatMap(([header, variable]) =>
-              typeof variable === "string" ? [{ name: header, value: `\${${variable}:-}` }] : [],
+              Predicate.isString(variable) ? [{ name: header, value: `\${${variable}:-}` }] : [],
             )
           : []),
       ],
@@ -364,13 +383,19 @@ const listFrom = Effect.fn("AgentMcpServers.listFrom")(function* (
     }).pipe(Effect.orElseSucceed(() => []));
 
     for (const { project, disabled, ...server } of servers) {
-      const source: AgentMcpServerSource = {
+      const source: Types.Mutable<AgentMcpServerSource> = {
         agent: config.agent,
         driver: config.driver,
         file: tilde(config.path),
-        ...(project === undefined ? {} : { project: tilde(project) }),
-        ...(disabled ? { disabled } : {}),
       };
+
+      if (project !== undefined) {
+        source.project = tilde(project);
+      }
+
+      if (disabled) {
+        source.disabled = disabled;
+      }
 
       const key = sameServerKey(server);
       const existing = merged.get(key);

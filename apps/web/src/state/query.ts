@@ -85,6 +85,7 @@ const queryDataAtoms = new WeakMap<object, Atom.Atom<unknown>>();
 export function environmentQueryDataAtom<A, E>(
   query: Atom.Atom<AsyncResult.AsyncResult<A, E>>,
 ): Atom.Atom<A | null> {
+  // SAFETY: This function is the only writer of queryDataAtoms and stores under each query only the atom derived from that same query, so the entry has that query's A.
   let atom = queryDataAtoms.get(query) as Atom.Atom<A | null> | undefined;
 
   if (atom === undefined) {

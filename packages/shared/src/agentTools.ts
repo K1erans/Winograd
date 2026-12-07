@@ -46,6 +46,8 @@ export function applyThreadToolOverrides<Tools extends EffectiveTools>(
 
   if (Object.keys(servers).length === 0 && Object.keys(skills).length === 0) return effective;
 
+  // SAFETY: the entries are rebuilt from `effective.mcpServers` under the same names, and each
+  // value is the original server or that server with only `enabled` replaced by a boolean.
   const mcpServers = Object.fromEntries(
     Object.entries(effective.mcpServers).map(([name, server]) => [
       name,

@@ -77,7 +77,7 @@ import file_zig from "./files/zig.svg";
 import file_zip from "./files/zip.svg";
 
 /** Monochrome glyphs by the SF Symbol-style names apps/mobile gives them; drawn as a tinted mask. */
-export const glyphIcons: Record<string, ImageLoader> = {
+const glyphIcons = {
   "arrow.branch": glyph_tabler_git_branch,
   "arrow.triangle.branch": glyph_tabler_git_branch,
   "arrow.triangle.merge": glyph_tabler_git_merge,
@@ -89,10 +89,10 @@ export const glyphIcons: Record<string, ImageLoader> = {
   "git.pull-request.draft": glyph_tabler_git_pull_request_draft,
   robot: glyph_tabler_robot,
   "browser.app": glyph_browser_app,
-};
+} satisfies Record<string, ImageLoader>;
 
 /** Pierre file icons in their own colors, by `resolveMarkdownFileIcon` token. */
-export const fileIcons: Record<string, ImageLoader> = {
+export const fileIcons = {
   agents: file_agents,
   astro: file_astro,
   babel: file_babel,
@@ -157,4 +157,14 @@ export const fileIcons: Record<string, ImageLoader> = {
   yml: file_yml,
   zig: file_zig,
   zip: file_zip,
-};
+} satisfies Record<string, ImageLoader>;
+
+const isGlyphIconName = (name: string): name is keyof typeof glyphIcons => name in glyphIcons;
+
+/** The glyph named `name`, if the app draws one. */
+export const glyphIcon = (name: string) => (isGlyphIconName(name) ? glyphIcons[name] : undefined);
+
+const isFileIconName = (name: string): name is keyof typeof fileIcons => name in fileIcons;
+
+/** The file icon for the token `name`, if there is one. */
+export const fileIcon = (name: string) => (isFileIconName(name) ? fileIcons[name] : undefined);

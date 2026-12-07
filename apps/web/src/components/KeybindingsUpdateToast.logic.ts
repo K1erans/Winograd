@@ -1,5 +1,6 @@
 import type { ServerConfigStreamEvent } from "@t3tools/contracts";
 import * as Data from "effect/Data";
+import * as Match from "effect/Match";
 
 const KEYBINDINGS_TOAST_COOLDOWN_MS = 2_000;
 
@@ -24,12 +25,11 @@ export function createKeybindingsUpdateToastController(input: {
   return {
     handle: (event) => {
       // A file already invalid when the app connects arrives in the snapshot, not as a reload.
-      const issues =
-        event?.type === "keybindingsUpdated"
-          ? event.payload.issues
-          : event?.type === "snapshot"
-            ? event.config.issues
-            : null;
+      const issues = Match.value(event).pipe(
+        Match.when({ type: "keybindingsUpdated" }, (updated) => updated.payload.issues),
+        Match.when({ type: "snapshot" }, (snapshot) => snapshot.config.issues),
+        Match.orElse(() => null),
+      );
 
       if (issues === null) {
         return null;

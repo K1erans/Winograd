@@ -10,6 +10,7 @@ import type {
   PullRequestSummary,
 } from "@t3tools/contracts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
+import * as Match from "effect/Match";
 import { createContext, memo, useContext, useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
@@ -404,13 +405,11 @@ function ReviewersRow(props: {
               }}
             >
               <Icon
-                name={
-                  review.reviewState === "APPROVED"
-                    ? "checkmark"
-                    : review.reviewState === "CHANGES_REQUESTED"
-                      ? "plusminus"
-                      : "bubble.left"
-                }
+                name={Match.value(review.reviewState).pipe(
+                  Match.when("APPROVED", () => "checkmark"),
+                  Match.when("CHANGES_REQUESTED", () => "plusminus"),
+                  Match.orElse(() => "bubble.left"),
+                )}
                 size={18}
                 color={
                   review.reviewState === "APPROVED" && !review.outdated
@@ -686,6 +685,23 @@ function MergeControls(props: { readonly pr: PullRequestDetail }) {
     pending.current = true;
     setBusy(true);
     const target = pullRequestTarget(params);
+    const actionInput = { ...target.input, action };
+
+    // A merge lands the head on screen and refuses one that moved.
+    const headedInput =
+      action !== "disable-auto-merge" && shownHeadSha
+        ? { ...actionInput, expectedHeadSha: shownHeadSha }
+        : actionInput;
+
+    // A cancel needs no pinned heads, so it keeps the stack scope while the stack refreshes.
+    const stackedInput =
+      stack.stack &&
+      ((action === "enable-auto-merge" && stackAutoMerge) ||
+        (action === "disable-auto-merge" &&
+          stack.supportsStackActions &&
+          pr.capabilities.stackAutoMerge === true))
+        ? { ...headedInput, stackNumber: stack.stack.number }
+        : headedInput;
 
     const result = await runAtomCommand(
       appAtomRegistry,
@@ -693,20 +709,7 @@ function MergeControls(props: { readonly pr: PullRequestDetail }) {
       {
         ...target,
         input: {
-          ...target.input,
-          action,
-          // A merge lands the head on screen and refuses one that moved.
-          ...(action !== "disable-auto-merge" && shownHeadSha
-            ? { expectedHeadSha: shownHeadSha }
-            : {}),
-          // A cancel needs no pinned heads, so it keeps the stack scope while the stack refreshes.
-          ...(stack.stack &&
-          ((action === "enable-auto-merge" && stackAutoMerge) ||
-            (action === "disable-auto-merge" &&
-              stack.supportsStackActions &&
-              pr.capabilities.stackAutoMerge === true))
-            ? { stackNumber: stack.stack.number }
-            : {}),
+          ...stackedInput,
           ...(action === "enable-auto-merge" && method && stackAutoMerge && scope
             ? { expectedStackHeads: scope.heads, mergeMethod: method }
             : action === "merge" && method && stack.stack && scope
@@ -756,18 +759,19 @@ function MergeControls(props: { readonly pr: PullRequestDetail }) {
     const layers = scope?.layers.map((layer) => `#${layer.number}`).join(" → ") ?? "";
     const kind = mergeMethodKind(method);
 
-    const title =
-      action === "merge"
-        ? scope && scope.layers.length > 1
+    const title = Match.value(action).pipe(
+      Match.when("merge", () =>
+        scope && scope.layers.length > 1
           ? m(
               msg`${plural({ count: scope.layers.length }, { one: part`Merge ${{ count: scope.layers.length }} stack layers?`, other: part`Merge ${{ count: scope.layers.length }} stack layers?` })}`,
             )
           : m(
               msg`Merge ${select({ term: termKind }, { mr: "merge request", cr: "change request", other: "pull request" })}?`,
-            )
-        : action === "enable-auto-merge"
-          ? m(msg("Enable auto-merge?"))
-          : m(msg("Disable auto-merge?"));
+            ),
+      ),
+      Match.when("enable-auto-merge", () => m(msg("Enable auto-merge?"))),
+      Match.orElse(() => m(msg("Disable auto-merge?"))),
+    );
 
     const message =
       action === "merge" && scope
@@ -793,12 +797,11 @@ function MergeControls(props: { readonly pr: PullRequestDetail }) {
     void confirmAction({
       title,
       message,
-      actionTitle:
-        action === "merge"
-          ? label
-          : action === "enable-auto-merge"
-            ? m(msg("Enable auto-merge"))
-            : m(msg("Disable auto-merge")),
+      actionTitle: Match.value(action).pipe(
+        Match.when("merge", () => label),
+        Match.when("enable-auto-merge", () => m(msg("Enable auto-merge"))),
+        Match.orElse(() => m(msg("Disable auto-merge"))),
+      ),
     }).then((confirmed) => {
       if (confirmed) void perform(action, shownHeadSha);
     });
@@ -983,15 +986,25 @@ export function PullRequestStackCard(props: { readonly number: number }) {
                   {...(selected
                     ? {}
                     : {
-                        onPress: () =>
-                          navigation.push("PullRequest", {
+                        onPress: () => {
+                          const origin = {
                             environmentId: params.environmentId,
                             projectId: params.projectId,
-                            ...(params.host ? { host: params.host } : {}),
+                          };
+
+                          const layerTarget = {
                             repository: params.repository,
                             number: layer.number,
                             title: layer.title ?? `#${layer.number}`,
-                          }),
+                          };
+
+                          navigation.push(
+                            "PullRequest",
+                            params.host
+                              ? { ...origin, host: params.host, ...layerTarget }
+                              : { ...origin, ...layerTarget },
+                          );
+                        },
                       })}
                 />
               );
@@ -1229,29 +1242,22 @@ export function PullRequestOverviewLoading(props: {
           <CardGroup>
             <CardRow
               key="checks"
-              title={
-                summary.checksState === "passing"
-                  ? m(msg("Checks completed"))
-                  : summary.checksState === "failing"
-                    ? m(msg("Checks failing"))
-                    : summary.checksState === "pending"
-                      ? m(msg("Checks running"))
-                      : m(msg({ context: "CI checks row" })`Checks`)
-              }
-              icon={
-                summary.checksState === "passing"
-                  ? "checkmark.circle"
-                  : summary.checksState === "failing"
-                    ? "exclamationmark.circle"
-                    : "clock"
-              }
-              tint={
-                summary.checksState === "passing"
-                  ? theme.done
-                  : summary.checksState === "failing"
-                    ? theme.danger
-                    : theme.iconMuted
-              }
+              title={Match.value(summary.checksState).pipe(
+                Match.when("passing", () => m(msg("Checks completed"))),
+                Match.when("failing", () => m(msg("Checks failing"))),
+                Match.when("pending", () => m(msg("Checks running"))),
+                Match.orElse(() => m(msg({ context: "CI checks row" })`Checks`)),
+              )}
+              icon={Match.value(summary.checksState).pipe(
+                Match.when("passing", () => "checkmark.circle"),
+                Match.when("failing", () => "exclamationmark.circle"),
+                Match.orElse(() => "clock"),
+              )}
+              tint={Match.value(summary.checksState).pipe(
+                Match.when("passing", () => theme.done),
+                Match.when("failing", () => theme.danger),
+                Match.orElse(() => theme.iconMuted),
+              )}
             >
               <SkeletonBar width={64} height={12} />
             </CardRow>

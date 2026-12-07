@@ -346,7 +346,7 @@ function makeThreadCreatedEvent(input: {
       nativeThreadId: "native-thread",
     });
 
-    const thread: OrchestrationV2AppThread = {
+    const baseThread: OrchestrationV2AppThread = {
       createdBy: "user",
       creationSource: "web",
       id: input.threadId,
@@ -375,8 +375,12 @@ function makeThreadCreatedEvent(input: {
       settledAt: null,
       lastVisitedAt: null,
       deletedAt: null,
-      ...(input.toolOverrides === undefined ? {} : { toolOverrides: input.toolOverrides }),
     };
+
+    const thread: OrchestrationV2AppThread =
+      input.toolOverrides === undefined
+        ? baseThread
+        : { ...baseThread, toolOverrides: input.toolOverrides };
 
     return {
       id: yield* input.idAllocator.allocate.event({ threadId: input.threadId }),
@@ -2008,11 +2012,11 @@ it.effect.each([
         assert.isFalse(yield* manager.isLive(providerSessionId));
       }).pipe(
         Effect.provide(
-          layerTest({
-            state,
-            capabilities,
-            ...(canResumeAfterRestart === undefined ? {} : { canResumeAfterRestart }),
-          }),
+          layerTest(
+            canResumeAfterRestart === undefined
+              ? { state, capabilities }
+              : { state, capabilities, canResumeAfterRestart },
+          ),
         ),
       );
     }),

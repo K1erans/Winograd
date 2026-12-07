@@ -316,9 +316,11 @@ const make = Effect.gen(function* () {
       if (ended !== undefined) yield* Deferred.succeed(ended, undefined);
     }),
     threadsOffering: Effect.fn("McpGateway.threadsOffering")(function* (name: string) {
-      return [...(yield* Ref.get(bindings))]
+      return (yield* Ref.get(bindings))
+        .entries()
         .filter(([, binding]) => binding.candidates.has(name))
-        .map(([threadId]) => threadId);
+        .map(([threadId]) => threadId)
+        .toArray();
     }),
   });
 });

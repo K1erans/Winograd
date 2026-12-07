@@ -28,6 +28,7 @@ import {
   type ServerConfig,
 } from "@t3tools/contracts";
 import { T3UIKit, type PickedAttachment } from "app-t3uikit";
+import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { Atom } from "effect/reactivity";
@@ -440,6 +441,13 @@ const uploadForSend = Effect.fn("ComposerAttachments.uploadForSend")(function* (
   return yield* queue.upload(request);
 });
 
+type SendUploadResult = Data.TaggedEnum<{
+  Ready: { readonly references: ReadonlyArray<ChatImageAttachment | ChatFileAttachment> };
+  Failed: { readonly message: string };
+}>;
+
+const SendUploadResult = Data.taggedEnum<SendUploadResult>();
+
 /** Uploads the attachments in order and resolves their message references, or an error to show. */
 export async function uploadAttachmentsForSend(
   environmentId: EnvironmentId,
@@ -451,18 +459,17 @@ export async function uploadAttachmentsForSend(
     }
   | { readonly _tag: "Failed"; readonly message: string }
 > {
-  if (attachments.length === 0) return { _tag: "Ready", references: [] };
+  if (attachments.length === 0) return SendUploadResult.Ready({ references: [] });
   const config = appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId));
   const unsupported = attachments.find((attachment) => !canUpload(attachment, config));
 
   if (unsupported !== undefined) {
-    return {
-      _tag: "Failed",
+    return SendUploadResult.Failed({
       message:
         unsupported.kind === "image"
           ? mNow(msg("This server does not support image uploads."))
           : mNow(msg("This server does not support file attachments.")),
-    };
+    });
   }
 
   return Effect.runPromise(

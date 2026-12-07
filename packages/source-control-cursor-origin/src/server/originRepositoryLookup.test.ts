@@ -10,6 +10,9 @@ import * as OriginSourceControlProvider from "./OriginSourceControlProvider.ts";
 
 type HostService = SourceControlHost.SourceControlHost["Service"];
 
+// SAFETY: a test double for a service these tests never exercise; the empty target is only ever read
+// through the handler, which answers every property with a function that dies, so no member is
+// read as data and any call into the service fails the test.
 const unusedService = <T extends object>(name: string): T =>
   new Proxy({} as T, {
     get: (_, property) => () => Effect.die(`unexpected ${name}.${String(property)} call`),

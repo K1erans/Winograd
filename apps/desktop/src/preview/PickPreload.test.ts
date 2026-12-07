@@ -294,6 +294,7 @@ it("records an opened file's page without its signed asset token", async () => {
 
   const page = (path: string) => `${location.origin}/api/assets/site/${path}`;
   const cleanFrame = { ...frame, fileName: page("app.js") };
+  // SAFETY: the preload sends a PreviewAnnotationPayload on ELEMENT_PICKED_CHANNEL, and this find matched that channel.
   expect((annotation as PreviewAnnotationPayload).pageUrl).toBe(page("index.html"));
   expect(element).toMatchObject({
     pageUrl: page("index.html"),

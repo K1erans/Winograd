@@ -162,16 +162,16 @@ const listedLine = (text: string, kept = LISTED_LINE_KEPT) => {
 };
 
 const shortenResult = (result: Schema.Json): Schema.Json => {
-  if (typeof result === "string") return listedLine(result);
+  if (Predicate.isString(result)) return listedLine(result);
 
   if (Array.isArray(result)) return listedLine(jsonText(result));
 
-  if (result === null || typeof result !== "object") return result;
+  if (result === null || Predicate.isNumber(result) || Predicate.isBoolean(result)) return result;
   const first = Object.entries(result)[0];
 
   if (first === undefined) return result;
   const [label, value] = first;
-  const text = typeof value === "string" ? value : jsonText(value);
+  const text = Predicate.isString(value) ? value : jsonText(value);
   // A list reads it as `label: value`; a label too long for that line is sent as the line alone.
   const room = LISTED_LINE_KEPT - label.length - 2;
 

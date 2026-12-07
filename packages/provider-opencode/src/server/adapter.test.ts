@@ -760,15 +760,19 @@ describe("OpenCodeAdapterV2", () => {
         event: { subscribe: async () => ({ stream: nativeEvents.stream }) },
         session: {
           create: async () => ({ data: { id: root, time: { created: 1, updated: 1 } } }),
-          get: async ({ sessionID }: { sessionID: string }) => ({
-            data: {
-              id: sessionID,
-              directory: "/workspace",
-              ...(sessionID === child ? { parentID: root } : {}),
+          get: async ({ sessionID }: { sessionID: string }) => {
+            const head = { id: sessionID, directory: "/workspace" };
+
+            const tail = {
               permission: nativePermissions.get(sessionID),
               time: { created: 1, updated: 1 },
-            },
-          }),
+            };
+
+            return {
+              data:
+                sessionID === child ? { ...head, parentID: root, ...tail } : { ...head, ...tail },
+            };
+          },
           // OpenCode appends the rules of an update to the session's stored rules.
           update: async (input: {
             sessionID: string;

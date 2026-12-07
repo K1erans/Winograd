@@ -17,6 +17,7 @@ import {
 import { markdownMathRanges } from "@t3tools/shared/markdownMath";
 import { T3UIKit } from "app-t3uikit";
 import * as Cause from "effect/Cause";
+import * as Predicate from "effect/Predicate";
 import { Atom } from "effect/reactivity";
 import { msg, plural, part } from "gt-i18n";
 import { useEffect, useRef, useState } from "react";
@@ -160,7 +161,7 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
               void resumeQueue(target).then((result) => {
                 setResuming(false);
 
-                if (result._tag === "Failure")
+                if (Predicate.isTagged(result, "Failure"))
                   setFailure(Cause.pretty(result.cause).split("\n")[0] ?? mNow(msg("Try again.")));
               });
             }}
@@ -284,6 +285,7 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
                       on: false,
                     },
                   ]}
+                  // SAFETY: the items above carry only the ids "steer", "edit" and "remove", and onSelect reports the id of the chosen item.
                   onSelect={(id) => void act(run.id, id as "steer" | "edit" | "remove")}
                   onPress={() => void act(run.id, "edit")}
                 />

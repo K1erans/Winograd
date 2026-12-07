@@ -197,7 +197,7 @@ export function usePullRequestDiff(
   // them, so any changed page restarts from page one instead of joining the others.
   const restarted =
     cursor !== null &&
-    ((firstPage._tag === "Success" &&
+    ((Predicate.isTagged(firstPage, "Success") &&
       !firstPage.waiting &&
       retainPullRequestDiffPage(stored, null, firstPage.value) !== stored) ||
       (pageData !== null &&

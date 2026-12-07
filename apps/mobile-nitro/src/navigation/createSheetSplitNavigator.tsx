@@ -1,3 +1,4 @@
+import * as Predicate from "effect/Predicate";
 import {
   Activity,
   type ReactNode,
@@ -114,7 +115,18 @@ type Builder = ReturnType<
 type Route = Builder["state"]["routes"][number];
 
 function isInspector(node: ReactNode) {
-  return node !== undefined && node !== null && typeof node !== "boolean" && node !== "";
+  return node !== undefined && node !== null && !Predicate.isBoolean(node) && node !== "";
+}
+
+interface LatestSplitState {
+  rootDetailKey: string | null;
+  focusedKey: string | undefined;
+  isCollapsed: boolean;
+  displayMode: Exclude<SplitDisplayMode, "automatic">;
+  inspectorColumnSupported: boolean;
+  inspectorSheetOpen: boolean;
+  hasInspector: boolean;
+  isInspectorVisible: boolean;
 }
 
 function inspectorConfigSignature(config: SplitInspectorConfig): string {
@@ -242,11 +254,11 @@ function SheetSplitNavigator({
     () => new Map(),
   );
 
-  const latestRef = useRef({
-    rootDetailKey: null as string | null,
-    focusedKey: undefined as string | undefined,
+  const latestRef = useRef<LatestSplitState>({
+    rootDetailKey: null,
+    focusedKey: undefined,
     isCollapsed: false,
-    displayMode: "sidebarBesideDetail" as Exclude<SplitDisplayMode, "automatic">,
+    displayMode: "sidebarBesideDetail",
     inspectorColumnSupported: false,
     inspectorSheetOpen: false,
     hasInspector: false,
@@ -686,7 +698,7 @@ function SheetSplitNavigator({
   const inspectorSheetContent = inspectorSheetOpen ? renderInspectorInner(true) : null;
 
   const sheetStackOf = (routes: Route[]) => (
-    <GroupStack navigation={navigation as never} stateKey={state.key}>
+    <GroupStack navigation={navigation} stateKey={state.key}>
       {routes.map((route) => {
         const descriptor = descriptors[route.key];
 

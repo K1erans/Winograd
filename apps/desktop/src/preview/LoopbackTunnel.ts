@@ -669,6 +669,7 @@ const make = Effect.gen(function* () {
         for (let attempt = 0; attempt < EPHEMERAL_BIND_ATTEMPTS; attempt++) {
           const kept = yield* Scope.fork(scope);
           const server = yield* bind(0, kept);
+          // SAFETY: the server listens on a TCP host and port, so its address is an inet address.
           const port = (server.address as NetAddress.InetAddress).port;
 
           if (yield* net.canListenOnHost(port, "::1")) {

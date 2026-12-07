@@ -13,6 +13,7 @@ import {
   type ThreadGuestMessage,
   type ThreadGuestShare,
 } from "@t3tools/contracts";
+import * as Predicate from "effect/Predicate";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { type ReactNode, useEffect, useMemo, useState } from "react";
@@ -55,7 +56,7 @@ export function useThreadGuestShare(threadRef: ScopedThreadRef | null): ThreadGu
 }
 
 function alertOnFailure(failureTitle: string, result: AtomCommandResult<unknown, unknown>) {
-  if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+  if (Predicate.isTagged(result, "Failure") && !isAtomCommandInterrupted(result)) {
     const error = squashAtomCommandFailure(result);
     alert(failureTitle, errorDisplayMessage(error, mNow) ?? mNow(msg("Try again.")));
   }

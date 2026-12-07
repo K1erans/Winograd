@@ -230,6 +230,16 @@ export function CommentComposer(props: {
     });
   };
 
+  const glassStyle =
+    Platform.OS === "android"
+      ? {
+          cornerRadius: COMPOSER_MIN_HEIGHT / 2,
+          background: theme.composerSurface,
+          borderWidth: 1,
+          borderColor: theme.composerBorder,
+        }
+      : { cornerRadius: COMPOSER_MIN_HEIGHT / 2 };
+
   return (
     <View
       layout={{
@@ -251,16 +261,7 @@ export function CommentComposer(props: {
         </Text>
       )}
       <LiquidGlassView
-        style={{
-          cornerRadius: COMPOSER_MIN_HEIGHT / 2,
-          ...(Platform.OS === "android"
-            ? {
-                background: theme.composerSurface,
-                borderWidth: 1,
-                borderColor: theme.composerBorder,
-              }
-            : {}),
-        }}
+        style={glassStyle}
         layout={{
           flexDirection: "row",
           alignItems: "flex-end",

@@ -8,6 +8,8 @@ function day(
   date: string,
   byProvider: Partial<Record<UsageProviderKind, { costUsd: number; totalTokens: number }>>,
 ): DailyTotals {
+  // SAFETY: Object.entries widens keys to string. This helper's only callers pass object literals
+  // keyed by "claude" and "codex" with concrete values, so every key is a UsageProviderKind.
   const entries = Object.entries(byProvider) as [
     UsageProviderKind,
     { costUsd: number; totalTokens: number },
@@ -18,7 +20,7 @@ function day(
     costUsd: entries.reduce((sum, [, entry]) => sum + entry.costUsd, 0),
     totalTokens: entries.reduce((sum, [, entry]) => sum + entry.totalTokens, 0),
     byProvider: new Map(entries),
-  } as DailyTotals;
+  };
 }
 
 describe("buildChartBars", () => {

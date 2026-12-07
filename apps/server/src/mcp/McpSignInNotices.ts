@@ -1,4 +1,4 @@
-import { CommandId, type ThreadId } from "@t3tools/contracts";
+import { CommandId, type OrchestrationV2DomainEvent, type ThreadId } from "@t3tools/contracts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -44,43 +44,43 @@ const make = Effect.gen(function* () {
       const now = yield* DateTime.now;
       const kind = requested ? "requested-sign-in" : "sign-in";
       const commandId = CommandId.make(`command:mcp-gateway:${kind}:${run.id}:${server}`);
-      yield* eventSink.write({
-        events: [
-          {
-            id: yield* ids.allocate.event({ threadId, commandId }),
-            type: "turn-item.updated",
-            threadId,
+
+      const event = {
+        id: yield* ids.allocate.event({ threadId, commandId }),
+        type: "turn-item.updated",
+        threadId,
+        runId: run.id,
+        providerInstanceId: run.providerInstanceId,
+        occurredAt: now,
+        payload: {
+          id: ids.derive.runSignalTurnItem({
             runId: run.id,
-            ...(run.rootNodeId === null ? {} : { nodeId: run.rootNodeId }),
-            providerInstanceId: run.providerInstanceId,
-            occurredAt: now,
-            payload: {
-              id: ids.derive.runSignalTurnItem({
-                runId: run.id,
-                signal: `mcp-gateway-${kind}:${server}`,
-              }),
-              threadId,
-              runId: run.id,
-              nodeId: run.rootNodeId,
-              providerThreadId: run.providerThreadId,
-              providerTurnId: null,
-              nativeItemRef: null,
-              parentItemId: null,
-              // EventSink allocates the real position.
-              ordinal: 0,
-              status: "completed",
-              title: requested ? `Sign in to ${server}` : `MCP server ${server} needs a sign-in`,
-              startedAt: now,
-              completedAt: now,
-              updatedAt: now,
-              type: "system_notice",
-              message: requested
-                ? `Sign in to ${server} to finish setting it up.`
-                : `Sign in to ${server} in Winograd for the agent to use it.`,
-              mcpSignIn: requested ? { server, requested: true } : { server },
-            },
-          },
-        ],
+            signal: `mcp-gateway-${kind}:${server}`,
+          }),
+          threadId,
+          runId: run.id,
+          nodeId: run.rootNodeId,
+          providerThreadId: run.providerThreadId,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          // EventSink allocates the real position.
+          ordinal: 0,
+          status: "completed",
+          title: requested ? `Sign in to ${server}` : `MCP server ${server} needs a sign-in`,
+          startedAt: now,
+          completedAt: now,
+          updatedAt: now,
+          type: "system_notice",
+          message: requested
+            ? `Sign in to ${server} to finish setting it up.`
+            : `Sign in to ${server} in Winograd for the agent to use it.`,
+          mcpSignIn: requested ? { server, requested: true } : { server },
+        },
+      } satisfies OrchestrationV2DomainEvent;
+
+      yield* eventSink.write({
+        events: [run.rootNodeId === null ? event : { ...event, nodeId: run.rootNodeId }],
       });
     },
     (effect, threadId: ThreadId, server: string, _requested?: boolean) =>

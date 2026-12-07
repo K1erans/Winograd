@@ -1,6 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId, PreviewSessionSnapshot, ThreadId } from "@t3tools/contracts";
 import { previewPdfAssetUrl } from "@t3tools/shared/preview";
+import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import { useState } from "react";
 import { View } from "nitro-ui-renderer";
 
@@ -90,7 +92,7 @@ function FloatingBrowserPlayer(props: {
     environmentSession.preparedConnectionValueAtom(props.environmentId),
   );
 
-  const httpBaseUrl = prepared._tag === "Some" ? prepared.value.httpBaseUrl : null;
+  const httpBaseUrl = Option.isSome(prepared) ? prepared.value.httpBaseUrl : null;
   const [viewport, setViewport] = useState<{ width: number; height: number } | null>(null);
   const aspect = Math.min(Math.max(viewport ? viewport.width / viewport.height : 16 / 10, 0.5), 2);
   const width = aspect >= 1 ? PLAYER_LONG_SIDE : Math.round(PLAYER_LONG_SIDE * aspect);
@@ -120,7 +122,7 @@ function FloatingBrowserPlayer(props: {
             threadId={props.threadId}
             tabId={props.tab.tabId}
             pdfUri={
-              props.tab.navStatus._tag === "Success"
+              Predicate.isTagged(props.tab.navStatus, "Success")
                 ? previewPdfAssetUrl(props.tab.navStatus.url, httpBaseUrl)
                 : null
             }

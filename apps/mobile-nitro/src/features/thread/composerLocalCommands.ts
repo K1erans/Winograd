@@ -4,7 +4,10 @@ import {
   isAtomCommandOutcomeUnknown,
   runAtomCommand,
 } from "@t3tools/client-runtime/state/runtime";
-import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
+import {
+  deriveThreadTitleSeed,
+  type StartThreadTurnInput,
+} from "@t3tools/client-runtime/operations";
 import {
   type CodexFeedbackSubmission,
   submitCodexFeedback,
@@ -25,7 +28,10 @@ import {
 } from "@t3tools/contracts";
 import { orchestrationV2WorktreePending } from "@t3tools/shared/orchestrationV2ThreadError";
 import { hasProviderUsageLimits } from "@t3tools/shared/usageLimits";
+import * as Data from "effect/Data";
+import * as Predicate from "effect/Predicate";
 import { Atom } from "effect/reactivity";
+import type * as Types from "effect/Types";
 import { msg } from "gt-i18n";
 
 import { useThreadPicks } from "../modelPicker/ModelPicker.tsx";
@@ -133,6 +139,13 @@ const unconfirmedForks = makeUnconfirmedSideChatForks(() => ({
   removeItem: (key) => t3Platform().removeSecureItem(key),
 }));
 
+type SideChatStart = Data.TaggedEnum<{
+  Started: { readonly ref: ScopedThreadRef };
+  Failed: { readonly message: string | null };
+}>;
+
+const SideChatStart = Data.taggedEnum<SideChatStart>();
+
 /**
  * apps/mobile's useStartSideChat: forks `source` into a side chat and sends `prompt` there with the
  * composer's model and permissions. Resolves the new thread, or why it did not start.
@@ -147,10 +160,7 @@ export async function startSideChat(
     readonly runtimeMode: RuntimeMode;
   },
   reuseUnconfirmed = true,
-): Promise<
-  | { readonly _tag: "Started"; readonly ref: ScopedThreadRef }
-  | { readonly _tag: "Failed"; readonly message: string | null }
-> {
+): Promise<SideChatStart> {
   const { environmentId } = input.source;
 
   const readShell = (threadId: ThreadId) =>
@@ -183,16 +193,15 @@ export async function startSideChat(
   );
 
   const outcomeUnknown =
-    fork._tag === "Failure" &&
+    Predicate.isTagged(fork, "Failure") &&
     (isAtomCommandOutcomeUnknown(fork) || isAtomCommandInterrupted(fork));
 
   if (!outcomeUnknown) unconfirmedForks.write(input.source, null);
 
-  if (fork._tag === "Failure") {
-    return {
-      _tag: "Failed",
+  if (Predicate.isTagged(fork, "Failure")) {
+    return SideChatStart.Failed({
       message: isAtomCommandInterrupted(fork) ? null : mNow(msg("Could not start a side chat.")),
-    };
+    });
   }
 
   const targetRef = { environmentId, threadId: targetThreadId };
@@ -212,10 +221,9 @@ export async function startSideChat(
     // The resent fork's side chat was deleted since; start a new one instead.
     if (reused !== null) return startSideChat(input, false);
 
-    return {
-      _tag: "Failed",
+    return SideChatStart.Failed({
       message: mNow(msg("The side chat was created, but it did not reach this device.")),
-    };
+    });
   }
 
   const sideChat = readShell(targetThreadId);
@@ -223,7 +231,7 @@ export async function startSideChat(
   if (sideChat === null) {
     discard();
 
-    return { _tag: "Failed", message: mNow(msg("The side chat is no longer available.")) };
+    return SideChatStart.Failed({ message: mNow(msg("The side chat is no longer available.")) });
   }
 
   // A reused side chat not yet loaded at the retry may turn out to have its own run.
@@ -246,54 +254,56 @@ export async function startSideChat(
       { reportFailure: false },
     );
 
-    if (mode._tag === "Failure") {
+    if (Predicate.isTagged(mode, "Failure")) {
       discard();
 
-      return {
-        _tag: "Failed",
+      return SideChatStart.Failed({
         message: mNow(msg("Could not set the side chat's permission mode.")),
-      };
+      });
     }
   }
+
+  const message: Types.Mutable<StartThreadTurnInput["message"]> = {
+    messageId: MessageId.make(randomUUID()),
+    role: "user",
+    text: input.prompt,
+    attachments: input.attachments,
+  };
+
+  if (input.context !== undefined) message.context = input.context;
+
+  const turnInput: Types.Mutable<StartThreadTurnInput> = {
+    threadId: targetThreadId,
+    message,
+    titleSeed: deriveThreadTitleSeed({
+      text: input.prompt,
+      attachments: input.attachments.map((attachment) => ({
+        type: attachment.type,
+        name: attachment.name,
+      })),
+    }),
+    runtimeMode: input.runtimeMode,
+    interactionMode: "default",
+    createdAt: new Date().toISOString(),
+    resendUntilAnswered: true,
+  };
+
+  if (input.modelSelection !== null) turnInput.modelSelection = input.modelSelection;
 
   const turn = await runAtomCommand(
     appAtomRegistry,
     threadEnvironment.startTurn,
-    {
-      environmentId,
-      input: {
-        threadId: targetThreadId,
-        message: {
-          messageId: MessageId.make(randomUUID()),
-          role: "user",
-          text: input.prompt,
-          attachments: input.attachments,
-          ...(input.context === undefined ? {} : { context: input.context }),
-        },
-        ...(input.modelSelection === null ? {} : { modelSelection: input.modelSelection }),
-        titleSeed: deriveThreadTitleSeed({
-          text: input.prompt,
-          attachments: input.attachments.map((attachment) => ({
-            type: attachment.type,
-            name: attachment.name,
-          })),
-        }),
-        runtimeMode: input.runtimeMode,
-        interactionMode: "default",
-        createdAt: new Date().toISOString(),
-        resendUntilAnswered: true,
-      },
-    },
+    { environmentId, input: turnInput },
     { reportFailure: false },
   );
 
-  if (turn._tag === "Failure") {
+  if (Predicate.isTagged(turn, "Failure")) {
     discard();
 
-    return { _tag: "Failed", message: mNow(msg("Could not send the side chat message.")) };
+    return SideChatStart.Failed({ message: mNow(msg("Could not send the side chat message.")) });
   }
 
-  return { _tag: "Started", ref: targetRef };
+  return SideChatStart.Started({ ref: targetRef });
 }
 
 const feedbackFamily = Atom.family((_key: string) =>

@@ -95,6 +95,7 @@ test(
       ]),
     );
 
+    // SAFETY: `thread start --wait --json` prints one JSON object whose `threadId` is the thread id string (the finishRun summary or the launch result in apps/server/src/cli/thread.ts).
     const { threadId } = JSON.parse(started.stdout) as { threadId: string };
     await t3.open({ threadId });
 

@@ -16,9 +16,11 @@ const MAX_SEARCH_LABEL_CANDIDATES = 100;
 const decodeEnvironmentId = Schema.decodeUnknownOption(EnvironmentId);
 const decodeProjectId = Schema.decodeUnknownOption(ProjectId);
 
-function searchString(value: unknown, maxLength: number) {
-  if (!Predicate.isString(value)) return undefined;
-  const trimmed = value.trim();
+const decodeSearchString = Schema.decodeUnknownOption(Schema.String);
+
+function searchString(value: Option.Option<string>, maxLength: number) {
+  if (Option.isNone(value)) return undefined;
+  const trimmed = value.value.trim();
 
   return trimmed ? trimmed.slice(0, maxLength) : undefined;
 }
@@ -75,16 +77,16 @@ function validatePullRequestsSearch(raw: PullRequestsSearchInput): PullRequestsS
   // Include every optional key as explicit undefined when invalid so raw parent search values do
   // not survive the router's search merge.
   return {
-    selectedUrl: searchString(raw.selectedUrl, 4096),
+    selectedUrl: searchString(decodeSearchString(raw.selectedUrl), 4096),
     involvement:
       raw.involvement === "reviewing" || raw.involvement === "authored" ? raw.involvement : "all",
     state:
       raw.state === "closed" || raw.state === "merged" || raw.state === "all" ? raw.state : "open",
+    // SAFETY: the check matches raw.sort against SORT_OPTIONS, whose values are PullRequestListSort.
     sort: SORT_OPTIONS.some((option) => option.value === raw.sort)
-      ? // SAFETY: the check above matched raw.sort against SORT_OPTIONS, whose values are PullRequestListSort.
-        (raw.sort as PullRequestListSort)
+      ? (raw.sort as PullRequestListSort)
       : undefined,
-    repository: searchString(raw.repository, 200),
+    repository: searchString(decodeSearchString(raw.repository), 200),
     number:
       Predicate.isNumber(raw.number) && Number.isInteger(raw.number) && raw.number > 0
         ? raw.number
@@ -95,7 +97,7 @@ function validatePullRequestsSearch(raw: PullRequestsSearchInput): PullRequestsS
       ? boundPullRequestFilterText(raw.host.trim()) || undefined
       : undefined,
     selectedProjectId: Option.getOrUndefined(decodeProjectId(raw.selectedProjectId)),
-    selectedHost: searchString(raw.selectedHost, 200),
+    selectedHost: searchString(decodeSearchString(raw.selectedHost), 200),
     selectedEnvironmentId: Option.getOrUndefined(decodeEnvironmentId(raw.selectedEnvironmentId)),
     q:
       Predicate.isString(raw.q) && raw.q

@@ -1,5 +1,5 @@
 import { wholeUploadPercent } from "@t3tools/client-runtime/upload-progress";
-import type { ChatAttachment, EnvironmentId } from "@t3tools/contracts";
+import { AssetResource, type ChatAttachment, type EnvironmentId } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
 import { Image, ScrollView, ScrollViewContent, Text, View } from "nitro-ui-renderer";
 import { ImageLoader } from "nitro-ui-renderer/hybrids";
@@ -25,6 +25,8 @@ const REMOVE = 22;
 const OVERLAY = "rgba(0, 0, 0, 0.55)";
 const BADGE = "rgba(0, 0, 0, 0.7)";
 const ON_OVERLAY = "#ffffff";
+
+const AttachmentAssetResource = AssetResource.members[3];
 
 const ATTACH_MENU = [
   { id: "photos", title: msg("Photo Library"), group: "", on: false, systemImage: "photo" },
@@ -242,13 +244,18 @@ function QueuedTile(props: {
   const { attachment } = props;
   const isImage = attachment.type === "image" || attachment.mimeType.startsWith("image/");
 
-  const url = useAssetUrl(props.environmentId, {
-    _tag: "attachment",
-    attachmentId: attachment.id,
-    fileName: attachment.name,
-    mimeType: attachment.mimeType,
-    disposition: "inline",
-  });
+  const url = useAssetUrl(
+    props.environmentId,
+    AttachmentAssetResource.make(
+      {
+        attachmentId: attachment.id,
+        fileName: attachment.name,
+        mimeType: attachment.mimeType,
+        disposition: "inline",
+      },
+      { disableChecks: true },
+    ),
+  );
 
   if (!isImage) return <FileTile name={attachment.name} />;
 

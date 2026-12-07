@@ -295,6 +295,8 @@ describe("fleetLinkOffer", () => {
     // The client's clock can run ahead of the source's: a link it thinks expired keeps its addresses.
     expect(target({ status: "expired" })).toMatchObject([false, { addresses: own, saved: true }]);
     // A link with no address of its own links again only at an address the user gives.
+    // SAFETY: `target` returns a kind string unless the offer is a link, and this offer is one (an
+    // empty `urls` still links), so it is the [renews, target] pair; the assertions below check it.
     const [, empty] = target({ urls: [] }) as [boolean, object];
     expect(empty).toMatchObject({ addresses: [], saved: false });
     expect(empty).not.toHaveProperty("expected");

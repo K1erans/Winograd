@@ -15,6 +15,7 @@ import {
 } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import * as DateTime from "effect/DateTime";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
@@ -126,29 +127,33 @@ const opening = (
   runs: ReadonlyArray<OrchestrationV2Run>,
   turnItems: ReadonlyArray<OrchestrationV2TurnItem>,
   historyCursor?: string,
-): ReadonlyArray<GuestStreamEvent> => [
-  { type: "view", view },
-  {
-    type: "thread",
-    item: {
-      kind: "snapshot",
-      snapshotSequence: 1,
-      ...(historyCursor === undefined ? {} : { historyCursor, hasMoreHistory: true }),
-      projection: {
-        ...fixture,
-        runs,
-        turnItems,
-        visibleTurnItems: turnItems.map((item, position) => ({
-          position,
-          visibility: "local",
-          sourceThreadId: threadId,
-          sourceItemId: item.id,
-          item,
-        })),
-      },
+): ReadonlyArray<GuestStreamEvent> => {
+  const snapshot = { kind: "snapshot" as const, snapshotSequence: 1 };
+
+  const projection = {
+    ...fixture,
+    runs,
+    turnItems,
+    visibleTurnItems: turnItems.map((item, position) => ({
+      position,
+      visibility: "local" as const,
+      sourceThreadId: threadId,
+      sourceItemId: item.id,
+      item,
+    })),
+  };
+
+  return [
+    { type: "view", view },
+    {
+      type: "thread",
+      item:
+        historyCursor === undefined
+          ? { ...snapshot, projection }
+          : { ...snapshot, historyCursor, hasMoreHistory: true, projection },
     },
-  },
-];
+  ];
+};
 
 const finalOutput = JSON.stringify({
   kind: "replace",
@@ -350,7 +355,7 @@ describe("GuestPage", () => {
     const cursors: string[] = [];
 
     using _fetch = vi.spyOn(window, "fetch").mockImplementation(async (input) => {
-      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      const url = Predicate.isString(input) ? input : input instanceof URL ? input.href : input.url;
 
       if (url.startsWith(`${GUEST_HISTORY_ROUTE}?`)) {
         const cursor = new URL(url, window.location.origin).searchParams.get("cursor")!;

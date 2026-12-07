@@ -102,11 +102,14 @@ export function listAgentTools(input: {
       if (!skill.enabled) continue;
       const key = skill.name.toLowerCase();
 
-      const entry = skills.get(key) ?? {
-        name: skill.name,
-        ...(skill.description === undefined ? {} : { description: skill.description }),
-        providers: [],
-      };
+      let entry = skills.get(key);
+
+      if (entry === undefined) {
+        entry =
+          skill.description === undefined
+            ? { name: skill.name, providers: [] }
+            : { name: skill.name, description: skill.description, providers: [] };
+      }
 
       if (!entry.providers.includes(provider.instanceId)) entry.providers.push(provider.instanceId);
       skills.set(key, entry);

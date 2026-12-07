@@ -1,3 +1,4 @@
+import * as Match from "effect/Match";
 import { msg } from "gt-i18n";
 import { createStackNavigator } from "nitro-ui-navigation";
 
@@ -151,12 +152,11 @@ export function detailScreens(m: MessageResolver) {
         name="PullRequestEdit"
         component={PullRequestEditScreen}
         options={({ route }) => ({
-          title:
-            route.params.field === "title"
-              ? m(msg("Edit title"))
-              : route.params.field === "body"
-                ? m(msg("Edit description"))
-                : m(msg("Edit comment")),
+          title: Match.value(route.params.field).pipe(
+            Match.when("title", () => m(msg("Edit title"))),
+            Match.when("body", () => m(msg("Edit description"))),
+            Match.orElse(() => m(msg("Edit comment"))),
+          ),
         })}
       />
       <DetailStack.Screen

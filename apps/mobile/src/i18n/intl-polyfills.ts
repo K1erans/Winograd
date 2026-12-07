@@ -19,6 +19,7 @@ import "@formatjs/intl-pluralrules/locale-data/pt";
 import "@formatjs/intl-pluralrules/locale-data/ru";
 import "@formatjs/intl-pluralrules/locale-data/sv";
 import "@formatjs/intl-pluralrules/locale-data/zh";
+import * as Predicate from "effect/Predicate";
 import { Platform } from "react-native";
 
 // The plural polyfill runs decimal arithmetic on every select: the markdown view asks for 101
@@ -29,7 +30,7 @@ const rulesKeys = new WeakMap<Intl.PluralRules, string>();
 const categoriesByRules = new Map<string, Map<number, Intl.LDMLPluralRule>>();
 
 Intl.PluralRules.prototype.select = function (this: Intl.PluralRules, value: number) {
-  if (typeof value !== "number") return selectPlural.call(this, value);
+  if (!Predicate.isNumber(value)) return selectPlural.call(this, value);
   let key = rulesKeys.get(this);
 
   if (key === undefined) {
@@ -97,7 +98,7 @@ if (Platform.OS === "android") {
       const key = JSON.stringify([
         required,
         defaults,
-        typeof locales === "object" ? [locales].flat().map(String) : locales,
+        Predicate.isObjectOrArray(locales) ? [locales].flat().map(String) : locales,
         options,
         options?.timeZone === undefined ? this.getTimezoneOffset() : null,
       ]);
@@ -114,15 +115,21 @@ if (Platform.OS === "android") {
           !(required !== "time" && has(dateFields)) &&
           !(required !== "date" && has(timeFields));
 
-        formatter = new Intl.DateTimeFormat(locales, {
-          ...options,
-          ...(needsDefaults && defaults !== "time"
-            ? { year: "numeric", month: "numeric", day: "numeric" }
-            : {}),
-          ...(needsDefaults && defaults !== "date"
-            ? { hour: "numeric", minute: "numeric", second: "numeric" }
-            : {}),
-        });
+        const formatOptions: Intl.DateTimeFormatOptions = { ...options };
+
+        if (needsDefaults && defaults !== "time") {
+          formatOptions.year = "numeric";
+          formatOptions.month = "numeric";
+          formatOptions.day = "numeric";
+        }
+
+        if (needsDefaults && defaults !== "date") {
+          formatOptions.hour = "numeric";
+          formatOptions.minute = "numeric";
+          formatOptions.second = "numeric";
+        }
+
+        formatter = new Intl.DateTimeFormat(locales, formatOptions);
         formatters.set(key, formatter);
       }
 

@@ -374,12 +374,18 @@ describe("AntigravityAdapterV2 profile MCP wait", () => {
 
       const calls: Array<string> = [];
 
-      const inner = {
+      const innerMembers: Partial<RuntimeService> = {
         prompt: () =>
-          Effect.sync(() => calls.push("prompt")).pipe(Effect.as({ stopReason: "end_turn" })),
+          Effect.sync(() => calls.push("prompt")).pipe(
+            Effect.as({ stopReason: "end_turn" as const }),
+          ),
         cancel: Effect.sync(() => void calls.push("cancel")),
-      } as unknown as RuntimeService;
+      };
 
+      // SAFETY: this test calls only `prompt` and `cancel` on the runtime the flavor wraps, and both are stubbed above.
+      const inner = innerMembers as RuntimeService;
+
+      // SAFETY: the flavor only provides `random` to the stubbed makeRuntime (which ignores it), reads `host` only to serve client file reads, and never reads `selfInvocation` (makeAcpAdapterV2 does), and this test serves no file read.
       const flavor = makeAntigravityAcpAdapterFlavor({
         instanceId: ProviderInstanceId.make("antigravity-mcp-wait-test"),
         random: undefined as never,
@@ -393,10 +399,15 @@ describe("AntigravityAdapterV2 profile MCP wait", () => {
         profileDirectory,
       });
 
-      const runtime = yield* flavor.makeRuntime({
+      const runtimeInput: Partial<Parameters<typeof flavor.makeRuntime>[0]> = {
         cwd: profileDirectory,
         mcpServers: [],
-      } as unknown as Parameters<typeof flavor.makeRuntime>[0]);
+      };
+
+      // SAFETY: the stubbed `makeRuntime` ignores its input, and the flavor reads `cwd` and `resumeSessionId` only when a session starts, which this test never does.
+      const runtime = yield* flavor.makeRuntime(
+        runtimeInput as Parameters<typeof flavor.makeRuntime>[0],
+      );
 
       const dispatched = yield* Deferred.make<void>();
 
@@ -3137,16 +3148,21 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
       Effect.gen(function* () {
         let pendingReply = pendingReplyAfterSettle;
 
+        const sessionOptions: Types.Mutable<
+          NonNullable<Parameters<typeof openSessionWithRunningCommand>[3]>
+        > = {
+          skipInitialReply: true,
+          skipInitialUsage: true,
+          hasPendingReply: () => Effect.sync(() => pendingReply),
+        };
+
+        if (!keepBackgroundWork) sessionOptions.initialToolCalls = [];
+
         const opened = yield* openSessionWithRunningCommand(
           {},
           undefined,
           { agentVersion: "1.5.11", holdsFirstPrompt: true },
-          {
-            ...(keepBackgroundWork ? {} : { initialToolCalls: [] }),
-            skipInitialReply: true,
-            skipInitialUsage: true,
-            hasPendingReply: () => Effect.sync(() => pendingReply),
-          },
+          sessionOptions,
         );
 
         const { session, providerThread, usage, send, startTurn, until } = opened;
@@ -3743,7 +3759,7 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
         const records = (conversationId: string, kind: string) =>
           path.join(profile, "antigravity-acp", "brain", conversationId, ".system_generated", kind);
 
-        const writeJson = (directory: string, name: string, value: unknown) =>
+        const writeJson = (directory: string, name: string, value: Schema.Json) =>
           fileSystem
             .makeDirectory(directory, { recursive: true })
             .pipe(
@@ -4037,7 +4053,7 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
         const records = (conversationId: string, kind: string) =>
           path.join(profile, "antigravity-acp", "brain", conversationId, ".system_generated", kind);
 
-        const writeJson = (directory: string, name: string, value: unknown) =>
+        const writeJson = (directory: string, name: string, value: Schema.Json) =>
           fileSystem
             .makeDirectory(directory, { recursive: true })
             .pipe(

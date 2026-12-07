@@ -123,6 +123,12 @@ type SavedCaptureArtifact = Pick<
   "id" | "path" | "mimeType" | "sizeBytes"
 >;
 
+interface CaptureToastStatus {
+  type: "success" | "error";
+  title: string;
+  description?: string;
+}
+
 interface Props {
   threadRef: ScopedThreadRef;
   tabId?: string | null;
@@ -663,6 +669,8 @@ export function PreviewView({
     }
 
     const bytes = await bridge.readArtifact(artifact.id, limit.maxBytes);
+    // SAFETY: the bytes cross IPC by structured clone, which yields an ArrayBuffer-backed
+    // Uint8Array, never a view over a SharedArrayBuffer.
     const file = new File([bytes as Uint8Array<ArrayBuffer>], name, { type: artifact.mimeType });
     const staging = composerRef?.current?.attachFilesToThread(captureThreadRef, [file]);
 
@@ -683,10 +691,7 @@ export function PreviewView({
     let pathCopied = false;
 
     // Changed only by an outcome; the Copy path label resets without touching it.
-    let status: { type: "success" | "error"; title: string; description?: string } = {
-      type: "success",
-      title: savedTitle,
-    };
+    let status: CaptureToastStatus = { type: "success", title: savedTitle };
 
     let toastId: ReturnType<typeof toastManager.add>;
 
@@ -731,8 +736,8 @@ export function PreviewView({
       renderCaptureToast();
     };
 
-    const failureDescription = (error: unknown) =>
-      thrownErrorMessage(error, m) ?? gt`An error occurred.`;
+    const failureDescription = (cause: unknown) =>
+      thrownErrorMessage(cause, m) ?? gt`An error occurred.`;
 
     function attachToChat() {
       if (attaching) return;

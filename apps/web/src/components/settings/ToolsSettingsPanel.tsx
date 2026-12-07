@@ -10,6 +10,7 @@ import {
 } from "@t3tools/contracts";
 import { AuthSettingsWriteScope, isManagedSettingPath } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
+import { Predicate } from "effect";
 import { T, useGT, useMessages } from "gt-react";
 import { EllipsisIcon, PlusIcon } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
@@ -268,14 +269,14 @@ function McpGatewayServerRow({
     start: async () => {
       const result = await start({ environmentId, input });
 
-      return result._tag === "Failure"
+      return Predicate.isTagged(result, "Failure")
         ? { ok: false, message: formatEnvironmentQueryError(result.cause, m) }
         : { ok: true, value: result.value.authorizationUrl };
     },
     complete: async (callbackUrl) => {
       const result = await complete({ environmentId, input: { ...input, callbackUrl } });
 
-      return result._tag === "Failure"
+      return Predicate.isTagged(result, "Failure")
         ? { ok: false, message: formatEnvironmentQueryError(result.cause, m) }
         : { ok: true, value: result.value };
     },
@@ -286,7 +287,7 @@ function McpGatewayServerRow({
     const result = await signOut({ environmentId, input });
     setSigningOut(false);
     toastManager.add(
-      result._tag === "Failure"
+      Predicate.isTagged(result, "Failure")
         ? {
             type: "error",
             title: gt`Couldn't sign out of ${{ server: server.name }}`,
@@ -314,7 +315,7 @@ function McpGatewayServerRow({
 
     setRemoving(null);
     toastManager.add(
-      result._tag === "Failure"
+      Predicate.isTagged(result, "Failure")
         ? {
             type: "error",
             title: gt`Couldn't remove ${{ server: server.name }}`,

@@ -1,4 +1,5 @@
 import type { ScopedThreadRef } from "@t3tools/contracts";
+import { Predicate } from "effect";
 
 import { rootNavigationRef } from "../../lib/rootNavigation";
 import { appAtomRegistry } from "../../state/atom-registry";
@@ -27,9 +28,14 @@ function shownPage() {
   const route = rootNavigationRef.isReady() ? rootNavigationRef.getCurrentRoute() : undefined;
 
   if (!route) return null;
-  const params = route.params as { environmentId?: unknown; threadId?: unknown } | undefined;
+  const { params } = route;
 
-  return JSON.stringify([route.key, route.name, params?.environmentId, params?.threadId]);
+  return JSON.stringify([
+    route.key,
+    route.name,
+    Predicate.hasProperty(params, "environmentId") ? params.environmentId : undefined,
+    Predicate.hasProperty(params, "threadId") ? params.threadId : undefined,
+  ]);
 }
 
 /** Notes the page shown now; the returned check tells whether the user is still on it. */

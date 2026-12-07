@@ -74,16 +74,20 @@ export function routeEntry(
 }
 
 export function targetWithLabel(target: ConnectionTarget, label: string): ConnectionTarget {
-  switch (target._tag) {
-    case "PrimaryConnectionTarget":
-      return new PrimaryConnectionTarget({ ...target, label });
-    case "BearerConnectionTarget":
-      return new BearerConnectionTarget({ ...target, label });
-    case "RelayConnectionTarget":
-      return new RelayConnectionTarget({ ...target, label });
-    case "SshConnectionTarget":
-      return new SshConnectionTarget({ ...target, label });
-  }
+  return Match.value(target).pipe(
+    Match.withReturnType<ConnectionTarget>(),
+    Match.tag(
+      "PrimaryConnectionTarget",
+      (primary) => new PrimaryConnectionTarget({ ...primary, label }),
+    ),
+    Match.tag(
+      "BearerConnectionTarget",
+      (bearer) => new BearerConnectionTarget({ ...bearer, label }),
+    ),
+    Match.tag("RelayConnectionTarget", (relay) => new RelayConnectionTarget({ ...relay, label })),
+    Match.tag("SshConnectionTarget", (ssh) => new SshConnectionTarget({ ...ssh, label })),
+    Match.exhaustive,
+  );
 }
 
 export function routeHttpBaseUrl(route: ConnectionRoute): string | null {

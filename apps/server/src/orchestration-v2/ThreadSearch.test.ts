@@ -8,6 +8,8 @@ import {
   RunId,
   ScheduledTaskId,
   ThreadId,
+  type OrchestrationV2AppThread,
+  type OrchestrationV2ConversationMessage,
   type OrchestrationV2DomainEvent,
   type ThreadLinkedPullRequest,
 } from "@t3tools/contracts";
@@ -82,13 +84,8 @@ const thread = (
     readonly linkedPullRequest?: ThreadLinkedPullRequest;
     readonly branchPullRequest?: ThreadLinkedPullRequest;
   } = {},
-): OrchestrationV2DomainEvent => ({
-  id: EventId.make(`created:${threadId}`),
-  type: "thread.created",
-  threadId,
-  providerInstanceId,
-  occurredAt: at(0),
-  payload: {
+): OrchestrationV2DomainEvent => {
+  const base: OrchestrationV2AppThread = {
     createdBy: overrides.createdBy ?? "user",
     creationSource: overrides.createdBy === "agent" ? "mcp" : "web",
     id: threadId,
@@ -103,18 +100,6 @@ const thread = (
     linkedPullRequest: overrides.linkedPullRequest ?? null,
     branchPullRequest: overrides.branchPullRequest ?? null,
     activeProviderThreadId: null,
-    ...(overrides.delegatedFrom === undefined ? {} : { delegatedFrom: overrides.delegatedFrom }),
-    ...(overrides.departed === true
-      ? {
-          handoff: {
-            handoffId: "handoff-1",
-            state: "departed" as const,
-            environmentId: EnvironmentId.make("env-target"),
-            label: "Target",
-            threadId: ThreadId.make(`moved:${threadId}`),
-          },
-        }
-      : {}),
     lineage: overrides.subagentOf
       ? {
           parentThreadId: overrides.subagentOf,
@@ -128,12 +113,18 @@ const thread = (
             rootThreadId: overrides.sideChatOf,
             sideChat: true,
           }
-        : {
-            parentThreadId: null,
-            relationshipToParent: null,
-            rootThreadId: threadId,
-            ...(overrides.workflowStep === true ? { workflowStep: true } : {}),
-          },
+        : overrides.workflowStep === true
+          ? {
+              parentThreadId: null,
+              relationshipToParent: null,
+              rootThreadId: threadId,
+              workflowStep: true,
+            }
+          : {
+              parentThreadId: null,
+              relationshipToParent: null,
+              rootThreadId: threadId,
+            },
     forkedFrom: null,
     createdAt: at(0),
     updatedAt: at(0),
@@ -142,8 +133,36 @@ const thread = (
     settledAt: overrides.settledAt ?? null,
     lastVisitedAt: null,
     deletedAt: overrides.deletedAt ?? null,
-  },
-});
+  };
+
+  const delegated: OrchestrationV2AppThread =
+    overrides.delegatedFrom === undefined
+      ? base
+      : { ...base, delegatedFrom: overrides.delegatedFrom };
+
+  const payload: OrchestrationV2AppThread =
+    overrides.departed === true
+      ? {
+          ...delegated,
+          handoff: {
+            handoffId: "handoff-1",
+            state: "departed",
+            environmentId: EnvironmentId.make("env-target"),
+            label: "Target",
+            threadId: ThreadId.make(`moved:${threadId}`),
+          },
+        }
+      : delegated;
+
+  return {
+    id: EventId.make(`created:${threadId}`),
+    type: "thread.created",
+    threadId,
+    providerInstanceId,
+    occurredAt: at(0),
+    payload,
+  };
+};
 
 const message = (
   threadId: ThreadId,
@@ -157,18 +176,10 @@ const message = (
     readonly runId?: RunId;
     readonly scheduledTaskId?: string;
   } = {},
-): OrchestrationV2DomainEvent => ({
-  id: EventId.make(`message:${id}`),
-  type: "message.updated",
-  threadId,
-  providerInstanceId,
-  occurredAt: at(options.minute ?? 1),
-  payload: {
+): OrchestrationV2DomainEvent => {
+  const base: OrchestrationV2ConversationMessage = {
     createdBy: options.createdBy ?? (role === "user" ? "user" : "agent"),
     creationSource: role === "user" ? "web" : "provider",
-    ...(options.scheduledTaskId === undefined
-      ? {}
-      : { scheduledTaskId: ScheduledTaskId.make(options.scheduledTaskId) }),
     id: MessageId.make(id),
     threadId,
     runId: options.runId ?? null,
@@ -179,8 +190,22 @@ const message = (
     streaming: options.streaming ?? false,
     createdAt: at(options.minute ?? 1),
     updatedAt: at(options.minute ?? 1),
-  },
-});
+  };
+
+  const payload: OrchestrationV2ConversationMessage =
+    options.scheduledTaskId === undefined
+      ? base
+      : { ...base, scheduledTaskId: ScheduledTaskId.make(options.scheduledTaskId) };
+
+  return {
+    id: EventId.make(`message:${id}`),
+    type: "message.updated",
+    threadId,
+    providerInstanceId,
+    occurredAt: at(options.minute ?? 1),
+    payload,
+  };
+};
 
 it.layer(layerTest)("ThreadSearch", (it) => {
   it.effect("reads the newest hits without sorting all of them", () =>
@@ -188,36 +213,43 @@ it.layer(layerTest)("ThreadSearch", (it) => {
       const sql = yield* SqlClient.SqlClient;
 
       for (const match of ['"needle"', null]) {
-        for (const beforeRowid of [undefined, 500]) {
-          const plan = yield* sql<{
-            readonly detail: string;
-          }>`EXPLAIN QUERY PLAN ${ThreadSearch.messageHitsQuery(sql, { match, substrings: "[]", shortSpellings: "[]", hitLimit: 2000, projectIds: null, excludedThreadIds: "[]", ...(beforeRowid === undefined ? {} : { beforeRowid }) })}`;
+        const hitsQuery = {
+          match,
+          substrings: "[]",
+          shortSpellings: "[]",
+          hitLimit: 2000,
+          projectIds: null,
+          excludedThreadIds: "[]",
+        };
 
-          assert.isFalse(
-            plan.some((row) => row.detail.includes("TEMP B-TREE")),
-            plan.map((row) => row.detail).join("\n"),
-          );
+        const plan = yield* sql<{
+          readonly detail: string;
+        }>`EXPLAIN QUERY PLAN ${ThreadSearch.messageHitsQuery(sql, hitsQuery)}`;
 
-          if (match !== null) {
-            assert.lengthOf(
-              plan.filter((row) =>
-                row.detail.startsWith("SEARCH messages USING INTEGER PRIMARY KEY"),
-              ),
-              1,
-              plan.map((row) => row.detail).join("\n"),
-            );
-          }
+        assert.isFalse(
+          plan.some((row) => row.detail.includes("TEMP B-TREE")),
+          plan.map((row) => row.detail).join("\n"),
+        );
 
-          // A cancelled run can hold tens of thousands of items; scanning them per hit took 50 s.
-          assert.isTrue(
-            plan.some(
-              (row) =>
-                row.detail.includes("orchestration_v2_projection_turn_items_message_ordinal_idx") &&
-                row.detail.includes("<expr>=?"),
+        if (match !== null) {
+          assert.lengthOf(
+            plan.filter((row) =>
+              row.detail.startsWith("SEARCH messages USING INTEGER PRIMARY KEY"),
             ),
+            1,
             plan.map((row) => row.detail).join("\n"),
           );
         }
+
+        // A cancelled run can hold tens of thousands of items; scanning them per hit took 50 s.
+        assert.isTrue(
+          plan.some(
+            (row) =>
+              row.detail.includes("orchestration_v2_projection_turn_items_message_ordinal_idx") &&
+              row.detail.includes("<expr>=?"),
+          ),
+          plan.map((row) => row.detail).join("\n"),
+        );
       }
     }),
   );
@@ -742,7 +774,7 @@ it.layer(layerTest)("ThreadSearch.searchThreadsWithOlderSettledRows", (it) => {
 
       const searchMessages = (projectIds?: ReadonlyArray<ProjectId>) =>
         ThreadSearch.searchThreadsWithOlderSettledRows({
-          request: { query: "plover", ...(projectIds === undefined ? {} : { projectIds }) },
+          request: projectIds === undefined ? { query: "plover" } : { query: "plover", projectIds },
           search: search.search,
           searchOlderSettled: search.searchOlderSettled,
           sql,

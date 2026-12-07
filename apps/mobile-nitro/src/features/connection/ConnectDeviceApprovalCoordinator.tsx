@@ -7,9 +7,9 @@ import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   AuthAccessWriteScope,
   type AuthConnectDevice,
-  type AuthPairingLink,
   type EnvironmentId,
 } from "@t3tools/contracts";
+import * as Predicate from "effect/Predicate";
 import { AsyncResult } from "effect/reactivity";
 import { msg, part, plural } from "gt-i18n";
 import { Fragment, useEffect, useRef } from "react";
@@ -360,7 +360,7 @@ function EnvironmentApprovalWatcher(props: {
 
     const prompts = connectDeviceApprovalPrompts({
       environmentLabel: latestLabel.current,
-      pairingLinks: pairingLinks as ReadonlyArray<AuthPairingLink>,
+      pairingLinks,
       shownIds: approvalPrompts.known,
     });
 
@@ -375,7 +375,11 @@ function EnvironmentApprovalWatcher(props: {
             { environmentId, input: { pairingLinkId: prompt.pairingLinkId } },
             { reportFailure: false },
           ).then((result) =>
-            result._tag !== "Success" ? "failed" : result.value.approved ? "done" : "gone",
+            !Predicate.isTagged(result, "Success")
+              ? "failed"
+              : result.value.approved
+                ? "done"
+                : "gone",
           ),
         deny: () =>
           runAtomCommand(
@@ -384,7 +388,11 @@ function EnvironmentApprovalWatcher(props: {
             { environmentId, input: { id: prompt.pairingLinkId } },
             { reportFailure: false },
           ).then((result) =>
-            result._tag !== "Success" ? "failed" : result.value.revoked ? "done" : "gone",
+            !Predicate.isTagged(result, "Success")
+              ? "failed"
+              : result.value.revoked
+                ? "done"
+                : "gone",
           ),
       })),
     );

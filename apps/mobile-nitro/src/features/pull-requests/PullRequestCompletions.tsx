@@ -9,6 +9,7 @@ import {
   type PullRequestCompletion,
   type PullRequestCompletionSupport,
 } from "@t3tools/shared/pullRequestComposerTrigger";
+import * as Predicate from "effect/Predicate";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { useEffect, useRef, useState } from "react";
 import { Text, type TextInputRef, View } from "nitro-ui-renderer";
@@ -62,20 +63,28 @@ export function usePullRequestCompletions(input: {
   const sent =
     trigger === null ? undefined : debouncedPullRequestCompletionSearch(trigger, sentKey);
 
+  const filterInput = (current: NonNullable<typeof trigger>) => {
+    if (current.kind === "mention") {
+      const authors = { kind: "authors" as const, projectId: input.projectId };
+
+      return sent ? { ...authors, query: sent } : authors;
+    }
+
+    const references = {
+      kind: "references" as const,
+      projectId: input.projectId,
+      sigil: current.sigil,
+    };
+
+    return sent ? { ...references, query: sent } : references;
+  };
+
   const result = useAtomValue(
     trigger === null
       ? NO_OPTIONS
       : pullRequests.filterOptions({
           environmentId: input.environmentId,
-          input:
-            trigger.kind === "mention"
-              ? { kind: "authors", projectId: input.projectId, ...(sent ? { query: sent } : {}) }
-              : {
-                  kind: "references",
-                  projectId: input.projectId,
-                  sigil: trigger.sigil,
-                  ...(sent ? { query: sent } : {}),
-                },
+          input: filterInput(trigger),
         }),
   );
 
@@ -101,8 +110,8 @@ export function usePullRequestCompletions(input: {
   return {
     kind: trigger?.kind ?? null,
     candidates,
-    isLoading: result.waiting || result._tag === "Initial" || sentKey !== key,
-    failed: result._tag === "Failure",
+    isLoading: result.waiting || Predicate.isTagged(result, "Initial") || sentKey !== key,
+    failed: Predicate.isTagged(result, "Failure"),
     inputProps: {
       ref,
       onTextChanged: (change: Parameters<typeof track>[0]) => {

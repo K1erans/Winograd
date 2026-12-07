@@ -27,9 +27,10 @@ function persistViews<View extends Identity>(
   list: SavedViewList,
   transform: (views: ReadonlyArray<View>) => ReadonlyArray<View>,
 ) {
-  // Each list's views are only ever written back to the key they were read from.
+  // SAFETY: each list's views are only ever written back to the key they were read from, so the stored Identity entries are the View shape the caller of this list saved.
   const current = viewsOf(readPreferences(), list) as ReadonlyArray<View>;
 
+  // SAFETY: KEYS[list] is one of the two saved-view keys of Preferences and the value is that same list's views, so the one-key object is a valid Partial<Preferences>.
   return savePreferences({ [KEYS[list]]: transform(current) } as Partial<Preferences>);
 }
 
@@ -44,6 +45,7 @@ export function SavedViewsChip<Scope extends object>(props: {
   type View = Scope & Identity;
 
   const m = useMessages();
+  // SAFETY: this chip saves its views through persistViews with the View shape, and each list's views are only written back to the key they were read from.
   const views = viewsOf(useAtomValue(preferencesAtom), props.list) as ReadonlyArray<View>;
   const [selectedId, setSelectedId] = useState<string | null>(null);
 

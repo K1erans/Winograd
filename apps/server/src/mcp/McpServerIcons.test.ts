@@ -68,6 +68,7 @@ const iconServer = Effect.acquireRelease(
               return response.end();
             }
 
+            // SAFETY: the only POSTs this fixture receives are the gateway's JSON-RPC requests, which always carry a string `method` and an optional numeric `id`.
             const message = JSON.parse(body) as { id?: number; method: string };
 
             if (message.id === undefined) {
@@ -92,6 +93,7 @@ const iconServer = Effect.acquireRelease(
         });
 
         server.listen(0, "127.0.0.1", () => {
+          // SAFETY: the server is listening on a TCP host and port, so address() returns an AddressInfo, not a pipe name string or null.
           const { port } = server.address() as { port: number };
           resolve({ url: `http://127.0.0.1:${port}/mcp`, close: () => server.close() });
         });

@@ -19,6 +19,6 @@ export function wasBootstrapThreadNotCreated(cause: unknown): boolean {
   );
 }
 
-export function wasLaunchThreadIdTaken(error: unknown): boolean {
-  return isOrchestrationV2ThreadLaunchError(error) && error.threadIdTaken === true;
+export function wasLaunchThreadIdTaken(cause: unknown): boolean {
+  return isOrchestrationV2ThreadLaunchError(cause) && cause.threadIdTaken === true;
 }

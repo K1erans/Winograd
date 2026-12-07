@@ -52,8 +52,13 @@ function trimLineEnd(text: string, start: number, end: number): string {
   return text.slice(start, end);
 }
 
+interface IndentPosition {
+  i: number;
+  col: number;
+}
+
 // Skips spaces and tabs from `i`, counting columns with CommonMark's 4-column tab stops.
-function skipIndent(line: string, i: number, col: number): { i: number; col: number } {
+function skipIndent(line: string, i: number, col: number): IndentPosition {
   for (; i < line.length; i++) {
     const char = line.charCodeAt(i);
 
@@ -211,6 +216,13 @@ interface StreamTrack {
   readonly scan: AssistantTextScan;
 }
 
+interface StreamPlan {
+  readonly delivered: ProviderAdapter.ProviderAdapterV2Event | null;
+  readonly key?: string;
+  /** Recorded under `key`; null forgets the message. */
+  readonly track?: StreamTrack | null;
+}
+
 function streamedMessage(event: ProviderAdapter.ProviderAdapterV2Event): StreamedMessage | null {
   if (event.type === "message.updated" && event.message.role === "assistant") return event.message;
 
@@ -260,15 +272,7 @@ export function createAssistantStreamingFilter(
   };
 
   // What `filter` does with `event` at `now`: the event it delivers and the track it records.
-  const plan = (
-    event: ProviderAdapter.ProviderAdapterV2Event,
-    now: number,
-  ): {
-    readonly delivered: ProviderAdapter.ProviderAdapterV2Event | null;
-    readonly key?: string;
-    /** Recorded under `key`; null forgets the message. */
-    readonly track?: StreamTrack | null;
-  } => {
+  const plan = (event: ProviderAdapter.ProviderAdapterV2Event, now: number): StreamPlan => {
     if (
       event.type === "node.updated" &&
       event.node.kind === "assistant_message" &&

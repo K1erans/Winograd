@@ -11,6 +11,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Match from "effect/Match";
 import * as Option from "effect/Option";
 import * as Order from "effect/Order";
 import * as Path from "effect/Path";
@@ -168,12 +169,15 @@ export class GitPullRequestNotOpenedError extends Schema.TaggedError<GitPullRequ
   },
 ) {
   override get message(): string {
-    const pushed =
-      this.push === "pushed"
-        ? `Pushed ${this.branch}${this.pushedTo === undefined ? "" : ` to ${this.pushedTo}`}`
-        : this.push === "not_needed"
-          ? `${this.branch} needed no push`
-          : `${this.branch} was already pushed`;
+    const pushed = Match.value(this.push).pipe(
+      Match.when(
+        "pushed",
+        () => `Pushed ${this.branch}${this.pushedTo === undefined ? "" : ` to ${this.pushedTo}`}`,
+      ),
+      Match.when("not_needed", () => `${this.branch} needed no push`),
+      Match.when("already_pushed", () => `${this.branch} was already pushed`),
+      Match.exhaustive,
+    );
 
     return `${pushed}, but could not open the pull request.`;
   }
@@ -5233,11 +5237,9 @@ export const make = Effect.gen(function* () {
       });
     }
 
-    yield* gitCore.createRef({
-      cwd,
-      refName: resolvedBranch,
-      ...(startPoint !== null ? { startPoint } : {}),
-    });
+    const createInput = { cwd, refName: resolvedBranch };
+
+    yield* gitCore.createRef(startPoint === null ? createInput : { ...createInput, startPoint });
     yield* Effect.scoped(gitCore.switchRef({ cwd, refName: resolvedBranch })).pipe(
       Effect.tap(() => recordCheckout(resolvedBranch)),
       // A failing post-checkout hook can leave HEAD on the new branch.

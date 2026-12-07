@@ -93,7 +93,7 @@ import {
   useWorkspaceFileAssetUrlState,
 } from "./workspaceFileAssetUrl";
 import { MOBILE_FULL_FILE_MAX_BYTES, useFullFileText } from "./useFullFileText";
-import { Predicate } from "effect";
+import { Match, Predicate } from "effect";
 
 function FilesBrowserHeader(props: {
   readonly projectName: string;
@@ -1074,12 +1074,11 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
             .map((action) => ({
               id: action.id,
               title: action.title,
-              icon:
-                action.id === "save"
-                  ? ("square.and.arrow.up" as const)
-                  : action.id === "save-to-library"
-                    ? ("tray.and.arrow.down" as const)
-                    : ("doc.on.doc" as const),
+              icon: Match.value(action.id).pipe(
+                Match.when("save", () => "square.and.arrow.up" as const),
+                Match.when("save-to-library", () => "tray.and.arrow.down" as const),
+                Match.orElse(() => "doc.on.doc" as const),
+              ),
               inline: false,
               onPress: action.run,
             }))

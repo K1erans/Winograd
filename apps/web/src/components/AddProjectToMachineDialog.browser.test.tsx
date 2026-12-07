@@ -128,6 +128,7 @@ vi.mock(import("../hooks/useLogicalProjectEnvironments"), async (original) => ({
 }));
 
 vi.mock(import("../state/use-atom-command"), () => ({
+  // SAFETY: the real hook returns an async function resolving to a tagged command result; the fake returns that shape with the `Success` tag, the only outcome these tests exercise.
   useAtomCommand: (() => async () => ({ _tag: "Success" })) as never,
 }));
 

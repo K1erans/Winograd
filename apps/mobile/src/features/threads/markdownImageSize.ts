@@ -9,16 +9,16 @@ export interface MarkdownImageDisplaySize {
   readonly height: number;
 }
 
-const SVG_ABSOLUTE_UNIT_TO_PX: Readonly<Record<string, number>> = {
-  "": 1,
-  px: 1,
-  in: 96,
-  cm: 96 / 2.54,
-  mm: 96 / 25.4,
-  q: 96 / 101.6,
-  pt: 96 / 72,
-  pc: 16,
-};
+const SVG_ABSOLUTE_UNIT_TO_PX: ReadonlyMap<string, number> = new Map([
+  ["", 1],
+  ["px", 1],
+  ["in", 96],
+  ["cm", 96 / 2.54],
+  ["mm", 96 / 25.4],
+  ["q", 96 / 101.6],
+  ["pt", 96 / 72],
+  ["pc", 16],
+]);
 
 /** SVG percentages need a viewport; use the intrinsic viewBox in that case. */
 type SvgProps = JsxAST["props"];
@@ -35,7 +35,9 @@ export function resolveSvgImageSize(props: SvgProps) {
 
     if (!match) return NaN;
 
-    return Number.parseFloat(match[1]!) * SVG_ABSOLUTE_UNIT_TO_PX[(match[2] ?? "").toLowerCase()]!;
+    return (
+      Number.parseFloat(match[1]!) * SVG_ABSOLUTE_UNIT_TO_PX.get((match[2] ?? "").toLowerCase())!
+    );
   };
 
   const width = dimension(props.width);

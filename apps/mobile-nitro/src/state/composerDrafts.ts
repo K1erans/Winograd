@@ -76,21 +76,18 @@ function scheduleSave() {
       .then(load)
       .then(() => {
         const drafts = Object.fromEntries(
-          Object.entries(appAtomRegistry.get(state).drafts).flatMap(([key, draft]) =>
-            draft.text.trim() === "" && draft.records.length === 0
-              ? []
-              : [
-                  [
-                    key,
-                    {
-                      text: draft.text,
-                      ...(draft.records.length > 0
-                        ? { context: { version: 1 as const, records: draft.records } }
-                        : {}),
-                    },
-                  ] as const,
-                ],
-          ),
+          Object.entries(appAtomRegistry.get(state).drafts).flatMap(([key, draft]) => {
+            if (draft.text.trim() === "" && draft.records.length === 0) return [];
+
+            return [
+              [
+                key,
+                draft.records.length > 0
+                  ? { text: draft.text, context: { version: 1 as const, records: draft.records } }
+                  : { text: draft.text },
+              ] as const,
+            ];
+          }),
         );
 
         return t3Platform().writeCacheFile(DRAFTS_FILE, encodeDocument({ version: 1, drafts }));

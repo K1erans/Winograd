@@ -157,10 +157,12 @@ export const knipCheck = Effect.fn("knipCheck")(function* (input: {
     }
   }
 
-  const preprocessorOptions = yield* encodeJson({
-    exportWorkspaces: EXPORT_WORKSPACES,
-    ...(Option.isSome(current) ? { verdicts: path.join(cacheDir, "schemas.json") } : {}),
-  });
+  const preprocessorOptions = Option.isSome(current)
+    ? yield* encodeJson({
+        exportWorkspaces: EXPORT_WORKSPACES,
+        verdicts: path.join(cacheDir, "schemas.json"),
+      })
+    : yield* encodeJson({ exportWorkspaces: EXPORT_WORKSPACES });
 
   const exitCode = yield* Effect.scoped(
     Effect.gen(function* () {

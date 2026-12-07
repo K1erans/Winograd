@@ -21,6 +21,7 @@ import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as SubscriptionRef from "effect/SubscriptionRef";
@@ -75,7 +76,7 @@ const decodeRelayOkResponse = Schema.decodeUnknownEffect(RelayOkResponse);
 function findEnvironmentCloudApiError(cause: unknown): { readonly message: string } | null {
   if (isEnvironmentCloudApiError(cause)) return cause;
 
-  if (typeof cause !== "object" || cause === null) return null;
+  if (!Predicate.isObjectOrArray(cause)) return null;
 
   return "cause" in cause ? findEnvironmentCloudApiError(cause.cause) : null;
 }
@@ -89,26 +90,28 @@ function cloudEnvironmentLinkError(
     const environmentError = findEnvironmentCloudApiError(cause);
     const traceId = findErrorTraceId(cause);
 
-    return new CloudEnvironmentLinkError({
+    const fields = {
       message: environmentError ? withDetail(environmentError.message) : message,
       cause,
       ...options,
-      ...(traceId === null ? {} : { traceId }),
-    });
+    };
+
+    return new CloudEnvironmentLinkError(traceId === null ? fields : { ...fields, traceId });
   };
 }
 
 function decodedRelayClientError(url: string) {
   return (cause: ManagedRelay.ManagedRelayClientError) => {
-    const failed = cause._tag === "ManagedRelayRequestFailedError" ? cause : undefined;
+    const failed = Predicate.isTagged(cause, "ManagedRelayRequestFailedError") ? cause : undefined;
     const traceId = failed?.traceId;
     const detail = failed ? relayRequestFailureDetail(failed, m) : null;
 
-    return new CloudEnvironmentLinkError({
+    const fields = {
       message: detail ? m(msg`${{ url }} failed: ${{ detail }}`) : m(msg`${{ url }} failed`),
       cause,
-      ...(traceId ? { traceId } : {}),
-    });
+    };
+
+    return new CloudEnvironmentLinkError(traceId ? { ...fields, traceId } : fields);
   };
 }
 
@@ -195,10 +198,9 @@ const linkEnvironmentToCloudWithPreference = Effect.fn(
 
   const { environmentId, httpBaseUrl, target } = prepared.value;
 
-  const wsBaseUrl =
-    target._tag === "PrimaryConnectionTarget"
-      ? target.wsBaseUrl
-      : httpBaseUrl.replace(/^http/, "ws");
+  const wsBaseUrl = Predicate.isTagged(target, "PrimaryConnectionTarget")
+    ? target.wsBaseUrl
+    : httpBaseUrl.replace(/^http/, "ws");
 
   const relayUrl = RELAY_URL;
 

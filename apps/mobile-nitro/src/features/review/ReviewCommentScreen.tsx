@@ -3,6 +3,7 @@ import {
   getReviewUnifiedLineNumber,
   getSelectedReviewCommentLines,
 } from "@t3tools/shared/reviewCommentFormat";
+import * as Match from "effect/Match";
 import { msg, plural, part } from "gt-i18n";
 import { useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
@@ -35,6 +36,7 @@ export function ReviewCommentScreen() {
   const theme = useTheme();
   const dark = theme.appearance === "dark";
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  // SAFETY: this screen is only presented as the ThreadReviewComment detail route, so its params are that route's.
   const params = useRoute().params as DetailRoutes["ThreadReviewComment"];
   const target = useAtomValue(reviewCommentSelectionAtom).target;
   const [comment, setComment] = useState("");
@@ -115,13 +117,11 @@ export function ReviewCommentScreen() {
             <View
               key={line.id}
               layout={{ flexDirection: "row", gap: 8, paddingLeft: 10, paddingRight: 10 }}
-              style={
-                line.change === "add"
-                  ? { background: diffTheme.addBackground }
-                  : line.change === "delete"
-                    ? { background: diffTheme.deleteBackground }
-                    : {}
-              }
+              style={Match.value(line.change).pipe(
+                Match.when("add", () => ({ background: diffTheme.addBackground })),
+                Match.when("delete", () => ({ background: diffTheme.deleteBackground })),
+                Match.orElse(() => ({})),
+              )}
             >
               <Text
                 fontSize={12}
@@ -132,7 +132,11 @@ export function ReviewCommentScreen() {
                 {String(getReviewUnifiedLineNumber(line) ?? "")}
               </Text>
               <Text fontSize={12} color={diffTheme.text} numberOfLines={1} layout={{ flex: 1 }}>
-                {`${line.change === "add" ? "+" : line.change === "delete" ? "-" : " "} ${line.content}`}
+                {`${Match.value(line.change).pipe(
+                  Match.when("add", () => "+"),
+                  Match.when("delete", () => "-"),
+                  Match.orElse(() => " "),
+                )} ${line.content}`}
               </Text>
             </View>
           ))}

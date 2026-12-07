@@ -165,7 +165,10 @@ const promptAccepted = replyData("session.prompt", {
 
 const messageGet = (
   messageID: string,
-  found: Record<string, unknown> | "missing" = { text: "prompt", type: "user" },
+  found: { readonly text: string; readonly type: string } | "missing" = {
+    text: "prompt",
+    type: "user",
+  },
 ): ReadonlyArray<ProviderReplayEntry> => [
   out("session.message.get", { sessionID: SESSION, messageID }),
   found === "missing"
@@ -964,8 +967,9 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
                     "shell-exit",
                   ),
                 ]),
-            ...(stop === "burst"
-              ? Array.from({ length: 5 }, (_, page) => [
+            ...Match.value(stop).pipe(
+              Match.when("burst", () =>
+                Array.from({ length: 5 }, (_, page) => [
                   out("shell.output", { cursor: String(9 + page * 65536) }),
                   reply("shell.output", {
                     location: { directory: WORK },
@@ -977,29 +981,32 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
                       truncated: false,
                     },
                   }),
-                ]).flat()
-              : stop === "unicode"
-                ? ["😀" + "a".repeat(65532), ...Array(3).fill("a".repeat(65536)), "aaa"].flatMap(
-                    (output, page) => [
-                      out("shell.output", { cursor: String(9 + page * 65536) }),
-                      reply("shell.output", {
-                        location: { directory: WORK },
-                        data: {
-                          output,
-                          cursor: 9 + Math.min((page + 1) * 65536, 262147),
-                          size: 9 + 262147,
-                          truncated: false,
-                        },
-                      }),
-                    ],
-                  )
-                : [
-                    out("shell.output", "<any>"),
+                ]).flat(),
+              ),
+              Match.when("unicode", () =>
+                ["😀" + "a".repeat(65532), ...Array(3).fill("a".repeat(65536)), "aaa"].flatMap(
+                  (output, page) => [
+                    out("shell.output", { cursor: String(9 + page * 65536) }),
                     reply("shell.output", {
                       location: { directory: WORK },
-                      data: { output: "", cursor: 9, size: 9, truncated: false },
+                      data: {
+                        output,
+                        cursor: 9 + Math.min((page + 1) * 65536, 262147),
+                        size: 9 + 262147,
+                        truncated: false,
+                      },
                     }),
-                  ]),
+                  ],
+                ),
+              ),
+              Match.orElse(() => [
+                out("shell.output", "<any>"),
+                reply("shell.output", {
+                  location: { directory: WORK },
+                  data: { output: "", cursor: 9, size: 9, truncated: false },
+                }),
+              ]),
+            ),
             ...(stopped
               ? [
                   out("shell.remove", { id: shellID, "location[directory]": WORK }),
@@ -4983,34 +4990,34 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
   ] as const)("%s, then starts the next turn", ([, stalled]) =>
     Effect.gen(function* () {
       const { runtime, thread } = yield* resumed([
-        ...(stalled === "lookup"
-          ? [
-              out("session.message.get", { sessionID: SESSION, messageID: "msg_dropped" }),
-              reply("session.message.get", "<hang>"),
-            ]
-          : stalled === "cursor"
-            ? [
-                out("message.list", { sessionID: SESSION, order: "asc", limit: "1" }),
-                reply("message.list", "<hang>"),
-              ]
-            : [
-                ...messageGet("msg_dropped"),
-                out("session.revert.stage", {
-                  sessionID: SESSION,
-                  messageID: "msg_dropped",
-                  files: false,
-                }),
-                replyData("session.revert.stage", { messageID: "msg_dropped", files: [] }),
-                out("session.revert.commit", { sessionID: SESSION }),
-                reply("session.revert.commit", null),
-                out("message.list", {
-                  sessionID: SESSION,
-                  type: "user",
-                  order: "desc",
-                  limit: "1",
-                }),
-                reply("message.list", "<hang>"),
-              ]),
+        ...Match.value(stalled).pipe(
+          Match.when("lookup", () => [
+            out("session.message.get", { sessionID: SESSION, messageID: "msg_dropped" }),
+            reply("session.message.get", "<hang>"),
+          ]),
+          Match.when("cursor", () => [
+            out("message.list", { sessionID: SESSION, order: "asc", limit: "1" }),
+            reply("message.list", "<hang>"),
+          ]),
+          Match.orElse(() => [
+            ...messageGet("msg_dropped"),
+            out("session.revert.stage", {
+              sessionID: SESSION,
+              messageID: "msg_dropped",
+              files: false,
+            }),
+            replyData("session.revert.stage", { messageID: "msg_dropped", files: [] }),
+            out("session.revert.commit", { sessionID: SESSION }),
+            reply("session.revert.commit", null),
+            out("message.list", {
+              sessionID: SESSION,
+              type: "user",
+              order: "desc",
+              limit: "1",
+            }),
+            reply("message.list", "<hang>"),
+          ]),
+        ),
         out("session.prompt", { sessionID: SESSION, text: "<any>" }),
         promptAccepted,
         event("session.execution.started", { sessionID: SESSION }),
@@ -5056,10 +5063,7 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
         );
       } else {
         const error = Exit.isFailure(exit) ? Cause.squash(exit.cause) : undefined;
-        assert.equal(
-          (error as { _tag?: string } | undefined)?._tag,
-          "ProviderAdapterRollbackThreadError",
-        );
+        assert.isTrue(Predicate.isTagged(error, "ProviderAdapterRollbackThreadError"));
       }
 
       yield* runtime.startTurn(turnInput(thread));

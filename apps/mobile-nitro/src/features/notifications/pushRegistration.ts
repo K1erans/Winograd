@@ -8,6 +8,7 @@ import type {
   RelayLiveActivityRegistrationRequest,
 } from "@t3tools/contracts/relay";
 import * as Effect from "effect/Effect";
+import * as Predicate from "effect/Predicate";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { Platform } from "nitro-ui-core";
@@ -158,44 +159,66 @@ async function registerOnce(overrideLiveActivities?: boolean): Promise<void> {
   const pushToken = permission === "granted" || isAndroid ? await readPushToken() : null;
   const parsedMajor = Number.parseInt(build.systemVersion.split(".")[0] ?? "", 10);
 
-  const payload: RelayDeviceRegistrationRequest = isAndroid
-    ? {
-        deviceId,
-        // oxlint-disable-next-line t3code/no-untranslated-copy -- stored by the relay as the device's name
-        label: build.deviceName.trim() || "Android device",
-        platform: "android",
-        androidApiLevel: Number.isFinite(parsedMajor) ? Math.max(parsedMajor, 24) : 26,
-        ...(build.version ? { appVersion: build.version } : {}),
-        bundleId: build.bundleId,
-        ...(pushToken ? { pushToken } : {}),
-        preferences: {
-          liveActivitiesEnabled: liveActivitiesEnabled && permission === "granted",
-          notificationsEnabled: permission === "granted",
-          notifyOnApproval: true,
-          notifyOnInput: true,
-          notifyOnCompletion: true,
-          notifyOnFailure: true,
-        },
-      }
-    : {
-        deviceId,
-        // oxlint-disable-next-line t3code/no-untranslated-copy -- stored by the relay as the device's name
-        label: build.deviceName.trim() || "iOS device",
-        platform: "ios",
-        iosMajorVersion: Number.isFinite(parsedMajor) ? Math.max(parsedMajor, 18) : 18,
-        ...(build.version ? { appVersion: build.version } : {}),
-        bundleId: build.bundleId,
-        apsEnvironment: build.apsEnvironment === "sandbox" ? "sandbox" : "production",
-        ...(pushToken ? { pushToken } : {}),
-        preferences: {
-          liveActivitiesEnabled,
-          notificationsEnabled: permission === "granted",
-          notifyOnApproval: true,
-          notifyOnInput: true,
-          notifyOnCompletion: true,
-          notifyOnFailure: true,
-        },
-      };
+  const androidPayload = (): RelayDeviceRegistrationRequest => {
+    const head = {
+      deviceId,
+      // oxlint-disable-next-line t3code/no-untranslated-copy -- stored by the relay as the device's name
+      label: build.deviceName.trim() || "Android device",
+      platform: "android" as const,
+      androidApiLevel: Number.isFinite(parsedMajor) ? Math.max(parsedMajor, 24) : 26,
+    };
+
+    const versioned = build.version ? { ...head, appVersion: build.version } : head;
+    const bundled = { ...versioned, bundleId: build.bundleId };
+    const tokened = pushToken ? { ...bundled, pushToken } : bundled;
+
+    return {
+      ...tokened,
+      preferences: {
+        liveActivitiesEnabled: liveActivitiesEnabled && permission === "granted",
+        notificationsEnabled: permission === "granted",
+        notifyOnApproval: true,
+        notifyOnInput: true,
+        notifyOnCompletion: true,
+        notifyOnFailure: true,
+      },
+    };
+  };
+
+  const iosPayload = (): RelayDeviceRegistrationRequest => {
+    const head = {
+      deviceId,
+      // oxlint-disable-next-line t3code/no-untranslated-copy -- stored by the relay as the device's name
+      label: build.deviceName.trim() || "iOS device",
+      platform: "ios" as const,
+      iosMajorVersion: Number.isFinite(parsedMajor) ? Math.max(parsedMajor, 18) : 18,
+    };
+
+    const versioned = build.version ? { ...head, appVersion: build.version } : head;
+
+    const bundled = {
+      ...versioned,
+      bundleId: build.bundleId,
+      apsEnvironment:
+        build.apsEnvironment === "sandbox" ? ("sandbox" as const) : ("production" as const),
+    };
+
+    const tokened = pushToken ? { ...bundled, pushToken } : bundled;
+
+    return {
+      ...tokened,
+      preferences: {
+        liveActivitiesEnabled,
+        notificationsEnabled: permission === "granted",
+        notifyOnApproval: true,
+        notifyOnInput: true,
+        notifyOnCompletion: true,
+        notifyOnFailure: true,
+      },
+    };
+  };
+
+  const payload = isAndroid ? androidPayload() : iosPayload();
 
   const signature = JSON.stringify(payload);
 
@@ -228,7 +251,7 @@ async function registerOnce(overrideLiveActivities?: boolean): Promise<void> {
 
   if (expected !== generation) return;
 
-  if (result._tag === "Success") {
+  if (Predicate.isTagged(result, "Success")) {
     acceptedSignature = signature;
     setState({ status: "registered", withPushToken: Boolean(pushToken) });
   } else if (appAtomRegistry.get(pushRegistrationAtom).status !== "registered") {
@@ -258,7 +281,7 @@ async function registerLiveActivityTokenWithRelay(activityPushToken: string): Pr
     },
   });
 
-  if (result._tag === "Success") {
+  if (Predicate.isTagged(result, "Success")) {
     registeredActivityPushTokens.set(activityPushToken, Date.now());
 
     return true;
@@ -291,7 +314,7 @@ async function fetchAgentActivitySnapshot(
     clerkToken,
   });
 
-  return result._tag === "Success" ? result.value : null;
+  return Predicate.isTagged(result, "Success") ? result.value : null;
 }
 
 function scheduleLiveActivityRetry(): void {

@@ -1107,6 +1107,11 @@ const withoutChecksAnswer = ({
   ...watch
 }: ThreadPullRequestWatch): ThreadPullRequestWatch => watch;
 
+export interface FoldedPullRequestLinks {
+  readonly existing: ThreadPullRequestLink;
+  readonly links: ReadonlyArray<ThreadPullRequestLink>;
+}
+
 /**
  * Links stored before a forge's key canonicalization widened (a TanStack Source companion
  * repository) can name one pull request twice. One link stands for all of them in the first
@@ -1115,10 +1120,7 @@ const withoutChecksAnswer = ({
 export function foldDuplicatesInto(
   existing: ThreadPullRequestLink,
   links: ReadonlyArray<ThreadPullRequestLink>,
-): {
-  readonly existing: ThreadPullRequestLink;
-  readonly links: ReadonlyArray<ThreadPullRequestLink>;
-} {
+): FoldedPullRequestLinks {
   const duplicates = links.filter(
     (link) => link !== existing && threadPullRequestKeysEqual(link, existing),
   );
@@ -5010,7 +5012,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       interactionMode: command.interactionMode,
       branch: command.branch,
       worktreePath: command.worktreePath,
-      ...(command.toolOverrides === undefined ? {} : { toolOverrides: command.toolOverrides }),
       activeProviderThreadId: null,
       pullRequests: [],
       lineage,
@@ -5025,6 +5026,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       lastVisitedAt: null,
       deletedAt: null,
     };
+
+    if (command.toolOverrides !== undefined) thread.toolOverrides = command.toolOverrides;
 
     if (command.titleRenamed === true) thread.titleRenamed = true;
 
@@ -6357,13 +6360,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             : { ...thread, lastVisitedAt: markUnreadVisitedAt };
         }
 
-        case "thread.workspace.move":
-          return {
+        case "thread.workspace.move": {
+          const moved = {
             ...thread,
             projectId: command.projectId,
             worktreePath: command.worktreePath,
-            ...(workspaceChanged ? { branch: null, branchPullRequest: null, updatedAt: now } : {}),
           };
+
+          return workspaceChanged
+            ? { ...moved, branch: null, branchPullRequest: null, updatedAt: now }
+            : moved;
+        }
+
         case "thread.metadata.update": {
           const previousRecovery =
             thread.limitRecovery?.runId === command.limitRecovery?.runId &&
@@ -8864,23 +8872,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         : []),
     ].flatMap((runId) => (runId === undefined ? [] : [runId]));
 
+    const recentRuns: Types.Mutable<NonNullable<ProjectionRecordFilter["recentCommandRuns"]>> = {
+      keepRunIds,
+      keepMessageId: command.messageId,
+    };
+
+    if (
+      command.createdBy === "user" &&
+      command.dispatchMode.type === "start_immediately" &&
+      (command.deliveryIntent === undefined || command.deliveryIntent === "auto") &&
+      command.notification === undefined &&
+      keepRunIds.length === 0
+    ) {
+      recentRuns.omitOlderCompletedRuns = true;
+    }
+
     // Idle compaction's busy check looks for a delegated result's message under any old run.
     let projection = yield* getProjectionWithPendingEvents(
       command.threadId,
       events,
-      command.idleCompaction === undefined
-        ? {
-            keepRunIds,
-            keepMessageId: command.messageId,
-            ...(command.createdBy === "user" &&
-            command.dispatchMode.type === "start_immediately" &&
-            (command.deliveryIntent === undefined || command.deliveryIntent === "auto") &&
-            command.notification === undefined &&
-            keepRunIds.length === 0
-              ? { omitOlderCompletedRuns: true }
-              : {}),
-          }
-        : undefined,
+      command.idleCompaction === undefined ? recentRuns : undefined,
     );
 
     if (command.steerFollowUpOfRunId !== undefined) {
@@ -12798,14 +12809,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         const run = projection.runs.find((candidate) => candidate.id === request.runId);
 
         if (run === undefined) return yield* reject("The move request's run no longer exists.");
-        yield* emit(
-          events,
-          command,
-        )({
+
+        const acceptedEvent: DomainEventDraft<"turn-item.updated"> = {
           type: "turn-item.updated",
           threadId: command.threadId,
           runId: run.id,
-          ...(request.nodeId === null ? {} : { nodeId: request.nodeId }),
           providerInstanceId: run.providerInstanceId,
           occurredAt: now,
           payload: {
@@ -12817,10 +12825,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             acceptedEnvironmentId: handoff.environmentId,
             acceptedLabel: handoff.label,
           },
-        });
+        };
+
+        if (request.nodeId !== null) acceptedEvent.nodeId = request.nodeId;
+        yield* emit(events, command)(acceptedEvent);
       }
 
       const { handoff: _previous, ...rest } = thread;
+      const metadataPayload: Types.Mutable<OrchestrationV2AppThread> = { ...rest };
+
+      if (command.handoff !== null) metadataPayload.handoff = command.handoff;
+      metadataPayload.updatedAt = now;
+
       yield* emit(
         events,
         command,
@@ -12829,11 +12845,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         threadId: command.threadId,
         providerInstanceId: thread.providerInstanceId,
         occurredAt: now,
-        payload: {
-          ...rest,
-          ...(command.handoff === null ? {} : { handoff: command.handoff }),
-          updatedAt: now,
-        },
+        payload: metadataPayload,
       });
     },
   );
@@ -13830,52 +13842,62 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const nodeId = existing?.nodeId ?? command.nodeId;
       const now = yield* DateTime.now;
       const pending = command.handoffStatus === "pending";
-      yield* emit(
-        events,
-        command,
-      )({
+
+      const handoffItem: Types.Mutable<
+        Extract<OrchestrationV2TurnItem, { readonly type: "handoff_request" }>
+      > = {
+        id: command.turnItemId,
+        threadId: command.threadId,
+        runId: command.runId,
+        nodeId,
+        providerThreadId: existing?.providerThreadId ?? run.providerThreadId,
+        providerTurnId:
+          existing === undefined
+            ? (providerTurnForRun(projection, run)?.id ?? null)
+            : existing.providerTurnId,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: existing?.ordinal ?? (yield* nextTurnItemOrdinal(projection)),
+        status: pending
+          ? "waiting"
+          : command.handoffStatus === "accepted"
+            ? "completed"
+            : "cancelled",
+        title: "Move this thread",
+        startedAt: existing?.startedAt ?? now,
+        completedAt: pending ? null : now,
+        updatedAt: now,
+        type: "handoff_request",
+        handoffStatus: command.handoffStatus,
+      };
+
+      if (command.environmentId !== undefined) handoffItem.environmentId = command.environmentId;
+
+      if (command.label !== undefined) handoffItem.label = command.label;
+
+      if (command.projectId !== undefined) handoffItem.projectId = command.projectId;
+
+      if (command.continuationPrompt !== undefined) {
+        handoffItem.continuationPrompt = command.continuationPrompt;
+      }
+
+      if (command.acceptedEnvironmentId !== undefined) {
+        handoffItem.acceptedEnvironmentId = command.acceptedEnvironmentId;
+      }
+
+      if (command.acceptedLabel !== undefined) handoffItem.acceptedLabel = command.acceptedLabel;
+
+      const handoffEvent: DomainEventDraft<"turn-item.updated"> = {
         type: "turn-item.updated",
         threadId: command.threadId,
         runId: command.runId,
-        ...(nodeId === null ? {} : { nodeId }),
         providerInstanceId: run.providerInstanceId,
         occurredAt: now,
-        payload: {
-          id: command.turnItemId,
-          threadId: command.threadId,
-          runId: command.runId,
-          nodeId,
-          providerThreadId: existing?.providerThreadId ?? run.providerThreadId,
-          providerTurnId:
-            existing === undefined
-              ? (providerTurnForRun(projection, run)?.id ?? null)
-              : existing.providerTurnId,
-          nativeItemRef: null,
-          parentItemId: null,
-          ordinal: existing?.ordinal ?? (yield* nextTurnItemOrdinal(projection)),
-          status: pending
-            ? "waiting"
-            : command.handoffStatus === "accepted"
-              ? "completed"
-              : "cancelled",
-          title: "Move this thread",
-          startedAt: existing?.startedAt ?? now,
-          completedAt: pending ? null : now,
-          updatedAt: now,
-          type: "handoff_request",
-          ...(command.environmentId === undefined ? {} : { environmentId: command.environmentId }),
-          ...(command.label === undefined ? {} : { label: command.label }),
-          ...(command.projectId === undefined ? {} : { projectId: command.projectId }),
-          ...(command.continuationPrompt === undefined
-            ? {}
-            : { continuationPrompt: command.continuationPrompt }),
-          handoffStatus: command.handoffStatus,
-          ...(command.acceptedEnvironmentId === undefined
-            ? {}
-            : { acceptedEnvironmentId: command.acceptedEnvironmentId }),
-          ...(command.acceptedLabel === undefined ? {} : { acceptedLabel: command.acceptedLabel }),
-        },
-      });
+        payload: handoffItem,
+      };
+
+      if (nodeId !== null) handoffEvent.nodeId = nodeId;
+      yield* emit(events, command)(handoffEvent);
     },
   );
 

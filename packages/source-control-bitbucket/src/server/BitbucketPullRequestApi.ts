@@ -135,9 +135,9 @@ const REVISION_PATCH_CAPACITY = 16;
 const WORKSPACE_MEMBERS_TTL = Duration.minutes(1);
 const WORKSPACE_MEMBERS_CAPACITY = 4;
 
-const encodeMembersKey = Schema.encodeSync(
-  Schema.fromJsonString(Schema.Tuple([Schema.String, Schema.String])),
-);
+const MembersKey = Schema.fromJsonString(Schema.Tuple([Schema.String, Schema.String]));
+const encodeMembersKey = Schema.encodeSync(MembersKey);
+const decodeMembersKey = Schema.decodeSync(MembersKey);
 
 const encodeRevisionKey = Schema.encodeSync(
   Schema.fromJsonString(Schema.Tuple([Schema.String, Schema.Number])),
@@ -603,7 +603,7 @@ export const make = Effect.gen(function* () {
 
   // Keyed by account too: credentials can change while the server runs.
   const workspaceMembers = yield* Cache.makeWith(
-    (key: string) => allMembers((JSON.parse(key) as [string, string])[1]),
+    (key: string) => allMembers(decodeMembersKey(key)[1]),
     {
       capacity: WORKSPACE_MEMBERS_CAPACITY,
       timeToLive: (exit) => (Exit.isSuccess(exit) ? WORKSPACE_MEMBERS_TTL : Duration.zero),

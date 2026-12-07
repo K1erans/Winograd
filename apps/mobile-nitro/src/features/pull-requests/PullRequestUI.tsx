@@ -191,10 +191,11 @@ export function SkeletonBar(props: {
 
   return (
     <View
-      layout={{
-        height: props.height,
-        ...(props.flex === true ? {} : { width: props.width ?? 48 }),
-      }}
+      layout={
+        props.flex === true
+          ? { height: props.height }
+          : { height: props.height, width: props.width ?? 48 }
+      }
       style={{ background: theme.subtle, cornerRadius: Math.min(6, props.height / 2) }}
     />
   );

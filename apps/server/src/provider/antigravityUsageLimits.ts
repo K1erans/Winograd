@@ -12,6 +12,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
+import type { Mutable } from "effect/Types";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
@@ -60,13 +61,16 @@ const UsageOutput = Schema.Struct({
 
 const decodeUsageOutput = Schema.decodeUnknownOption(Schema.fromJsonString(UsageOutput));
 
-const WINDOWS: Record<
-  string,
-  { kind: ServerProviderUsageWindow["kind"]; label: string; mins: number }
-> = {
-  "5h": { kind: "session", label: "5-hour", mins: 5 * 60 },
-  weekly: { kind: "weekly", label: "Weekly", mins: 7 * 24 * 60 },
-};
+interface UsageWindowSpec {
+  readonly kind: ServerProviderUsageWindow["kind"];
+  readonly label: string;
+  readonly mins: number;
+}
+
+const WINDOWS = new Map([
+  ["5h", { kind: "session", label: "5-hour", mins: 5 * 60 }],
+  ["weekly", { kind: "weekly", label: "Weekly", mins: 7 * 24 * 60 }],
+] satisfies ReadonlyArray<readonly [string, UsageWindowSpec]>);
 
 /** Maps `agy usage --json` output; groups such as Gemini and Claude/GPT are metered apart. */
 function antigravityUsageOutputToLimits(
@@ -90,7 +94,7 @@ function antigravityUsageOutputToLimits(
       const fraction = bucket.remaining_fraction;
 
       if (fraction === undefined || !Number.isFinite(fraction)) continue;
-      const window = WINDOWS[bucket.window ?? ""];
+      const window = WINDOWS.get(bucket.window ?? "");
       const reset = DateTime.make(bucket.reset_time ?? "");
 
       // An untouched bucket reports the Unix epoch: its window has not started.
@@ -99,14 +103,17 @@ function antigravityUsageOutputToLimits(
           ? DateTime.formatIso(reset.value)
           : undefined;
 
-      windows.push({
+      const usageWindow: Mutable<ServerProviderUsageWindow> = {
         id: bucket.id,
         kind: window?.kind ?? "other",
         label: `${group.name?.trim() || "Antigravity"} · ${window?.label ?? (bucket.name?.trim() || "Quota")}`,
         usedPercent: clampPercent((1 - fraction) * 100),
-        ...(resetsAt ? { resetsAt } : {}),
-        ...(window ? { windowDurationMins: window.mins } : {}),
-      });
+      };
+
+      if (resetsAt) usageWindow.resetsAt = resetsAt;
+
+      if (window) usageWindow.windowDurationMins = window.mins;
+      windows.push(usageWindow);
     }
   }
 

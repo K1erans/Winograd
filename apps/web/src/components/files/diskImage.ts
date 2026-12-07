@@ -295,13 +295,13 @@ function parseBlockTable(name: string, table: Uint8Array, dataForkOffset: number
   return { name, chunks };
 }
 
-const PLIST_ENTITIES: Record<string, string> = {
-  amp: "&",
-  lt: "<",
-  gt: ">",
-  quot: '"',
-  apos: "'",
-};
+const PLIST_ENTITIES = new Map([
+  ["amp", "&"],
+  ["lt", "<"],
+  ["gt", ">"],
+  ["quot", '"'],
+  ["apos", "'"],
+]);
 
 const unescapeXml = (text: string) =>
   text.replace(/&(amp|lt|gt|quot|apos|#\d+|#x[\da-f]+);/gi, (_, entity: string) =>
@@ -311,7 +311,7 @@ const unescapeXml = (text: string) =>
             ? Number.parseInt(entity.slice(2), 16)
             : Number(entity.slice(1)),
         )
-      : (PLIST_ENTITIES[entity.toLowerCase()] ?? ""),
+      : (PLIST_ENTITIES.get(entity.toLowerCase()) ?? ""),
   );
 
 /** Reads the `blkx` partitions from the UDIF property list; workers have no DOMParser. */
@@ -812,9 +812,11 @@ async function readCatalog(volume: HfsVolume, catalog: Fork): Promise<DiskImageL
   )?.[0];
 
   const inodes = new Map(
-    files
-      .filter((file) => file.parentId === privateFolder && file.name.startsWith("iNode"))
-      .map((file) => [file.name, file] as const),
+    files.flatMap((file) =>
+      file.parentId === privateFolder && file.name.startsWith("iNode")
+        ? [[file.name, file] as const]
+        : [],
+    ),
   );
 
   const resolve = (file: CatalogFile) =>

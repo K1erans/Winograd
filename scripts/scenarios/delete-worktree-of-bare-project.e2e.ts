@@ -41,7 +41,7 @@ test(
         ]),
       );
 
-    const started = await start("default").catch((error: unknown) => {
+    const started = await start("default").catch((error) => {
       if (!String(error).includes("Model default is not advertised by provider devReplay.")) {
         throw error;
       }

@@ -15,6 +15,14 @@ const ROW_HEIGHT = 56;
 const FIELD_HEIGHT = 44;
 const ROUND_BUTTON = 40;
 
+function androidGlassSurface(ink: string, scheme: "light" | "dark") {
+  return {
+    background: themeColorWithAlpha(ink, scheme === "dark" ? 0.1 : 0.06),
+    borderWidth: 1,
+    borderColor: themeColorWithAlpha(ink, scheme === "dark" ? 0.14 : 0.1),
+  };
+}
+
 export type BrowserBarProps = {
   readonly url: string;
   readonly editable: boolean;
@@ -80,16 +88,11 @@ function BrowserBar(
       <LiquidGlassView
         interactive
         colorScheme={scheme}
-        style={{
-          cornerRadius: FIELD_HEIGHT / 2,
-          ...(Platform.OS === "android"
-            ? {
-                background: themeColorWithAlpha(ink, scheme === "dark" ? 0.1 : 0.06),
-                borderWidth: 1,
-                borderColor: themeColorWithAlpha(ink, scheme === "dark" ? 0.14 : 0.1),
-              }
-            : {}),
-        }}
+        style={
+          Platform.OS === "android"
+            ? { cornerRadius: FIELD_HEIGHT / 2, ...androidGlassSurface(ink, scheme) }
+            : { cornerRadius: FIELD_HEIGHT / 2 }
+        }
         layout={{
           flex: 1,
           minWidth: 0,
@@ -160,16 +163,11 @@ export function RoundButton(props: {
     <LiquidGlassView
       interactive
       colorScheme={props.scheme}
-      style={{
-        cornerRadius: ROUND_BUTTON / 2,
-        ...(Platform.OS === "android"
-          ? {
-              background: themeColorWithAlpha(props.ink, props.scheme === "dark" ? 0.1 : 0.06),
-              borderWidth: 1,
-              borderColor: themeColorWithAlpha(props.ink, props.scheme === "dark" ? 0.14 : 0.1),
-            }
-          : {}),
-      }}
+      style={
+        Platform.OS === "android"
+          ? { cornerRadius: ROUND_BUTTON / 2, ...androidGlassSurface(props.ink, props.scheme) }
+          : { cornerRadius: ROUND_BUTTON / 2 }
+      }
       layout={{
         width: ROUND_BUTTON,
         height: ROUND_BUTTON,

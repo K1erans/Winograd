@@ -2,6 +2,7 @@
 import {
   CommandId,
   type ProjectId,
+  SourceControlProviderKind,
   ThreadId,
   type PullRequestActivity,
   type PullRequestDetail,
@@ -10,6 +11,7 @@ import { expect } from "e2e";
 import * as Effect from "effect/Effect";
 
 import { T3_HOME } from "../e2e.config.ts";
+import { rpcExitFrame, rpcSuccessExit } from "./rpc-wire.ts";
 import { rpcClient, runPromise, test, WEB } from "./t3.ts";
 
 test(
@@ -25,7 +27,7 @@ test(
     };
 
     // Replay advertises only its default until discovery publishes the named recordings.
-    const thread = await t3.thread({ ...input, model: "default" }).catch((error: unknown) => {
+    const thread = await t3.thread({ ...input, model: "default" }).catch((error) => {
       if (!String(error).includes("Model default is not advertised by provider devReplay.")) {
         throw error;
       }
@@ -74,7 +76,7 @@ test(
 
     // The host now reports that the pull request merged since the thread last saved its link.
     await browser.addInitScript(
-      ({ project, url, title, openAt, mergedAt }) => {
+      ({ project, url, title, openAt, mergedAt, provider, exitFrame, successExit }) => {
         const send = WebSocket.prototype.send;
         WebSocket.prototype.send = function (data) {
           const request: {
@@ -93,9 +95,9 @@ test(
               this.dispatchEvent(
                 new MessageEvent("message", {
                   data: JSON.stringify({
-                    _tag: "Exit",
+                    ...exitFrame,
                     requestId: request.id,
-                    exit: { _tag: "Success", value },
+                    exit: { ...successExit, value },
                   }),
                 }),
               ),
@@ -122,7 +124,7 @@ test(
           if (request.tag !== "pullRequests.detail") return send.call(this, data);
 
           const value: PullRequestDetail = {
-            provider: "github" as PullRequestDetail["provider"],
+            provider,
             projectId: request.payload.projectId,
             projectTitle: "demo",
             workspaceRoot: project,
@@ -170,7 +172,16 @@ test(
           reply(value);
         };
       },
-      { project, url, title, openAt, mergedAt },
+      {
+        project,
+        url,
+        title,
+        openAt,
+        mergedAt,
+        provider: SourceControlProviderKind.make("github"),
+        exitFrame: rpcExitFrame(),
+        successExit: rpcSuccessExit(),
+      },
     );
     await browser.setViewport({ width: 1440, height: 900 });
     await t3.open(thread);

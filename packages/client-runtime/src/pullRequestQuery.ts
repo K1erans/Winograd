@@ -226,23 +226,21 @@ export function combinePullRequestFilters(
     labelKey,
   );
 
-  return {
-    ...menuFilters,
-    ...typed,
-    ...(labels.length === 0 ? {} : { labels }),
-    ...(excludedLabels.length === 0 ? {} : { excludedLabels }),
-  };
+  const merged = { ...menuFilters, ...typed };
+  const withLabels = labels.length === 0 ? merged : { ...merged, labels };
+
+  return excludedLabels.length === 0 ? withLabels : { ...withLabels, excludedLabels };
 }
 
 /** Cuts combined filters to what a list request carries; the client still applies the rest. */
 export function boundPullRequestFilters(filters: PullRequestListFilters): PullRequestListFilters {
-  return {
-    ...filters,
-    ...(filters.labels ? { labels: filters.labels.slice(0, MAX_QUALIFIER_VALUES) } : {}),
-    ...(filters.excludedLabels
-      ? { excludedLabels: filters.excludedLabels.slice(0, MAX_QUALIFIER_VALUES) }
-      : {}),
-  };
+  const withLabels = filters.labels
+    ? { ...filters, labels: filters.labels.slice(0, MAX_QUALIFIER_VALUES) }
+    : filters;
+
+  return filters.excludedLabels
+    ? { ...withLabels, excludedLabels: filters.excludedLabels.slice(0, MAX_QUALIFIER_VALUES) }
+    : withLabels;
 }
 
 /** The Filters menu's radio qualifiers: it shows a typed one in place of its own value. */

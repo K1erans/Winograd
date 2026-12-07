@@ -1,3 +1,4 @@
+import { Predicate } from "effect";
 import { create } from "zustand";
 import {
   readSearchQueryHistory,
@@ -16,10 +17,10 @@ function readQueries(fallback: ReadonlyArray<string>): ReadonlyArray<string> {
     if (raw === lastStoredValue) return fallback;
     lastStoredValue = raw;
     const saved: unknown = JSON.parse(raw ?? "null");
-    const state = saved && typeof saved === "object" && "state" in saved ? saved.state : null;
+    const state = Predicate.hasProperty(saved, "state") ? saved.state : null;
 
     return readSearchQueryHistory(
-      state && typeof state === "object" && "queries" in state ? state.queries : undefined,
+      Predicate.hasProperty(state, "queries") ? state.queries : undefined,
     );
   } catch {
     return fallback;

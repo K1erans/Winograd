@@ -133,6 +133,29 @@ function ExpandedVideo({ item }: { readonly item: ExpandedImageItem }) {
   );
 }
 
+function withEditedImage(
+  previewItem: ExpandedImageItem,
+  editedImage: EditedImage,
+): ExpandedImageItem {
+  const edited: ExpandedImageItem = {
+    ...previewItem,
+    src: editedImage.src,
+    name: editedImage.file.name,
+    mimeType: editedImage.file.type,
+  };
+
+  if (previewItem.edit) {
+    edited.edit = {
+      ...previewItem.edit,
+      file: editedImage.file,
+      name: editedImage.file.name,
+      mimeType: editedImage.file.type,
+    };
+  }
+
+  return edited;
+}
+
 export const ExpandedImageDialog = memo(function ExpandedImageDialog({
   preview,
   onClose,
@@ -182,25 +205,7 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
   const previewItem = preview.images[index];
   const editedImage = editedImages[index];
 
-  const item =
-    previewItem && editedImage
-      ? {
-          ...previewItem,
-          src: editedImage.src,
-          name: editedImage.file.name,
-          mimeType: editedImage.file.type,
-          ...(previewItem.edit
-            ? {
-                edit: {
-                  ...previewItem.edit,
-                  file: editedImage.file,
-                  name: editedImage.file.name,
-                  mimeType: editedImage.file.type,
-                },
-              }
-            : {}),
-        }
-      : previewItem;
+  const item = previewItem && editedImage ? withEditedImage(previewItem, editedImage) : previewItem;
 
   const source: MediaActionSource = item?.actionsSource ?? {
     kind: item?.type === "video" ? "video" : "image",

@@ -760,18 +760,23 @@ const make = Effect.gen(function* () {
           read.recentRuns.some((run) => run.runId === runId && run.status === "queued"),
         ),
         Effect.orElseSucceed(() => false),
-        Effect.flatMap((queued) =>
-          queued
-            ? forwarding
-                .interruptThread(scope, remote.environmentId, {
-                  threadId: remote.threadId,
-                  runId,
-                  ...(reason === undefined ? {} : { reason }),
-                  clientRequestId: `${key}:${remote.threadId}`,
-                })
-                .pipe(Effect.asVoid)
-            : stopThere(scope, remote, key, reason),
-        ),
+        Effect.flatMap((queued) => {
+          if (!queued) return stopThere(scope, remote, key, reason);
+
+          const interrupt = {
+            threadId: remote.threadId,
+            runId,
+            clientRequestId: `${key}:${remote.threadId}`,
+          };
+
+          return forwarding
+            .interruptThread(
+              scope,
+              remote.environmentId,
+              reason === undefined ? interrupt : { ...interrupt, reason },
+            )
+            .pipe(Effect.asVoid);
+        }),
       );
   };
 

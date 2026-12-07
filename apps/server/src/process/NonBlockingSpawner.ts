@@ -94,10 +94,12 @@ const spawnFailure = (command: ChildProcess.StandardCommand, code: "ENOENT" | "E
   });
 };
 
+const BAD_RESOURCE_TAG: PlatformError.SystemErrorTag = "BadResource";
+
 // Node throws ENOTDIR synchronously, without the command, and Effect's spawner maps the throw.
 const notDirectoryFailure = (command: ChildProcess.StandardCommand) =>
   PlatformError.systemError({
-    _tag: "BadResource",
+    _tag: BAD_RESOURCE_TAG,
     module: "ChildProcess",
     method: "spawn",
     pathOrDescriptor: CommandLine.display([command.command, ...command.args], { format: "posix" }),

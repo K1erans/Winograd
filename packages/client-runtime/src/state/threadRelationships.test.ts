@@ -235,6 +235,7 @@ describe("web thread lineage ordering", () => {
     expect(selected.get(childA)?.id).toBe("pending-after-completed");
     expect(selected.get(childB)?.id).toBe("still-running");
 
+    // SAFETY: the graph reads only the thread's id, forkedFrom and lineage and the subagents' child ids, statuses and times set here.
     const graph = deriveThreadRelationshipGraph({
       threads: [],
       projection: {

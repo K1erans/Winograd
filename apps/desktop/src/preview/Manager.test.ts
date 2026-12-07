@@ -173,14 +173,21 @@ const layerFileSystem = FileSystem.layerNoop({
     Effect.sync(() => {
       writeFile(path, data);
     }),
-  open: (path) =>
-    Effect.succeed({
+  open: (path) => {
+    // SAFETY: the manager reads only type, dev, ino and size from the file's info; this stub provides the first three and deliberately leaves size undefined.
+    const info = { type: "File", dev: 1n, ino: Option.some(1n) } as FileSystem.File.Info;
+
+    const opened: Pick<FileSystem.File, "writeAll" | "stat"> = {
       writeAll: (data: Uint8Array) =>
         Effect.sync(() => {
           writeFile(path, data);
         }),
-      stat: Effect.succeed({ type: "File", dev: 1n, ino: Option.some(1n) }),
-    } as unknown as FileSystem.File),
+      stat: Effect.succeed(info),
+    };
+
+    // SAFETY: the manager only calls writeAll and stat on the opened file, and the stub implements both.
+    return Effect.succeed(opened as FileSystem.File);
+  },
 });
 
 // A real artifact directory, when given, swaps the stubbed file system for a real one.

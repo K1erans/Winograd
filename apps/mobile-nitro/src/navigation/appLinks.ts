@@ -116,7 +116,7 @@ const HOSTED_UNIVERSAL_LINK = /^https:\/\/app\.t3\.codes(?:\/|$|\?|#)/i;
 const IGNORED_LIFECYCLE_LINK =
   /:\/\/(?:expo-development-client|expo-sharing|incoming-share)(?:\/|$|\?|#)/i;
 
-const SETTINGS_PAGES: Readonly<Record<string, SettingsLinkScreen>> = {
+const SETTINGS_PAGES = {
   "": { name: "Settings" },
   environments: { name: "Environments" },
   "environment-new": { name: "AddEnvironment" },
@@ -145,7 +145,9 @@ const SETTINGS_PAGES: Readonly<Record<string, SettingsLinkScreen>> = {
   legal: { name: "Legal" },
   labs: { name: "Labs" },
   archive: { name: "Archive" },
-};
+} satisfies Readonly<Record<string, SettingsLinkScreen>>;
+
+const SETTINGS_SCREENS = new Map<string, SettingsLinkScreen>(Object.entries(SETTINGS_PAGES));
 
 function decode(segment: string | undefined): string | null {
   if (segment === undefined || segment === "") return null;
@@ -304,15 +306,11 @@ export function parseAppLink(href: string): AppLink | null {
           const revision = query.get("revision");
           const title = query.get("title");
 
-          return {
-            kind: "thread-mcp-app",
-            environmentId,
-            threadId,
-            itemId,
-            ...(conversationThreadId ? { conversationThreadId } : {}),
-            ...(revision ? { revision } : {}),
-            ...(title ? { title } : {}),
-          };
+          const app = { kind: "thread-mcp-app" as const, environmentId, threadId, itemId };
+          const conversational = conversationThreadId ? { ...app, conversationThreadId } : app;
+          const revised = revision ? { ...conversational, revision } : conversational;
+
+          return title ? { ...revised, title } : revised;
         }
       }
 
@@ -378,7 +376,7 @@ export function parseAppLink(href: string): AppLink | null {
       }
 
       const page = segments[0] === "connections" ? "environment-new" : (segments[1] ?? "");
-      const screen = segments.length <= 2 ? SETTINGS_PAGES[page] : undefined;
+      const screen = segments.length <= 2 ? SETTINGS_SCREENS.get(page) : undefined;
 
       if (!screen) return null;
 

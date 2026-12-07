@@ -266,15 +266,15 @@ describe("status subscriptions", () => {
 
       const { refsRevision: _, ...local } = status();
 
-      const remote = (refsRevision: number | undefined, behindCount = 0) => ({
-        _tag: "remoteUpdated",
-        remote:
-          refsRevision === undefined
-            ? { hasUpstream: true, aheadCount: 0, behindCount, pr: null }
-            : { hasUpstream: true, aheadCount: 0, behindCount, pr: null, refsRevision },
-      });
+      const remote = (refsRevision: number | undefined, behindCount = 0) =>
+        StatusEvent.remoteUpdated({
+          remote:
+            refsRevision === undefined
+              ? { hasUpstream: true, aheadCount: 0, behindCount, pr: null }
+              : { hasUpstream: true, aheadCount: 0, behindCount, pr: null, refsRevision },
+        });
 
-      const revisionAfter = Effect.fn(function* (event: unknown) {
+      const revisionAfter = Effect.fn(function* (event: VcsStatusStreamEvent) {
         yield* Queue.offer(events, event);
         yield* statuses;
 
@@ -282,7 +282,7 @@ describe("status subscriptions", () => {
       });
 
       expect(
-        yield* revisionAfter({ _tag: "snapshot", local, remote: remote(undefined).remote }),
+        yield* revisionAfter(StatusEvent.snapshot({ local, remote: remote(undefined).remote })),
       ).toBe(0);
       expect(yield* revisionAfter(remote(1, 1))).toBe(1);
       expect(yield* revisionAfter(remote(1, 2))).toBe(1);

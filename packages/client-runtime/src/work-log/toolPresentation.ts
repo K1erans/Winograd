@@ -160,7 +160,10 @@ export function extractToolActivityPresentation(
       : retainedSource;
 
   const toolIcon = activityIcon(payload?.toolIcon);
-  const viewedImagePath = viewedImagePreviewPath(payload?.viewedImagePath);
+
+  const viewedImagePath = viewedImagePreviewPath(
+    Predicate.isString(payload?.viewedImagePath) ? payload.viewedImagePath : undefined,
+  );
 
   const presentation: Types.Mutable<ExtractedToolActivityPresentation> = {};
 

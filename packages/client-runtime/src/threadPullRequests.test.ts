@@ -78,9 +78,10 @@ describe("applyThreadPullRequestLinkUpdate", () => {
     expect(threadPullRequestKeysEqual(companion, source("pingdotgg/t3code"))).toBe(true);
     const updated = { ...source("pingdotgg/t3code"), snapshot: snapshot() };
 
-    const thread = {
+    // SAFETY: applyThreadPullRequestLinkUpdate reads and replaces only the thread's pullRequests.
+    const thread: Parameters<typeof applyThreadPullRequestLinkUpdate>[0] = {
       pullRequests: [link(1), companion, source("pingdotgg/t3code")],
-    } as unknown as Parameters<typeof applyThreadPullRequestLinkUpdate>[0];
+    } as never;
 
     expect(applyThreadPullRequestLinkUpdate(thread, updated).pullRequests).toEqual([
       link(1),

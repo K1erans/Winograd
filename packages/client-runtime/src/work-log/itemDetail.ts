@@ -40,7 +40,7 @@ export function threadReadTarget(
   const args = isRecord(input?.args) ? input.args : input;
   const output = compactDynamicToolOutput(item.output, item.toolName);
   const returned = output?.isError ? undefined : output?.thread;
-  const id = typeof args?.threadId === "string" ? args.threadId.trim() : "";
+  const id = Predicate.isString(args?.threadId) ? args.threadId.trim() : "";
   const threadId = id ? ThreadId.make(id) : returned ? ThreadId.make(returned.threadId) : null;
 
   if (threadId === null) return null;
@@ -60,7 +60,7 @@ export function threadReadTarget(
     });
   }
 
-  const inputEnvironment = typeof args?.environmentId === "string" ? args.environmentId.trim() : "";
+  const inputEnvironment = Predicate.isString(args?.environmentId) ? args.environmentId.trim() : "";
 
   const environmentId = inputEnvironment
     ? EnvironmentId.make(inputEnvironment)
@@ -247,7 +247,7 @@ function hasLossyJson(json: string): boolean {
         object.keys.add(key);
 
         const index =
-          typeof key === "string" && /^(?:0|[1-9]\d*)$/.test(key) && Number(key) < 2 ** 32 - 1
+          Predicate.isString(key) && /^(?:0|[1-9]\d*)$/.test(key) && Number(key) < 2 ** 32 - 1
             ? Number(key)
             : Infinity;
 
@@ -362,7 +362,7 @@ export function toolCallLines(input: {
             Predicate.isString(value) && value !== ""
               ? value
               : (JSON.stringify(value) ?? String(value)),
-          inlineJson: value === null || typeof value === "boolean" || typeof value === "number",
+          inlineJson: value === null || Predicate.isBoolean(value) || Predicate.isNumber(value),
         },
       ];
     });
@@ -434,8 +434,12 @@ export interface FileReadExcerpt {
   readonly note?: string;
 }
 
+function withNote(excerpt: FileReadExcerpt, note: string | undefined): FileReadExcerpt {
+  return note ? { ...excerpt, note } : excerpt;
+}
+
 function positiveReadLine(value: unknown): number | undefined {
-  return typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : undefined;
+  return Predicate.isNumber(value) && Number.isSafeInteger(value) && value > 0 ? value : undefined;
 }
 
 function splitFileReadLines(text: string, expectedCount?: number) {
@@ -506,9 +510,9 @@ export function fileReadExcerpt(item: OrchestrationV2TurnItem): FileReadExcerpt 
 
   if (
     grokFile &&
-    typeof grokFile.absolute_path === "string" &&
+    Predicate.isString(grokFile.absolute_path) &&
     grokFile.absolute_path &&
-    typeof grokFile.raw_output === "string"
+    Predicate.isString(grokFile.raw_output)
   ) {
     const lines = splitFileReadLines(grokFile.raw_output);
 
@@ -530,12 +534,12 @@ export function fileReadExcerpt(item: OrchestrationV2TurnItem): FileReadExcerpt 
 
   if (
     file &&
-    typeof file.filePath === "string" &&
+    Predicate.isString(file.filePath) &&
     file.filePath &&
-    typeof file.content === "string"
+    Predicate.isString(file.content)
   ) {
     const startLine = positiveReadLine(file.startLine);
-    const count = typeof file.numLines === "number" ? file.numLines : undefined;
+    const count = Predicate.isNumber(file.numLines) ? file.numLines : undefined;
     const lines = splitFileReadLines(file.content, count);
 
     if (!startLine || !lines || !Number.isSafeInteger(startLine + lines.length - 1)) return null;
@@ -549,9 +553,9 @@ export function fileReadExcerpt(item: OrchestrationV2TurnItem): FileReadExcerpt 
 
   if (
     path &&
-    typeof output?.content === "string" &&
-    typeof output.totalLines === "number" &&
-    typeof output.fileSize === "number"
+    Predicate.isString(output?.content) &&
+    Predicate.isNumber(output.totalLines) &&
+    Predicate.isNumber(output.fileSize)
   ) {
     const lines = splitFileReadLines(output.content);
 
@@ -562,7 +566,7 @@ export function fileReadExcerpt(item: OrchestrationV2TurnItem): FileReadExcerpt 
 
   const envelope =
     /^<file name="([^"\r\n]+)"(?: language="[^"\r\n]+")?[ \t]*>\r?\n<content>\r?\n([\s\S]*)\r?\n<\/content>\r?\n<\/file>\r?\n?$/.exec(
-      typeof output?.message === "string" ? output.message : (raw ?? ""),
+      Predicate.isString(output?.message) ? output.message : (raw ?? ""),
     );
 
   if (envelope?.[1] !== undefined && envelope[2] !== undefined) {
@@ -602,12 +606,14 @@ export function fileReadExcerpt(item: OrchestrationV2TurnItem): FileReadExcerpt 
     const lines = text ? numberedFileReadLines(text, TAB_READ_LINE, first) : null;
 
     return lines
-      ? {
-          path: path ?? pathHeader[1],
-          startLine: lines.length > 0 && (first > 1 || !closed || note) ? first : null,
-          lines,
-          ...(note?.[1] ? { note: note[1] } : {}),
-        }
+      ? withNote(
+          {
+            path: path ?? pathHeader[1],
+            startLine: lines.length > 0 && (first > 1 || !closed || note) ? first : null,
+            lines,
+          },
+          note?.[1],
+        )
       : null;
   }
 
@@ -628,16 +634,16 @@ export function fileReadExcerpt(item: OrchestrationV2TurnItem): FileReadExcerpt 
   const openCodeRead =
     item.nativeItemRef?.driver === "opencode" &&
     item.toolName === "read" &&
-    typeof input?.filePath === "string";
+    Predicate.isString(input?.filePath);
 
   const prefix =
     eof ||
     openCodeRead ||
-    typeof input?.Path === "string" ||
-    typeof input?.AbsolutePath === "string" ||
-    typeof input?.absolute_path === "string"
+    Predicate.isString(input?.Path) ||
+    Predicate.isString(input?.AbsolutePath) ||
+    Predicate.isString(input?.absolute_path)
       ? COLON_READ_LINE
-      : item.toolName === "Read" && typeof input?.file_path === "string"
+      : item.toolName === "Read" && Predicate.isString(input?.file_path)
         ? TAB_READ_LINE
         : undefined;
 
@@ -651,7 +657,7 @@ export function fileReadExcerpt(item: OrchestrationV2TurnItem): FileReadExcerpt 
 
   const startLine = partial && Number.isSafeInteger(first + lines.length - 1) ? first : null;
 
-  return { path, startLine, lines, ...(note ? { note } : {}) };
+  return withNote({ path, startLine, lines }, note);
 }
 
 export interface FileSearchResultGroup {
@@ -709,7 +715,7 @@ export function fileSearchFailureText(
 
   return isRecord(error) &&
     Object.keys(error).length === 1 &&
-    typeof error.message === "string" &&
+    Predicate.isString(error.message) &&
     error.message.trim()
     ? error.message.trim()
     : preview;

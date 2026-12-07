@@ -246,7 +246,7 @@ function CommandPaletteResultContent({
           {item.titleLeadingContent}
           <span
             className="truncate"
-            dir={typeof title === "string" ? textDirection(title) : undefined}
+            dir={Predicate.isString(title) ? textDirection(title) : undefined}
           >
             {title}
           </span>

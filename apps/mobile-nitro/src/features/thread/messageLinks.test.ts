@@ -1,5 +1,6 @@
 import { EnvironmentId, type ScopedThreadRef, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
+import * as Match from "effect/Match";
 
 import { messageLinkTarget, threadLinkRef } from "./messageLinks.ts";
 
@@ -36,13 +37,15 @@ describe("messageLinkTarget", () => {
       ].map((href) => {
         const target = messageLinkTarget(href);
 
-        return target.kind === "thread"
-          ? `thread ${target.link.environmentId} ${target.link.threadId}`
-          : target.kind === "file"
-            ? `file ${target.path} ${target.line}`
-            : target.kind === "none"
-              ? "none"
-              : `${target.kind} ${target.url}`;
+        return Match.value(target).pipe(
+          Match.when(
+            { kind: "thread" },
+            (thread) => `thread ${thread.link.environmentId} ${thread.link.threadId}`,
+          ),
+          Match.when({ kind: "file" }, (file) => `file ${file.path} ${file.line}`),
+          Match.when({ kind: "none" }, () => "none"),
+          Match.orElse((other) => `${other.kind} ${other.url}`),
+        );
       }),
     ).toEqual([
       "thread env-there thread-1",

@@ -1,6 +1,7 @@
 import { EnvironmentId } from "@t3tools/contracts";
 import { refreshUsageLimits } from "@t3tools/client-runtime/state/usage";
 import * as Cause from "effect/Cause";
+import * as Predicate from "effect/Predicate";
 import { AsyncResult, AtomRegistry } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 
@@ -19,10 +20,10 @@ vi.mock("../../state/server.ts", async () => {
     serverEnvironment: {
       refreshProviders: {
         label: "refresh providers",
-        run: (_registry: unknown, input: { readonly environmentId: string }) =>
+        run: (_registry: AtomRegistry.AtomRegistry, input: { readonly environmentId: string }) =>
           Effect.promise(() => state.refresh(input.environmentId)).pipe(
             Effect.flatMap((result) =>
-              result._tag === "Failure" ? Effect.failCause(result.cause) : Effect.void,
+              Predicate.isTagged(result, "Failure") ? Effect.failCause(result.cause) : Effect.void,
             ),
           ),
       },

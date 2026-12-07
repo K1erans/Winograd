@@ -11,6 +11,7 @@ import {
   type SearchTermsMatch,
   type ThreadSearchSubject,
 } from "@t3tools/shared/paletteSearch";
+import type * as Types from "effect/Types";
 
 export interface CommandPaletteItem {
   readonly key: string;
@@ -88,7 +89,11 @@ export function filterCommandPaletteItems(
       .map(({ item, match }): CommandPaletteResult => {
         const matchHint = match.explain?.();
 
-        return { ...item, titleRanges: match.ranges, ...(matchHint ? { matchHint } : {}) };
+        const result: Types.Mutable<CommandPaletteResult> = { ...item, titleRanges: match.ranges };
+
+        if (matchHint) result.matchHint = matchHint;
+
+        return result;
       }),
   );
 
@@ -97,7 +102,7 @@ export function filterCommandPaletteItems(
   const listed = new Set(ranked.map((item) => item.key));
 
   const threadByKey = new Map(
-    items.filter((item) => item.kind === "thread").map((item) => [item.key, item]),
+    items.flatMap((item) => (item.kind === "thread" ? [[item.key, item] as const] : [])),
   );
 
   const fromMessages = messageMatchKeys.flatMap((key) => {

@@ -122,15 +122,12 @@ export function respondToApproval(
 
   if (approval?.responseCapability !== "live") return Promise.resolve(undefined);
 
+  const response = { threadId: ref.threadId, requestId, decision };
+
   return whileResponding(requestId, () =>
     runAtomCommand(appAtomRegistry, threadEnvironment.respondToApproval, {
       environmentId: ref.environmentId,
-      input: {
-        threadId: ref.threadId,
-        requestId,
-        decision,
-        ...(feedback === undefined ? {} : { feedback }),
-      },
+      input: feedback === undefined ? response : { ...response, feedback },
     }),
   );
 }

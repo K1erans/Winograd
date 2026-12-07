@@ -351,15 +351,12 @@ it.effect(
         false,
         ...unavailable.map(() => false),
       ]);
-      expect(commands.filter(({ args }) => args.includes("POST")).map(({ args }) => args)).toEqual([
+      expect(commands.flatMap(({ args }) => (args.includes("POST") ? [args] : []))).toEqual([
         ["api", "projects/42/jobs/11/retry", "--method", "POST"],
         ["api", "projects/42/jobs/13/retry", "--method", "POST"],
       ]);
       expect(
-        commands
-          .filter(({ args }) => !args.includes("POST"))
-          .map(({ args }) => args[1])
-          .sort(),
+        commands.flatMap(({ args }) => (args.includes("POST") ? [] : [args[1]])).sort(),
       ).toEqual([
         "projects/42/jobs/11/trace",
         "projects/42/jobs/12/trace",

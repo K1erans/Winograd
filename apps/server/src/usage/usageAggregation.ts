@@ -258,6 +258,7 @@ export function preAggregateFileRecords(
     let entry = buckets.get(key);
 
     if (entry === undefined) {
+      // SAFETY: null days were skipped above, and `toDay` is the en-CA formatter, which yields `YYYY-MM-DD` text, the shape UsageDay brands.
       entry = {
         day: day as UsageDay,
         provider: record.provider,
@@ -310,7 +311,7 @@ export function preAggregateFileRecords(
   return { buckets: result, rawDays: [...rawDays] };
 }
 
-export function makeUsageDayFormatter(timeZone: string): (timestampMs: number) => string | null {
+export function createUsageDayFormatter(timeZone: string): (timestampMs: number) => string | null {
   return makeDayFormatter(timeZone);
 }
 

@@ -1127,10 +1127,9 @@ export const layerWithOptions = (
         );
 
         if (events.length > 0) {
-          yield* eventSink.write({
-            events,
-            ...(input.onlyIf === undefined ? {} : { onlyIf: input.onlyIf }),
-          });
+          yield* eventSink.write(
+            input.onlyIf === undefined ? { events } : { events, onlyIf: input.onlyIf },
+          );
         }
       });
 

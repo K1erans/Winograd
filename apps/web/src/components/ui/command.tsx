@@ -1,4 +1,5 @@
 import { Dialog as CommandDialogPrimitive } from "@base-ui/react/dialog";
+import { Predicate } from "effect";
 import { SearchIcon } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef } from "react";
 import type * as React from "react";
@@ -95,7 +96,7 @@ function CommandDialogPopup({
   // A popup open under the palette had focus, and that element is hidden once the popup closes,
   // so fall back to the popup's trigger.
   const resolveFinalFocus: CommandDialogPrimitive.Popup.Props["finalFocus"] = (closeType) => {
-    const next = typeof finalFocus === "function" ? finalFocus(closeType) : (finalFocus ?? true);
+    const next = Predicate.isFunction(finalFocus) ? finalFocus(closeType) : (finalFocus ?? true);
 
     if (next === false || next === undefined) return false;
     // A function makes the return explicit, which drops Base UI's check that focus has not
@@ -104,7 +105,7 @@ function CommandDialogPopup({
 
     if (
       next === true &&
-      typeof finalFocus !== "function" &&
+      !Predicate.isFunction(finalFocus) &&
       active &&
       active !== document.body &&
       !popupRef.current?.contains(active)

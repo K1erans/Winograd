@@ -48,6 +48,7 @@ const {
     value: false,
     failed: false,
     starWorks: true,
+    // SAFETY: starts as `null` (no deferred star); tests only assign a `Promise<void>` that `runAtomCommand` awaits.
     deferStar: null as Promise<void> | null,
     duringCheck: () => {},
   },
@@ -58,7 +59,9 @@ const {
     events: new EventTarget(),
   },
   registryState: {
+    // SAFETY: starts as `null` and `setup()` assigns an `AtomRegistry` before any test code reads it.
     registry: null as AtomRegistry.AtomRegistry | null,
+    // SAFETY: starts as `null` and `setup()` assigns the catalog atom before any test code reads it.
     catalogAtom: null as Atom.Writable<
       { readonly entries: ReadonlyMap<EnvironmentId, { readonly environmentId: EnvironmentId }> },
       { readonly entries: ReadonlyMap<EnvironmentId, { readonly environmentId: EnvironmentId }> }
@@ -78,12 +81,15 @@ const {
     envs: new Map<EnvironmentId, MockEnvState>(),
   },
   clientSettingsState: {
+    // SAFETY: starts as `null` and `setup()` assigns `DEFAULT_CLIENT_SETTINGS` before any test code reads it.
     value: null as ClientSettings | null,
     hydrated: true,
+    // SAFETY: starts as `null`; `setup()` resets it and tests only pass an `Error` or `null` through it.
     hydrateError: null as Error | null,
     listeners: new Set<() => void>(),
     hydrationListeners: new Set<() => void>(),
   },
+  // SAFETY: an empty array literal; `runAtomCommand` is the only writer and pushes entries of exactly this shape.
   serverUpdateCalls: [] as Array<{
     readonly environmentId: EnvironmentId;
     readonly patch: ServerSettingsPatch;
@@ -134,9 +140,9 @@ vi.mock("../localApi", () => ({ readLocalApi: () => ({ shell: { openExternal } }
 vi.mock("../rpc/atomRegistry", () => ({
   appAtomRegistry: {
     get: (atom: Atom.Atom<unknown>) => registryState.registry!.get(atom),
-    subscribe: (
-      atom: Atom.Atom<unknown>,
-      listener: (value: unknown) => void,
+    subscribe: <A>(
+      atom: Atom.Atom<A>,
+      listener: (value: A) => void,
       options?: { readonly immediate?: boolean },
     ) => registryState.registry!.subscribe(atom, listener, options),
   },
@@ -171,7 +177,9 @@ vi.mock("../state/session", async () => {
     ) => {
       const session = AsyncResult.getOrElse(result, () => null);
 
-      return result._tag !== "Failure" && session !== null && sessionGrantsScope(session, scope);
+      return (
+        !AsyncResult.isFailure(result) && session !== null && sessionGrantsScope(session, scope)
+      );
     },
   };
 });
@@ -229,8 +237,8 @@ vi.mock("@t3tools/client-runtime/state/runtime", async () => {
 
   return {
     runAtomCommand: async (
-      _registry: unknown,
-      command: unknown,
+      _registry: AtomRegistry.AtomRegistry,
+      command: symbol,
       request: {
         readonly environmentId: EnvironmentId;
         readonly input: { readonly patch?: ServerSettingsPatch };
@@ -320,7 +328,9 @@ function setup({
   writable = true,
   alreadyStarred = false,
   clientHydrated = true,
+  // SAFETY: defaults to `null`; callers pass an `Error` or omit it, and the assertion only widens the literal.
   clientHydrateError = null as Error | null,
+  // SAFETY: defaults to the full default settings; callers pass other settings or `null`, and the assertion only widens the type.
   serverSettings = DEFAULT_SERVER_SETTINGS as ServerSettings | null,
   localDismissed = false,
 } = {}) {

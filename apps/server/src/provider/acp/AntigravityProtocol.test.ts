@@ -250,7 +250,9 @@ describe("Antigravity permissions and questions", () => {
 
   const otherField = { type: "string", title: "Other", description: "Optional free-form answer" };
 
-  const askQuestion = (properties: Record<string, unknown>) =>
+  // SAFETY: each fixture is the JSON property definition agy puts in an ask_question form, and the
+  // message and mode fields are the form request's required literals.
+  const askQuestion = (properties: Schema.JsonObject) =>
     extractAntigravityElicitationForm({
       sessionId: "session-1",
       mode: "form",

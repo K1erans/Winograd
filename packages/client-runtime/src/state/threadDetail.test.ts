@@ -450,7 +450,8 @@ describe("derived thread state through a streamed message", () => {
 it("blocks promoting a queued message when only the Stop marker arrives", () => {
   const ref = { environmentId: EnvironmentId.make("environment-1"), threadId: v2ThreadId };
 
-  const running = {
+  // SAFETY: the queue workflow reads only the run, provider thread, session and turn fields set here.
+  const running: OrchestrationV2ThreadProjection = {
     ...v2Projection,
     thread: { ...v2Projection.thread, activeProviderThreadId: "provider-thread" },
     runs: [
@@ -466,7 +467,7 @@ it("blocks promoting a queued message when only the Stop marker arrives", () => 
       },
     ],
     providerTurns: [{ runAttemptId: "a", status: "running" }],
-  } as unknown as OrchestrationV2ThreadProjection;
+  } as never;
 
   const state = (projection: OrchestrationV2ThreadProjection) =>
     AsyncResult.success({ ...EMPTY_ENVIRONMENT_THREAD_STATE, data: Option.some(projection) });
@@ -477,10 +478,11 @@ it("blocks promoting a queued message when only the Stop marker arrives", () => 
   registry.mount(queue);
   expect(registry.get(queue)?.queuedRuns[0]?.stopBlocksPromotion).toBe(false);
 
-  const stop = {
+  // SAFETY: the queue workflow reads only the runId and type of a Stop marker.
+  const stop: OrchestrationV2TurnItem = {
     runId: "active",
     type: "run_interrupt_request",
-  } as unknown as OrchestrationV2TurnItem;
+  } as never;
 
   registry.set(stateAtom, state({ ...running, turnItems: [stop] }));
   expect(registry.get(queue)?.queuedRuns[0]?.stopBlocksPromotion).toBe(true);

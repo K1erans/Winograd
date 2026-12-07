@@ -190,6 +190,7 @@ const repointWindowsShims = Effect.fn("cloud.service_launcher_client.repoint_win
           .split(/\r?\n/)
           .filter((shim) => path.basename(shim).toLowerCase() === "wino.cmd"),
       ]
+        .values()
         .filter((shim) => path.isAbsolute(shim))
         .map((shim) => path.resolve(shim)),
     );

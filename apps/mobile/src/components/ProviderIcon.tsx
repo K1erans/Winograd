@@ -1,3 +1,4 @@
+import { Match } from "effect";
 import { Image } from "expo-image";
 import { Defs, LinearGradient, Path, Stop, Svg } from "react-native-svg";
 import { View } from "react-native";
@@ -109,12 +110,11 @@ export function ProviderIcon(props: ProviderIconProps) {
     );
   }
 
-  const packageIcon =
-    props.provider === "openrouter"
-      ? openRouterIcon
-      : props.provider === "xai"
-        ? xaiIcon
-        : getProviderClient(props.provider)?.icon;
+  const packageIcon = Match.value(props.provider).pipe(
+    Match.when("openrouter", () => openRouterIcon),
+    Match.when("xai", () => xaiIcon),
+    Match.orElse(() => getProviderClient(props.provider)?.icon),
+  );
 
   if (packageIcon) {
     const themeFill = (fill: { readonly light: string; readonly dark: string }) =>

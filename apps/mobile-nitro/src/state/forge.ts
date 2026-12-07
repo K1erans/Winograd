@@ -28,7 +28,9 @@ import { SourceControlProviderKind } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
+import type * as Types from "effect/Types";
 import { msg } from "gt-i18n";
 
 import { connectionAtomRuntime } from "../connection/runtime.ts";
@@ -76,10 +78,12 @@ export const pullRequests = createPullRequestEnvironmentAtoms(connectionAtomRunt
   actionReply: (target, reply, registry) =>
     Effect.sync(() => {
       for (const atom of registry.getNodes().keys()) {
-        const listing =
-          typeof atom === "string" ? undefined : pullRequestListPagesTargets.get(atom);
+        const listing = Predicate.isString(atom)
+          ? undefined
+          : pullRequestListPagesTargets.get(atom);
 
         if (listing === undefined || listing[0] !== target.environmentId) continue;
+        // SAFETY: only atoms made by pullRequestListPagesFamily are registered in pullRequestListPagesTargets, and each is a writable Atom.make<PullRequestListPages | null>.
         registry.update(atom as Atom.Writable<PullRequestListPages | null>, (pages) => {
           if (pages === null) return pages;
 
@@ -98,10 +102,12 @@ export const pullRequests = createPullRequestEnvironmentAtoms(connectionAtomRunt
   acceptedEdit: (target, edit, registry) =>
     Effect.sync(() => {
       for (const atom of registry.getNodes().keys()) {
-        const listing =
-          typeof atom === "string" ? undefined : pullRequestListPagesTargets.get(atom);
+        const listing = Predicate.isString(atom)
+          ? undefined
+          : pullRequestListPagesTargets.get(atom);
 
         if (listing === undefined || listing[0] !== target.environmentId) continue;
+        // SAFETY: only atoms made by pullRequestListPagesFamily are registered in pullRequestListPagesTargets, and each is a writable Atom.make<PullRequestListPages | null>.
         registry.update(atom as Atom.Writable<PullRequestListPages | null>, (pages) => {
           if (pages === null) return pages;
 
@@ -185,9 +191,10 @@ export function findCachedPullRequestSummary(
   const stats = registry.get(pullRequestListStatsFamily(target.environmentId)).stats;
 
   for (const atom of registry.getNodes().keys()) {
-    const listing = typeof atom === "string" ? undefined : pullRequestListPagesTargets.get(atom);
+    const listing = Predicate.isString(atom) ? undefined : pullRequestListPagesTargets.get(atom);
 
     if (listing === undefined || listing[0] !== target.environmentId) continue;
+    // SAFETY: only atoms made by pullRequestListPagesFamily are registered in pullRequestListPagesTargets, and each is an Atom.make<PullRequestListPages | null>.
     const pages = registry.get(atom as Atom.Atom<PullRequestListPages | null>);
 
     if (pages === null) continue;
@@ -230,7 +237,7 @@ export function findCachedPullRequestSummary(
       if (link?.snapshot != null) {
         const snap = link.snapshot;
 
-        return {
+        const summary: Types.Mutable<PullRequestSummary> = {
           provider: inferProviderKind(link.host),
           projectId: target.projectId,
           repository: link.repository,
@@ -242,17 +249,29 @@ export function findCachedPullRequestSummary(
           headBranch: snap.headBranch,
           baseBranch: snap.baseBranch,
           updatedAt: snap.updatedAt ?? snap.syncedAt,
-          ...(snap.closedAt !== undefined ? { closedAt: snap.closedAt } : {}),
-          ...(snap.mergedAt !== undefined ? { mergedAt: snap.mergedAt } : {}),
-          ...(snap.author !== undefined ? { author: snap.author } : {}),
-          ...(snap.additions !== undefined ? { additions: snap.additions } : {}),
-          ...(snap.deletions !== undefined ? { deletions: snap.deletions } : {}),
-          ...(snap.changedFiles !== undefined ? { changedFiles: snap.changedFiles } : {}),
-          ...(snap.reviewDecision !== undefined ? { reviewDecision: snap.reviewDecision } : {}),
-          ...(snap.checksState !== undefined ? { checksState: snap.checksState } : {}),
-          ...(snap.mergeability !== undefined ? { mergeability: snap.mergeability } : {}),
-          ...(snap.rebaseRequired !== undefined ? { rebaseRequired: snap.rebaseRequired } : {}),
         };
+
+        if (snap.closedAt !== undefined) summary.closedAt = snap.closedAt;
+
+        if (snap.mergedAt !== undefined) summary.mergedAt = snap.mergedAt;
+
+        if (snap.author !== undefined) summary.author = snap.author;
+
+        if (snap.additions !== undefined) summary.additions = snap.additions;
+
+        if (snap.deletions !== undefined) summary.deletions = snap.deletions;
+
+        if (snap.changedFiles !== undefined) summary.changedFiles = snap.changedFiles;
+
+        if (snap.reviewDecision !== undefined) summary.reviewDecision = snap.reviewDecision;
+
+        if (snap.checksState !== undefined) summary.checksState = snap.checksState;
+
+        if (snap.mergeability !== undefined) summary.mergeability = snap.mergeability;
+
+        if (snap.rebaseRequired !== undefined) summary.rebaseRequired = snap.rebaseRequired;
+
+        return summary;
       }
     }
   }
@@ -284,7 +303,7 @@ export function commandError(
   result: AtomCommandResult<unknown, unknown>,
   resolve: MessageResolver = mNow,
 ): string | null {
-  if (result._tag !== "Failure") return null;
+  if (!AsyncResult.isFailure(result)) return null;
 
   if (isAtomCommandInterrupted(result)) {
     return resolve(msg("The connection dropped before this finished."));

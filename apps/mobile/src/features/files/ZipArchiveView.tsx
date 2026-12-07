@@ -254,12 +254,9 @@ function useZipArchive(input: {
 
       if (response.status === 413 || (headerSize ?? 0) > limit) {
         void response.body?.cancel().catch(() => undefined);
+        const tooLarge = { ...TOO_LARGE, canLoadAnyway: limit !== Infinity };
         throw new ZipFailureError({
-          failure: {
-            ...TOO_LARGE,
-            canLoadAnyway: limit !== Infinity,
-            ...(headerSize === undefined ? {} : { sizeBytes: headerSize }),
-          },
+          failure: headerSize === undefined ? tooLarge : { ...tooLarge, sizeBytes: headerSize },
         });
       }
 

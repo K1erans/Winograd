@@ -56,7 +56,7 @@ const shellQuote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
 
 const probeWith = Effect.fn("probeWith")(function* (input: {
   readonly script: string;
-  readonly version?: string | null;
+  readonly version?: string | null | undefined;
   readonly signedIn?: boolean;
 }) {
   const fs = yield* FileSystem.FileSystem;
@@ -164,7 +164,7 @@ describe("Antigravity usage limits", () => {
     ])("reports $name as unavailable", ({ script, version, expected }) =>
       Effect.gen(function* () {
         if (yield* HostProcess.isWindows) return;
-        const limits = yield* probeWith({ script, ...(version === undefined ? {} : { version }) });
+        const limits = yield* probeWith({ script, version });
         expect(limits.windows).toEqual([]);
         expect(limits.unavailable).toMatchObject(expected);
       }).pipe(Effect.scoped),

@@ -145,12 +145,11 @@ const projectAt = (id: string, workspaceRoot: string): Project => ({
 
 /** Projects whose repository identity is read from their real checkouts, as the service does. */
 const layerProjects = (projects: ReadonlyArray<Project>) =>
-  Layer.effect(
-    ProjectService.ProjectService,
+  Layer.unwrap(
     Effect.gen(function* () {
       const identities = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
 
-      return ProjectService.ProjectService.of({
+      return Layer.mock(ProjectService.ProjectService)({
         getById: (id: ProjectId) =>
           Effect.succeed(Option.fromNullishOr(projects.find((project) => project.id === id))),
         snapshot: Effect.succeed({ projects, updatedAt: projects[0]!.updatedAt }),
@@ -160,7 +159,7 @@ const layerProjects = (projects: ReadonlyArray<Project>) =>
               .resolve(project.workspaceRoot)
               .pipe(Effect.map((repositoryIdentity) => ({ ...project, repositoryIdentity }))),
           ).pipe(Effect.map((listed) => ({ projects: listed, nextCursor: null }))),
-      } as unknown as ProjectService.ProjectService["Service"]);
+      });
     }),
   );
 
@@ -194,11 +193,12 @@ const layerOrchestration = (
       },
     },
     ProviderAdapterRegistry.layerSingle(
-      makeCapturingCodexAdapter(captured, {
-        response: `${name} replied.`,
-        modelSelection,
-        ...(holdTurn === undefined ? {} : { holdTurn }),
-      }),
+      makeCapturingCodexAdapter(
+        captured,
+        holdTurn === undefined
+          ? { response: `${name} replied.`, modelSelection }
+          : { response: `${name} replied.`, modelSelection, holdTurn },
+      ),
     ),
     { databaseLayer: layerDatabase },
   );

@@ -35,7 +35,10 @@ import {
 } from "@t3tools/contracts";
 import { resolvePastedPath } from "@t3tools/shared/path";
 import * as Cause from "effect/Cause";
+import * as Match from "effect/Match";
+import * as Predicate from "effect/Predicate";
 import { AsyncResult } from "effect/reactivity";
+import type * as Types from "effect/Types";
 import { msg } from "gt-i18n";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useNavigation, useRoute } from "nitro-ui-navigation";
@@ -101,12 +104,15 @@ const THREAD_MODE_LABELS: Record<ScheduledTaskThreadMode, string> = {
   fresh_session: msg("Fresh session in one thread"),
 };
 
+// SAFETY: THREAD_MODE_LABELS is a Record<ScheduledTaskThreadMode, string> literal, so its own keys are exactly the ScheduledTaskThreadMode members.
+const THREAD_MODES = Object.keys(THREAD_MODE_LABELS) as ScheduledTaskThreadMode[];
+
 const tasksAtom = (environmentId: EnvironmentId) =>
   serverEnvironment.scheduledTasksLive({ environmentId, input: {} });
 
 /** apps/mobile's failure alert: interrupted commands stay quiet. */
 function alertFailure(title: string, result: AtomCommandResult<unknown, unknown>): void {
-  if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+  if (Predicate.isTagged(result, "Failure") && !isAtomCommandInterrupted(result)) {
     void showAlert(title, String(squashAtomCommandFailure(result)));
   }
 }
@@ -162,42 +168,48 @@ function EnvironmentTasks(props: { readonly target: SettingsTarget; readonly now
   const data = AsyncResult.getOrElse(result, () => null);
   const tasks = data?.tasks ?? [];
 
-  const status =
-    result._tag === "Failure"
-      ? Cause.hasInterruptsOnly(result.cause)
-        ? m(msg("The connection dropped before the tasks loaded."))
-        : m(msg("Could not load scheduled tasks."))
-      : data === null
-        ? m(msg("Loading tasks…"))
-        : tasks.length === 0
-          ? m(msg("No scheduled tasks yet."))
-          : null;
+  const status = Predicate.isTagged(result, "Failure")
+    ? Cause.hasInterruptsOnly(result.cause)
+      ? m(msg("The connection dropped before the tasks loaded."))
+      : m(msg("Could not load scheduled tasks."))
+    : data === null
+      ? m(msg("Loading tasks…"))
+      : tasks.length === 0
+        ? m(msg("No scheduled tasks yet."))
+        : null;
 
   const act = async (task: ScheduledTask, action: "run" | "toggle" | "delete") => {
     const input = { id: task.id };
 
-    const outcome =
-      action === "run"
-        ? await runAtomCommand(appAtomRegistry, serverEnvironment.runScheduledTaskNow, {
-            environmentId,
-            input,
-          })
-        : action === "toggle"
-          ? await runAtomCommand(appAtomRegistry, serverEnvironment.setScheduledTaskEnabled, {
-              environmentId,
-              input: { ...input, enabled: !task.enabled },
-            })
-          : await runAtomCommand(appAtomRegistry, serverEnvironment.deleteScheduledTask, {
-              environmentId,
-              input,
-            });
+    const outcome = await Match.value(action).pipe(
+      Match.when("run", () =>
+        runAtomCommand(appAtomRegistry, serverEnvironment.runScheduledTaskNow, {
+          environmentId,
+          input,
+        }),
+      ),
+      Match.when("toggle", () =>
+        runAtomCommand(appAtomRegistry, serverEnvironment.setScheduledTaskEnabled, {
+          environmentId,
+          input: { ...input, enabled: !task.enabled },
+        }),
+      ),
+      Match.when("delete", () =>
+        runAtomCommand(appAtomRegistry, serverEnvironment.deleteScheduledTask, {
+          environmentId,
+          input,
+        }),
+      ),
+      Match.exhaustive,
+    );
 
     alertFailure(
-      action === "run"
-        ? m(msg("Could not run task"))
-        : action === "toggle"
-          ? m(msg("Could not update task"))
-          : m(msg("Could not delete task")),
+      Match.value(action).pipe(
+        Match.when("run", () => m(msg("Could not run task"))),
+        Match.when("toggle", () => m(msg("Could not update task"))),
+        Match.when("delete", () => m(msg("Could not delete task"))),
+        Match.exhaustive,
+      ),
       outcome,
     );
   };
@@ -211,7 +223,7 @@ function EnvironmentTasks(props: { readonly target: SettingsTarget; readonly now
         <TextBlock
           key="status"
           lines={[status]}
-          {...(result._tag === "Failure" ? { tone: "danger" as const } : {})}
+          {...(Predicate.isTagged(result, "Failure") ? { tone: "danger" as const } : {})}
         />
       )}
       {tasks.map((task) => (
@@ -287,6 +299,7 @@ function EnvironmentTasks(props: { readonly target: SettingsTarget; readonly now
 
 export function ScheduledTaskScreen() {
   const m = useMessages();
+  // SAFETY: ScheduledTaskScreen is mounted only as the "ScheduledTask" route in SettingsTab, and every push to it supplies { environmentId, taskId }.
   const { environmentId, taskId } = useRoute().params as SettingsRoutes["ScheduledTask"];
   const result = useAtomValue(tasksAtom(environmentId));
   const data = AsyncResult.getOrElse(result, () => null);
@@ -295,7 +308,7 @@ export function ScheduledTaskScreen() {
     return (
       <SettingsPage>
         <Note>
-          {result._tag === "Failure"
+          {Predicate.isTagged(result, "Failure")
             ? m(msg("Could not load scheduled tasks."))
             : m(msg("Loading tasks…"))}
         </Note>
@@ -686,8 +699,7 @@ function ScheduledTaskEditor(props: {
       return;
     }
 
-    const input: ScheduledTaskUpsertInput = {
-      ...(task === null ? {} : { id: task.id, requireExisting: true }),
+    const input: Types.Mutable<ScheduledTaskUpsertInput> = {
       title: currentDraft.title.trim(),
       prompt: currentDraft.prompt.trim(),
       enabled: currentDraft.enabled,
@@ -698,24 +710,33 @@ function ScheduledTaskEditor(props: {
         config?.providers ?? [],
       ),
       threadId: currentDraft.threadId,
-      ...(currentDraft.threadId === null && task?.threadId != null ? { unbindThread: true } : {}),
-      ...(offersThreadModes ? { threadMode: currentDraft.threadMode } : {}),
-      workspaceStrategy:
-        currentDraft.workspace === "root"
-          ? { type: "root" }
-          : currentDraft.workspace === "existing_worktree"
-            ? { type: "existing_worktree", worktreePath: currentDraft.checkoutPath.trim() }
-            : {
-                type: "worktree",
-                baseRef: worktreeBaseRef,
-                startFromOrigin: currentDraft.startFromOrigin,
-              },
+      workspaceStrategy: Match.value(currentDraft.workspace).pipe(
+        Match.when("root", () => ({ type: "root" as const })),
+        Match.when("existing_worktree", () => ({
+          type: "existing_worktree" as const,
+          worktreePath: currentDraft.checkoutPath.trim(),
+        })),
+        Match.orElse(() => ({
+          type: "worktree" as const,
+          baseRef: worktreeBaseRef,
+          startFromOrigin: currentDraft.startFromOrigin,
+        })),
+      ),
       runtimeMode:
         clampManagedRuntimeMode(config?.managedPolicy, currentDraft.runtimeMode) ??
         currentDraft.runtimeMode,
       interactionMode: task?.interactionMode ?? DEFAULT_PROVIDER_INTERACTION_MODE,
       creationSource: task?.creationSource ?? "mobile",
     };
+
+    if (task !== null) {
+      input.id = task.id;
+      input.requireExisting = true;
+    }
+
+    if (currentDraft.threadId === null && task?.threadId != null) input.unbindThread = true;
+
+    if (offersThreadModes) input.threadMode = currentDraft.threadMode;
 
     submissionPending.current = true;
     setSaving(true);
@@ -729,7 +750,7 @@ function ScheduledTaskEditor(props: {
 
     setSaving(false);
 
-    if (result._tag === "Failure") {
+    if (Predicate.isTagged(result, "Failure")) {
       submissionPending.current = false;
       alertFailure(m(msg("Could not save task")), result);
 
@@ -939,14 +960,12 @@ function ScheduledTaskEditor(props: {
             disabled={disabled}
             menu={
               <MenuOverlay
-                items={(Object.keys(THREAD_MODE_LABELS) as ScheduledTaskThreadMode[]).map(
-                  (mode) => ({
-                    id: mode,
-                    title: m(THREAD_MODE_LABELS[mode]),
-                    group: "thread-mode",
-                    on: draft.threadMode === mode,
-                  }),
-                )}
+                items={THREAD_MODES.map((mode) => ({
+                  id: mode,
+                  title: m(THREAD_MODE_LABELS[mode]),
+                  group: "thread-mode",
+                  on: draft.threadMode === mode,
+                }))}
                 onSelect={(id) => {
                   if (id === "new_thread") {
                     updateDraft((current) => ({
@@ -979,13 +998,11 @@ function ScheduledTaskEditor(props: {
       <GroupedSection title={m(msg("Workspace"))}>
         <ValueRow
           label={m(msg("Run in"))}
-          value={
-            draft.workspace === "worktree"
-              ? m(msg("New worktree"))
-              : draft.workspace === "root"
-                ? m(msg("Project checkout"))
-                : m(msg("Specific checkout"))
-          }
+          value={Match.value(draft.workspace).pipe(
+            Match.when("worktree", () => m(msg("New worktree"))),
+            Match.when("root", () => m(msg("Project checkout"))),
+            Match.orElse(() => m(msg("Specific checkout"))),
+          )}
           chevron="down"
           disabled={disabled}
           menu={
@@ -1314,7 +1331,7 @@ function WebhookScheduleDetails(props: {
   const theme = useTheme();
   const [rotating, setRotating] = useState(false);
   const connection = useAtomValue(environmentSession.preparedConnectionValueAtom(environmentId));
-  const httpBaseUrl = connection._tag === "Some" ? connection.value.httpBaseUrl : null;
+  const httpBaseUrl = Predicate.isTagged(connection, "Some") ? connection.value.httpBaseUrl : null;
   const webhook = task?.schedule.type === "webhook" ? task.webhook : undefined;
   const resolved = webhook ? webhookAddress(webhook, httpBaseUrl, m) : null;
 

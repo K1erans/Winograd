@@ -26,6 +26,8 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
+import * as Predicate from "effect/Predicate";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
@@ -1035,9 +1037,9 @@ const launchProcess = Effect.fn("externalLauncher.launchProcess")(function* (
 });
 
 const isSpawnNotFound = (error: ExternalLauncherError) =>
-  error._tag === "ExternalLauncherBrowserSpawnError" &&
+  Predicate.isTagged(error, "ExternalLauncherBrowserSpawnError") &&
   PlatformError.isPlatformError(error.cause) &&
-  error.cause.reason._tag === "NotFound" &&
+  Predicate.isTagged(error.cause.reason, "NotFound") &&
   error.cause.reason.method === "spawn";
 
 const launchBrowser = Effect.fn("externalLauncher.launchBrowser")(function* (
@@ -1055,7 +1057,7 @@ const launchBrowser = Effect.fn("externalLauncher.launchBrowser")(function* (
   const wslDefault = launch.command === resolveWslPowerShellPath();
   const firstAttempt = yield* spawnBrowser(launch.command).pipe(Effect.result);
 
-  if (firstAttempt._tag === "Success") return;
+  if (Result.isSuccess(firstAttempt)) return;
 
   if (!wslDefault || !isSpawnNotFound(firstAttempt.failure)) {
     return yield* firstAttempt.failure;
@@ -1067,7 +1069,7 @@ const launchBrowser = Effect.fn("externalLauncher.launchBrowser")(function* (
   if (mounted.startsWith("/") && mounted !== launch.command) {
     const mountedAttempt = yield* spawnBrowser(mounted).pipe(Effect.result);
 
-    if (mountedAttempt._tag === "Success") return;
+    if (Result.isSuccess(mountedAttempt)) return;
 
     if (!isSpawnNotFound(mountedAttempt.failure)) return yield* mountedAttempt.failure;
   }

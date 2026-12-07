@@ -51,6 +51,7 @@ export function addReviewComment(
   const record = context.records[0];
 
   if (record?.kind !== "review-comment") return false;
+  // SAFETY: UnknownContextRecord.kind excludes every known kind, so a decoded record whose kind is "review-comment" is a ReviewCommentContextRecord.
   appAtomRegistry.set(atom, [
     ...current,
     { reference: text.trim(), record: record as ReviewCommentContextRecord },

@@ -103,6 +103,8 @@ export function providerInstanceFieldsDropped(
     ([key, value]) =>
       key !== "config" &&
       value !== undefined &&
+      // SAFETY: `key` comes from the entries of `sent`, a ProviderInstanceConfig, so it names one
+      // of its fields; a name `saved` lacks reads as undefined, which is how a dropped field shows.
       saved[key as keyof ProviderInstanceConfig] === undefined,
   );
 }

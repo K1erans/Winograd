@@ -28,9 +28,13 @@ const PNG_BYTES = Uint8Array.from(
   (char) => char.charCodeAt(0),
 );
 
+interface BridgeStub {
+  (): BridgeStub;
+}
+
 const desktop = vi.hoisted(() => {
   // Any bridge call the panel makes that this test does not care about resolves to a stub.
-  const stub = (): unknown =>
+  const stub = (): BridgeStub =>
     new Proxy(() => stub(), { get: (_target, key) => (key === "then" ? undefined : stub()) });
 
   const preview = {
@@ -41,9 +45,11 @@ const desktop = vi.hoisted(() => {
   };
 
   const bridge = new Proxy(preview, {
+    // SAFETY: `key in target` confirms the key names a property that exists on `preview`, so indexing by `keyof` reads its stored value.
     get: (target, key) => (key in target ? target[key as keyof typeof target] : stub()),
   });
 
+  // SAFETY: both slots start as `null` and are only ever set to a value of the asserted type (a tab id string, or a held compression gate) by the tests below.
   return {
     bridge,
     preview,
@@ -73,6 +79,7 @@ vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
 // Only the Electron preview host is stubbed; the rest of the app runs as on the web.
 vi.mock(import("~/components/preview/previewBridge"), async (original) => ({
   ...(await original()),
+  // SAFETY: the stub bridge implements the members this test asserts on and answers every other member through the Proxy stub, so the panel never sees a missing member.
   previewBridge: desktop.bridge as never,
 }));
 
@@ -83,6 +90,7 @@ vi.mock(import("~/previewStateStore"), async (original) => {
   return {
     ...actual,
     isPreviewSupportedInRuntime: () => true,
+    // SAFETY: the panel passes real scoped thread refs, so forwarding `ref` to the real hook is sound, and the fake state mirrors the desktop and session shapes the panel reads.
     useThreadPreviewState: ((ref: { threadId: string }) => ({
       ...actual.useThreadPreviewState(ref as never),
       activeTabId: "tab-1",
@@ -183,6 +191,7 @@ async function openThreadWithBrowser(threadIds: ReadonlyArray<string>) {
   return { app: stack.move(), router, threads };
 }
 
+// SAFETY: every id passed here comes from `threadWithHistory` ids in this file, which are valid thread id strings.
 const draftOf = (threadId: string) =>
   useComposerDraftStore
     .getState()

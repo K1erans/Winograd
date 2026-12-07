@@ -1,3 +1,4 @@
+import * as Match from "effect/Match";
 import {
   pullRequestConversationThreads,
   type PullRequestActivity,
@@ -16,12 +17,12 @@ export type ActivityEvent =
   | { readonly kind: "commit"; readonly key: string; readonly commit: PullRequestCommit };
 
 function eventDate(event: ActivityEvent) {
-  const date =
-    event.kind === "comment"
-      ? event.comment.createdAt
-      : event.kind === "discussion"
-        ? (event.thread.comments[0]?.createdAt ?? "")
-        : event.commit.committedDate;
+  const date = Match.value(event).pipe(
+    Match.when({ kind: "comment" }, ({ comment }) => comment.createdAt),
+    Match.when({ kind: "discussion" }, ({ thread }) => thread.comments[0]?.createdAt ?? ""),
+    Match.when({ kind: "commit" }, ({ commit }) => commit.committedDate),
+    Match.exhaustive,
+  );
 
   const time = Date.parse(date);
 

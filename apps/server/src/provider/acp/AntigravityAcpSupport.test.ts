@@ -572,7 +572,7 @@ it.layer(NodeServices.layer)("waitForAntigravityProfileMcpServers", (it) => {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const profile = yield* fs.makeTempDirectoryScoped();
-    const mcpServers: Record<string, object> = {};
+    const mcpServers: Record<string, { command: string; disabled?: true }> = {};
 
     for (const [name, loadedAt] of Object.entries(servers)) {
       mcpServers[name] =

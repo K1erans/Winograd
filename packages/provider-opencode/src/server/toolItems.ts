@@ -127,7 +127,9 @@ function recordString(
 function applyPatchChanges(metadata: OpenCodeToolFields | undefined) {
   const files = metadata?.["files"];
 
-  return (Array.isArray(files) ? files : []).flatMap((file: unknown) => {
+  const entries: ReadonlyArray<unknown> = Array.isArray(files) ? files : [];
+
+  return entries.flatMap((file) => {
     if (!Predicate.isObject(file)) return [];
     const operation = recordString(file, "type")?.trim();
     const path = recordString(file, "filePath")?.trim();

@@ -157,7 +157,7 @@ function formatValue<V>(key: keyof ServerSettings, value: V, resolve: MessageRes
   return resolve(msg({ context: "setting value" })`Custom`);
 }
 
-function settingValueForLayer(settings: ServerSettings, key: keyof ServerSettings): unknown {
+function settingValueForLayer(settings: ServerSettings, key: keyof ServerSettings) {
   return key === "idleCompaction" || key === "compactIdleThreads"
     ? globalIdleCompaction(settings)
     : settings[key];

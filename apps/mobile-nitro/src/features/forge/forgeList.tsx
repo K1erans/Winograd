@@ -29,12 +29,14 @@ export function useForgeListTitle(list: ForgeList) {
   return {
     text: m(LABELS[list]),
     menu: {
+      // SAFETY: LABELS is a Record<ForgeList, ...> literal, so its own keys are exactly the ForgeList members.
       items: (Object.keys(LABELS) as ForgeList[]).map((id) => ({
         id,
         title: m(LABELS[id]),
         group: m(msg({ context: "menu section, pull requests or issues" })`List`),
         on: id === list,
       })),
+      // SAFETY: the menu only offers the item ids built above from the keys of LABELS, so a selected id is always a ForgeList member.
       onSelect: (id: string) => selectForgeList(id as ForgeList),
     },
   };

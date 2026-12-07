@@ -34,6 +34,7 @@ import {
   XIcon,
 } from "lucide-react";
 import * as DateTime from "effect/DateTime";
+import * as Predicate from "effect/Predicate";
 import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useId, useImperativeHandle, useRef, useState, type ReactNode, type Ref } from "react";
@@ -515,7 +516,7 @@ function QueuedMessageText({ text }: { readonly text: string }) {
   }
 
   parts.push(text.slice(cursor));
-  const prose = parts.filter((part) => typeof part === "string").join(" ");
+  const prose = parts.filter((part) => Predicate.isString(part)).join(" ");
 
   return (
     <p className="whitespace-pre-wrap wrap-anywhere" dir={markdownProseDirection(prose)}>

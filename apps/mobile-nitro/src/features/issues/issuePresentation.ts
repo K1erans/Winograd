@@ -7,11 +7,13 @@ import type { Tone } from "../pull-requests/pullRequestPresentation.ts";
 
 // Open and completed wear the pull request colors for open and merged; closed any other way
 // than completed is grey, because work that stopped must not look like work that finished.
-export function issueStatus(state: IssueState): {
+interface IssueStatusPresentation {
   readonly label: string;
   readonly icon: string;
   readonly tone: Tone;
-} {
+}
+
+export function issueStatus(state: IssueState): IssueStatusPresentation {
   if (state.category === "open")
     return { label: state.name, icon: "git.issue", tone: "success" } as const;
 

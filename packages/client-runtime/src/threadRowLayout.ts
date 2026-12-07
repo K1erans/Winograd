@@ -96,14 +96,18 @@ const DEFAULT_STORED_LAYOUT: DefaultStoredLayout = {
 
 const ITEM_IDS = new Set<string>(SIDEBAR_ROW_ITEMS.map((item) => item.id));
 
+function isSidebarRowItemId(id: string): id is SidebarRowItemId {
+  return ITEM_IDS.has(id);
+}
+
 function parseToken(stored: string): Omit<SidebarRowToken, "key"> | null {
   const [id, form] = stored.split(":");
 
-  if (id === undefined || !ITEM_IDS.has(id)) return null;
-  const forms = SIDEBAR_ROW_ITEM_FORMS[id as SidebarRowItemId];
+  if (id === undefined || !isSidebarRowItemId(id)) return null;
+  const forms = SIDEBAR_ROW_ITEM_FORMS[id];
 
   return {
-    id: id as SidebarRowItemId,
+    id,
     form: forms ? (forms.find((candidate) => candidate === form) ?? forms[0] ?? null) : null,
   };
 }
@@ -179,6 +183,7 @@ export function resolveSidebarRowLayout(
 export const DEFAULT_SIDEBAR_ROW_LAYOUT = resolveSidebarRowLayout({});
 
 function storedLines(layout: SidebarRowLayout): Record<SidebarRowLine | "keep", string[]> {
+  // SAFETY: the entries are built from SIDEBAR_ROW_LINES, which lists every SidebarRowLine once, each mapped to a string array.
   return {
     ...(Object.fromEntries(
       SIDEBAR_ROW_LINES.map((line) => [
@@ -227,6 +232,7 @@ function mapLines(
   layout: SidebarRowLayout,
   map: (tokens: ReadonlyArray<SidebarRowToken>) => SidebarRowToken[],
 ): MutableLayout {
+  // SAFETY: the entries are built from SIDEBAR_ROW_LINES, which lists every SidebarRowLine once, each mapped to a token array.
   return {
     ...(Object.fromEntries(SIDEBAR_ROW_LINES.map((line) => [line, map(layout[line])])) as Record<
       SidebarRowLine,
@@ -285,11 +291,16 @@ export function setSidebarRowLineKept(
   return { ...layout, keepLines: kept ? [...others, line] : others };
 }
 
+interface SidebarRowSpacerInsertion {
+  readonly layout: SidebarRowLayout;
+  readonly key: string;
+}
+
 export function insertSidebarRowSpacer(
   layout: SidebarRowLayout,
   line: Exclude<SidebarRowLine, "hidden">,
   index: number,
-): { layout: SidebarRowLayout; key: string } {
+): SidebarRowSpacerInsertion {
   const used = new Set(SIDEBAR_ROW_LINES.flatMap((name) => layout[name].map((t) => t.key)));
   let n = 0;
 
@@ -349,7 +360,7 @@ export function resolveSidebarRowLines(input: {
   );
 
   const resolve = (line: SidebarRowVisibleLine) =>
-    folded.includes(line as SidebarRowCollapsibleLine)
+    line !== "top" && folded.includes(line)
       ? null
       : line === input.titleLine
         ? [...input.lines[line], ...foldedAgents]

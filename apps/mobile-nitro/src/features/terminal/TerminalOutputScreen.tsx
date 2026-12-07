@@ -32,6 +32,7 @@ export function TerminalOutputScreen() {
   const m = useMessages();
   const insets = useSafeArea("bottom", "left", "right");
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  // SAFETY: detailScreens registers this component only as the ThreadTerminalOutput screen, so its route params are that route's.
   const params = useRoute().params as DetailRoutes["ThreadTerminalOutput"];
   const [lines] = useState(() => params.text.replace(/\n+$/, "").split("\n"));
   const [range, setRange] = useState({ start: 0, end: lines.length - 1 });

@@ -21,7 +21,7 @@ const projectCloneFamily = Atom.family((key: string) => {
     );
 
     // A failed stream leaves the server's own guards to refuse a start, as apps/mobile does.
-    if (result._tag === "Failure") return null;
+    if (AsyncResult.isFailure(result)) return null;
     const clones = AsyncResult.getOrElse(result, () => null);
 
     if (clones === null) return "pending";

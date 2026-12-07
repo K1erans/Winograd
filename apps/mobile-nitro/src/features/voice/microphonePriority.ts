@@ -17,23 +17,23 @@ export interface MicrophoneInput {
 }
 
 // A car without CarPlay, and Android Auto, routes its microphone over Bluetooth, so it is a Bluetooth device.
-const KIND_BY_PORT_TYPE: Readonly<Record<string, MicrophoneKind>> = {
-  MicrophoneWired: "wired",
-  USBAudio: "wired",
-  LineIn: "wired",
-  BluetoothHFP: "bluetooth",
-  BluetoothSCO: "bluetooth",
-  BluetoothLE: "bluetooth",
-  MicrophoneBuiltIn: "builtIn",
-  CarAudio: "carPlay",
-};
+const KIND_BY_PORT_TYPE = new Map<string, MicrophoneKind>([
+  ["MicrophoneWired", "wired"],
+  ["USBAudio", "wired"],
+  ["LineIn", "wired"],
+  ["BluetoothHFP", "bluetooth"],
+  ["BluetoothSCO", "bluetooth"],
+  ["BluetoothLE", "bluetooth"],
+  ["MicrophoneBuiltIn", "builtIn"],
+  ["CarAudio", "carPlay"],
+]);
 
 const DEVICE_KINDS: ReadonlySet<MicrophoneKind> = new Set(["wired", "bluetooth"]);
 
 const rank = (kind: MicrophoneKind) => MICROPHONE_KINDS.indexOf(kind);
 
 export function isMicrophoneKind(value: unknown): value is MicrophoneKind {
-  return (MICROPHONE_KINDS as ReadonlyArray<unknown>).includes(value);
+  return MICROPHONE_KINDS.some((kind) => kind === value);
 }
 
 export function isMicrophoneDevice(entry: MicrophoneEntry): entry is MicrophoneDevice {
@@ -88,7 +88,7 @@ export function rememberMicrophones(
   let next: MicrophoneEntry[] | null = null;
 
   for (const input of inputs) {
-    const kind = KIND_BY_PORT_TYPE[input.type];
+    const kind = KIND_BY_PORT_TYPE.get(input.type);
 
     if (!kind || !DEVICE_KINDS.has(kind)) continue;
     const current = next ?? order;
@@ -116,13 +116,13 @@ export function preferredMicrophoneInput<Input extends MicrophoneInput>(
   inputs: ReadonlyArray<Input>,
   order: ReadonlyArray<MicrophoneEntry>,
 ): Input | null {
-  const listed = new Set(order.filter(isMicrophoneDevice).map((device) => device.uid));
+  const listed = new Set(order.flatMap((entry) => (isMicrophoneDevice(entry) ? [entry.uid] : [])));
 
   for (const entry of order) {
     const input = inputs.find((candidate) =>
       isMicrophoneDevice(entry)
         ? candidate.uid === entry.uid
-        : KIND_BY_PORT_TYPE[candidate.type] === entry.kind && !listed.has(candidate.uid),
+        : KIND_BY_PORT_TYPE.get(candidate.type) === entry.kind && !listed.has(candidate.uid),
     );
 
     if (input) return input;

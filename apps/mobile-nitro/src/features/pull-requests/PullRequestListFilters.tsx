@@ -5,6 +5,8 @@ import {
   toggledPullRequestLabels,
   type PullRequestListControls,
 } from "@t3tools/client-runtime/pull-request-list";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import { msg, part, plural, type Msg } from "gt-i18n";
 import type { ReactNode } from "react";
 import { Platform } from "nitro-ui-core";
@@ -56,6 +58,10 @@ const resolveOptions = (
 
 const id = (field: string, value: string) => JSON.stringify([field, value]);
 
+const decodeSelection = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Tuple([Schema.String, Schema.String])),
+);
+
 function choices(
   group: string,
   field: string,
@@ -89,22 +95,10 @@ export function usePullRequestListFilters(props: {
   const author = value.filters.author;
 
   const select = (event: string) => {
-    let selection: unknown;
+    const selection = decodeSelection(event);
 
-    try {
-      selection = JSON.parse(event);
-    } catch {
-      return;
-    }
-
-    if (
-      !Array.isArray(selection) ||
-      selection.length !== 2 ||
-      typeof selection[0] !== "string" ||
-      typeof selection[1] !== "string"
-    )
-      return;
-    const [field, next] = selection;
+    if (Option.isNone(selection)) return;
+    const [field, next] = selection.value;
 
     switch (field) {
       case "environment":
@@ -116,12 +110,15 @@ export function usePullRequestListFilters(props: {
         props.onChange(DEFAULT_PR_LIST_CONTROLS);
         break;
       case "state":
+        // SAFETY: "state" ids are built by `choices` from the STATES keys, which are exactly the PullRequestListControls state values.
         props.onChange({ ...value, state: next as PullRequestListControls["state"] });
         break;
       case "involvement":
+        // SAFETY: "involvement" ids are built by `choices` from the INVOLVEMENT keys, which are exactly the PullRequestListControls involvement values.
         props.onChange({ ...value, involvement: next as PullRequestListControls["involvement"] });
         break;
       case "sort":
+        // SAFETY: "sort" ids are built by `choices` from the SORTS keys, which are exactly the PullRequestListControls sort values.
         props.onChange({ ...value, sort: next as PullRequestListControls["sort"] });
         break;
       case "project": {
@@ -159,6 +156,7 @@ export function usePullRequestListFilters(props: {
         if (next === "labels" || next === "authors") props.onSearch(next);
         break;
       case "draft":
+        // SAFETY: "draft" ids are built by `choices` from the DRAFTS keys; the "all" key is taken by the ternary, leaving only "only" and "hide".
         props.onChange({
           ...value,
           filters: {
@@ -168,6 +166,7 @@ export function usePullRequestListFilters(props: {
         });
         break;
       case "review":
+        // SAFETY: "review" ids are built by `choices` from the REVIEWS keys; the "all" key is taken by the ternary, leaving only the review filter values.
         props.onChange({
           ...value,
           filters: {
@@ -180,6 +179,7 @@ export function usePullRequestListFilters(props: {
         });
         break;
       case "checks":
+        // SAFETY: "checks" ids are built by `choices` from the CHECKS keys; the "all" key is taken by the ternary, leaving only "passing" and "failing".
         props.onChange({
           ...value,
           filters: {

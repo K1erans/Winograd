@@ -7,6 +7,7 @@ import {
   useSensor,
   useSensors,
 } from "@dnd-kit/core";
+import { Match } from "effect";
 import { T, useGT, useMessages } from "gt-react";
 import {
   BotIcon,
@@ -596,13 +597,13 @@ function useFormLabel() {
   const gt = useGT();
 
   return (form: SidebarRowItemForm) =>
-    form === "compact"
-      ? gt`Icon only`
-      : form === "wide"
-        ? gt`Icon and name`
-        : form === "truncate"
-          ? gt({ context: "thread title stays on one line" })`One line`
-          : gt({ context: "thread title may wrap" })`Wrap to two lines`;
+    Match.value(form).pipe(
+      Match.when("compact", () => gt`Icon only`),
+      Match.when("wide", () => gt`Icon and name`),
+      Match.when("truncate", () => gt({ context: "thread title stays on one line" })`One line`),
+      Match.when("wrap", () => gt({ context: "thread title may wrap" })`Wrap to two lines`),
+      Match.exhaustive,
+    );
 }
 
 /** Icon only keeps a name, such as a computer's, off the sidebar; hover still shows it. */
@@ -822,6 +823,7 @@ function PreviewSidebar(props: { layout: SidebarRowLayout }) {
             onClickCapture={(event) => {
               event.preventDefault();
               event.stopPropagation();
+              // SAFETY: a click inside this list targets an element of the list, never a text node or window.
               const row = (event.target as Element).closest<HTMLElement>("[data-thread-item]");
               const id = row?.dataset.threadItem?.split(":").at(-1) ?? null;
               setSelectedId((current) => (current === id ? null : id));
@@ -1027,16 +1029,19 @@ interface DragGeometry {
 }
 
 function measureGeometry(root: HTMLElement, activatorEvent: Event): DragGeometry {
+  // SAFETY: the editor registers only SidebarPointerSensor, so every drag starts from a pointer event.
   const pointer = activatorEvent as PointerEvent;
 
   return {
     origin: { x: pointer.clientX ?? 0, y: pointer.clientY ?? 0 },
     lines: [...root.querySelectorAll<HTMLElement>("[data-layout-line]")].map((element) => ({
+      // SAFETY: Lane is the only element with data-layout-line, and it sets it from its SidebarRowLine prop.
       line: element.dataset.layoutLine as SidebarRowLine,
       rect: element.getBoundingClientRect(),
     })),
     items: [...root.querySelectorAll<HTMLElement>("[data-layout-key]")].map((element) => ({
       key: element.dataset.layoutKey ?? "",
+      // SAFETY: DraggableChip is the only element with data-layout-key, and it sets data-layout-item-line from its SidebarRowLine prop.
       line: element.dataset.layoutItemLine as SidebarRowLine,
       rect: element.getBoundingClientRect(),
     })),

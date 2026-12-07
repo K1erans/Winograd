@@ -14,6 +14,7 @@ import type {
 } from "@t3tools/contracts";
 import { T3UIKit } from "app-t3uikit";
 import * as DateTime from "effect/DateTime";
+import * as Predicate from "effect/Predicate";
 import { msg } from "gt-i18n";
 import { Atom } from "effect/reactivity";
 import { useRef, useState } from "react";
@@ -175,7 +176,7 @@ function McpSignIn(props: {
 
       if (closed()) return;
 
-      if (result._tag === "Failure") {
+      if (Predicate.isTagged(result, "Failure")) {
         setBusy(false);
         failed(result);
 
@@ -216,7 +217,7 @@ function McpSignIn(props: {
     if (closed()) return;
     setBusy(false);
 
-    if (result._tag === "Success") signedIn();
+    if (Predicate.isTagged(result, "Success")) signedIn();
     else failed(result);
   };
 

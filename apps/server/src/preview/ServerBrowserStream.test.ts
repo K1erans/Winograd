@@ -268,6 +268,7 @@ it.effect("sends replies ahead of stale frames and only the newest frame after a
     socket.addEventListener("message", (event) => {
       // SAFETY: binaryType is "arraybuffer", so every non-text message arrives as an ArrayBuffer.
       if (!Predicate.isString(event.data) && (event.data as ArrayBuffer).byteLength === 0) return;
+      // SAFETY: binaryType is "arraybuffer", so every non-text message arrives as an ArrayBuffer.
       received.push(
         Predicate.isString(event.data)
           ? JSON.parse(event.data).type

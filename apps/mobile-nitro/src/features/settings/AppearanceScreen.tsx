@@ -6,6 +6,7 @@ import {
   type MobileThemeAppearance,
 } from "@t3tools/shared/mobileTheme";
 import { mixThemePreviewBase } from "@t3tools/shared/themePreview";
+import * as Predicate from "effect/Predicate";
 import { msg, type Msg } from "gt-i18n";
 import { Platform } from "nitro-ui-core";
 import { Text, View } from "nitro-ui-renderer";
@@ -50,12 +51,12 @@ const MODES: ReadonlyArray<{ readonly id: ThemePreference; readonly label: strin
   { id: "dark", label: msg({ context: "dark appearance" })`Dark` },
 ];
 
-const THEME_NAMES: Readonly<Record<string, string | Msg>> = {
-  grove: msg({ context: "color theme name" })`Grove`,
-  ocean: msg({ context: "color theme name" })`Ocean`,
-  ember: msg({ context: "color theme name" })`Ember`,
-  iris: msg({ context: "color theme name" })`Iris`,
-};
+const THEME_NAMES: ReadonlyMap<string, string | Msg> = new Map([
+  ["grove", msg({ context: "color theme name" })`Grove`],
+  ["ocean", msg({ context: "color theme name" })`Ocean`],
+  ["ember", msg({ context: "color theme name" })`Ember`],
+  ["iris", msg({ context: "color theme name" })`Iris`],
+]);
 
 const TOOL_CALL_VISIBILITY_OPTIONS: ReadonlyArray<{
   readonly value: ToolCallVisibility;
@@ -102,7 +103,7 @@ function themeName(
   option: { readonly id: string; readonly label: string },
   resolve: MessageResolver,
 ) {
-  const name = THEME_NAMES[option.id];
+  const name = THEME_NAMES.get(option.id);
 
   return name === undefined ? option.label : resolve(name);
 }
@@ -475,7 +476,7 @@ function FontMenuRow<Id extends string>(props: {
           title:
             choice.detail === undefined
               ? m(choice.label)
-              : `${m(choice.label)} · ${typeof choice.detail === "string" ? choice.detail : m(choice.detail)}`,
+              : `${m(choice.label)} · ${Predicate.isString(choice.detail) ? choice.detail : m(choice.detail)}`,
           group: "",
           on: choice.id === props.selected,
         }))}

@@ -1,3 +1,5 @@
+import * as Predicate from "effect/Predicate";
+
 import { type AppLink, parseAppLink } from "./appLinks.ts";
 
 /**
@@ -13,19 +15,19 @@ export function notificationLinkFromBody(body: string): AppLink | null {
     return null;
   }
 
-  if (typeof data !== "object" || data === null) return null;
-  const { deepLink, environmentId, threadId } = data as Readonly<Record<string, unknown>>;
+  if (!Predicate.isObject(data)) return null;
+  const { deepLink, environmentId, threadId } = data;
 
-  if (typeof deepLink === "string" && !/[?#]/.test(deepLink)) {
+  if (Predicate.isString(deepLink) && !/[?#]/.test(deepLink)) {
     const link = parseAppLink(deepLink);
 
     if (link?.kind === "thread") return link;
   }
 
   if (
-    typeof environmentId === "string" &&
+    Predicate.isString(environmentId) &&
     environmentId.length > 0 &&
-    typeof threadId === "string" &&
+    Predicate.isString(threadId) &&
     threadId.length > 0
   ) {
     return { kind: "thread", environmentId, threadId };

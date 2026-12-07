@@ -12,6 +12,7 @@ import {
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import type * as Types from "effect/Types";
 
 import * as McpClientOAuth from "../mcp/McpClientOAuth.ts";
 import * as McpGateway from "../mcp/McpGateway.ts";
@@ -47,10 +48,20 @@ const harness = (options: {
   readonly othersWorking?: boolean;
 }) => {
   const calls = {
-    t3Completed: [] as Array<string>,
-    native: [] as Array<string>,
+    t3Completed: new Array<string>(),
+    native: new Array<string>(),
     released: 0,
-    reconnected: [] as Array<string>,
+    reconnected: new Array<string>(),
+  };
+
+  const nativeSignIn = {
+    start: () =>
+      Effect.sync(() => {
+        calls.native.push("start");
+
+        return { authorizationUrl: "https://agent.example/authorize" };
+      }),
+    complete: () => Effect.sync(() => void calls.native.push("complete")),
   };
 
   const layer = McpSignIn.layer.pipe(
@@ -74,13 +85,16 @@ const harness = (options: {
         start: (server) =>
           options.t3CantSignIn || options.untrusted
             ? Effect.fail(
-                new McpClientOAuth.McpClientOAuthError({
-                  server: server.name,
-                  detail: options.untrusted
-                    ? "logs sends its sign-in to a server it doesn't trust."
-                    : "logs doesn't offer an OAuth sign-in.",
-                  ...(options.untrusted ? { untrusted: true } : {}),
-                }),
+                options.untrusted
+                  ? new McpClientOAuth.McpClientOAuthError({
+                      server: server.name,
+                      detail: "logs sends its sign-in to a server it doesn't trust.",
+                      untrusted: true,
+                    })
+                  : new McpClientOAuth.McpClientOAuthError({
+                      server: server.name,
+                      detail: "logs doesn't offer an OAuth sign-in.",
+                    }),
               )
             : Effect.succeed({ authorizationUrl: "https://logs.example/authorize" }),
         complete: (_server, callbackUrl) =>
@@ -102,14 +116,17 @@ const harness = (options: {
     ),
     Layer.provide(
       Layer.mock(ProjectionStore.ProjectionStoreV2)({
+        // SAFETY: McpSignIn reads only `projectId` and `toolOverrides` from a thread shell.
         getThreadShell: () =>
           Effect.succeed({ projectId: null, toolOverrides: undefined } as never),
+        // SAFETY: McpSignIn reads only `runtimeRequests` and `providerThreads` from these records, and the stub supplies both.
         getThreadRecords: () =>
           Effect.succeed({ runtimeRequests: [], providerThreads: [] } as never),
       }),
     ),
     Layer.provide(
       Layer.mock(ThreadManagementService.ThreadManagementService)({
+        // SAFETY: McpSignIn reads only `id`, `providerSessionId` and `providerInstanceId` of a provider thread and hands the record to provider stubs that ignore it.
         getThreadRecords: () =>
           Effect.succeed({
             providerThreads: [
@@ -120,23 +137,16 @@ const harness = (options: {
     ),
     Layer.provide(
       Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
+        // SAFETY: McpSignIn reads only `mcpSignIn` from the provider runtime it gets back, and the stub supplies it.
         get: () =>
           Effect.succeedSome({
-            mcpSignIn: {
-              start: () =>
-                Effect.sync(() => {
-                  calls.native.push("start");
-
-                  return { authorizationUrl: "https://agent.example/authorize" };
-                }),
-              complete: () => Effect.sync(() => void calls.native.push("complete")),
-              ...(options.noReconnect
-                ? {}
-                : {
-                    reconnect: ({ server }: { server: string }) =>
-                      Effect.sync(() => void calls.reconnected.push(server)),
-                  }),
-            },
+            mcpSignIn: options.noReconnect
+              ? nativeSignIn
+              : {
+                  ...nativeSignIn,
+                  reconnect: ({ server }: { server: string }) =>
+                    Effect.sync(() => void calls.reconnected.push(server)),
+                },
           } as never),
         isLive: () => Effect.succeed(true),
         otherWorkingThreads: () =>
@@ -263,7 +273,53 @@ const toolsHarness = (
     `${server.name}\n${server.transport.type === "http" ? (server.transport.oauth?.clientId ?? "") : ""}`;
 
   const signedIn = new Set<string>(["old\n"]);
-  const calls = { serverChanged: [] as Array<string>, notices: [] as Array<string> };
+  const calls = { serverChanged: new Array<string>(), notices: new Array<string>() };
+
+  const settingsOverrides: Types.Mutable<
+    NonNullable<Parameters<typeof ServerSettings.ServerSettingsService.layerTest>[0]>
+  > = {
+    mcpGatewayEnabled: enabled,
+    mcpServers: {
+      logs: {
+        enabled: true,
+        transport: {
+          type: "http",
+          url: "https://logs.example/mcp",
+          headers: [{ name: "X-Api-Key", value: "header-secret", sensitive: true }],
+          oauth: {
+            clientId: "client",
+            clientSecret: { value: "client-secret", sensitive: true },
+          },
+        },
+      },
+      docs: {
+        enabled: true,
+        transport: { type: "http", url: "https://docs.example/mcp", headers: [] },
+      },
+      old: {
+        enabled: false,
+        transport: { type: "http", url: "https://old.example/mcp", headers: [] },
+      },
+      plain: {
+        enabled: true,
+        transport: { type: "http", url: "http://plain.example/mcp", headers: [] },
+      },
+      ...options.extraServers,
+      files: {
+        enabled: true,
+        transport: {
+          type: "stdio",
+          command: "files-mcp",
+          args: [],
+          env: [{ name: "FILES_TOKEN", value: "env-secret", sensitive: true }],
+        },
+      },
+    },
+  };
+
+  if (options.projectSettingsOverrides !== undefined) {
+    settingsOverrides.projectSettingsOverrides = options.projectSettingsOverrides;
+  }
 
   const layer = McpSignIn.layer.pipe(
     Layer.provide(
@@ -303,54 +359,13 @@ const toolsHarness = (
             : Effect.sync(() => void signedIn.delete(grantOf(server))),
       }),
     ),
-    Layer.provide(
-      ServerSettings.ServerSettingsService.layerTest({
-        mcpGatewayEnabled: enabled,
-        ...(options.projectSettingsOverrides === undefined
-          ? {}
-          : { projectSettingsOverrides: options.projectSettingsOverrides }),
-        mcpServers: {
-          logs: {
-            enabled: true,
-            transport: {
-              type: "http",
-              url: "https://logs.example/mcp",
-              headers: [{ name: "X-Api-Key", value: "header-secret", sensitive: true }],
-              oauth: {
-                clientId: "client",
-                clientSecret: { value: "client-secret", sensitive: true },
-              },
-            },
-          },
-          docs: {
-            enabled: true,
-            transport: { type: "http", url: "https://docs.example/mcp", headers: [] },
-          },
-          old: {
-            enabled: false,
-            transport: { type: "http", url: "https://old.example/mcp", headers: [] },
-          },
-          plain: {
-            enabled: true,
-            transport: { type: "http", url: "http://plain.example/mcp", headers: [] },
-          },
-          ...options.extraServers,
-          files: {
-            enabled: true,
-            transport: {
-              type: "stdio",
-              command: "files-mcp",
-              args: [],
-              env: [{ name: "FILES_TOKEN", value: "env-secret", sensitive: true }],
-            },
-          },
-        },
-      }),
-    ),
+    Layer.provide(ServerSettings.ServerSettingsService.layerTest(settingsOverrides)),
     Layer.provide(
       Layer.mock(ProjectionStore.ProjectionStoreV2)({
+        // SAFETY: McpSignIn reads only `projectId` and `toolOverrides` from a thread shell.
         getThreadShell: () =>
           Effect.succeed({ projectId: null, toolOverrides: undefined } as never),
+        // SAFETY: McpSignIn reads `runtimeRequests` and `providerThreads` from these records only in reopenThroughGateway, which first needs the ThreadManagement lookup this harness leaves unmocked, so the partial record is never inspected.
         getThreadRecords: () =>
           Effect.succeed({
             runs: [

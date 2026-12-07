@@ -121,9 +121,8 @@ interface ScanBudget {
 
 // A symlink loop (ELOOP, mapped to BadResource) resolves nowhere, like a dangling link.
 const isSymlinkLoop = ({ reason }: PlatformError.PlatformError) =>
-  reason._tag === "BadResource" &&
-  typeof reason.cause === "object" &&
-  reason.cause !== null &&
+  Predicate.isTagged(reason, "BadResource") &&
+  Predicate.isObjectOrArray(reason.cause) &&
   "code" in reason.cause &&
   reason.cause.code === "ELOOP";
 

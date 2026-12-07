@@ -1028,7 +1028,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
 
   const readTitle =
     readShell?.title.trim() ||
-    (typeof lookedUpTitle === "string" ? lookedUpTitle.trim() : "") ||
+    (Predicate.isString(lookedUpTitle) ? lookedUpTitle.trim() : "") ||
     readTarget?.title;
 
   const canSignInToMcp = useAtomValue(

@@ -1,13 +1,17 @@
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import { createFileRoute } from "@tanstack/react-router";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 
 import { readWorkflowPane } from "../components/workflows/workflowPane.logic";
 import { WorkflowsPage, type WorkflowsSearch } from "../components/workflows/WorkflowsPage";
 import { Predicate, type Types } from "effect";
 
-const sliceParam = (value: unknown) => {
-  if (!Predicate.isString(value)) return undefined;
-  const sliced = value.slice(0, splitsSurrogatePair(value, 200) ? 199 : 200);
+const decodeSearchString = Schema.decodeUnknownOption(Schema.String);
+
+const sliceParam = (value: Option.Option<string>) => {
+  if (Option.isNone(value)) return undefined;
+  const sliced = value.value.slice(0, splitsSurrogatePair(value.value, 200) ? 199 : 200);
 
   return sliced.trim() ? sliced : undefined;
 };
@@ -29,8 +33,8 @@ function validateWorkflowsSearch(raw: WorkflowsSearchInput): WorkflowsSearch {
 
   const search: Types.Mutable<WorkflowsSearch> = {
     // Always set so a number or blank in the URL cannot fall through from the unvalidated search.
-    env: sliceParam(raw.env),
-    run: sliceParam(raw.run),
+    env: sliceParam(decodeSearchString(raw.env)),
+    run: sliceParam(decodeSearchString(raw.run)),
     pane: pane.pane,
     tab: pane.tab,
     // Kept whole: a cut name would open, and save over, a different file.

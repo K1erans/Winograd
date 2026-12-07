@@ -1,3 +1,4 @@
+import { Match, Predicate } from "effect";
 import * as Schema from "effect/Schema";
 import { Atom } from "effect/reactivity";
 import { useAtom, useAtomValue } from "@effect/atom-react";
@@ -122,15 +123,15 @@ function scrollReading(region: HTMLElement, event: KeyboardEvent): boolean {
   if (scroller === null) return false;
   const page = scroller.clientHeight * 0.9;
 
-  const by: Record<string, number> = {
-    ArrowDown: 40,
-    ArrowUp: -40,
-    PageDown: page,
-    PageUp: -page,
-    " ": event.shiftKey ? -page : page,
-  };
+  const by = new Map<string, number>([
+    ["ArrowDown", 40],
+    ["ArrowUp", -40],
+    ["PageDown", page],
+    ["PageUp", -page],
+    [" ", event.shiftKey ? -page : page],
+  ]);
 
-  const delta = by[event.key];
+  const delta = by.get(event.key);
 
   if (event.key === "Home") scroller.scrollTop = 0;
   else if (event.key === "End") scroller.scrollTop = scroller.scrollHeight;
@@ -145,12 +146,13 @@ const failureText = (result: {
 }) => {
   const failure = squashAtomCommandFailure(result);
 
-  if (failure !== null && typeof failure === "object") {
-    const { problem, message } = failure as { problem?: unknown; message?: unknown };
+  if (Predicate.isObjectOrArray(failure)) {
+    const problem = Predicate.hasProperty(failure, "problem") ? failure.problem : undefined;
+    const message = Predicate.hasProperty(failure, "message") ? failure.message : undefined;
 
-    if (typeof problem === "string" && problem !== "") return problem;
+    if (Predicate.isString(problem) && problem !== "") return problem;
 
-    if (typeof message === "string" && message !== "") return message;
+    if (Predicate.isString(message) && message !== "") return message;
   }
 
   return String(failure);
@@ -198,9 +200,11 @@ const showsReference = (tab: WorkflowPaneTab | null, reference: WorkflowRunSubje
   if (tab === null) return false;
 
   if ("thread" in tab) {
-    const address = reference.address as { readonly threadId?: unknown } | null;
+    const address = reference.address;
 
-    return reference.kind === "thread" && address?.threadId === tab.thread;
+    return (
+      reference.kind === "thread" && Predicate.isObject(address) && address.threadId === tab.thread
+    );
   }
 
   return tab.kind === reference.kind && tab.key === reference.key;
@@ -787,19 +791,20 @@ export function WorkflowInbox({
     setErrors((current) => setIn(current, question.key, undefined));
     setPending((current) => setIn(current, question.key, choice.value));
 
+    const answerInput = {
+      runId: question.question.runId,
+      name: question.question.name,
+      choice: choice.value,
+    };
+
     const result = await answer({
       environmentId,
-      input: {
-        runId: question.question.runId,
-        name: question.question.name,
-        choice: choice.value,
-        ...(reason === "" ? {} : { reason }),
-      },
+      input: reason === "" ? answerInput : { ...answerInput, reason },
     });
 
     setPending((current) => setIn(current, question.key, undefined));
 
-    if (result._tag === "Failure") {
+    if (Predicate.isTagged(result, "Failure")) {
       if (isAtomCommandInterrupted(result)) return;
       setErrors((current) => setIn(current, question.key, failureText(result)));
 
@@ -1591,9 +1596,14 @@ export function WorkflowInbox({
   );
 }
 
+const ITEM_GLYPHS = {
+  pr: PullRequestGlyph.pullRequest,
+  issue: CircleDotIcon,
+  other: WorkflowIcon,
+};
+
 function ItemGlyph({ item }: { readonly item: WorkflowInboxRow["item"] }) {
-  const Icon =
-    item === "pr" ? PullRequestGlyph.pullRequest : item === "issue" ? CircleDotIcon : WorkflowIcon;
+  const Icon = ITEM_GLYPHS[item];
 
   return <Icon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />;
 }
@@ -2349,14 +2359,12 @@ function ShortcutLegend({
   readonly deciding: boolean;
   readonly hasLinks: boolean;
 }) {
-  const backHint =
-    back === "decision" ? (
-      <T>back to the decision</T>
-    ) : back === "run" ? (
-      <T>back to the run</T>
-    ) : (
-      <T>back to the list</T>
-    );
+  const backHint = Match.value(back).pipe(
+    Match.when("decision", () => <T>back to the decision</T>),
+    Match.when("run", () => <T>back to the run</T>),
+    Match.when("list", () => <T>back to the list</T>),
+    Match.exhaustive,
+  );
 
   const gt = useGT();
 

@@ -4,6 +4,7 @@ import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
+// SAFETY: the array starts empty and the mocked search only pushes query strings into it.
 const searches = vi.hoisted(() => ({
   atoms: new Map<string, unknown>(),
   requested: [] as string[],
@@ -33,6 +34,8 @@ vi.mock(import("../../state/filesystem"), async (original) => ({
 vi.mock(import("../../state/projects"), async (original) => {
   const actual = await original();
 
+  // SAFETY: the stub reads only `input.query` of the search target and returns the atom this test
+  // seeded for that query with searchAtom, which stands in for the atom searchEntries returns.
   return {
     ...actual,
     projectEnvironment: {
@@ -41,7 +44,7 @@ vi.mock(import("../../state/projects"), async (original) => {
         searches.requested.push(target.input.query);
 
         return searches.atoms.get(target.input.query);
-      }) as unknown as typeof actual.projectEnvironment.searchEntries,
+      }) as typeof actual.projectEnvironment.searchEntries,
     },
   };
 });

@@ -329,11 +329,12 @@ export const make = Effect.gen(function* () {
 
           return Clock.currentTimeMillis.pipe(
             Effect.flatMap((nowMs) =>
-              Deferred.succeed(done, {
-                exitCode,
-                durationMs: nowMs - startedAtMs,
-                ...(skipped === undefined ? {} : { skipped }),
-              }),
+              Deferred.succeed(
+                done,
+                skipped === undefined
+                  ? { exitCode, durationMs: nowMs - startedAtMs }
+                  : { exitCode, durationMs: nowMs - startedAtMs, skipped },
+              ),
             ),
             Effect.asVoid,
           );
@@ -724,18 +725,18 @@ export const make = Effect.gen(function* () {
         Effect.fnUntraced(function* (shell) {
           if (shell === "exited" || commandLine === null) return false;
 
-          const writeInput = {
-            threadId: input.threadId,
-            terminalId,
-            // A shell that exited before this write would otherwise drop it without an error.
-            ...(shellPid === null ? {} : { expectedPid: shellPid }),
-            // macOS zsh garbles long typed-ahead multiline input; a live line editor takes it as one paste.
-            data: projectScriptTerminalInput(
-              shell === "ready" && completionShell === "posix" && commandLine.includes("\r")
-                ? `\x1b[200~${commandLine.replaceAll("\r", "\n")}\x1b[201~`
-                : commandLine,
-            ),
-          };
+          // macOS zsh garbles long typed-ahead multiline input; a live line editor takes it as one paste.
+          const data = projectScriptTerminalInput(
+            shell === "ready" && completionShell === "posix" && commandLine.includes("\r")
+              ? `\x1b[200~${commandLine.replaceAll("\r", "\n")}\x1b[201~`
+              : commandLine,
+          );
+
+          const writeInput =
+            shellPid === null
+              ? { threadId: input.threadId, terminalId, data }
+              : // A shell that exited before this write would otherwise drop it without an error.
+                { threadId: input.threadId, terminalId, expectedPid: shellPid, data };
 
           if (input.canWriteCommand === undefined) {
             yield* terminalManager.write(writeInput);

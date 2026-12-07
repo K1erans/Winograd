@@ -1,7 +1,9 @@
 import { AcpRegistryOperationError, type AcpRegistryListSessionsResult } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
+import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
 
 const MAX_LISTED_SESSIONS = 256;
@@ -85,3 +87,11 @@ export const makeAcpRegistrySessionPages = Effect.gen(function* () {
 
   return { list, forgetSession };
 });
+
+export class AcpRegistrySessionPages extends Context.Service<
+  AcpRegistrySessionPages,
+  Effect.Success<typeof makeAcpRegistrySessionPages>
+>()("@t3tools/provider-acp-registry/server/sessionPages/AcpRegistrySessionPages") {}
+
+/** Each build holds its own continuations; build it locally to keep them to one owner. */
+export const layer = Layer.effect(AcpRegistrySessionPages, makeAcpRegistrySessionPages);

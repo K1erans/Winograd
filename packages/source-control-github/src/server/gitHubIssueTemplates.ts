@@ -10,6 +10,11 @@ import type * as Issues from "./issues.graphql.ts";
 import { toIssueTemplates } from "./gitHubIssueJson.ts";
 import { Predicate } from "effect";
 
+/** What `yaml` binds as `this` while reviving an entry: the sequence or mapping that holds it. */
+interface YamlReviverHolder {
+  readonly length?: number;
+}
+
 const YamlScalar = Schema.Union([Schema.String, Schema.Finite, Schema.Boolean]).pipe(
   Schema.decodeTo(
     Schema.String,
@@ -154,7 +159,7 @@ export const readIssueTemplates = Effect.fnUntraced(function* (
     const parsed = yield* Effect.try({
       try: () => {
         // Empty YAML keys parse as null; omit them on mappings so optional keys stay optional.
-        const document: unknown = parseYaml(text, function (this: unknown, _key, value) {
+        const document: unknown = parseYaml(text, function (this: YamlReviverHolder, _key, value) {
           return !Array.isArray(this) && value === null ? undefined : value;
         });
 
