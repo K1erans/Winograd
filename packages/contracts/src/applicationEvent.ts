@@ -46,6 +46,7 @@ export const ApplicationProjectCreatedPayload = Schema.Struct({
   projectIcon: Schema.optional(Schema.NullOr(StoredProjectIcon)),
   scripts: Schema.Array(ProjectScript),
   trackedFolders: Schema.optional(ProjectTrackedFolders),
+  parentProjectId: Schema.optional(Schema.NullOr(ProjectId)),
   createdAt: IsoDateTime,
   updatedAt: IsoDateTime,
 });
@@ -67,6 +68,7 @@ export const ApplicationProjectMetaUpdatedPayload = Schema.Struct({
   trackedFolders: Schema.optional(ProjectTrackedFolders),
   pinnedAt: Schema.optional(Schema.NullOr(IsoDateTime)),
   archivedAt: Schema.optional(Schema.NullOr(IsoDateTime)),
+  parentProjectId: Schema.optional(Schema.NullOr(ProjectId)),
   updatedAt: IsoDateTime,
 });
 

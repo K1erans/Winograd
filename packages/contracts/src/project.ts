@@ -208,6 +208,7 @@ export const Project = Schema.Struct({
   trackedFolders: Schema.optional(ProjectTrackedFolders),
   pinnedAt: Schema.optional(Schema.NullOr(IsoDateTime)),
   archivedAt: Schema.optional(Schema.NullOr(IsoDateTime)),
+  parentProjectId: Schema.optional(Schema.NullOr(ProjectId)),
   createdAt: IsoDateTime,
   updatedAt: IsoDateTime,
   deletedAt: Schema.NullOr(IsoDateTime),
@@ -229,6 +230,7 @@ export const ProjectCreatePayload = Schema.Struct({
   defaultModelSelection: Schema.optional(Schema.NullOr(ModelSelection)),
   scripts: Schema.optional(Schema.Array(ProjectScript)),
   trackedFolders: Schema.optional(ProjectAddedFolders),
+  parentProjectId: Schema.optional(Schema.NullOr(ProjectId)),
 });
 
 export type ProjectCreatePayload = typeof ProjectCreatePayload.Type;
@@ -251,6 +253,11 @@ export const ProjectUpdatePayload = Schema.Struct({
   archived: Schema.optional(
     Schema.Boolean.annotate({
       description: "Threads and files are kept.",
+    }),
+  ),
+  parentProjectId: Schema.optional(
+    Schema.NullOr(ProjectId).annotate({
+      description: "The project this one sits inside. null moves it to the top level.",
     }),
   ),
 });
@@ -616,6 +623,7 @@ export type ProjectEnsureScratchResult = typeof ProjectEnsureScratchResult.Type;
 
 export const ProjectCreateNewInput = Schema.Struct({
   name: TrimmedNonEmptyString.check(Schema.isMaxLength(200)),
+  parentProjectId: Schema.optionalKey(ProjectId),
 });
 
 export type ProjectCreateNewInput = typeof ProjectCreateNewInput.Type;
@@ -670,6 +678,7 @@ export const ProjectCreateFromThreadInput = Schema.Struct({
   threadId: ThreadId,
   /** The new project's name. Defaults to the thread's title. */
   title: Schema.optionalKey(TrimmedNonEmptyString),
+  parentProjectId: Schema.optionalKey(ProjectId),
 });
 
 export type ProjectCreateFromThreadInput = typeof ProjectCreateFromThreadInput.Type;

@@ -32,6 +32,8 @@ export const projectMutationOperation = Effect.fn("projectMutationOperation")(fu
 
       if (mutation.trackedFolders !== undefined) input.trackedFolders = mutation.trackedFolders;
 
+      if (mutation.parentProjectId !== undefined) input.parentProjectId = mutation.parentProjectId;
+
       return yield* projects.create(input);
     }
 
@@ -62,6 +64,8 @@ export const projectMutationOperation = Effect.fn("projectMutationOperation")(fu
       if (mutation.scripts !== undefined) input.scripts = mutation.scripts;
 
       if (mutation.trackedFolders !== undefined) input.trackedFolders = mutation.trackedFolders;
+
+      if (mutation.parentProjectId !== undefined) input.parentProjectId = mutation.parentProjectId;
 
       if (mutation.trackFolders !== undefined) input.trackFolders = mutation.trackFolders;
 

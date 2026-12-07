@@ -76,6 +76,7 @@ export class ThreadWorkspaceService extends Context.Service<
     readonly promote: (input: {
       readonly threadId: ThreadId;
       readonly title?: string;
+      readonly parentProjectId?: ProjectId;
     }) => Effect.Effect<{ readonly projectId: ProjectId }, ThreadWorkspaceError>;
   }
 >()("wino/project/ThreadWorkspaceService") {}
@@ -169,7 +170,12 @@ const make = Effect.gen(function* () {
 
     return yield* Effect.uninterruptible(
       Effect.gen(function* () {
-        const projectId = yield* createProject(input.title ?? thread.title, folder);
+        const projectId = yield* createProject(
+          input.title ?? thread.title,
+          folder,
+          input.parentProjectId,
+        );
+
         yield* scheduledTasks
           .moveThreadTasks({ threadIds: [...moveSet.keys()], projectId })
           .pipe(Effect.mapError(fail("Could not move the thread's scheduled tasks.")));
@@ -197,24 +203,46 @@ const make = Effect.gen(function* () {
   const createProject = Effect.fn("ThreadWorkspaceService.createProject")(function* (
     title: string,
     workspaceRoot: string,
+    parentProjectId: ProjectId | undefined,
   ) {
     const id = yield* randomId;
 
-    return yield* projects
-      .bootstrap({
-        commandId: CommandId.make(`scratch-promotion-project:${id}`),
-        projectId: ProjectId.make(id),
-        title,
-        workspaceRoot,
-      })
+    const input = {
+      commandId: CommandId.make(`scratch-promotion-project:${id}`),
+      projectId: ProjectId.make(id),
+      title,
+      workspaceRoot,
+    };
+
+    const projectId = yield* projects
+      .bootstrap(parentProjectId === undefined ? input : { ...input, parentProjectId })
       .pipe(
         Effect.map(({ project }) => project.id),
         // bootstrap reads before locking; racing creates return the winner in a conflict.
         Effect.catchTags({
           ProjectConflictError: (conflict) => Effect.succeed(conflict.conflictingProjectId),
         }),
-        Effect.mapError(fail("Could not create the project.")),
+        Effect.mapError(workspaceFailure("Could not create the project.")),
       );
+
+    if (parentProjectId === undefined) return projectId;
+
+    // A reused project made without a parent takes this one; one with a parent keeps its own.
+    const reused = yield* projects
+      .getById(projectId)
+      .pipe(Effect.mapError(workspaceFailure("Could not read the project.")));
+
+    if (Option.exists(reused, (project) => project.parentProjectId == null)) {
+      yield* projects
+        .update({
+          commandId: CommandId.make(`scratch-promotion-parent:${id}`),
+          projectId,
+          parentProjectId,
+        })
+        .pipe(Effect.mapError(workspaceFailure("Could not put the project inside its parent.")));
+    }
+
+    return projectId;
   });
 
   const moves = yield* KeyedLock.make<ThreadId>();

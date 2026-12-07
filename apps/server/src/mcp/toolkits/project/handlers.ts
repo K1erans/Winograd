@@ -801,21 +801,27 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             });
           const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
 
-          const created = yield* folders
-            .createNamedProject(
-              input.scripts === undefined
-                ? { name: input.title }
-                : { name: input.title, scripts: input.scripts },
-            )
-            .pipe(
-              Effect.mapError(
-                (error) =>
-                  new OrchestratorMcpFailure({
-                    code: "orchestration_error",
-                    message: error.message,
-                  }),
-              ),
-            );
+          const named: Types.Mutable<
+            Parameters<
+              ManagedProjectFolders.ManagedProjectFolders["Service"]["createNamedProject"]
+            >[0]
+          > = { name: input.title };
+
+          if (input.scripts !== undefined) named.scripts = input.scripts;
+
+          if (input.parentProjectId != null) named.parentProjectId = input.parentProjectId;
+
+          const created = yield* folders.createNamedProject(named).pipe(
+            Effect.mapError(
+              (error) =>
+                new OrchestratorMcpFailure({
+                  code: Predicate.isTagged(error, "ProjectInvalidError")
+                    ? "invalid_request"
+                    : "orchestration_error",
+                  message: error.message,
+                }),
+            ),
+          );
 
           const project = yield* projects
             .getById(created.projectId)

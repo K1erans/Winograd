@@ -14,6 +14,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as Clock from "effect/Clock";
 import { isWslSharePath, normalizeProjectPathForComparison } from "@t3tools/shared/path";
+import { buildProjectTree, moveRejection, type ProjectTree } from "@t3tools/shared/projectTree";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -24,6 +25,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import type * as Types from "effect/Types";
 
 import { withCommandMetrics } from "../observability/Metrics.ts";
@@ -45,6 +47,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import { deletedProjectOverridePatch } from "../provider/ProjectSettingsOverrideSweep.ts";
 import * as WorktreesDirectory from "../worktreesDirectory.ts";
 import * as ProcessRunner from "../processRunner.ts";
+import { chatsFolderRoot } from "./ManagedProjectFolders.ts";
 import * as ProjectContext from "./ProjectContext.ts";
 import * as ProjectEnrichmentService from "./ProjectEnrichmentService.ts";
 import * as WorktreeContainer from "./worktreeContainer.ts";
@@ -52,7 +55,6 @@ import { isWithinRoot } from "../workspace/KnownWorkspaces.ts";
 import {
   discoverFolders,
   mergeProjectFolders,
-  projectFolders,
   sameProjectFolders,
 } from "../workspace/WorkspaceFolders.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
@@ -194,7 +196,26 @@ export class ProjectService extends Context.Service<
   }
 >()("wino/project/ProjectService") {}
 
+/** Why a project can't go inside `parent`, whoever it is: a parent gone, Chats or archived. */
+export const parentRefusal = (
+  title: string,
+  parentId: ProjectId,
+  parent: { readonly title: string; readonly archivedAt?: string | null | undefined } | undefined,
+  parentIsChats: boolean,
+): string | undefined => {
+  if (parent === undefined)
+    return `Project ${parentId} doesn't exist, so ${title} can't go inside it.`;
+
+  if (parentIsChats) return "Projects can't go inside Chats.";
+
+  if (parent.archivedAt != null) return `${parent.title} is archived. Unarchive it first.`;
+
+  return undefined;
+};
+
 const FOLDER_SYNC_INTERVAL_MS = 30_000;
+
+type ProjectRowTree = ProjectTree<ProjectStore.ProjectRow & { readonly id: ProjectId }>;
 
 export const make = Effect.gen(function* () {
   const projects = yield* ProjectStore.ProjectStoreV2;
@@ -215,6 +236,55 @@ export const make = Effect.gen(function* () {
   const scope = yield* Effect.scope;
   const projectLocks = yield* KeyedLock.make<ProjectId>();
   const workspaceLocks = yield* KeyedLock.make<string>();
+  // Parent links, archive cascades and deletes read the whole tree, so they change it one at a time.
+  const withTreeLock = (yield* Semaphore.make(1)).withPermits(1);
+
+  const readTree = projects.list().pipe(
+    Effect.map((rows): ProjectRowTree =>
+      buildProjectTree(rows.map((row) => ({ ...row, id: row.projectId }))),
+    ),
+    Effect.mapError((cause) => new ProjectOperationError({ operation: "list-projects", cause })),
+  );
+
+  const chatsRoot = chatsFolderRoot(serverConfig.baseDir, path);
+
+  // The Chats project sits at the chats folder, or where a symlinked chats folder points.
+  const isChats = (workspaceRoot: string) =>
+    fileSystem.realPath(chatsRoot).pipe(
+      Effect.orElseSucceed(() => chatsRoot),
+      Effect.map((real) => [chatsRoot, real].includes(path.resolve(workspaceRoot))),
+    );
+
+  const refuseParent = Effect.fn("ProjectService.refuseParent")(function* (
+    tree: ProjectRowTree,
+    project: Pick<ProjectStore.ProjectRow, "projectId" | "title" | "workspaceRoot">,
+    parentId: ProjectId,
+  ) {
+    const { projectId, title } = project;
+    const invalid = (detail: string) => new ProjectInvalidError({ projectId, detail });
+    const parent = tree.get(parentId);
+
+    if (yield* isChats(project.workspaceRoot)) {
+      return yield* invalid("Chats can't go inside another project.");
+    }
+
+    const rejection = moveRejection(tree, projectId, parentId);
+
+    if (rejection === "self") return yield* invalid(`${title} can't go inside itself.`);
+
+    if (parent !== undefined && rejection === "descendant") {
+      return yield* invalid(`${parent.title} is inside ${title}, so ${title} can't go inside it.`);
+    }
+
+    const refusal = parentRefusal(
+      title,
+      parentId,
+      parent,
+      parent !== undefined && (yield* isChats(parent.workspaceRoot)),
+    );
+
+    if (refusal !== undefined) return yield* invalid(refusal);
+  });
 
   const toProject = (
     row: ProjectStore.ProjectRow,
@@ -233,9 +303,33 @@ export const make = Effect.gen(function* () {
     trackedFolders: row.trackedFolders,
     pinnedAt: row.pinnedAt,
     archivedAt: row.archivedAt,
+    parentProjectId: row.parentProjectId,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
     deletedAt: row.deletedAt,
+  });
+
+  // A sub-project may live inside its parent's folder; it is a project, not one of its repositories.
+  const discoverOwnFolders = Effect.fn("ProjectService.discoverOwnFolders")(function* (
+    projectId: ProjectId,
+    workspaceRoot: string,
+  ) {
+    const [discovered, tree] = yield* Effect.all(
+      [
+        discoverFolders(workspaceRoot).pipe(
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+          Effect.provideService(Path.Path, path),
+        ),
+        readTree,
+      ],
+      { concurrency: "unbounded" },
+    );
+
+    const subProjectRoots = new Set(
+      tree.descendants(projectId).map((row) => path.resolve(row.workspaceRoot)),
+    );
+
+    return discovered.filter((folder) => !subProjectRoots.has(path.resolve(folder.path)));
   });
 
   // Clients read `trackedFolders` off the project, so the stored list is brought back in step
@@ -254,9 +348,7 @@ export const make = Effect.gen(function* () {
     scanningRoots.add(row.workspaceRoot);
     folderSyncDue.set(row.projectId, now + FOLDER_SYNC_INTERVAL_MS);
 
-    const discovered = yield* discoverFolders(row.workspaceRoot).pipe(
-      Effect.provideService(FileSystem.FileSystem, fileSystem),
-      Effect.provideService(Path.Path, path),
+    const discovered = yield* discoverOwnFolders(row.projectId, row.workspaceRoot).pipe(
       Effect.ensuring(Effect.sync(() => scanningRoots.delete(row.workspaceRoot))),
     );
 
@@ -343,10 +435,13 @@ export const make = Effect.gen(function* () {
   });
 
   // A folder may be missing from disk: it shows as missing until it is restored or removed.
-  const withDiscovered = (workspaceRoot: string, added: ReadonlyArray<ProjectTrackedFolder>) =>
-    projectFolders({ workspaceRoot, trackedFolders: added }).pipe(
-      Effect.provideService(FileSystem.FileSystem, fileSystem),
-      Effect.provideService(Path.Path, path),
+  const withDiscovered = (
+    projectId: ProjectId,
+    workspaceRoot: string,
+    added: ReadonlyArray<ProjectTrackedFolder>,
+  ) =>
+    discoverOwnFolders(projectId, workspaceRoot).pipe(
+      Effect.map((discovered) => mergeProjectFolders(discovered, added)),
     );
 
   const normalizeTrackedFolders = Effect.fn("ProjectService.normalizeTrackedFolders")(function* (
@@ -408,7 +503,7 @@ export const make = Effect.gen(function* () {
           ),
         ),
       { discard: true },
-    ).pipe(Effect.andThen(withDiscovered(workspaceRoot, normalized)));
+    ).pipe(Effect.andThen(withDiscovered(projectId, workspaceRoot, normalized)));
   });
 
   // Git for Windows can't trust an index written inside the distro and rereads every file across the
@@ -674,6 +769,116 @@ export const make = Effect.gen(function* () {
           ),
         );
 
+  // The projects a project now sits inside stop listing its folders as repositories they found.
+  const forgetAsFoundFolders = Effect.fn("ProjectService.forgetAsFoundFolders")(function* (
+    projectId: ProjectId,
+    commandId: CommandId,
+  ) {
+    const tree = yield* readTree;
+
+    const roots = new Set(
+      [tree.get(projectId), ...tree.descendants(projectId)].flatMap((row) =>
+        row === undefined ? [] : [path.resolve(row.workspaceRoot)],
+      ),
+    );
+
+    const found = (folder: ProjectTrackedFolder) =>
+      folder.discovered === true && roots.has(path.resolve(folder.path));
+
+    yield* Effect.forEach(
+      tree.ancestors(projectId).filter((ancestor) => ancestor.trackedFolders.some(found)),
+      (ancestor) => {
+        const command = {
+          type: "project.meta.update",
+          commandId: CommandId.make(`${commandId}:folders:${ancestor.projectId}`),
+          projectId: ancestor.projectId,
+        } as const;
+
+        return commit(command, (current) =>
+          Effect.succeed(
+            current?.deletedAt !== null || !current.trackedFolders.some(found)
+              ? null
+              : {
+                  ...command,
+                  trackedFolders: current.trackedFolders.filter((folder) => !found(folder)),
+                },
+          ),
+        );
+      },
+      { discard: true },
+    );
+  });
+
+  // Runs under the tree lock an update that moves or (un)archives a project, carrying an archive
+  // down to its sub-projects at its exact time and an unarchive back to the ones that archive took.
+  const updateInTree = Effect.fn("ProjectService.updateInTree")(function* (
+    input: ProjectUpdateInput,
+    updated: Effect.Effect<void, ProjectServiceError>,
+  ) {
+    const tree = yield* readTree;
+    const project = tree.get(input.projectId);
+
+    if (project === undefined) return yield* updated;
+
+    const parentId =
+      input.parentProjectId === undefined ? project.parentProjectId : input.parentProjectId;
+
+    if (parentId !== null && parentId !== project.parentProjectId) {
+      yield* refuseParent(tree, project, parentId);
+    }
+
+    const parent = parentId === null ? undefined : tree.get(parentId);
+    const unarchiving = input.archived === false && project.archivedAt !== null;
+
+    if (unarchiving && parent !== undefined && parent.archivedAt !== null) {
+      return yield* new ProjectInvalidError({
+        projectId: input.projectId,
+        detail: `Unarchive ${parent.title} first, or move it out.`,
+      });
+    }
+
+    const archiveEach = (
+      descendants: ReadonlyArray<ProjectStore.ProjectRow>,
+      change: { readonly archived: boolean; readonly archivedAt?: string },
+    ) =>
+      Effect.forEach(
+        descendants,
+        (row) =>
+          commit({
+            type: "project.meta.update",
+            commandId: CommandId.make(`${input.commandId}:archive:${row.projectId}`),
+            projectId: row.projectId,
+            ...change,
+          }),
+        { discard: true },
+      );
+
+    const descendants = tree.descendants(input.projectId);
+    // The project first, both ways, so no failure leaves a live sub-project under an archived one.
+    yield* updated;
+
+    if (parentId !== null && parentId !== project.parentProjectId) {
+      yield* forgetAsFoundFolders(input.projectId, input.commandId);
+    }
+
+    // Matched on the time read before the update; pre-order restores each parent before its own.
+    if (unarchiving) {
+      yield* archiveEach(
+        descendants.filter((row) => row.archivedAt === project.archivedAt),
+        { archived: false },
+      );
+    }
+
+    if (input.archived !== true) return;
+    const archivedAt = Option.getOrUndefined(yield* readRow(input.projectId))?.archivedAt;
+
+    if (archivedAt == null) return;
+    yield* archiveEach(
+      descendants.filter((row) => row.archivedAt === null),
+      { archived: true, archivedAt },
+    );
+  });
+
   const create: ProjectService["Service"]["create"] = Effect.fn("ProjectService.create")(
     function* (input) {
       yield* rejectWslSharePath(input.projectId, input.workspaceRoot);
@@ -707,7 +912,11 @@ export const make = Effect.gen(function* () {
 
       if (input.scripts !== undefined) command.scripts = input.scripts;
 
-      yield* commit(
+      const parentId = input.parentProjectId ?? undefined;
+
+      if (parentId !== undefined) command.parentProjectId = parentId;
+
+      const created = commit(
         command,
         undefined,
         saveProjectSettings(input.projectId, {
@@ -715,6 +924,22 @@ export const make = Effect.gen(function* () {
           defaultModelSelection: input.defaultModelSelection,
         }),
       );
+
+      yield* parentId === undefined
+        ? created
+        : withTreeLock(
+            readTree.pipe(
+              Effect.flatMap((tree) =>
+                refuseParent(
+                  tree,
+                  { projectId: input.projectId, title: input.title, workspaceRoot },
+                  parentId,
+                ),
+              ),
+              Effect.andThen(created),
+              Effect.andThen(forgetAsFoundFolders(input.projectId, input.commandId)),
+            ),
+          );
       yield* projectEnrichment.invalidate([workspaceRoot]);
 
       return yield* readCommitted(input.projectId);
@@ -777,9 +1002,11 @@ export const make = Effect.gen(function* () {
 
       if (input.archived !== undefined) command.archived = input.archived;
 
+      if (input.parentProjectId !== undefined) command.parentProjectId = input.parentProjectId;
+
       // Checked against the row under the lock: an update that ran meanwhile may have moved the
       // project's folder or changed what it tracks.
-      yield* commit(
+      const updated = commit(
         command,
         Effect.fnUntraced(function* (current) {
           if (current === undefined || current.deletedAt !== null) return command;
@@ -854,6 +1081,10 @@ export const make = Effect.gen(function* () {
         }),
         saveProjectSettings(input.projectId, input),
       );
+
+      yield* input.parentProjectId === undefined && input.archived === undefined
+        ? updated
+        : withTreeLock(updateInTree(input, updated));
 
       if (workspaceRoot !== previousRoot || input.faviconPath !== undefined) {
         yield* projectEnrichment.invalidate([previousRoot, workspaceRoot]);
@@ -1015,12 +1246,24 @@ export const make = Effect.gen(function* () {
       }
 
       const isFirstDelete = existing.value.deletedAt === null;
+      const deleted = commit({ type: "project.delete", commandId: input.commandId, projectId });
 
-      if (isFirstDelete) {
-        yield* deleteChildThreads(input);
-      }
+      // Held while the threads go too, so no sub-project arrives before the project is deleted.
+      yield* isFirstDelete
+        ? withTreeLock(
+            Effect.gen(function* () {
+              if ((yield* readTree).childrenOf(projectId).length > 0) {
+                return yield* new ProjectInvalidError({
+                  projectId,
+                  detail: `${existing.value.title} has sub-projects. Move or delete them first.`,
+                });
+              }
 
-      yield* commit({ type: "project.delete", commandId: input.commandId, projectId });
+              yield* deleteChildThreads(input);
+              yield* deleted;
+            }),
+          )
+        : deleted;
 
       if (isFirstDelete) {
         yield* clearProjectSettingsOverrides(projectId);

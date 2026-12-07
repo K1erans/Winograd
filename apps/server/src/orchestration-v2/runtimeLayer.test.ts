@@ -11994,6 +11994,82 @@ it.layer(layerScratchPromotionTest)("turning a Chats thread into a project", (it
     }),
   );
 
+  it.effect("turns a chat into a sub-project that keeps the chat's folder", () =>
+    Effect.gen(function* () {
+      const promotion = yield* ThreadWorkspaceService.ThreadWorkspaceService;
+      const projects = yield* ProjectService.ProjectService;
+      const { folder, createThread } = yield* setup("sub");
+      const threadId = yield* createThread("main", folder);
+
+      const college = yield* projects
+        .create({
+          commandId: CommandId.make("promotion-sub-college-create"),
+          projectId: ProjectId.make("promotion-sub-college"),
+          title: "College",
+          workspaceRoot: "/tmp/runtime-layer-promotion-sub-college",
+        })
+        .pipe(Effect.map((project) => project.id));
+
+      const { projectId } = yield* promotion.promote({ threadId, parentProjectId: college });
+      const project = Option.getOrUndefined(yield* projects.getById(projectId));
+
+      assert.deepEqual(
+        { workspaceRoot: project?.workspaceRoot, parentProjectId: project?.parentProjectId },
+        { workspaceRoot: folder, parentProjectId: college },
+      );
+      assert.equal((yield* shellOf(threadId))?.projectId, projectId);
+    }),
+  );
+
+  it.effect("puts an already promoted chat inside the parent a retry names, once", () =>
+    Effect.gen(function* () {
+      const promotion = yield* ThreadWorkspaceService.ThreadWorkspaceService;
+      const projects = yield* ProjectService.ProjectService;
+      const { folder, createThread } = yield* setup("nests");
+      const threadId = yield* createThread("main", folder);
+      const { projectId } = yield* promotion.promote({ threadId });
+
+      const createParent = (title: string) =>
+        projects
+          .create({
+            commandId: CommandId.make(`promotion-nests-${title}-create`),
+            projectId: ProjectId.make(`promotion-nests-${title}`),
+            title,
+            workspaceRoot: `/tmp/runtime-layer-promotion-${title}`,
+          })
+          .pipe(Effect.map((project) => project.id));
+
+      const college = yield* createParent("College");
+      const archived = yield* createParent("Archive");
+      const co520 = yield* createParent("CO520");
+
+      yield* projects.update({
+        commandId: CommandId.make("promotion-nests-archive"),
+        projectId: archived,
+        archived: true,
+      });
+
+      const parentOf = projects
+        .getById(projectId)
+        .pipe(Effect.map((project) => Option.getOrUndefined(project)?.parentProjectId));
+
+      assert.equal(
+        (yield* promotion.promote({ threadId, parentProjectId: archived }).pipe(Effect.flip))
+          .reason,
+        "Archive is archived. Unarchive it first.",
+      );
+      assert.deepEqual(yield* promotion.promote({ threadId, parentProjectId: college }), {
+        projectId,
+      });
+      assert.equal(yield* parentOf, college);
+      // A project that already has a parent keeps it.
+      assert.deepEqual(yield* promotion.promote({ threadId, parentProjectId: co520 }), {
+        projectId,
+      });
+      assert.equal(yield* parentOf, college);
+    }),
+  );
+
   it.effect("refuses a chat whose folder is outside the chats root, in words a user can read", () =>
     Effect.gen(function* () {
       const promotion = yield* ThreadWorkspaceService.ThreadWorkspaceService;

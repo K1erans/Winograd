@@ -25,6 +25,7 @@ export const OrchestrationProjectShell = Schema.Struct({
   // Pinned projects lead project pickers; archived ones leave them. Optional so older servers decode.
   pinnedAt: Schema.optional(Schema.NullOr(IsoDateTime)),
   archivedAt: Schema.optional(Schema.NullOr(IsoDateTime)),
+  parentProjectId: Schema.optional(Schema.NullOr(ProjectId)),
   createdAt: IsoDateTime,
   updatedAt: IsoDateTime,
 });

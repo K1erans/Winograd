@@ -98,6 +98,7 @@ function makeHarness(
               trackedFolders: [],
               pinnedAt: null,
               archivedAt: null,
+              parentProjectId: null,
               createdAt: "2026-06-20T00:00:00.000Z",
               updatedAt: "2026-06-20T00:00:00.000Z",
               deletedAt: null,
