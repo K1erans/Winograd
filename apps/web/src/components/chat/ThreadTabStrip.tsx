@@ -11,14 +11,12 @@ import {
   type ReactNode,
   type WheelEvent as ReactWheelEvent,
   useEffect,
-  useRef,
 } from "react";
 
 import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
 import { useProjects, useVisibleThreadShells } from "../../state/entities";
 import { buildThreadRouteParams } from "../../threadRoutes";
-import { isSettleAdvancing } from "../../settleAndAdvance";
 import {
   rememberSettledThreadTab,
   threadTabAfterClose,
@@ -147,24 +145,9 @@ export function ThreadTabStrip(props: {
     else openTab(next);
   };
 
-  // Null until the shown thread's shell loads, so a cold start on a settled thread is no transition.
-  const shownShell = shellByKey.get(active.key);
-  const shownSettled = shownShell ? shownShell.settledOverride === "settled" : null;
-  const lastShown = useRef<{ readonly key: string; readonly settled: boolean | null } | null>(null);
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- settles arrive from any client or the server; closing their tabs writes localStorage and may navigate
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- settles arrive from any client or the server; closing their tabs writes localStorage
   useEffect(() => {
-    const previous = lastShown.current;
-    lastShown.current = { key: active.key, settled: shownSettled };
-
-    const shownJustSettled =
-      shownSettled === true && previous?.key === active.key && previous.settled === false;
-
-    const remaining = threadTabsAfterSettle(storedKeys, {
-      isSettled,
-      shownKey: active.key,
-      shownJustSettled,
-    });
+    const remaining = threadTabsAfterSettle(storedKeys, { isSettled, shownKey: active.key });
 
     if (remaining !== storedKeys) {
       storedKeys.forEach((key, index) => {
@@ -172,9 +155,7 @@ export function ThreadTabStrip(props: {
       });
       setStoredKeys(remaining);
     }
-
-    if (shownJustSettled && !isSettleAdvancing(active.key)) closeTab(active.key);
-  }, [storedKeys, isSettled, active.key, shownSettled, setStoredKeys, closeTab]);
+  }, [storedKeys, isSettled, active.key, setStoredKeys]);
 
   const closeOnMiddleClick = (key: string) => (event: ReactMouseEvent) => {
     if (event.button !== 1) return;

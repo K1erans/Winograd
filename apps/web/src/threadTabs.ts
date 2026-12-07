@@ -30,17 +30,12 @@ export function threadTabAfterClose(keys: readonly string[], key: string): strin
   return keys[index + 1] ?? keys[index - 1] ?? null;
 }
 
-/** Stored keys after settled threads' tabs close. The shown thread keeps its tab unless it settled while shown. */
+/** Stored keys after settled threads' tabs close. The shown thread keeps its tab until the user leaves it. */
 export function threadTabsAfterSettle(
   keys: readonly string[],
-  input: {
-    readonly isSettled: (key: string) => boolean;
-    readonly shownKey: string | null;
-    readonly shownJustSettled: boolean;
-  },
+  input: { readonly isSettled: (key: string) => boolean; readonly shownKey: string | null },
 ): readonly string[] {
-  const closes = (key: string) =>
-    input.isSettled(key) && (key !== input.shownKey || input.shownJustSettled);
+  const closes = (key: string) => input.isSettled(key) && key !== input.shownKey;
 
   return keys.some(closes) ? keys.filter((key) => !closes(key)) : keys;
 }

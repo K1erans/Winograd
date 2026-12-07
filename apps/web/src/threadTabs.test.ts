@@ -31,29 +31,15 @@ describe("threadTabsAfterSettle", () => {
       threadTabsAfterSettle(["a", "b", "c"], {
         isSettled: settled("b"),
         shownKey: "a",
-        shownJustSettled: false,
       }),
     ).toEqual(["a", "c"]);
   });
 
-  it("keeps a settled thread the user opened on purpose while it is shown", () => {
-    expect(
-      threadTabsAfterSettle(["a", "b"], {
-        isSettled: settled("b"),
-        shownKey: "b",
-        shownJustSettled: false,
-      }),
-    ).toEqual(["a", "b"]);
-  });
+  it("keeps the shown thread's tab while it is settled, and closes it once the user moves off", () => {
+    const keys = ["a", "b"];
 
-  it("closes the shown tab when its thread settles while shown", () => {
-    expect(
-      threadTabsAfterSettle(["a", "b"], {
-        isSettled: settled("b"),
-        shownKey: "b",
-        shownJustSettled: true,
-      }),
-    ).toEqual(["a"]);
+    expect(threadTabsAfterSettle(keys, { isSettled: settled("b"), shownKey: "b" })).toBe(keys);
+    expect(threadTabsAfterSettle(keys, { isSettled: settled("b"), shownKey: "a" })).toEqual(["a"]);
   });
 
   it("returns the same list when nothing settled", () => {
@@ -63,7 +49,6 @@ describe("threadTabsAfterSettle", () => {
       threadTabsAfterSettle(keys, {
         isSettled: settled(),
         shownKey: "draft",
-        shownJustSettled: false,
       }),
     ).toBe(keys);
   });
@@ -72,14 +57,12 @@ describe("threadTabsAfterSettle", () => {
     const closed = threadTabsAfterSettle(["a", "b"], {
       isSettled: settled("b"),
       shownKey: "a",
-      shownJustSettled: false,
     });
 
     expect(
       threadTabsAfterSettle(closed, {
         isSettled: settled(),
         shownKey: "a",
-        shownJustSettled: false,
       }),
     ).toEqual(["a"]);
   });
