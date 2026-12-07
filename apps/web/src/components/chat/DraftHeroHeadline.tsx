@@ -158,7 +158,7 @@ export function DraftHeroHeadline({
   // Pinning from a row keeps rows in place while the picker is open.
   const pickerItems: readonly PickerItem[] = useOrderWhileOpen(
     [
-      ...menuEntries.map(({ group }) => ({ value: group.projectKey, label: group.displayName })),
+      ...menuEntries.map(({ group, label }) => ({ value: group.projectKey, label })),
       { value: ADD_PROJECT_VALUE, label: gt`Add project` },
     ],
     (item) => item.value,

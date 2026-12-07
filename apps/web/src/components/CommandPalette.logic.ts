@@ -402,6 +402,13 @@ export type CommandPaletteMode = "root" | "root-browse" | "submenu" | "submenu-b
 
 export type CommandPaletteProject = Project & { readonly displayName: string };
 
+/** A picker entry becomes a palette project named by its label, so a sub-project shows and searches by its path. */
+export function commandPaletteProjectsFromPickerEntries(
+  entries: ReadonlyArray<{ readonly label: string; readonly targetProject: Project }>,
+): CommandPaletteProject[] {
+  return entries.map(({ label, targetProject }) => ({ ...targetProject, displayName: label }));
+}
+
 export function buildCommandPaletteProjectMetadata(
   input: {
     readonly projects: ReadonlyArray<Pick<Project, "environmentId" | "title" | "workspaceRoot">>;

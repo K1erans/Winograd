@@ -25,16 +25,20 @@ import { ComposerProjectChip } from "./ComposerProjectChip";
 const project = (
   id: string,
   title: string,
-  extra: { isScratch?: true; archivedAt?: string } = {},
-): EnvironmentProject =>
+  extra: { isScratch?: true; archivedAt?: string; parentProjectId?: string } = {},
+): EnvironmentProject => {
+  const { parentProjectId, ...rest } = extra;
+
   // SAFETY: the chip reads only these fields of a project.
-  ({
+  return {
     environmentId: ENV,
     id: ProjectId.make(id),
     title,
     workspaceRoot: `/work/${id}`,
-    ...extra,
-  }) as EnvironmentProject;
+    ...rest,
+    parentProjectId: parentProjectId === undefined ? undefined : ProjectId.make(parentProjectId),
+  } as EnvironmentProject;
+};
 
 it("picks where the first message goes and hides without a real project", async () => {
   const routeKey = "route-chip";
@@ -80,6 +84,71 @@ it("picks where the first message goes and hides without a real project", async 
   await expect
     .element(page.getByText("Sends as a chat, without a project.", { exact: true }))
     .toBeVisible();
+});
+
+it("shows a nested project by its path in the chip, the menu and the tooltip", async () => {
+  const routeKey = "route-chip-nested";
+
+  projects.current = [
+    project("p-college", "College"),
+    project("p-co510", "CO510", { parentProjectId: "p-college" }),
+    project("p-a2", "Assignment 2", { parentProjectId: "p-co510" }),
+    project("p-co520", "CO520", { parentProjectId: "p-college" }),
+    project("p-garden", "Garden"),
+  ];
+
+  appAtomRegistry.set(draftProjectChoiceAtom(routeKey), {
+    kind: "project",
+    projectId: ProjectId.make("p-co510"),
+  });
+
+  await using screen = await render(
+    <AppAtomRegistryProvider>
+      <ComposerProjectChip environmentId={ENV} routeKey={routeKey} />
+    </AppAtomRegistryProvider>,
+  );
+
+  const trigger = screen.getByRole("button", { name: "Project: College / CO510" });
+  await expect.element(trigger).toBeVisible();
+  await expect.element(trigger).toHaveTextContent("College / CO510");
+
+  await userEvent.hover(trigger);
+  await expect.element(page.getByText("Starts in College / CO510.")).toBeVisible();
+
+  await userEvent.click(trigger);
+  await expect
+    .element(screen.getByRole("menuitemradio", { name: "College / CO510 / Assignment 2" }))
+    .toBeVisible();
+  await expect
+    .element(screen.getByRole("menuitemradio", { name: "College / CO520" }))
+    .toBeVisible();
+  await expect.element(screen.getByRole("menuitemradio", { name: "Garden" })).toBeVisible();
+  await expect
+    .element(screen.getByRole("menuitemradio", { name: "College", exact: true }))
+    .toBeVisible();
+});
+
+it("labels a project by its title when it has no parent", async () => {
+  const routeKey = "route-chip-flat";
+
+  projects.current = [project("p-api", "api"), project("p-web", "web")];
+
+  appAtomRegistry.set(draftProjectChoiceAtom(routeKey), {
+    kind: "project",
+    projectId: ProjectId.make("p-web"),
+  });
+
+  await using screen = await render(
+    <AppAtomRegistryProvider>
+      <ComposerProjectChip environmentId={ENV} routeKey={routeKey} />
+    </AppAtomRegistryProvider>,
+  );
+
+  await expect.element(screen.getByRole("button", { name: "Project: web" })).toBeVisible();
+
+  await userEvent.click(screen.getByRole("button", { name: "Project: web" }));
+  await expect.element(screen.getByRole("menuitemradio", { name: "api" })).toBeVisible();
+  await expect.element(screen.getByRole("menuitemradio", { name: "web" })).toBeVisible();
 });
 
 it("renders nothing when the environment has no real project", async () => {

@@ -4,7 +4,11 @@ import { part, plural, useGT } from "gt-react";
 import { memo } from "react";
 
 import { cn } from "~/lib/utils";
-import { SidebarStatusDot, useHiddenThreadsDot } from "./SidebarProjectFolderHeader";
+import {
+  SidebarStatusDot,
+  sidebarTreeIndent,
+  useHiddenThreadsDot,
+} from "./SidebarProjectFolderHeader";
 
 /** A branch line inside a project folder, over the threads that share the branch. */
 export const SidebarBranchHeader = memo(function SidebarBranchHeader(props: {
@@ -15,12 +19,18 @@ export const SidebarBranchHeader = memo(function SidebarBranchHeader(props: {
   threads: readonly EnvironmentThreadShell[];
   hiddenThreads: readonly EnvironmentThreadShell[];
   onToggle: () => void;
+  /** Sub-project levels above the folder holding this branch. */
+  depth?: number;
 }) {
   const gt = useGT();
   const dot = useHiddenThreadsDot(props.hiddenThreads);
 
   return (
-    <li data-testid="sidebar-branch-line" className="list-none">
+    <li
+      data-testid="sidebar-branch-line"
+      className="list-none"
+      style={sidebarTreeIndent(props.depth ?? 0)}
+    >
       <button
         type="button"
         data-sidebar-row={props.rowId}

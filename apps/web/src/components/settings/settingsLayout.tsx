@@ -14,6 +14,7 @@ import {
   usePrimarySettingsAvailable,
 } from "../../hooks/useSettings";
 import { cn } from "../../lib/utils";
+import { sidebarProjectLabel } from "../../sidebarProjectGrouping";
 import { WorkspacePageContainer, type WorkspacePageWidth } from "../WorkspacePageContainer";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
@@ -326,7 +327,7 @@ function projectOverrides(
     return [
       {
         ...entry,
-        label: group.displayName,
+        label: sidebarProjectLabel(group),
         open: () =>
           context.selectScope(
             context.search.machine

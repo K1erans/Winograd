@@ -20,7 +20,7 @@ import {
   type LucideIcon,
   XIcon,
 } from "lucide-react";
-import { type ChangeEvent, useId, useRef, useState } from "react";
+import { type ChangeEvent, type ReactNode, useId, useRef, useState } from "react";
 
 import { requestConfirmDialog } from "../../confirmDialog";
 import { useFormattingLocale } from "../../i18n/I18nProvider";
@@ -74,6 +74,8 @@ export function ProjectContextCard(props: {
   readonly environmentId: EnvironmentId;
   readonly projectId: ProjectId;
   readonly workspaceRoot: string;
+  /** Outermost first; their context is listed read-only below this project's own. */
+  readonly ancestors: ReadonlyArray<{ readonly id: ProjectId; readonly title: string }>;
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -288,41 +290,31 @@ export function ProjectContextCard(props: {
           )
         ) : (
           <ul className="flex flex-col">
-            {entries.map((entry) => {
-              const Icon = CONTEXT_ENTRY_ICONS[entry.kind];
-
-              return (
-                <li
-                  key={entry.name}
-                  className="group flex items-center gap-2 rounded-md px-2 py-1.5 hover:bg-accent/50"
-                >
-                  <Icon className="size-4 shrink-0 text-muted-foreground" />
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-sm">{entry.name}</span>
-                    <span className="block truncate text-xs text-muted-foreground">
-                      {entry.kind === "link"
-                        ? (entry.target ?? gt`Linked folder`)
-                        : entry.sizeBytes === undefined
-                          ? null
-                          : formatAttachmentSize(entry.sizeBytes, messages, locale)}
-                    </span>
-                  </span>
-                  <span className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100">
-                    <Button
-                      variant="ghost"
-                      size="icon-xs"
-                      aria-label={gt`Remove ${{ name: entry.name }}`}
-                      onClick={() => void removeEntry(entry)}
-                    >
-                      <XIcon />
-                    </Button>
-                  </span>
-                </li>
-              );
-            })}
+            {entries.map((entry) => (
+              <ContextEntryRow key={entry.name} entry={entry}>
+                <span className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100">
+                  <Button
+                    variant="ghost"
+                    size="icon-xs"
+                    aria-label={gt`Remove ${{ name: entry.name }}`}
+                    onClick={() => void removeEntry(entry)}
+                  >
+                    <XIcon />
+                  </Button>
+                </span>
+              </ContextEntryRow>
+            ))}
           </ul>
         )}
       </div>
+      {props.ancestors.map((ancestor) => (
+        <InheritedContext
+          key={ancestor.id}
+          environmentId={props.environmentId}
+          projectId={ancestor.id}
+          title={ancestor.title}
+        />
+      ))}
       <p className="border-t px-4 py-2 text-xs text-muted-foreground">
         {gt`Stored on ${{ machine: environment?.label ?? gt`this project's machine` }}`}
       </p>
@@ -569,5 +561,73 @@ function AddGitHubDialog(props: {
         </form>
       </DialogPopup>
     </Dialog>
+  );
+}
+
+/** One entry of a context list; `children` holds its actions. */
+function ContextEntryRow(props: {
+  readonly entry: ProjectContextEntry;
+  readonly children?: ReactNode;
+}) {
+  const gt = useGT();
+  const messages = useMessages();
+  const locale = useFormattingLocale();
+  const { entry } = props;
+  const Icon = CONTEXT_ENTRY_ICONS[entry.kind];
+
+  return (
+    <li className="group flex items-center gap-2 rounded-md px-2 py-1.5 hover:bg-accent/50">
+      <Icon className="size-4 shrink-0 text-muted-foreground" />
+      <span className="min-w-0 flex-1">
+        <span className="block truncate text-sm">{entry.name}</span>
+        <span className="block truncate text-xs text-muted-foreground">
+          {entry.kind === "link"
+            ? (entry.target ?? gt`Linked folder`)
+            : entry.sizeBytes === undefined
+              ? null
+              : formatAttachmentSize(entry.sizeBytes, messages, locale)}
+        </span>
+      </span>
+      {props.children}
+    </li>
+  );
+}
+
+/** An ancestor's context, read-only here: threads in this project can read it too. */
+function InheritedContext(props: {
+  readonly environmentId: EnvironmentId;
+  readonly projectId: ProjectId;
+  readonly title: string;
+}) {
+  const gt = useGT();
+
+  const list = useEnvironmentQuery(
+    projectEnvironment.contextList({
+      environmentId: props.environmentId,
+      input: { projectId: props.projectId },
+    }),
+  );
+
+  const entries = list.data?.entries ?? [];
+
+  if (list.error === null && entries.length === 0) return null;
+
+  return (
+    <div data-testid="project-inherited-context" className="border-t px-2 py-2">
+      <p className="px-2 py-1 text-xs font-medium text-muted-foreground">
+        {gt`Inherited from ${{ project: props.title }}`}
+      </p>
+      {list.error === null ? (
+        <ul className="flex flex-col">
+          {entries.map((entry) => (
+            <ContextEntryRow key={entry.name} entry={entry} />
+          ))}
+        </ul>
+      ) : (
+        <p className="px-2 py-1.5 text-sm text-muted-foreground">
+          <T>Unavailable</T>
+        </p>
+      )}
+    </div>
   );
 }

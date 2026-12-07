@@ -218,6 +218,7 @@ import {
   type CommandPaletteActionItem,
   type CommandPaletteOpenIntent,
   type CommandPaletteProject,
+  commandPaletteProjectsFromPickerEntries,
   type CommandPaletteReturnContext,
   type CommandPaletteSubmenuItem,
   type CommandPaletteView,
@@ -785,10 +786,7 @@ function OpenCommandPaletteDialog(props: {
     preferredProjectRef: contextualProjectRef,
   });
 
-  const pickerProjects = projectPickerEntries.map(({ group, targetProject }) => ({
-    ...targetProject,
-    displayName: group.displayName,
-  }));
+  const pickerProjects = commandPaletteProjectsFromPickerEntries(projectPickerEntries);
 
   const projectGroupByTargetKey = new Map(
     projectPickerEntries.map(({ group, targetProject }) => [
@@ -1702,7 +1700,7 @@ function OpenCommandPaletteDialog(props: {
 
   if (projects.length > 0) {
     const activeProjectTitle =
-      projectPickerEntries.find((entry) => entry.isPreferred)?.group.displayName ??
+      projectPickerEntries.find((entry) => entry.isPreferred)?.label ??
       currentProject?.title ??
       null;
 
@@ -2204,7 +2202,7 @@ function OpenCommandPaletteDialog(props: {
       value: "action:project-pin",
       searchTerms: ["pin", "unpin", "project", "favorite"],
       title: currentProjectGroup.pinned ? gt`Unpin project` : gt`Pin project`,
-      description: currentProjectGroup.displayName,
+      description: currentProjectGroup.pathLabel ?? currentProjectGroup.displayName,
       icon: currentProjectGroup.pinned ? (
         <PinOffIcon className={ITEM_ICON_CLASS} />
       ) : (
@@ -2234,7 +2232,7 @@ function OpenCommandPaletteDialog(props: {
         "t3.json",
       ],
       title: gt`Project settings`,
-      description: contextualProjectGroup.displayName,
+      description: contextualProjectGroup.pathLabel ?? contextualProjectGroup.displayName,
       icon: <FolderIcon className={ITEM_ICON_CLASS} />,
       run: async () => {
         await navigate({

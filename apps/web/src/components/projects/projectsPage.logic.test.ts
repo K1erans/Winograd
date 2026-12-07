@@ -5,6 +5,7 @@ import {
   latestThreadActivity,
   projectCountKey,
   projectDateLabel,
+  projectTreeStats,
   threadCountByProject,
   visibleProjectCards,
 } from "./projectsPage.logic";
@@ -74,5 +75,64 @@ describe("threadCountByProject", () => {
 
     expect(counts.get(projectCountKey({ environmentId, id: ProjectId.make("a") }))).toBe(2);
     expect(counts.get(projectCountKey({ environmentId, id: ProjectId.make("c") }))).toBeUndefined();
+  });
+});
+
+describe("projectTreeStats", () => {
+  const nested = (id: string, title: string, parentProjectId: string | null) => ({
+    ...project(id, title, "2026-10-01T00:00:00.000Z"),
+    parentProjectId: parentProjectId === null ? null : ProjectId.make(parentProjectId),
+  });
+
+  const projects = [
+    nested("college", "College", null),
+    nested("co510", "CO510", "college"),
+    nested("a2", "Assignment 2", "co510"),
+    nested("co520", "CO520", "college"),
+  ];
+
+  const thread = (projectId: string, updatedAt: string) => ({
+    environmentId,
+    projectId: ProjectId.make(projectId),
+    updatedAt,
+  });
+
+  const stats = projectTreeStats(projects, [
+    thread("co510", "2026-11-01T00:00:00.000Z"),
+    thread("a2", "2026-11-05T00:00:00.000Z"),
+    thread("co520", "2026-11-02T00:00:00.000Z"),
+  ]);
+
+  const key = (id: string) => projectCountKey({ environmentId, id: ProjectId.make(id) });
+
+  it("counts a project's threads with its sub-projects' and takes their newest activity", () => {
+    expect(stats.threadCounts.get(key("college"))).toBe(3);
+    expect(stats.threadCounts.get(key("co510"))).toBe(2);
+    expect(stats.threadCounts.get(key("co520"))).toBe(1);
+    expect(stats.activity.get(key("college"))).toBe("2026-11-05T00:00:00.000Z");
+    expect(stats.activity.get(key("co520"))).toBe("2026-11-02T00:00:00.000Z");
+  });
+
+  it("labels sub-projects with their path and leaves top-level ones out", () => {
+    expect(stats.pathLabels.get(key("a2"))).toBe("College / CO510 / Assignment 2");
+    expect(stats.pathLabels.has(key("college"))).toBe(false);
+  });
+
+  it("matches the flat counts when no project has a parent", () => {
+    const flat = [
+      project("a", "A", "2026-10-01T00:00:00.000Z"),
+      project("b", "B", "2026-10-01T00:00:00.000Z"),
+    ];
+
+    const threads = [
+      thread("a", "2026-11-01T00:00:00.000Z"),
+      thread("a", "2026-11-03T00:00:00.000Z"),
+    ];
+
+    const flatStats = projectTreeStats(flat, threads);
+
+    expect(flatStats.threadCounts).toEqual(threadCountByProject(threads));
+    expect(flatStats.activity).toEqual(latestThreadActivity(threads));
+    expect(flatStats.pathLabels.size).toBe(0);
   });
 });

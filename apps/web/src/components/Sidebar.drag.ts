@@ -1,6 +1,13 @@
 import { closestCenter, type CollisionDetection, type Modifier } from "@dnd-kit/core";
 import { verticalListSortingStrategy, type SortingStrategy } from "@dnd-kit/sortable";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
 import { Match } from "effect";
+import {
+  environmentProjectTree,
+  nestTargetConflict,
+  nestTargetRejection,
+  type NestableProject,
+} from "../projectNesting.logic";
 import {
   resolveSidebarDropTarget,
   sidebarListItemId,
@@ -308,4 +315,76 @@ export function createSidebarSortingStrategy(input: {
       ? verticalListSortingStrategy(args)
       : (transforms[args.index] ?? stationary);
   };
+}
+
+type ProjectNestInput = Omit<Parameters<typeof nestTargetRejection>[0], "target">;
+
+/** Where a dragged project can go: other projects in its environment, and the top level. */
+export interface ProjectMoveOptions {
+  readonly project: NestableProject;
+  /** Only a sub-project can move to the top level. */
+  readonly topLevel: boolean;
+  /** Valid new parents; the current parent is left out, as dropping there changes nothing. */
+  readonly parentIds: ReadonlySet<ProjectId>;
+}
+
+/** Chats and projects on servers without nesting stay put. */
+export function canDragProject(input: ProjectNestInput): boolean {
+  return nestTargetRejection({ ...input, target: null }) === null;
+}
+
+export function projectMoveOptions(input: ProjectNestInput): ProjectMoveOptions {
+  const { project } = input;
+  const canMove = canDragProject(input);
+  const tree = environmentProjectTree(input.projects, project);
+
+  // One tree for the whole drag: the project and its subtree are the only structural refusals.
+  const subtree = new Set([project.id, ...tree.descendants(project.id).map(({ id }) => id)]);
+
+  const parentIds = canMove
+    ? input.projects.flatMap((target) =>
+        target.id !== project.parentProjectId &&
+        !subtree.has(target.id) &&
+        nestTargetConflict(project, target, input.scratchWorkspaceRoot) === null
+          ? [target.id]
+          : [],
+      )
+    : [];
+
+  return {
+    project,
+    topLevel: canMove && project.parentProjectId != null,
+    parentIds: new Set(parentIds),
+  };
+}
+
+/** The parent a drop on a project folder sets: the folder's member in the dragged project's environment. */
+export function projectDropParentId(
+  options: ProjectMoveOptions,
+  members: ReadonlyArray<{ readonly environmentId: EnvironmentId; readonly id: ProjectId }>,
+): ProjectId | undefined {
+  return members.find(
+    (member) =>
+      member.environmentId === options.project.environmentId && options.parentIds.has(member.id),
+  )?.id;
+}
+
+/** "Move into…" choices: each valid parent by its path, sorted, narrowed by a search. */
+export function projectMoveChoices(
+  options: ProjectMoveOptions,
+  projects: ReadonlyArray<NestableProject>,
+  query: string,
+) {
+  const tree = environmentProjectTree(projects, options.project);
+  const needle = query.trim().toLocaleLowerCase();
+
+  const parents = [...options.parentIds]
+    .flatMap((id) => {
+      const label = tree.pathLabel(id);
+
+      return label.toLocaleLowerCase().includes(needle) ? [{ id, label }] : [];
+    })
+    .toSorted((left, right) => left.label.localeCompare(right.label));
+
+  return { topLevel: options.topLevel, parents };
 }

@@ -6123,6 +6123,10 @@
   "7ed26b9d8bbcd20a": "Enhörning",
   "55f0ea2207e185b2": "Bläckfisk",
   "cef63eba7dc7839b": "Grodd",
+  "06b344eafebfe8ff": "Det gick inte att flytta projektet",
+  "e09a29a91414c304": "Det gick inte att skapa underprojektet",
+  "d13cfe60eca8e859": ["Skapade ", ["name"], " utan en första commit"],
+  "9415847bb6dca558": [["error"], " Projektet finns i ", ["path"], "."],
   "cac09e9841b2fb51": "Förhandsvisning av planen är inte tillgänglig.",
   "16a8f79402aa42c5": "ChatGPT-inloggningen kunde inte slutföras",
   "c1301f048c3acc87": "Miljön den var avsedd för är inte tillgänglig på den här enheten.",
@@ -7872,6 +7876,9 @@
   "b80b9f86f2172c46": "Alla projekt",
   "7f1ecb85ce32596b": "Det gick inte att kopiera grenen",
   "373e4ba119612e4e": "Det gick inte att kopiera tråd-ID",
+  "fd6ff652d0cefee4": "Nytt underprojekt",
+  "5096eac10ef59da5": "Flytta in i…",
+  "7eb5fbb49280942e": ["Flytta ut från ", ["project"]],
   "98fc8937fe327596": "Trådens titel får inte vara tom",
   "44d341907571bd4f": "Det gick inte att byta namn på tråden",
   "19180f7cff28da58": "Det gick inte att markera tråden som klar",
@@ -8867,8 +8874,6 @@
   "2b0b172fde910204": ["Publicerat till ", ["label"]],
   "0d6e856d1fabda98": "Kunde inte skapa projektet",
   "e1670cb909e66935": ["Skapade ", ["name"]],
-  "d13cfe60eca8e859": ["Skapade ", ["name"], " utan en första commit"],
-  "9415847bb6dca558": [["error"], " Projektet finns i ", ["path"], "."],
   "6d9a543832f6486a": [["error"], " Det visas i sidofältet när den här klienten har kommit ikapp."],
   "dbe56be7b21a12d9": "Winograd kunde inte lägga till projektet.",
   "fb68ae7ea4686b5e": "Anslut den valda miljön och försök igen.",
@@ -10217,6 +10222,8 @@
   "11cf0aaa97a51cdd": "Inget projekt matchade",
   "3dbd41bfc4bae370": "Jev hittade inget projekt för den här chatten. Gör den till ett projekt för att hålla ihop dess filer.",
   "47d6ff1f1ce9259b": "Skapa projekt",
+  "f11cf0f6b07c914a": "Överordnat projekt",
+  "aba9d2a430a66a06": "Översta nivån",
   "8f0642e00e21375f": "Lokal sökväg kopierad",
   "fa0f26ad5ff3153c": "Öppna",
   "732a6d1fcfe899f2": [
@@ -13619,6 +13626,16 @@
   "02256f26e92f2669": "Certifikatets värdnamn matchar inte",
   "2e5bc6ed57b6d15a": "Certifikatet har gått ut eller är inte giltigt än",
   "b876ee71d05a685c": "För många omdirigeringar",
+  "d95855c349d15cb6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " thread"],
+        "other": [["count"], " threads"]
+      }
+    ]
+  ],
   "44c53a536e12d954": "Vissa filer hoppades över",
   "449870456b6e920a": [
     [
@@ -13648,12 +13665,13 @@
     ],
     "…"
   ],
-  "76bd0313839c0c56": "Länkad mapp",
   "a2496553a0d85d3e": ["Lagras på ", ["machine"]],
   "fe615e4e4cbb201e": "det här projektets dator",
   "68eddfe84f594311": "Namnge innehållet",
   "9c3f79ac05723c14": "Skriv eller klistra in innehåll…",
   "52c02bdb93ba3172": "ägare/repo eller URL",
+  "76bd0313839c0c56": "Länkad mapp",
+  "bfd86abaa07e29fa": ["Ärvt från ", ["project"]],
   "e398ffac9e373fe3": "Kontext",
   "2c5c798252f91fdc": "Lägg till",
   "2f5372e5eaa72ba8": "Ladda upp från enheten",
@@ -13672,6 +13690,19 @@
   "7d43d76657b4e5ac": "Klonar repot till projektets kontext på dess dator.",
   "627f26a7ed0fb1d0": "Klonar…",
   "1f11836b94dee327": "Lägg till repo",
+  "298ff7a5cf4e2568": "Inte tillgängligt",
+  "7166a05ada00f2fe": "Ett projekt kan inte ligga i sig självt.",
+  "d0d4218a41e3249a": [["project"], " ligger i ", ["dragged"], "."],
+  "1eb42f2c79a08cb3": "De finns på olika datorer.",
+  "dc8129a915e2dc13": "Chattar kan inte kapslas.",
+  "b44d21841a1d9950": [["project"], " är arkiverat."],
+  "66783c8a2e5f8ea8": ["Det går inte att flytta ", ["dragged"], " in i ", ["project"]],
+  "409c7b64471bf880": ["Släpp för att flytta in i ", ["project"]],
+  "f5f2fb6bb669b6a6": "Projektsökväg",
+  "5a97f084e076a20c": ["Gäller varje tråd i ", ["project"], " och dess underprojekt."],
+  "da17f1ca2cd69337": ["Gäller varje tråd i ", ["project"], "."],
+  "9eda62107551fc6d": "Alla projekt",
+  "fdb267e2534e39fe": "Underprojekt",
   "a471e52012f00986": "Projektinstruktioner",
   "ae2dcc7d3f57c067": "Tänk steg för steg och visa ditt resonemang vid komplexa problem. Använd konkreta exempel.",
   "60e0098ca9b5e6d2": "Ange projektinstruktioner",
@@ -13688,9 +13719,9 @@
   "9271f6464e102e5a": "Starta tråd",
   "777c5e2e5563764d": "Redigera instruktioner",
   "024cc416044eaa70": "Lägg till instruktioner",
-  "9eda62107551fc6d": "Alla projekt",
   "bd26d6f854905e6b": "Projektet hittades inte",
   "b18f95e3ff96cfc8": "Det kan ha tagits bort, eller så är dess dator inte ansluten.",
+  "979d223c9cba8794": "Nytt underprojekt",
   "fcd14f3717170dae": "Lossa",
   "9f20632581a1de90": "Fäst",
   "d4b3fe97dd0501a8": "Instruktioner",
@@ -13700,20 +13731,11 @@
   "f9a30444f90c1ed7": "Arbete",
   "e13708cd17bb5226": "Diskussion",
   "7de6cc7b1fe0d9e6": "Trådar",
+  "3bead0fb240ec778": "Ta med underprojekt",
   "3eb755760d447159": "Inga trådar i det här projektet ännu.",
   "0157cfa6de76d110": "Inga trådar matchar det här filtret.",
   "6bc7d41e095831d3": "Visa alla",
   "a3907d9f1f40a10b": "Sortera projekt",
-  "d95855c349d15cb6": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " thread"],
-        "other": [["count"], " threads"]
-      }
-    ]
-  ],
   "3a16e63273d7d383": "Projekt",
   "003aa9115365f752": "Sortera efter",
   "b134f0b607456aad": "Senaste aktivitet",
@@ -21721,6 +21743,16 @@
   "a294d1740aa48375": "Tryck på kortkommando…",
   "9648647691fbd9e4": "Ändra kortkommando",
   "5d79960ab601b701": "Välj kortkommando",
+  "5d5350e1ba59cda5": ["Skapar ett projekt i en ny mapp i ", ["project"], "."],
+  "894efcba561397e2": [
+    "Placerar ",
+    ["project"],
+    " i ett annat projekt. Mappen ligger kvar där den är."
+  ],
+  "08b6c2cfe79acd94": "Flyttar…",
+  "d9923c1b9b9b32f5": "Flytta",
+  "2c0d725bdf1939b7": "Översta nivån",
+  "fd8f134fa4f820b2": "Inget projekt kan rymma det här.",
   "2a6364ed6d303509": "needs you",
   "172c05a54d0dc308": "misslyckad",
   "1b141f8edda54fc4": "klar",
@@ -21811,6 +21843,8 @@
   "47b0ec14afc8d78e": ", misslyckades",
   "d65c42826207b5ea": ", klar",
   "ed6d7d499e49f776": ", arbetar",
+  "5f78b31df313f6e2": ["Fäll ut ", ["project"]],
+  "d6bfde8400d08134": ["Fäll ihop ", ["project"]],
   "e2d530b6975f1016": "Stäng meddelandet om leverantörsuppdatering",
   "3cef7762c22f5fb1": "Stäng tills leverantörsstatusen ändras",
   "ec7b0cdfbad3781b": "Senaste sökningar",
@@ -21944,6 +21978,7 @@
       }
     ]
   ],
+  "054149fd090a744e": "Flytta till översta nivån",
   "9c3870c2b72d8e9a": "Det gick inte att byta namn på ämnet",
   "03e4fbcef0214307": "Ämnesnamn",
   "77e3955467d2f560": [

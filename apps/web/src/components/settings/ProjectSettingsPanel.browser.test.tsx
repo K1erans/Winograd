@@ -48,7 +48,7 @@ const state = vi.hoisted(() => ({
       (request: {
         environmentId: EnvironmentId;
         input: DeleteProjectInput;
-      }) => Promise<AsyncResult.Success<void>>
+      }) => Promise<AsyncResult.Success<void> | AsyncResult.Failure<void, Error>>
     >(),
   confirm: vi.fn<() => Promise<boolean>>(),
   releaseUploads: vi.fn(),
@@ -398,6 +398,46 @@ describe("project organization", () => {
       [primaryId, true],
       [remoteId, true],
     ]);
+  });
+});
+
+describe("project settings refusals", () => {
+  const expectServerMessageToast = (description: string) =>
+    vi.waitFor(() =>
+      expect(state.toast).toHaveBeenCalledWith(
+        expect.objectContaining({ type: "error", description }),
+      ),
+    );
+
+  it("shows the server's message when unarchiving is refused under an archived parent", async () => {
+    setup();
+    state.projects = state.projects.map((project) => ({
+      ...project,
+      archivedAt: "2026-01-02T00:00:00.000Z",
+    }));
+    state.update.mockResolvedValue(
+      AsyncResult.failure(Cause.fail(new Error("Unarchive College first, or move it out."))),
+    );
+    await using _screen = await mountPanel({ machine: primaryId });
+
+    await userEvent.click(page.getByRole("button", { name: "Unarchive" }));
+
+    await expectServerMessageToast("Unarchive College first, or move it out.");
+  });
+
+  it("shows the server's message when removal is refused while sub-projects exist", async () => {
+    setup();
+    state.delete.mockResolvedValue(
+      AsyncResult.failure(
+        Cause.fail(new Error("College has sub-projects. Move or delete them first.")),
+      ),
+    );
+    await using screen = await mountPanel();
+
+    await userEvent.click(removeCheckout(screen, "/work/primary"));
+
+    await expectServerMessageToast("College has sub-projects. Move or delete them first.");
+    expect(state.releaseUploads).not.toHaveBeenCalled();
   });
 });
 

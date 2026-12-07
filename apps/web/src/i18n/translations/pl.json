@@ -6880,6 +6880,10 @@
   "7ed26b9d8bbcd20a": "Jednorożec",
   "55f0ea2207e185b2": "Ośmiornica",
   "cef63eba7dc7839b": "Sadzonka",
+  "06b344eafebfe8ff": "Nie udało się przenieść projektu",
+  "e09a29a91414c304": "Nie udało się utworzyć podprojektu",
+  "d13cfe60eca8e859": ["Utworzono ", ["name"], " bez pierwszego commita"],
+  "9415847bb6dca558": [["error"], " Projekt znajduje się w ", ["path"], "."],
   "cac09e9841b2fb51": "Podgląd planu jest niedostępny.",
   "16a8f79402aa42c5": "Nie udało się ukończyć logowania do ChatGPT",
   "c1301f048c3acc87": "Środowisko, dla którego było przeznaczone, nie jest dostępne na tym urządzeniu.",
@@ -8702,6 +8706,9 @@
   "b80b9f86f2172c46": "Wszystkie projekty",
   "7f1ecb85ce32596b": "Nie udało się skopiować gałęzi",
   "373e4ba119612e4e": "Nie udało się skopiować identyfikatora wątku",
+  "fd6ff652d0cefee4": "Nowy podprojekt",
+  "5096eac10ef59da5": "Przenieś do…",
+  "7eb5fbb49280942e": ["Wyjmij z ", ["project"]],
   "98fc8937fe327596": "Tytuł wątku nie może być pusty",
   "44d341907571bd4f": "Nie udało się zmienić nazwy wątku",
   "19180f7cff28da58": "Nie udało się dokończyć wątku",
@@ -9853,8 +9860,6 @@
   "2b0b172fde910204": ["Opublikowano na ", ["label"]],
   "0d6e856d1fabda98": "Nie udało się utworzyć projektu",
   "e1670cb909e66935": ["Utworzono ", ["name"]],
-  "d13cfe60eca8e859": ["Utworzono ", ["name"], " bez pierwszego commita"],
-  "9415847bb6dca558": [["error"], " Projekt znajduje się w ", ["path"], "."],
   "6d9a543832f6486a": [
     ["error"],
     " Pojawi się na pasku bocznym, gdy ten klient nadrobi opóźnienie."
@@ -11239,6 +11244,8 @@
   "11cf0aaa97a51cdd": "Żaden projekt nie pasuje",
   "3dbd41bfc4bae370": "Jev nie znalazł projektu dla tego czatu. Zrób z niego projekt, aby pliki były w jednym miejscu.",
   "47d6ff1f1ce9259b": "Utwórz projekt",
+  "f11cf0f6b07c914a": "Projekt nadrzędny",
+  "aba9d2a430a66a06": "Najwyższy poziom",
   "8f0642e00e21375f": "Copied local path",
   "fa0f26ad5ff3153c": "Otwórz",
   "732a6d1fcfe899f2": ["Update Winograd server on ", ["environment"], " to enable Open Locally"],
@@ -14780,6 +14787,16 @@
   "02256f26e92f2669": "Niezgodność nazwy hosta certyfikatu",
   "2e5bc6ed57b6d15a": "Certyfikat wygasł lub nie jest jeszcze ważny",
   "b876ee71d05a685c": "Zbyt dużo przekierowań",
+  "d95855c349d15cb6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " thread"],
+        "other": [["count"], " threads"]
+      }
+    ]
+  ],
   "44c53a536e12d954": "Some files were skipped",
   "449870456b6e920a": [
     [
@@ -14809,12 +14826,13 @@
     ],
     "…"
   ],
-  "76bd0313839c0c56": "Linked folder",
   "a2496553a0d85d3e": ["Stored on ", ["machine"]],
   "fe615e4e4cbb201e": "this project's machine",
   "68eddfe84f594311": "Name your content",
   "9c3f79ac05723c14": "Type or paste in content…",
   "52c02bdb93ba3172": "owner/repository or URL",
+  "76bd0313839c0c56": "Linked folder",
+  "bfd86abaa07e29fa": ["Odziedziczone z ", ["project"]],
   "e398ffac9e373fe3": "Kontekst",
   "2c5c798252f91fdc": "Dodaj",
   "2f5372e5eaa72ba8": "Upload from device",
@@ -14833,6 +14851,19 @@
   "7d43d76657b4e5ac": "Clones the repository into the project's context on its machine.",
   "627f26a7ed0fb1d0": "Cloning…",
   "1f11836b94dee327": "Add repository",
+  "298ff7a5cf4e2568": "Niedostępne",
+  "7166a05ada00f2fe": "Projekt nie może znajdować się w samym sobie.",
+  "d0d4218a41e3249a": [["project"], " znajduje się w ", ["dragged"], "."],
+  "1eb42f2c79a08cb3": "Znajdują się na różnych maszynach.",
+  "dc8129a915e2dc13": "Chats nie można zagnieżdżać.",
+  "b44d21841a1d9950": [["project"], " jest zarchiwizowany."],
+  "66783c8a2e5f8ea8": ["Nie można przenieść ", ["dragged"], " do ", ["project"]],
+  "409c7b64471bf880": ["Upuść, aby przenieść do ", ["project"]],
+  "f5f2fb6bb669b6a6": "Ścieżka projektu",
+  "5a97f084e076a20c": ["Dotyczy każdego wątku w ", ["project"], " i jego podprojektach."],
+  "da17f1ca2cd69337": ["Dotyczy każdego wątku w ", ["project"], "."],
+  "9eda62107551fc6d": "Wszystkie projekty",
+  "fdb267e2534e39fe": "Podprojekty",
   "a471e52012f00986": "Project instructions",
   "ae2dcc7d3f57c067": "Think step by step and show reasoning for complex problems. Use specific examples.",
   "60e0098ca9b5e6d2": "Set project instructions",
@@ -14849,9 +14880,9 @@
   "9271f6464e102e5a": "Start thread",
   "777c5e2e5563764d": "Edit instructions",
   "024cc416044eaa70": "Add instructions",
-  "9eda62107551fc6d": "Wszystkie projekty",
   "bd26d6f854905e6b": "Project not found",
   "b18f95e3ff96cfc8": "It may have been removed, or its machine is not connected.",
+  "979d223c9cba8794": "Nowy podprojekt",
   "fcd14f3717170dae": "Odepnij",
   "9f20632581a1de90": "Przypnij",
   "d4b3fe97dd0501a8": "Instrukcje",
@@ -14861,20 +14892,11 @@
   "f9a30444f90c1ed7": "Work",
   "e13708cd17bb5226": "Discussion",
   "7de6cc7b1fe0d9e6": "Wątki",
+  "3bead0fb240ec778": "Uwzględnij podprojekty",
   "3eb755760d447159": "No threads in this project yet.",
   "0157cfa6de76d110": "No threads match this filter.",
   "6bc7d41e095831d3": "Pokaż wszystkie",
   "a3907d9f1f40a10b": "Sort projects",
-  "d95855c349d15cb6": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " thread"],
-        "other": [["count"], " threads"]
-      }
-    ]
-  ],
   "3a16e63273d7d383": "Projekty",
   "003aa9115365f752": "Sortuj według",
   "b134f0b607456aad": "Recent activity",
@@ -23334,6 +23356,16 @@
   "a294d1740aa48375": "Naciśnij skrót…",
   "9648647691fbd9e4": "Zmień skrót",
   "5d79960ab601b701": "Wybierz skrót",
+  "5d5350e1ba59cda5": ["Tworzy projekt w nowym folderze wewnątrz ", ["project"], "."],
+  "894efcba561397e2": [
+    "Umieszcza ",
+    ["project"],
+    " w innym projekcie. Jego folder zostaje tam, gdzie jest."
+  ],
+  "08b6c2cfe79acd94": "Przenoszenie…",
+  "d9923c1b9b9b32f5": "Przenieś",
+  "2c0d725bdf1939b7": "Najwyższy poziom",
+  "fd8f134fa4f820b2": "Żaden projekt nie może pomieścić tego projektu.",
   "2a6364ed6d303509": "needs you",
   "172c05a54d0dc308": "zakończone niepowodzeniem",
   "1b141f8edda54fc4": "gotowe",
@@ -23471,6 +23503,8 @@
   "47b0ec14afc8d78e": ", niepowodzenie",
   "d65c42826207b5ea": ", gotowe",
   "ed6d7d499e49f776": ", pracuje",
+  "5f78b31df313f6e2": ["Rozwiń ", ["project"]],
+  "d6bfde8400d08134": ["Zwiń ", ["project"]],
   "e2d530b6975f1016": "Ukryj powiadomienie o aktualizacji dostawcy",
   "3cef7762c22f5fb1": "Ukryj do zmiany stanu dostawcy",
   "ec7b0cdfbad3781b": "Ostatnie wyszukiwania",
@@ -23620,6 +23654,7 @@
       }
     ]
   ],
+  "054149fd090a744e": "Przenieś na najwyższy poziom",
   "9c3870c2b72d8e9a": "Failed to rename topic",
   "03e4fbcef0214307": "Topic name",
   "77e3955467d2f560": [

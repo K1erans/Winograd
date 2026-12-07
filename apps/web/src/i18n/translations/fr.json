@@ -6208,6 +6208,10 @@
   "7ed26b9d8bbcd20a": "Licorne",
   "55f0ea2207e185b2": "Pieuvre",
   "cef63eba7dc7839b": "Pousse",
+  "06b344eafebfe8ff": "Impossible de déplacer le projet",
+  "e09a29a91414c304": "Impossible de créer le sous-projet",
+  "d13cfe60eca8e859": [["name"], " créé sans premier commit"],
+  "9415847bb6dca558": [["error"], " Le projet se trouve dans ", ["path"], "."],
   "cac09e9841b2fb51": "Aperçu du plan indisponible.",
   "16a8f79402aa42c5": "La connexion à ChatGPT n’a pas pu aboutir",
   "c1301f048c3acc87": "L’environnement auquel elle était destinée n’est pas disponible sur cet appareil.",
@@ -7996,6 +8000,9 @@
   "b80b9f86f2172c46": "Tous les projets",
   "7f1ecb85ce32596b": "Échec de la copie de la branche",
   "373e4ba119612e4e": "Échec de la copie de l’ID du fil",
+  "fd6ff652d0cefee4": "Nouveau sous-projet",
+  "5096eac10ef59da5": "Déplacer dans…",
+  "7eb5fbb49280942e": ["Sortir de ", ["project"]],
   "98fc8937fe327596": "Le titre du fil ne peut pas être vide",
   "44d341907571bd4f": "Échec du renommage du fil",
   "19180f7cff28da58": "Échec de la clôture du fil",
@@ -8978,8 +8985,6 @@
   "2b0b172fde910204": ["Publié sur ", ["label"]],
   "0d6e856d1fabda98": "Impossible de créer le projet",
   "e1670cb909e66935": [["name"], " créé"],
-  "d13cfe60eca8e859": [["name"], " créé sans premier commit"],
-  "9415847bb6dca558": [["error"], " Le projet se trouve dans ", ["path"], "."],
   "6d9a543832f6486a": [
     ["error"],
     " Il apparaîtra dans la barre latérale une fois ce client synchronisé."
@@ -10352,6 +10357,8 @@
   "11cf0aaa97a51cdd": "Aucun projet ne correspond",
   "3dbd41bfc4bae370": "Jev n'a trouvé aucun projet pour cette discussion. Faites-en un projet pour garder ses fichiers ensemble.",
   "47d6ff1f1ce9259b": "Créer un projet",
+  "f11cf0f6b07c914a": "Projet parent",
+  "aba9d2a430a66a06": "Niveau supérieur",
   "8f0642e00e21375f": "Chemin local copié",
   "fa0f26ad5ff3153c": "Ouvrir",
   "732a6d1fcfe899f2": [
@@ -13772,6 +13779,16 @@
   "02256f26e92f2669": "Le nom d’hôte du certificat ne correspond pas",
   "2e5bc6ed57b6d15a": "Le certificat a expiré ou n’est pas encore valide",
   "b876ee71d05a685c": "Trop de redirections",
+  "d95855c349d15cb6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " thread"],
+        "other": [["count"], " threads"]
+      }
+    ]
+  ],
   "44c53a536e12d954": "Certains fichiers ont été ignorés",
   "449870456b6e920a": [
     [
@@ -13801,12 +13818,13 @@
     ],
     "…"
   ],
-  "76bd0313839c0c56": "Dossier associé",
   "a2496553a0d85d3e": ["Stocké sur ", ["machine"]],
   "fe615e4e4cbb201e": "la machine de ce projet",
   "68eddfe84f594311": "Nommez votre contenu",
   "9c3f79ac05723c14": "Saisissez ou collez du contenu…",
   "52c02bdb93ba3172": "propriétaire/dépôt ou URL",
+  "76bd0313839c0c56": "Dossier associé",
+  "bfd86abaa07e29fa": ["Hérité de ", ["project"]],
   "e398ffac9e373fe3": "Contexte",
   "2c5c798252f91fdc": "Ajouter",
   "2f5372e5eaa72ba8": "Envoyer depuis l’appareil",
@@ -13825,6 +13843,19 @@
   "7d43d76657b4e5ac": "Clone le dépôt dans le contexte du projet, sur sa machine.",
   "627f26a7ed0fb1d0": "Clonage…",
   "1f11836b94dee327": "Ajouter le dépôt",
+  "298ff7a5cf4e2568": "Indisponible",
+  "7166a05ada00f2fe": "Un projet ne peut pas se trouver dans lui-même.",
+  "d0d4218a41e3249a": [["project"], " se trouve dans ", ["dragged"], "."],
+  "1eb42f2c79a08cb3": "Ils se trouvent sur des machines différentes.",
+  "dc8129a915e2dc13": "Les Discussions ne peuvent pas être imbriquées.",
+  "b44d21841a1d9950": [["project"], " est archivé."],
+  "66783c8a2e5f8ea8": ["Impossible de déplacer ", ["dragged"], " dans ", ["project"]],
+  "409c7b64471bf880": ["Déposez pour le déplacer dans ", ["project"]],
+  "f5f2fb6bb669b6a6": "Chemin du projet",
+  "5a97f084e076a20c": ["S’applique à chaque fil de ", ["project"], " et de ses sous-projets."],
+  "da17f1ca2cd69337": ["S’applique à chaque fil de ", ["project"], "."],
+  "9eda62107551fc6d": "Tous les projets",
+  "fdb267e2534e39fe": "Sous-projets",
   "a471e52012f00986": "Instructions du projet",
   "ae2dcc7d3f57c067": "Réfléchissez étape par étape et montrez votre raisonnement pour les problèmes complexes. Utilisez des exemples précis.",
   "60e0098ca9b5e6d2": "Définir les instructions du projet",
@@ -13841,9 +13872,9 @@
   "9271f6464e102e5a": "Démarrer un fil",
   "777c5e2e5563764d": "Modifier les instructions",
   "024cc416044eaa70": "Ajouter des instructions",
-  "9eda62107551fc6d": "Tous les projets",
   "bd26d6f854905e6b": "Projet introuvable",
   "b18f95e3ff96cfc8": "Il a peut-être été supprimé, ou sa machine n’est pas connectée.",
+  "979d223c9cba8794": "Nouveau sous-projet",
   "fcd14f3717170dae": "Désépingler",
   "9f20632581a1de90": "Épingler",
   "d4b3fe97dd0501a8": "Instructions",
@@ -13853,20 +13884,11 @@
   "f9a30444f90c1ed7": "Travail",
   "e13708cd17bb5226": "Discussion",
   "7de6cc7b1fe0d9e6": "Fils",
+  "3bead0fb240ec778": "Inclure les sous-projets",
   "3eb755760d447159": "Aucun fil dans ce projet pour l’instant.",
   "0157cfa6de76d110": "Aucun fil ne correspond à ce filtre.",
   "6bc7d41e095831d3": "Tout afficher",
   "a3907d9f1f40a10b": "Trier les projets",
-  "d95855c349d15cb6": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " thread"],
-        "other": [["count"], " threads"]
-      }
-    ]
-  ],
   "3a16e63273d7d383": "Projets",
   "003aa9115365f752": "Trier par",
   "b134f0b607456aad": "Activité récente",
@@ -21961,6 +21983,20 @@
   "a294d1740aa48375": "Appuyez sur le raccourci…",
   "9648647691fbd9e4": "Changer le raccourci",
   "5d79960ab601b701": "Choisir un raccourci",
+  "5d5350e1ba59cda5": [
+    "Crée un projet dans un nouveau dossier à l’intérieur de ",
+    ["project"],
+    "."
+  ],
+  "894efcba561397e2": [
+    "Place ",
+    ["project"],
+    " dans un autre projet. Son dossier reste où il est."
+  ],
+  "08b6c2cfe79acd94": "Déplacement…",
+  "d9923c1b9b9b32f5": "Déplacer",
+  "2c0d725bdf1939b7": "Niveau supérieur",
+  "fd8f134fa4f820b2": "Aucun projet ne peut contenir celui-ci.",
   "2a6364ed6d303509": "needs you",
   "172c05a54d0dc308": "en échec",
   "1b141f8edda54fc4": "terminée",
@@ -22052,6 +22088,8 @@
   "47b0ec14afc8d78e": ", en échec",
   "d65c42826207b5ea": ", terminé",
   "ed6d7d499e49f776": ", en cours",
+  "5f78b31df313f6e2": ["Développer ", ["project"]],
+  "d6bfde8400d08134": ["Réduire ", ["project"]],
   "e2d530b6975f1016": "Ignorer l’avis de mise à jour du fournisseur",
   "3cef7762c22f5fb1": "Ignorer jusqu’au prochain changement de statut du fournisseur",
   "ec7b0cdfbad3781b": "Recherches récentes",
@@ -22185,6 +22223,7 @@
       }
     ]
   ],
+  "054149fd090a744e": "Déplacer au niveau supérieur",
   "9c3870c2b72d8e9a": "Échec du renommage du sujet",
   "03e4fbcef0214307": "Nom du sujet",
   "77e3955467d2f560": [

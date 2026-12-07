@@ -45,6 +45,7 @@ import * as RpcSession from "../rpc/session.ts";
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
 import { v2Now, v2Projection, v2ThreadId } from "../state/orchestrationV2TestFixtures.ts";
 import {
+  createProject,
   forkSideChat,
   interruptThreadTurn,
   promoteQueuedRun,
@@ -52,6 +53,7 @@ import {
   resumeThreadQueue,
   startThreadTurn,
   type StartThreadTurnInput,
+  updateProject,
 } from "./commands.ts";
 
 type FakeRpcMethods = {
@@ -1111,6 +1113,40 @@ describe("V2 environment commands", () => {
           threadId: v2ThreadId,
         },
       ]);
+    }).pipe(Effect.provide(layerTestRandom)),
+  );
+});
+
+describe("project parent links", () => {
+  it.effect("sends a parent on create and a move, or a move to the top level, on update", () =>
+    Effect.gen(function* () {
+      const projects: ProjectMutation[] = [];
+      const supervisor = yield* makeSupervisor({ commands: [], projects });
+      const college = ProjectId.make("college");
+      const co510 = ProjectId.make("co510");
+
+      yield* Effect.gen(function* () {
+        yield* createProject({
+          commandId: CommandId.make("create-co510"),
+          projectId: co510,
+          title: "CO510",
+          workspaceRoot: "/work/college/co510",
+          parentProjectId: college,
+        });
+        yield* updateProject({
+          commandId: CommandId.make("move-out"),
+          projectId: co510,
+          parentProjectId: null,
+        });
+        yield* updateProject({ commandId: CommandId.make("rename"), projectId: co510, title: "X" });
+      }).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor));
+
+      expect(projects).toMatchObject([
+        { type: "project.create", parentProjectId: college },
+        { type: "project.update", parentProjectId: null },
+        { type: "project.update", title: "X" },
+      ]);
+      expect(projects[2]).not.toHaveProperty("parentProjectId");
     }).pipe(Effect.provide(layerTestRandom)),
   );
 });

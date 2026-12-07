@@ -71,6 +71,7 @@ export interface CreateProjectInput extends CommandMetadata {
   readonly defaultModelSelection?: ModelSelection | null;
   readonly scripts?: ReadonlyArray<ProjectScript>;
   readonly trackedFolders?: ReadonlyArray<ProjectTrackedFolder>;
+  readonly parentProjectId?: ProjectId | null;
 }
 
 export interface UpdateProjectInput extends CommandMetadata {
@@ -90,6 +91,8 @@ export interface UpdateProjectInput extends CommandMetadata {
   readonly untrackFolders?: ReadonlyArray<string>;
   readonly pinned?: boolean;
   readonly archived?: boolean;
+  /** null moves the project to the top level. */
+  readonly parentProjectId?: ProjectId | null;
 }
 
 export interface DeleteProjectInput extends CommandMetadata {
@@ -484,6 +487,7 @@ type ProjectMutation =
       readonly defaultModelSelection?: ModelSelection | null;
       readonly scripts?: ReadonlyArray<ProjectScript>;
       readonly trackedFolders?: ReadonlyArray<ProjectTrackedFolder>;
+      readonly parentProjectId?: ProjectId | null;
     }
   | {
       readonly type: "project.update";
@@ -502,6 +506,7 @@ type ProjectMutation =
       readonly defaultThreadEnvMode?: ThreadEnvMode | null;
       readonly pinned?: boolean;
       readonly archived?: boolean;
+      readonly parentProjectId?: ProjectId | null;
     }
   | {
       readonly type: "project.delete";
@@ -538,6 +543,8 @@ export const createProject = Effect.fn("EnvironmentCommands.createProject")(func
   if (input.scripts !== undefined) mutation.scripts = input.scripts;
 
   if (input.trackedFolders !== undefined) mutation.trackedFolders = input.trackedFolders;
+
+  if (input.parentProjectId !== undefined) mutation.parentProjectId = input.parentProjectId;
 
   return yield* mutateProject(mutation);
 });
@@ -580,6 +587,8 @@ export const updateProject = Effect.fn("EnvironmentCommands.updateProject")(func
   if (input.pinned !== undefined) mutation.pinned = input.pinned;
 
   if (input.archived !== undefined) mutation.archived = input.archived;
+
+  if (input.parentProjectId !== undefined) mutation.parentProjectId = input.parentProjectId;
 
   return yield* mutateProject(mutation);
 });

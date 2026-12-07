@@ -1,8 +1,13 @@
+import { EnvironmentId, ProjectId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 import { type CollisionDetection } from "@dnd-kit/core";
 import type { SortingStrategy } from "@dnd-kit/sortable";
 import {
+  canDragProject,
   createSidebarCollisionDetection,
+  projectDropParentId,
+  projectMoveChoices,
+  projectMoveOptions,
   createSidebarSortingStrategy,
   restrictBelowSidebarLabel,
 } from "./Sidebar.drag";
@@ -14,6 +19,7 @@ import {
   type SidebarListMarker,
   type SidebarSection,
 } from "./Sidebar.logic";
+import type { NestableProject } from "../projectNesting.logic";
 
 const thread = (key: string, section: SidebarSection): SidebarListItem => ({
   kind: "thread",
@@ -377,5 +383,99 @@ describe("lifted card clearance", () => {
   // regression: #10453 the label clamp must not swallow drags that are already below it
   it("preserves pointer movement below the label", () => {
     expect(apply(511, 36, -200).y).toBe(-200);
+  });
+});
+
+describe("project nest targets", () => {
+  const local = EnvironmentId.make("local");
+  const remote = EnvironmentId.make("remote");
+
+  const project = (
+    id: string,
+    parentId: string | null,
+    overrides: Partial<NestableProject> = {},
+  ): NestableProject => ({
+    environmentId: local,
+    id: ProjectId.make(id),
+    title: id,
+    workspaceRoot: `/work/${id}`,
+    parentProjectId: parentId === null ? null : ProjectId.make(parentId),
+    archivedAt: null,
+    ...overrides,
+  });
+
+  // College → CO510 → Assignment 2, plus CO520 under College.
+  const college = project("college", null);
+  const co510 = project("co510", "college");
+  const assignment2 = project("assignment2", "co510");
+  const co520 = project("co520", "college");
+  const solo = project("solo", null);
+  const chats = project("chats", null, { isScratch: true });
+  const archived = project("old", null, { archivedAt: "2026-01-01T00:00:00.000Z" });
+  const elsewhere = project("remote-solo", null, { environmentId: remote });
+  const projects = [college, co510, assignment2, co520, solo, chats, archived, elsewhere];
+
+  const options = (moving: NestableProject, nestingSupported = true) =>
+    projectMoveOptions({ project: moving, projects, nestingSupported, scratchWorkspaceRoot: null });
+
+  const summarize = (moving: NestableProject, nestingSupported = true) => {
+    const result = options(moving, nestingSupported);
+
+    return { topLevel: result.topLevel, parents: [...result.parentIds].toSorted() };
+  };
+
+  it("offers a sub-project every valid new parent and the top level", () => {
+    expect(summarize(co510)).toEqual({ topLevel: true, parents: ["co520", "solo"] });
+  });
+
+  it("never offers a project's own subtree, so College cannot go into Assignment 2", () => {
+    expect(summarize(college)).toEqual({ topLevel: false, parents: ["solo"] });
+  });
+
+  it("keeps Chats out of the tree: not draggable, never a target", () => {
+    const input = { projects, nestingSupported: true, scratchWorkspaceRoot: null };
+
+    expect(canDragProject({ ...input, project: chats })).toBe(false);
+    expect(canDragProject({ ...input, project: co510 })).toBe(true);
+    expect(summarize(chats)).toEqual({ topLevel: false, parents: [] });
+    expect(summarize(solo).parents).not.toContain("chats");
+  });
+
+  it("offers nothing on an environment without nesting", () => {
+    expect(summarize(co510, false)).toEqual({ topLevel: false, parents: [] });
+    expect(
+      canDragProject({
+        project: co510,
+        projects,
+        nestingSupported: false,
+        scratchWorkspaceRoot: null,
+      }),
+    ).toBe(false);
+  });
+
+  it("lists choices by path, filtered by the search, with the top level for a sub-project", () => {
+    const choices = (moving: NestableProject, query: string) =>
+      projectMoveChoices(options(moving), projects, query);
+
+    expect(choices(co510, "")).toEqual({
+      topLevel: true,
+      parents: [
+        { id: co520.id, label: "college / co520" },
+        { id: solo.id, label: "solo" },
+      ],
+    });
+    expect(choices(co510, " CO5 ").parents.map((choice) => choice.id)).toEqual([co520.id]);
+    expect(choices(college, "")).toEqual({
+      topLevel: false,
+      parents: [{ id: solo.id, label: "solo" }],
+    });
+  });
+
+  it("drops onto the target group's member in the dragged project's environment", () => {
+    const merged = [elsewhere, co520];
+
+    expect(projectDropParentId(options(co510), merged)).toBe(co520.id);
+    expect(projectDropParentId(options(co510), [assignment2])).toBeUndefined();
+    expect(projectDropParentId(options(co510), [elsewhere])).toBeUndefined();
   });
 });

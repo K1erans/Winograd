@@ -1,4 +1,5 @@
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import { buildProjectTree } from "@t3tools/shared/projectTree";
 
 export type ProjectsSort = "activity" | "name" | "created";
 
@@ -6,6 +7,7 @@ export interface ProjectCardSource {
   readonly environmentId: EnvironmentId;
   readonly id: ProjectId;
   readonly title: string;
+  readonly parentProjectId?: ProjectId | null | undefined;
   readonly createdAt: string;
   readonly updatedAt: string;
   readonly archivedAt?: string | null | undefined;
@@ -52,6 +54,53 @@ export function threadCountByProject(
 
 export const projectCountKey = (project: Pick<ProjectCardSource, "environmentId" | "id">) =>
   projectKey(project.environmentId, project.id);
+
+/**
+ * Thread counts and newest activity over each project and its live sub-projects, keyed like
+ * `latestThreadActivity`, plus the path of every project that has a parent.
+ */
+export function projectTreeStats(
+  projects: ReadonlyArray<ProjectCardSource>,
+  threads: ReadonlyArray<ThreadActivitySource>,
+) {
+  const ownActivity = latestThreadActivity(threads);
+  const ownCounts = threadCountByProject(threads);
+  const activity = new Map<string, string>();
+  const threadCounts = new Map<string, number>();
+  const pathLabels = new Map<string, string>();
+
+  for (const environmentId of new Set(projects.map((project) => project.environmentId))) {
+    const members = projects.filter((project) => project.environmentId === environmentId);
+    const tree = buildProjectTree(members);
+
+    for (const project of members) {
+      const key = projectCountKey(project);
+
+      const subtree = [
+        project,
+        ...tree.descendants(project.id).filter((descendant) => descendant.archivedAt == null),
+      ];
+
+      if (tree.depth(project.id) > 0) pathLabels.set(key, tree.pathLabel(project.id));
+
+      for (const member of subtree) {
+        const memberKey = projectCountKey(member);
+        const latest = ownActivity.get(memberKey);
+        const current = activity.get(key);
+
+        if (latest !== undefined && (current === undefined || latest > current)) {
+          activity.set(key, latest);
+        }
+
+        const count = ownCounts.get(memberKey);
+
+        if (count !== undefined) threadCounts.set(key, (threadCounts.get(key) ?? 0) + count);
+      }
+    }
+  }
+
+  return { activity, threadCounts, pathLabels };
+}
 
 function projectLastActivity(
   project: ProjectCardSource,

@@ -370,6 +370,24 @@ export function resolveProjectExpanded(
   return projectExpandedById[LEGACY_PROJECT_EXPANSION_DEFAULT_KEY] ?? true;
 }
 
+const projectFolderExpansionKey = (projectKey: string) => `project-folder:${projectKey}`;
+
+/** A sidebar project folder with sub-projects starts open; the legacy fold default does not apply. */
+export function isProjectFolderExpanded(
+  projectExpandedById: Readonly<Record<string, boolean>>,
+  projectKey: string,
+): boolean {
+  return projectExpandedById[projectFolderExpansionKey(projectKey)] ?? true;
+}
+
+export function toggleProjectFolderExpanded(state: UiState, projectKey: string): UiState {
+  return setProjectExpanded(
+    state,
+    projectFolderExpansionKey(projectKey),
+    !isProjectFolderExpanded(state.projectExpandedById, projectKey),
+  );
+}
+
 function setProjectExpanded(
   state: UiState,
   projectIds: string | readonly string[],
@@ -453,6 +471,7 @@ interface UiStateStore extends UiState {
   setSidebarProjectScopeKeys: (projectKeys: readonly string[]) => void;
   setPullRequestMergeMethod: (method: PullRequestMergeMethod) => void;
   setProjectExpanded: (projectIds: string | readonly string[], expanded: boolean) => void;
+  toggleProjectFolderExpanded: (projectKey: string) => void;
   reorderProjects: (
     currentProjectOrder: readonly string[],
     draggedProjectIds: readonly string[],
@@ -475,6 +494,8 @@ export const useUiStateStore = create<UiStateStore>((set) => ({
   setPullRequestMergeMethod: (method) => set((state) => setPullRequestMergeMethod(state, method)),
   setProjectExpanded: (projectIds, expanded) =>
     set((state) => setProjectExpanded(state, projectIds, expanded)),
+  toggleProjectFolderExpanded: (projectKey) =>
+    set((state) => toggleProjectFolderExpanded(state, projectKey)),
   reorderProjects: (currentProjectOrder, draggedProjectIds, targetProjectIds) =>
     set((state) =>
       reorderProjects(state, currentProjectOrder, draggedProjectIds, targetProjectIds),

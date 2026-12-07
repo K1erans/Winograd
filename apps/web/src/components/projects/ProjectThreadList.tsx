@@ -11,33 +11,57 @@ import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
 import { Schema } from "effect";
 import { T, useGT, useMessages } from "gt-react";
 import { MessageSquareIcon } from "lucide-react";
+import { useId } from "react";
 
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { formatRelativeTimeLabel } from "../../timestampFormat";
 import { Button } from "../ui/button";
+import { Label } from "../ui/label";
+import { Switch } from "../ui/switch";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
-import { useProjectThreadKindFilter } from "./projectThreadKindFilter";
+import { projectThreadRows } from "./projectFamily.logic";
+import {
+  useProjectIncludeSubProjects,
+  useProjectThreadKindFilter,
+} from "./projectThreadKindFilter";
 import { ThreadKindIcon } from "./ThreadKindIcon";
 
 const isKindFilter = Schema.is(ProjectThreadKindFilter);
 
+const NO_SUB_PROJECTS: ReadonlyMap<ProjectId, string> = new Map();
+
+/** `threads` may include sub-projects' threads; `subProjectPaths` tags them and drives the toggle. */
 export function ProjectThreadList(props: {
   readonly environmentId: EnvironmentId;
   readonly projectId: ProjectId;
   readonly threads: ReadonlyArray<EnvironmentThreadShell>;
+  readonly subProjectPaths?: ReadonlyMap<ProjectId, string>;
   readonly isChat: boolean;
   readonly nowMs: number;
 }) {
   const gt = useGT();
   const messages = useMessages();
+  const includeSwitchId = useId();
   const [filter, setFilter] = useProjectThreadKindFilter(props.environmentId, props.projectId);
 
+  const [includeSubProjects, setIncludeSubProjects] = useProjectIncludeSubProjects(
+    props.environmentId,
+    props.projectId,
+  );
+
+  const subProjectPaths = props.subProjectPaths ?? NO_SUB_PROJECTS;
+  const hasSubProjects = subProjectPaths.size > 0;
   const activeFilter = props.isChat ? DEFAULT_PROJECT_THREAD_KIND_FILTER : filter;
 
-  const rows = props.threads.flatMap((thread) => {
-    const kind = threadKind({ hasChangedFiles: thread.hasChangedFiles, isChat: props.isChat });
+  const scoped = projectThreadRows(props.threads, {
+    subProjectPaths,
+    includeSubProjects,
+  });
 
-    return threadMatchesKindFilter(kind, activeFilter) ? [{ thread, kind }] : [];
+  const rows = scoped.flatMap((row) => {
+    const kind = threadKind({ hasChangedFiles: row.thread.hasChangedFiles, isChat: props.isChat });
+
+    return threadMatchesKindFilter(kind, activeFilter) ? [{ ...row, kind }] : [];
   });
 
   return (
@@ -47,29 +71,41 @@ export function ProjectThreadList(props: {
           <T>Threads</T>
         </h2>
         {props.threads.length > 0 && !props.isChat ? (
-          <ToggleGroup
-            aria-label={gt`Filter threads by kind`}
-            className="shrink-0"
-            value={[filter]}
-            onValueChange={(value) => {
-              const next = value[0];
+          <div className="flex shrink-0 items-center gap-3">
+            {hasSubProjects ? (
+              <Label htmlFor={includeSwitchId}>
+                <Switch
+                  id={includeSwitchId}
+                  size="sm"
+                  checked={includeSubProjects}
+                  onCheckedChange={(checked) => setIncludeSubProjects(checked)}
+                />
+                <T>Include sub-projects</T>
+              </Label>
+            ) : null}
+            <ToggleGroup
+              aria-label={gt`Filter threads by kind`}
+              value={[filter]}
+              onValueChange={(value) => {
+                const next = value[0];
 
-              if (isKindFilter(next)) setFilter(next);
-            }}
-          >
-            <Toggle value="all">
-              {gt({ context: "project threads filter, every kind" })`All`}
-            </Toggle>
-            <Toggle value="work">
-              {gt({ context: "project threads filter, threads that changed files" })`Work`}
-            </Toggle>
-            <Toggle value="discussion">
-              {gt({ context: "project threads filter, threads without changes" })`Discussion`}
-            </Toggle>
-          </ToggleGroup>
+                if (isKindFilter(next)) setFilter(next);
+              }}
+            >
+              <Toggle value="all">
+                {gt({ context: "project threads filter, every kind" })`All`}
+              </Toggle>
+              <Toggle value="work">
+                {gt({ context: "project threads filter, threads that changed files" })`Work`}
+              </Toggle>
+              <Toggle value="discussion">
+                {gt({ context: "project threads filter, threads without changes" })`Discussion`}
+              </Toggle>
+            </ToggleGroup>
+          </div>
         ) : null}
       </div>
-      {props.threads.length === 0 ? (
+      {scoped.length === 0 ? (
         <p className="px-1 text-sm text-muted-foreground">
           <T>No threads in this project yet.</T>
         </p>
@@ -84,7 +120,7 @@ export function ProjectThreadList(props: {
         </div>
       ) : (
         <ul className="flex flex-col divide-y rounded-xl border">
-          {rows.map(({ thread, kind }) => (
+          {rows.map(({ thread, kind, path }) => (
             <li key={thread.id}>
               <Link
                 to="/$environmentId/$threadId"
@@ -99,6 +135,14 @@ export function ProjectThreadList(props: {
                 <span className="min-w-0 flex-1 truncate text-sm">
                   {thread.title || gt`Untitled thread`}
                 </span>
+                {path === null ? null : (
+                  <span
+                    data-testid="project-thread-path"
+                    className="max-w-48 shrink truncate text-xs text-muted-foreground"
+                  >
+                    {path}
+                  </span>
+                )}
                 <span className="shrink-0 text-xs text-muted-foreground">
                   {formatRelativeTimeLabel(thread.updatedAt, props.nowMs, messages)}
                 </span>

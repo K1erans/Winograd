@@ -9,6 +9,8 @@ import {
   type PersistedUiState,
   persistState,
   reorderProjects,
+  isProjectFolderExpanded,
+  toggleProjectFolderExpanded,
   type UiState,
 } from "./uiStateStore";
 
@@ -139,6 +141,29 @@ describe("uiStateStore persistence", () => {
 
   afterEach(() => {
     vi.unstubAllGlobals();
+  });
+
+  it("remembers a collapsed project folder across a reload, and folders start open", () => {
+    const college = "local:/college";
+    // A legacy "collapse everything" default must not fold project folders.
+    const initial = parsePersistedState({ expandedProjectCwds: ["/elsewhere"] });
+
+    expect(isProjectFolderExpanded(initial.projectExpandedById, college)).toBe(true);
+
+    const collapsed = toggleProjectFolderExpanded(initial, college);
+    expect(isProjectFolderExpanded(collapsed.projectExpandedById, college)).toBe(false);
+    expect(isProjectFolderExpanded(collapsed.projectExpandedById, "local:/co520")).toBe(true);
+
+    persistState(collapsed);
+
+    const reloaded = parsePersistedState(
+      JSON.parse(localStorageStub.getItem(PERSISTED_STATE_KEY) ?? "{}"),
+    );
+
+    expect(isProjectFolderExpanded(reloaded.projectExpandedById, college)).toBe(false);
+
+    const reopened = toggleProjectFolderExpanded(reloaded, college);
+    expect(isProjectFolderExpanded(reopened.projectExpandedById, college)).toBe(true);
   });
 
   it("persists raw UI preferences including thread visit markers", () => {

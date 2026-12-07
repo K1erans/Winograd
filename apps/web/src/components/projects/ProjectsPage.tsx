@@ -1,15 +1,6 @@
-import { useNavigate } from "@tanstack/react-router";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
-import { T, part, plural, useGT, useLocale } from "gt-react";
-import {
-  ArrowUpDownIcon,
-  Clock3Icon,
-  FolderIcon,
-  MessagesSquareIcon,
-  MonitorIcon,
-  PlusIcon,
-  SearchIcon,
-} from "lucide-react";
+import { T, useGT } from "gt-react";
+import { ArrowUpDownIcon, FolderIcon, PlusIcon, SearchIcon } from "lucide-react";
 import { useState } from "react";
 
 import { openCommandPalette } from "../../commandPaletteBus";
@@ -17,7 +8,6 @@ import { isElectron } from "../../env";
 import { useScratchProject } from "../../hooks/useScratchProject";
 import { useEnvironments } from "../../state/environments";
 import { useProjects, useThreadShells } from "../../state/entities";
-import { ProjectFavicon } from "../ProjectFavicon";
 import { Button } from "../ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "../ui/empty";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
@@ -34,19 +24,16 @@ import { SidebarInset } from "../ui/sidebar";
 import { WorkspaceFrame } from "../WorkspaceFrame";
 import { WorkspacePageContainer } from "../WorkspacePageContainer";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
+import { ProjectCard } from "./ProjectCard";
 import {
-  latestThreadActivity,
   projectCountKey,
-  projectDateLabel,
   type ProjectsSort,
-  threadCountByProject,
+  projectTreeStats,
   visibleProjectCards,
 } from "./projectsPage.logic";
 
 export function ProjectsPage() {
   const gt = useGT();
-  const locale = useLocale();
-  const navigate = useNavigate();
   const projects = useProjects();
   const threads = useThreadShells();
   const { environments } = useEnvironments();
@@ -54,15 +41,15 @@ export function ProjectsPage() {
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<ProjectsSort>("activity");
 
+  const stats = projectTreeStats(projects, threads);
+
   const cards = visibleProjectCards(projects, {
     query,
     sort,
-    activity: latestThreadActivity(threads),
+    activity: stats.activity,
     isHidden: (project) =>
       isScratchProject(project, scratchWorkspaceRootFor(project.environmentId)),
   });
-
-  const threadCounts = threadCountByProject(threads);
 
   // The same project can be open on several machines; the machine name tells those cards apart.
   const showMachine = new Set(projects.map((project) => project.environmentId)).size > 1;
@@ -163,61 +150,17 @@ export function ProjectsPage() {
               ) : (
                 <ul className="grid gap-3 sm:grid-cols-2">
                   {cards.map(({ project, lastActivity }) => {
-                    const machine = showMachine ? machineLabel(project.environmentId) : null;
-                    const threadCount = threadCounts.get(projectCountKey(project)) ?? 0;
+                    const key = projectCountKey(project);
 
                     return (
                       <li key={`${project.environmentId}:${project.id}`}>
-                        <button
-                          type="button"
-                          data-testid="projects-page-card"
-                          className="flex size-full cursor-pointer flex-col rounded-xl border bg-card text-start text-card-foreground shadow-xs/5 outline-none transition-colors hover:border-foreground/20 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
-                          onClick={() =>
-                            void navigate({
-                              to: "/projects/$environmentId/$projectId",
-                              params: {
-                                environmentId: project.environmentId,
-                                projectId: project.id,
-                              },
-                            })
-                          }
-                        >
-                          <span className="flex min-w-0 items-start gap-3 p-4">
-                            <span className="grid size-9 shrink-0 place-items-center rounded-lg border bg-background">
-                              <ProjectFavicon project={project} className="size-4" />
-                            </span>
-                            <span className="flex min-w-0 flex-1 flex-col gap-1">
-                              <span className="truncate text-sm font-semibold">
-                                {project.title}
-                              </span>
-                              <span className="truncate text-sm text-muted-foreground">
-                                {project.workspaceRoot}
-                              </span>
-                            </span>
-                          </span>
-                          <span className="mt-auto flex min-w-0 items-center gap-3 border-t px-4 py-2.5 text-xs text-muted-foreground">
-                            <span className="flex shrink-0 items-center gap-1.5">
-                              <MessagesSquareIcon aria-hidden className="size-3.5" />
-                              {gt`${plural(
-                                { count: threadCount },
-                                {
-                                  one: part`${{ count: threadCount }} thread`,
-                                  other: part`${{ count: threadCount }} threads`,
-                                },
-                              )}`}
-                            </span>
-                            <span className="flex shrink-0 items-center gap-1.5">
-                              <Clock3Icon aria-hidden className="size-3.5" />
-                              {projectDateLabel(lastActivity, locale)}
-                            </span>
-                            {machine ? (
-                              <span className="flex min-w-0 items-center gap-1.5">
-                                <MonitorIcon aria-hidden className="size-3.5 shrink-0" />
-                                <span className="truncate">{machine}</span>
-                              </span>
-                            ) : null}
-                          </span>
-                        </button>
+                        <ProjectCard
+                          project={project}
+                          label={stats.pathLabels.get(key) ?? project.title}
+                          threadCount={stats.threadCounts.get(key) ?? 0}
+                          lastActivity={lastActivity}
+                          machine={showMachine ? machineLabel(project.environmentId) : null}
+                        />
                       </li>
                     );
                   })}

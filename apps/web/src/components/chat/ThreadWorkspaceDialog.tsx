@@ -3,6 +3,7 @@ import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { ProjectId, ScopedThreadRef } from "@t3tools/contracts";
+import { buildProjectTree } from "@t3tools/shared/projectTree";
 import * as Predicate from "effect/Predicate";
 import { T, useGT } from "gt-react";
 import { FolderXIcon } from "lucide-react";
@@ -105,9 +106,15 @@ function ThreadWorkspaceDialog({ request }: { readonly request: ThreadWorkspaceD
   const shell = useThreadShell(thread);
   const current = useProject(shell ? scopeProjectRef(thread.environmentId, shell.projectId) : null);
 
-  const projects = useProjects().filter(
+  const environmentProjects = useProjects().filter(
+    (project) => project.environmentId === thread.environmentId,
+  );
+
+  // A parent that cannot be picked (archived) still names its children's path.
+  const tree = buildProjectTree(environmentProjects);
+
+  const projects = environmentProjects.filter(
     (project) =>
-      project.environmentId === thread.environmentId &&
       !project.archivedAt &&
       !project.isScratch &&
       (project.id !== shell?.projectId || shell.worktreePath !== null),
@@ -207,7 +214,9 @@ function ThreadWorkspaceDialog({ request }: { readonly request: ThreadWorkspaceD
                   >
                     <Radio value={project.id} />
                     <span className="min-w-0">
-                      <span className="block text-sm font-medium">{project.title}</span>
+                      <span className="block text-sm font-medium">
+                        {tree.pathLabel(project.id)}
+                      </span>
                       <span className="block break-all font-mono text-xs text-muted-foreground">
                         {project.workspaceRoot}
                       </span>

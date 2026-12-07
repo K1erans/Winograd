@@ -163,6 +163,7 @@ import { useThreadHasUnsentDraft } from "../../composerDraftStore";
 import { ThreadDetailsIssueRows } from "../chat/ThreadDetailsIssueRows";
 import { IssueGlyph, issueStatePresentation } from "../issue/issuePresentation";
 import { useThreadIntentPrefetch } from "./useThreadIntentPrefetch";
+import { sidebarTreeIndent } from "./SidebarProjectFolderHeader";
 
 // The fields thread rows show. Provider status pushes refresh `checkedAt`,
 // status and auth on every provider; leaving those out keeps each
@@ -716,6 +717,8 @@ type SidebarThreadRowProps = {
   variant: "card" | "slim" | "folder" | "folder-multiline";
   /** A row under a branch line, one step further in. */
   nested?: boolean | undefined;
+  /** How many sub-project levels deep the folder holding this row sits; indents the row. */
+  treeDepth?: number | undefined;
   layout: SidebarRowLayout;
   navigationParent?: string | undefined;
   variantAction: SidebarSweepAction;
@@ -1290,6 +1293,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   );
 
   const sortable = props.sortable;
+  const treeIndent = sidebarTreeIndent(props.treeDepth ?? 0);
 
   const sortableRootProps = sortable
     ? {
@@ -1303,10 +1307,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             !sortable.isDragging && sortable.transform?.scaleY === 0
               ? ("hidden" as const)
               : undefined,
+          ...treeIndent,
         },
         ...sortable.listeners,
       }
-    : { style: undefined };
+    : { style: treeIndent };
 
   const destinationVerb = sortable?.isDragging
     ? props.dropVerb

@@ -4,6 +4,10 @@ import {
   resolveThreadConnectionStatus,
   resolveThreadWorkingStartedAt,
 } from "@t3tools/client-runtime/state/models";
+import {
+  buildProjectGroupTree,
+  type ProjectGroupTreeNode,
+} from "@t3tools/client-runtime/state/project-grouping";
 import { isShownUnderParent } from "@t3tools/client-runtime/state/threads";
 import {
   filterVisibleThreadListThreads,
@@ -625,6 +629,7 @@ type ScopedSidebarThread = ThreadSortInput & {
 
 type LogicalSidebarProject = SidebarProject & {
   projectKey: string;
+  parentProjectKey?: string | undefined;
   memberProjectRefs: readonly {
     environmentId: string;
     projectId: string;
@@ -1032,6 +1037,181 @@ export function groupSidebarThreadsByProject<
   return folders.filter((folder) => folder.threads.length > 0 || keepEmpty(folder.group));
 }
 
+interface SidebarFolderNode<TGroup, TThread> {
+  readonly group: TGroup;
+  /** The top-level folder this one sits under; itself at the top level. */
+  readonly root: TGroup;
+  readonly parentKey: string | null;
+  readonly depth: number;
+  readonly hasChildren: boolean;
+  /** Always true without sub-projects: only a parent folds. */
+  readonly expanded: boolean;
+  readonly threads: TThread[];
+  /** What a folded parent keeps out of sight, its sub-projects' threads included. */
+  readonly hiddenThreads: readonly TThread[];
+}
+
+/**
+ * Lays folders out as a tree: a parent, its own threads, then its sub-projects, siblings in input
+ * order. A folder is listed while it has threads, `keepEmpty` keeps it, or a descendant is listed.
+ * A folded parent hides its threads and subtree, all but the threads `keepWhenFolded` keeps and
+ * the folders above them.
+ */
+export function foldSidebarProjectTree<TGroup, TThread>(input: {
+  readonly describe: (group: TGroup) => ProjectGroupTreeNode;
+  readonly folders: ReadonlyArray<{ readonly group: TGroup; readonly threads: readonly TThread[] }>;
+  readonly keepEmpty: (group: TGroup) => boolean;
+  readonly isExpanded: (projectKey: string) => boolean;
+  readonly keepWhenFolded: (thread: TThread) => boolean;
+}): SidebarFolderNode<TGroup, TThread>[] {
+  const keyOf = (folder: { readonly group: TGroup }) => input.describe(folder.group).key;
+  const tree = buildProjectGroupTree(input.folders, (folder) => input.describe(folder.group));
+
+  const parentKeyOf = (key: string) => {
+    const parent = tree.parentOf(key);
+
+    return parent === undefined ? null : keyOf(parent);
+  };
+
+  // Descendants follow their parent in `ordered`, so one backward pass settles every subtree.
+  const listed = new Set<string>();
+  const hasListedChild = new Set<string>();
+  const keepsFoldedThread = new Set<string>();
+
+  for (const { group: folder } of tree.ordered.toReversed()) {
+    const key = keyOf(folder);
+    const parentKey = parentKeyOf(key);
+
+    if (folder.threads.length > 0 || hasListedChild.has(key) || input.keepEmpty(folder.group)) {
+      listed.add(key);
+
+      if (parentKey !== null) hasListedChild.add(parentKey);
+    }
+
+    if (keepsFoldedThread.has(key) || folder.threads.some(input.keepWhenFolded)) {
+      keepsFoldedThread.add(key);
+
+      if (parentKey !== null) keepsFoldedThread.add(parentKey);
+    }
+  }
+
+  const nodes: SidebarFolderNode<TGroup, TThread>[] = [];
+  let root: TGroup | null = null;
+  let foldedAtDepth: number | null = null;
+
+  for (const { group: folder, depth } of tree.ordered) {
+    const key = keyOf(folder);
+
+    if (depth === 0 || root === null) root = folder.group;
+
+    if (foldedAtDepth !== null && depth <= foldedAtDepth) foldedAtDepth = null;
+
+    const insideFold = foldedAtDepth !== null;
+
+    if (!listed.has(key) || (insideFold && !keepsFoldedThread.has(key))) continue;
+
+    const hasChildren = hasListedChild.has(key);
+    const expanded = !hasChildren || input.isExpanded(key);
+    const folds = !insideFold && !expanded;
+
+    if (folds) foldedAtDepth = depth;
+
+    nodes.push({
+      group: folder.group,
+      root,
+      parentKey: parentKeyOf(key),
+      depth,
+      hasChildren,
+      expanded,
+      threads:
+        insideFold || folds ? folder.threads.filter(input.keepWhenFolded) : [...folder.threads],
+      hiddenThreads: folds
+        ? [folder, ...tree.descendants(key)].flatMap((entry) =>
+            entry.threads.filter((thread) => !input.keepWhenFolded(thread)),
+          )
+        : [],
+    });
+  }
+
+  return nodes;
+}
+
+interface NestedSidebarGroup {
+  readonly projectKey: string;
+  readonly parentProjectKey?: string | undefined;
+}
+
+const nestedGroupNode = (group: NestedSidebarGroup): ProjectGroupTreeNode => ({
+  key: group.projectKey,
+  label: group.projectKey,
+  parentKey: group.parentProjectKey ?? null,
+});
+
+/** The chosen groups and every sub-project under them, in `groups` order. */
+export function withSubProjects<TGroup extends NestedSidebarGroup>(
+  groups: readonly TGroup[],
+  chosenKeys: readonly string[],
+): TGroup[] {
+  const tree = buildProjectGroupTree(groups, nestedGroupNode);
+
+  const keys = new Set(
+    chosenKeys.flatMap((key) => [key, ...tree.descendants(key).map((group) => group.projectKey)]),
+  );
+
+  return groups.filter((group) => keys.has(group.projectKey));
+}
+
+/** Pinned sub-projects with no pinned project above them; each leads its own tree in Pinned. */
+export function pinnedSubProjectRoots(
+  groups: readonly (NestedSidebarGroup & {
+    readonly pinned: boolean;
+    readonly archived: boolean;
+  })[],
+): ReadonlySet<string> {
+  const tree = buildProjectGroupTree(groups, nestedGroupNode);
+  const isPinned = (group: (typeof groups)[number]) => group.pinned && !group.archived;
+  const roots = new Set<string>();
+
+  // Parents come first in `ordered`, so a pinned ancestor is seen before its descendants.
+  const underPinned = new Set<string>();
+
+  for (const { group } of tree.ordered) {
+    const parent = tree.parentOf(group.projectKey);
+
+    if (parent === undefined) {
+      if (isPinned(group)) underPinned.add(group.projectKey);
+      continue;
+    }
+
+    if (underPinned.has(parent.projectKey)) {
+      underPinned.add(group.projectKey);
+    } else if (isPinned(group)) {
+      roots.add(group.projectKey);
+      underPinned.add(group.projectKey);
+    }
+  }
+
+  return roots;
+}
+
+/** The keys `keep` selects plus every folder above them; `nodes` are in tree order. */
+export function keptWithAncestors<TNode extends { readonly parentKey: string | null }>(
+  nodes: readonly TNode[],
+  keyOf: (node: TNode) => string,
+  keep: (node: TNode) => boolean,
+): ReadonlySet<string> {
+  const kept = new Set<string>();
+
+  for (const node of nodes.toReversed()) {
+    if (!kept.has(keyOf(node)) && !keep(node)) continue;
+    kept.add(keyOf(node));
+
+    if (node.parentKey !== null) kept.add(node.parentKey);
+  }
+
+  return kept;
+}
+
 export type SidebarV2TopStatusKind =
   | "approval"
   | "done"
@@ -1303,6 +1483,11 @@ function getProjectSortTimestamp(
   return toSortableTimestamp(project.updatedAt ?? project.createdAt) ?? Number.NEGATIVE_INFINITY;
 }
 
+// Comparison, not subtraction: two projects with no timestamp at all are both -Infinity.
+function compareTimestampsDescending(left: number, right: number): number {
+  return right === left ? 0 : right > left ? 1 : -1;
+}
+
 function sortProjectsByActivity<TProject extends SidebarProject>(
   projects: readonly TProject[],
   sortOrder: SidebarProjectSortOrder,
@@ -1319,12 +1504,11 @@ function sortProjectsByActivity<TProject extends SidebarProject>(
       project,
       timestamp: getProjectSortTimestamp(project, getProjectThreads(project), sortOrder),
     }))
-    .sort((left, right) => {
-      const byTimestamp =
-        right.timestamp === left.timestamp ? 0 : right.timestamp > left.timestamp ? 1 : -1;
-
-      return byTimestamp || compareTies(left.project, right.project);
-    })
+    .sort(
+      (left, right) =>
+        compareTimestampsDescending(left.timestamp, right.timestamp) ||
+        compareTies(left.project, right.project),
+    )
     .map(({ project }) => project);
 }
 
@@ -1361,13 +1545,30 @@ export function sortLogicalProjectsForSidebar<
     }
   }
 
-  return sortProjectsByActivity(
-    projects,
-    sortOrder,
-    (project) => threadsByProjectKey.get(project.projectKey) ?? [],
-    (left, right) =>
-      left.title.localeCompare(right.title) || left.projectKey.localeCompare(right.projectKey),
-  );
+  const describe = (project: TProject) => ({
+    key: project.projectKey,
+    label: project.title,
+    parentKey: project.parentProjectKey ?? null,
+  });
+
+  // Siblings sort among themselves; each parent leads its sub-projects. Manual keeps input order.
+  const tree =
+    sortOrder === "manual"
+      ? buildProjectGroupTree(projects, describe)
+      : buildProjectGroupTree(projects, describe, {
+          activityOf: (project) =>
+            getProjectSortTimestamp(
+              project,
+              threadsByProjectKey.get(project.projectKey) ?? [],
+              sortOrder,
+            ),
+          compare: (left, right) =>
+            compareTimestampsDescending(left.activity, right.activity) ||
+            left.group.title.localeCompare(right.group.title) ||
+            left.group.projectKey.localeCompare(right.group.projectKey),
+        });
+
+  return tree.ordered.map((entry) => entry.group);
 }
 
 export function sortSidebarV2ProjectGroups<

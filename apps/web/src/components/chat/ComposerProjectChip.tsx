@@ -5,6 +5,7 @@ import {
 } from "@t3tools/client-runtime/project-routing";
 import { getProjectOrderKey } from "@t3tools/client-runtime/state/project-grouping";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import { buildProjectTree, PROJECT_PATH_SEPARATOR } from "@t3tools/shared/projectTree";
 import { useGT } from "gt-react";
 import { FolderIcon, MessageCircleIcon, RouteIcon } from "lucide-react";
 import { memo } from "react";
@@ -40,6 +41,29 @@ function choiceValue(rawChoice: DraftProjectChoice, known: ReadonlySet<ProjectId
 }
 
 /**
+ * A project's path, or a plain label. In a tight chip the parents give way first: the project's
+ * own name tells two sub-projects apart, and the tooltip carries the whole path.
+ */
+function ChipLabel(props: { readonly label: string }) {
+  const split = props.label.lastIndexOf(PROJECT_PATH_SEPARATOR);
+
+  if (split < 0) {
+    return (
+      <span className="max-w-40 truncate @max-[480px]/composer-surface:hidden">{props.label}</span>
+    );
+  }
+
+  return (
+    <span className="flex min-w-0 max-w-40 @max-[480px]/composer-surface:hidden">
+      <span className="min-w-0 truncate">{props.label.slice(0, split)}</span>
+      <span className="max-w-full shrink-0 overflow-hidden text-ellipsis whitespace-pre">
+        {props.label.slice(split)}
+      </span>
+    </span>
+  );
+}
+
+/**
  * Where a New draft's first message goes: Auto (the project Jev picks, else a chat), a chat, or
  * one project. Shown only when the environment has a real project to start in.
  */
@@ -69,6 +93,10 @@ export const ComposerProjectChip = memo(function ComposerProjectChip(props: {
 
   if (routable.length === 0) return null;
 
+  const tree = buildProjectTree(
+    projects.filter((project) => project.environmentId === props.environmentId),
+  );
+
   const known = new Set(routable.map((project) => project.id));
   const value = choiceValue(choice, known);
   const chosen = routable.find((project) => `${PROJECT_VALUE_PREFIX}${project.id}` === value);
@@ -76,7 +104,7 @@ export const ComposerProjectChip = memo(function ComposerProjectChip(props: {
   const label = pending
     ? gt`Routing…`
     : chosen
-      ? chosen.title
+      ? tree.pathLabel(chosen.id)
       : value === "chat"
         ? gt`Chats`
         : gt({ context: "project choice, the app picks where the message starts" })`Auto`;
@@ -84,7 +112,7 @@ export const ComposerProjectChip = memo(function ComposerProjectChip(props: {
   const Icon = chosen ? FolderIcon : value === "chat" ? MessageCircleIcon : RouteIcon;
 
   const tooltip = chosen
-    ? gt`Starts in ${{ project: chosen.title }}.`
+    ? gt`Starts in ${{ project: tree.pathLabel(chosen.id) }}.`
     : value === "chat"
       ? gt`Sends as a chat, without a project.`
       : gt`Jev picks the best-matching project. Sends as a chat when nothing matches or routing is off.`;
@@ -108,7 +136,7 @@ export const ComposerProjectChip = memo(function ComposerProjectChip(props: {
           }
         >
           {pending ? <Spinner size="sm" aria-hidden="true" /> : <Icon aria-hidden="true" />}
-          <span className="max-w-40 truncate @max-[480px]/composer-surface:hidden">{label}</span>
+          <ChipLabel label={label} />
         </TooltipTrigger>
         <TooltipPopup side="top">{tooltip}</TooltipPopup>
       </Tooltip>
@@ -150,7 +178,7 @@ export const ComposerProjectChip = memo(function ComposerProjectChip(props: {
               closeOnClick
             >
               <span className="flex min-w-0 items-center gap-2">
-                <span className="min-w-0 flex-1 truncate">{project.title}</span>
+                <span className="min-w-0 flex-1 truncate">{tree.pathLabel(project.id)}</span>
                 <MenuRadioItemIndicator />
               </span>
             </MenuRadioItem>

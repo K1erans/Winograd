@@ -5,7 +5,7 @@ import { ChevronRightIcon, LayersIcon } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { cn } from "../../lib/utils";
-import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
+import { sidebarProjectLabel, type SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
 import { useEnvironments, type EnvironmentPresentation } from "../../state/environments";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { ProjectFavicon } from "../ProjectFavicon";
@@ -94,12 +94,13 @@ export function SettingsScopeNotice({
         })
       : target === "project"
         ? projectGroups.map((group) => ({
-            label: group.displayName,
+            label: sidebarProjectLabel(group),
             secondary: [
               ...(group.archived ? [gt({ context: "project state" })`Archived`] : []),
               ...(projectGroups.some(
                 (other) =>
-                  other.projectKey !== group.projectKey && other.displayName === group.displayName,
+                  other.projectKey !== group.projectKey &&
+                  sidebarProjectLabel(other) === sidebarProjectLabel(group),
               )
                 ? settingsScopeProjectMachines(group, environments)
                 : []),
@@ -181,7 +182,7 @@ export function SettingsScopeNotice({
       <div className="space-y-4">
         {choiceGroups.map((group) =>
           group?.displayName ? (
-            <SettingsSection key={group.projectKey} title={group.displayName}>
+            <SettingsSection key={group.projectKey} title={sidebarProjectLabel(group)}>
               {renderChoices(group)}
             </SettingsSection>
           ) : (

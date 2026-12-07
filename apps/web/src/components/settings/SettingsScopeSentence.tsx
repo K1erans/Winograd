@@ -4,7 +4,7 @@ import { CheckIcon, ChevronDownIcon, FolderIcon, LayersIcon } from "lucide-react
 import { Fragment, useState, type ReactNode } from "react";
 import { T, useGT, useMessages, Var } from "gt-react";
 
-import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
+import { sidebarProjectLabel, type SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
 import { useEnvironments, type EnvironmentPresentation } from "../../state/environments";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { ProjectFavicon } from "../ProjectFavicon";
@@ -442,7 +442,13 @@ function ProjectScopeMenu({ value, groups, environments, onChange }: SettingsSco
     <ScopeMenu
       ariaLabel={gt`Project scope`}
       icon={selected ? <ProjectFavicon project={selected} className="size-3.5 shrink-0" /> : null}
-      label={selected?.displayName ?? (value.project ? gt`Unavailable project` : gt`All projects`)}
+      label={
+        selected
+          ? sidebarProjectLabel(selected)
+          : value.project
+            ? gt`Unavailable project`
+            : gt`All projects`
+      }
       value={projectAxisValue(value)}
       onChange={(next) => onChange(selectProjectAxis(value, next))}
       searchLabel={gt`Search projects`}
@@ -451,7 +457,7 @@ function ProjectScopeMenu({ value, groups, environments, onChange }: SettingsSco
         const sameName = projects.filter(
           (other) =>
             other.group.projectKey !== group.projectKey &&
-            other.group.displayName === group.displayName,
+            sidebarProjectLabel(other.group) === sidebarProjectLabel(group),
         );
 
         const location =
@@ -465,7 +471,7 @@ function ProjectScopeMenu({ value, groups, environments, onChange }: SettingsSco
 
         return {
           value: group.projectKey,
-          label: group.displayName,
+          label: sidebarProjectLabel(group),
           secondary: group.archived
             ? [gt({ context: "project state" })`Archived`, location].filter(Boolean).join(" · ")
             : location,

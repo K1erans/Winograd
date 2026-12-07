@@ -6234,6 +6234,10 @@
   "7ed26b9d8bbcd20a": "Einhorn",
   "55f0ea2207e185b2": "Oktopus",
   "cef63eba7dc7839b": "Setzling",
+  "06b344eafebfe8ff": "Das Projekt konnte nicht verschoben werden",
+  "e09a29a91414c304": "Das Unterprojekt konnte nicht erstellt werden",
+  "d13cfe60eca8e859": [["name"], " ohne ersten Commit erstellt"],
+  "9415847bb6dca558": [["error"], " Das Projekt liegt in ", ["path"], "."],
   "cac09e9841b2fb51": "Planvorschau nicht verfügbar.",
   "16a8f79402aa42c5": "ChatGPT-Anmeldung konnte nicht abgeschlossen werden",
   "c1301f048c3acc87": "Die Umgebung, für die sie bestimmt war, ist auf diesem Gerät nicht verfügbar.",
@@ -8009,6 +8013,9 @@
   "b80b9f86f2172c46": "Alle Projekte",
   "7f1ecb85ce32596b": "Branch konnte nicht kopiert werden",
   "373e4ba119612e4e": "Thread-ID konnte nicht kopiert werden",
+  "fd6ff652d0cefee4": "Neues Unterprojekt",
+  "5096eac10ef59da5": "Verschieben in…",
+  "7eb5fbb49280942e": ["Aus ", ["project"], " verschieben"],
   "98fc8937fe327596": "Der Thread-Titel darf nicht leer sein",
   "44d341907571bd4f": "Thread konnte nicht umbenannt werden",
   "19180f7cff28da58": "Thread konnte nicht erledigt werden",
@@ -9012,8 +9019,6 @@
   "2b0b172fde910204": ["Auf ", ["label"], " veröffentlicht"],
   "0d6e856d1fabda98": "Das Projekt konnte nicht erstellt werden",
   "e1670cb909e66935": [["name"], " erstellt"],
-  "d13cfe60eca8e859": [["name"], " ohne ersten Commit erstellt"],
-  "9415847bb6dca558": [["error"], " Das Projekt liegt in ", ["path"], "."],
   "6d9a543832f6486a": [
     ["error"],
     " Es erscheint in der Seitenleiste, sobald dieser Client aufgeholt hat."
@@ -10371,6 +10376,8 @@
   "11cf0aaa97a51cdd": "Kein Projekt passt",
   "3dbd41bfc4bae370": "Jev hat für diesen Chat kein Projekt gefunden. Mach ihn zu einem Projekt, damit seine Dateien zusammenbleiben.",
   "47d6ff1f1ce9259b": "Projekt erstellen",
+  "f11cf0f6b07c914a": "Übergeordnetes Projekt",
+  "aba9d2a430a66a06": "Oberste Ebene",
   "8f0642e00e21375f": "Lokalen Pfad kopiert",
   "fa0f26ad5ff3153c": "Öffnen",
   "732a6d1fcfe899f2": [
@@ -13832,6 +13839,16 @@
   "02256f26e92f2669": "Hostname des Zertifikats stimmt nicht überein",
   "2e5bc6ed57b6d15a": "Das Zertifikat ist abgelaufen oder noch nicht gültig",
   "b876ee71d05a685c": "Zu viele Weiterleitungen",
+  "d95855c349d15cb6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " thread"],
+        "other": [["count"], " threads"]
+      }
+    ]
+  ],
   "44c53a536e12d954": "Einige Dateien wurden übersprungen",
   "449870456b6e920a": [
     [
@@ -13865,12 +13882,13 @@
     ],
     "…"
   ],
-  "76bd0313839c0c56": "Verknüpfter Ordner",
   "a2496553a0d85d3e": ["Gespeichert auf ", ["machine"]],
   "fe615e4e4cbb201e": "dem Rechner dieses Projekts",
   "68eddfe84f594311": "Benenne deinen Inhalt",
   "9c3f79ac05723c14": "Inhalt eingeben oder einfügen…",
   "52c02bdb93ba3172": "Besitzer/Repository oder URL",
+  "76bd0313839c0c56": "Verknüpfter Ordner",
+  "bfd86abaa07e29fa": ["Geerbt von ", ["project"]],
   "e398ffac9e373fe3": "Kontext",
   "2c5c798252f91fdc": "Hinzufügen",
   "2f5372e5eaa72ba8": "Vom Gerät hochladen",
@@ -13889,6 +13907,19 @@
   "7d43d76657b4e5ac": "Klont das Repository in den Kontext des Projekts auf dessen Rechner.",
   "627f26a7ed0fb1d0": "Wird geklont…",
   "1f11836b94dee327": "Repository hinzufügen",
+  "298ff7a5cf4e2568": "Nicht verfügbar",
+  "7166a05ada00f2fe": "Ein Projekt kann nicht in sich selbst liegen.",
+  "d0d4218a41e3249a": [["project"], " liegt in ", ["dragged"], "."],
+  "1eb42f2c79a08cb3": "Sie liegen auf verschiedenen Rechnern.",
+  "dc8129a915e2dc13": "Chats können nicht verschachtelt werden.",
+  "b44d21841a1d9950": [["project"], " ist archiviert."],
+  "66783c8a2e5f8ea8": [["dragged"], " kann nicht in ", ["project"], " verschoben werden"],
+  "409c7b64471bf880": ["Hier ablegen, um es in ", ["project"], " zu verschieben"],
+  "f5f2fb6bb669b6a6": "Projektpfad",
+  "5a97f084e076a20c": ["Gilt für jeden Thread in ", ["project"], " und seinen Unterprojekten."],
+  "da17f1ca2cd69337": ["Gilt für jeden Thread in ", ["project"], "."],
+  "9eda62107551fc6d": "Alle Projekte",
+  "fdb267e2534e39fe": "Unterprojekte",
   "a471e52012f00986": "Projektanweisungen",
   "ae2dcc7d3f57c067": "Denke bei komplexen Problemen Schritt für Schritt und zeige deine Überlegungen. Verwende konkrete Beispiele.",
   "60e0098ca9b5e6d2": "Projektanweisungen festlegen",
@@ -13905,9 +13936,9 @@
   "9271f6464e102e5a": "Thread starten",
   "777c5e2e5563764d": "Anweisungen bearbeiten",
   "024cc416044eaa70": "Anweisungen hinzufügen",
-  "9eda62107551fc6d": "Alle Projekte",
   "bd26d6f854905e6b": "Projekt nicht gefunden",
   "b18f95e3ff96cfc8": "Es wurde möglicherweise entfernt, oder sein Rechner ist nicht verbunden.",
+  "979d223c9cba8794": "Neues Unterprojekt",
   "fcd14f3717170dae": "Loslösen",
   "9f20632581a1de90": "Anheften",
   "d4b3fe97dd0501a8": "Anweisungen",
@@ -13917,20 +13948,11 @@
   "f9a30444f90c1ed7": "Arbeit",
   "e13708cd17bb5226": "Diskussion",
   "7de6cc7b1fe0d9e6": "Threads",
+  "3bead0fb240ec778": "Unterprojekte einbeziehen",
   "3eb755760d447159": "Noch keine Threads in diesem Projekt.",
   "0157cfa6de76d110": "Keine Threads passen zu diesem Filter.",
   "6bc7d41e095831d3": "Alle anzeigen",
   "a3907d9f1f40a10b": "Projekte sortieren",
-  "d95855c349d15cb6": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " thread"],
-        "other": [["count"], " threads"]
-      }
-    ]
-  ],
   "3a16e63273d7d383": "Projekte",
   "003aa9115365f752": "Sortieren nach",
   "b134f0b607456aad": "Letzte Aktivität",
@@ -21922,6 +21944,16 @@
   "a294d1740aa48375": "Tastenkürzel drücken…",
   "9648647691fbd9e4": "Tastenkürzel ändern",
   "5d79960ab601b701": "Tastenkürzel wählen",
+  "5d5350e1ba59cda5": ["Erstellt ein Projekt in einem neuen Ordner in ", ["project"], "."],
+  "894efcba561397e2": [
+    "Legt ",
+    ["project"],
+    " in ein anderes Projekt. Der Ordner bleibt, wo er ist."
+  ],
+  "08b6c2cfe79acd94": "Wird verschoben…",
+  "d9923c1b9b9b32f5": "Verschieben",
+  "2c0d725bdf1939b7": "Oberste Ebene",
+  "fd8f134fa4f820b2": "Kein Projekt kann dieses aufnehmen.",
   "2a6364ed6d303509": "needs you",
   "172c05a54d0dc308": "fehlgeschlagen",
   "1b141f8edda54fc4": "fertig",
@@ -22013,6 +22045,8 @@
   "47b0ec14afc8d78e": ", fehlgeschlagen",
   "d65c42826207b5ea": ", fertig",
   "ed6d7d499e49f776": ", arbeitet",
+  "5f78b31df313f6e2": [["project"], " ausklappen"],
+  "d6bfde8400d08134": [["project"], " einklappen"],
   "e2d530b6975f1016": "Hinweis zum Anbieter-Update schließen",
   "3cef7762c22f5fb1": "Ausblenden, bis sich der Anbieterstatus ändert",
   "ec7b0cdfbad3781b": "Letzte Suchanfragen",
@@ -22146,6 +22180,7 @@
       }
     ]
   ],
+  "054149fd090a744e": "Auf oberste Ebene verschieben",
   "9c3870c2b72d8e9a": "Thema konnte nicht umbenannt werden",
   "03e4fbcef0214307": "Themenname",
   "77e3955467d2f560": [
