@@ -172,6 +172,16 @@ export function selectQrEndpointOption<T extends QrEndpointOption>(
   );
 }
 
+/** The saved distro's name when WSL no longer lists it, so the picker can ask for another. */
+export function resolveMissingWslDistro(
+  state: Pick<DesktopWslState, "distro" | "distros">,
+): string | null {
+  // An empty list means the distros could not be read, not that every distro was removed.
+  if (state.distro === null || state.distros.length === 0) return null;
+
+  return state.distros.some((distro) => distro.name === state.distro) ? null : state.distro;
+}
+
 export async function applyWslEnableSelection(input: {
   readonly bridge: WslEnableBridge;
   readonly mode: "both" | "wsl-only";

@@ -38,6 +38,7 @@ import {
   isWslSettingsRowVisible,
   missingTailscaleEndpointDescription,
   resolveLocalVersionStatusLabel,
+  resolveMissingWslDistro,
   resolveTailscaleServeBaseUrl,
 } from "./ConnectionsSettings.logic";
 import { settingsScopeEnvironmentLabel } from "./settingsScopeAxis";
@@ -164,9 +165,8 @@ const CLOUD_CONNECT_SESSION_SUBJECT = "cloud-connect";
 const DEFAULT_TAILSCALE_SERVE_PORT = 443;
 const EMPTY_ADVERTISED_ENDPOINTS: ReadonlyArray<AdvertisedEndpoint> = [];
 
-// Colons are invalid in distro names, keeping picker sentinels collision-free.
-const BACKEND_VALUE_DEFAULT_WSL = "backend:default-wsl";
-const BACKEND_VALUE_WSL_OFF = "backend:wsl-off";
+// Colons are invalid in distro names, keeping the picker sentinel collision-free.
+const WSL_DISTRO_VALUE_DEFAULT = "backend:default-wsl";
 
 // Subscribes on its own so desktop download progress does not re-render the page.
 function LocalVersionStatusLabel() {
@@ -1071,40 +1071,52 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
     isDesktopLocalConnectionTarget(environment.entry.target),
   );
 
-  const handleSelectWslMode = (value: string) => {
+  const handleSetWslEnabled = (enabled: boolean) => {
     if (!desktopBridge || !desktopWslState) return;
 
-    const defaultDistroName =
-      desktopWslState.distros.find((distro) => distro.isDefault)?.name ?? null;
+    if (enabled) {
+      if (desktopWslState.enabled) return;
 
-    if (value === BACKEND_VALUE_WSL_OFF) {
-      // Unavailable WSL can remain wslOnly while disabled; switching to Windows must clear both.
-      if (!desktopWslState.enabled && !desktopWslState.wslOnly) return;
-      const wasWslOnly = desktopWslState.wslOnly;
+      // A saved distro that was removed cannot start; the default distro can.
+      const nextDistro =
+        resolveMissingWslDistro(desktopWslState) === null ? desktopWslState.distro : null;
 
-      if (hasWslRegistrationToLose || wasWslOnly) {
-        setPendingWslChange({ kind: "disable", wasWslOnly });
-
-        return;
-      }
-
-      void applyWslSettingChange(() => desktopBridge.setWslBackendEnabled(false));
-
-      return;
-    }
-
-    const nextDistro = value === BACKEND_VALUE_DEFAULT_WSL ? null : value;
-    const resolvedNext = nextDistro ?? defaultDistroName;
-
-    if (!desktopWslState.enabled) {
       setPendingWslChange({ kind: "enable", nextDistro });
 
       return;
     }
 
+    // Unavailable WSL can remain wslOnly while disabled; switching to Windows must clear both.
+    if (!desktopWslState.enabled && !desktopWslState.wslOnly) return;
+    const wasWslOnly = desktopWslState.wslOnly;
+
+    if (hasWslRegistrationToLose || wasWslOnly) {
+      setPendingWslChange({ kind: "disable", wasWslOnly });
+
+      return;
+    }
+
+    void applyWslSettingChange(() => desktopBridge.setWslBackendEnabled(false));
+  };
+
+  const handleSelectWslDistro = (value: string) => {
+    if (!desktopBridge || !desktopWslState) return;
+
+    const defaultDistroName =
+      desktopWslState.distros.find((distro) => distro.isDefault)?.name ?? null;
+
+    const nextDistro = value === WSL_DISTRO_VALUE_DEFAULT ? null : value;
+    const resolvedNext = nextDistro ?? defaultDistroName;
     const resolvedCurrent = desktopWslState.distro ?? defaultDistroName;
 
     if (resolvedCurrent === resolvedNext) return;
+
+    // Nothing is running on the old distro while WSL is off, so the choice is only saved.
+    if (!desktopWslState.enabled) {
+      void applyWslSettingChange(() => desktopBridge.setWslDistro(nextDistro));
+
+      return;
+    }
 
     if (hasWslRegistrationToLose || desktopWslState.wslOnly) {
       setPendingWslChange({ kind: "distro", nextDistro });
@@ -1212,7 +1224,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
               size="sm"
               variant="outline"
               disabled={isUpdatingWslBackend}
-              onClick={() => handleSelectWslMode(BACKEND_VALUE_WSL_OFF)}
+              onClick={() => handleSetWslEnabled(false)}
             >
               <T>Switch to Windows</T>
             </Button>
@@ -1224,29 +1236,50 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
     const defaultDistroName =
       desktopWslState.distros.find((distro) => distro.isDefault)?.name ?? null;
 
-    const selectValue = !desktopWslState.enabled
-      ? BACKEND_VALUE_WSL_OFF
-      : (desktopWslState.distro ?? defaultDistroName ?? BACKEND_VALUE_DEFAULT_WSL);
+    const selectValue = desktopWslState.distro ?? defaultDistroName ?? WSL_DISTRO_VALUE_DEFAULT;
+    const missingDistro = resolveMissingWslDistro(desktopWslState);
 
     const selectLabel =
-      selectValue === BACKEND_VALUE_WSL_OFF
-        ? gt({ context: "WSL backend is off" })`Off`
-        : selectValue === BACKEND_VALUE_DEFAULT_WSL
-          ? gt`Default distro`
+      selectValue === WSL_DISTRO_VALUE_DEFAULT
+        ? gt`Default distro`
+        : selectValue === missingDistro
+          ? gt`${{ distro: missingDistro }} (not installed)`
           : selectValue;
 
     return (
       <>
         <SettingsRow
           {...searchableSetting("wsl-backend")}
-          description={gt`Run the selected WSL distro alongside Windows. Projects remain on their current filesystem.`}
+          description={gt`Run a WSL distro alongside Windows. Projects remain on their current filesystem.`}
           status={
             desktopWslError ? (
               <span className="block text-destructive">{desktopWslError}</span>
-            ) : desktopWslState.preflightError ? (
+            ) : missingDistro === null && desktopWslState.preflightError ? (
               <span className="block text-destructive">
                 <T>
                   WSL backend couldn't start: <Var>{desktopWslState.preflightError}</Var>
+                </T>
+              </span>
+            ) : null
+          }
+          control={
+            <Switch
+              checked={desktopWslState.enabled}
+              disabled={isUpdatingWslBackend}
+              onCheckedChange={(checked) => handleSetWslEnabled(checked)}
+              aria-label={gt`WSL backend`}
+            />
+          }
+        />
+        <SettingsRow
+          {...searchableSetting("wsl-distro")}
+          description={gt`The distro the WSL backend runs in. Install your provider CLIs inside it.`}
+          className="bg-muted/20 pl-7 sm:pl-8"
+          status={
+            missingDistro !== null ? (
+              <span className="block text-destructive">
+                <T>
+                  <Var>{missingDistro}</Var> is no longer installed. Choose another distro.
                 </T>
               </span>
             ) : null
@@ -1256,23 +1289,20 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
               value={selectValue}
               onValueChange={(value) => {
                 if (!Predicate.isString(value)) return;
-                handleSelectWslMode(value);
+                handleSelectWslDistro(value);
               }}
             >
               <SelectTrigger
                 size="sm"
                 className="w-full sm:w-56"
-                aria-label={gt`WSL backend`}
+                aria-label={gt`WSL distro`}
                 disabled={isUpdatingWslBackend}
               >
                 <SelectValue>{selectLabel}</SelectValue>
               </SelectTrigger>
               <SelectPopup align="end" alignItemWithTrigger={false}>
-                <SelectItem hideIndicator value={BACKEND_VALUE_WSL_OFF}>
-                  {gt({ context: "WSL backend is off" })`Off`}
-                </SelectItem>
                 {desktopWslState.distros.length === 0 ? (
-                  <SelectItem hideIndicator value={BACKEND_VALUE_DEFAULT_WSL}>
+                  <SelectItem hideIndicator value={WSL_DISTRO_VALUE_DEFAULT}>
                     <T>Default distro</T>
                   </SelectItem>
                 ) : (
@@ -1295,7 +1325,10 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
             control={
               <Switch
                 checked={desktopWslState.wslOnly}
-                disabled={isUpdatingWslBackend}
+                // Restarting onto a distro that is gone only falls back to Windows; turning it off stays possible.
+                disabled={
+                  isUpdatingWslBackend || (missingDistro !== null && !desktopWslState.wslOnly)
+                }
                 onCheckedChange={(checked) => handleToggleWslOnly(checked)}
                 aria-label={gt`Run WSL only`}
               />

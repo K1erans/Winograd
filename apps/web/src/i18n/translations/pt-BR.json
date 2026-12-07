@@ -17078,10 +17078,12 @@
   "51ea846864fce77a": "Não foi possível alterar o backend do WSL",
   "960a48b69a7e401e": "Não foi possível carregar o estado do backend do WSL.",
   "6568a6668e0f3f9d": "O WSL não está disponível, então o Windows está rodando no lugar. Desative o WSL para limpar esta preferência.",
-  "9ad490d9e3c5baa8": "Desativado",
   "a9af05b578d4140b": "Distro padrão",
-  "b008411ac60dead5": "Executa a distro do WSL selecionada junto com o Windows. Os projetos continuam no sistema de arquivos atual.",
+  "033f0ff2ff3d63c7": [["distro"], " (não instalada)"],
+  "d4693775900374c4": "Executa uma distro do WSL junto com o Windows. Os projetos continuam no sistema de arquivos atual.",
   "4b3ae2362abf9fda": "Backend do WSL",
+  "75ce71d977dd63ab": "A distro em que o backend do WSL roda. Instale nela as CLIs dos seus provedores.",
+  "a1af47573e130e98": "Distro do WSL",
   "40054beb65cb31c5": "(padrão)",
   "d239ed7c6e542da6": "Só WSL",
   "1a964c624dcefd7f": "Executa só o backend do WSL. O Winograd reinicia quando isto muda.",
@@ -17149,6 +17151,14 @@
       "i": 1,
       "v": "v"
     }
+  ],
+  "d07b9a54a538fb70": [
+    "A distro ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " não está mais instalada. Escolha outra distro."
   ],
   "2b382086196fdd96": "Distro padrão",
   "dd2ebe5b11195240": "Mudanças na exposição na rede reiniciam o backend e precisam ser controladas onde o processo do servidor é iniciado.",
@@ -21958,6 +21968,7 @@
   "9664d6196205ab00": "expor backend remoto pareamento máquina local interfaces host reiniciar",
   "e40a92cba662a890": "serve magicdns endpoint remoto seguro rede",
   "da569a02e37e8e7a": "windows subsystem linux distro segundo servidor projetos parar backend do windows reiniciar só wsl",
+  "ae50af38cb051e50": "windows subsystem linux distribuição distro escolher selecionar trocar ubuntu debian",
   "8e35418e7d8df684": "túnel gerenciado nuvem outros dispositivos remoto túneis limite t3 chat",
   "cbd886a9eb4918dc": "URL do MCP",
   "7d0153532b939385": "agentes externos chatgpt claude codex hospedado bot oauth servidor endereço copiar",

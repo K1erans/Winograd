@@ -17108,10 +17108,12 @@
   "51ea846864fce77a": "WSL-Backend konnte nicht geändert werden",
   "960a48b69a7e401e": "Der Status des WSL-Backends konnte nicht geladen werden.",
   "6568a6668e0f3f9d": "WSL ist nicht verfügbar, daher läuft stattdessen Windows. Deaktiviere WSL, um diese Einstellung zu löschen.",
-  "9ad490d9e3c5baa8": "Aus",
   "a9af05b578d4140b": "Standard-Distribution",
-  "b008411ac60dead5": "Die ausgewählte WSL-Distribution neben Windows ausführen. Projekte bleiben in ihrem aktuellen Dateisystem.",
+  "033f0ff2ff3d63c7": [["distro"], " (nicht installiert)"],
+  "d4693775900374c4": "Eine WSL-Distribution neben Windows ausführen. Projekte bleiben in ihrem aktuellen Dateisystem.",
   "4b3ae2362abf9fda": "WSL-Backend",
+  "75ce71d977dd63ab": "Die Distribution, in der das WSL-Backend läuft. Provider-CLIs darin installieren.",
+  "a1af47573e130e98": "WSL-Distribution",
   "40054beb65cb31c5": "(Standard)",
   "d239ed7c6e542da6": "Nur WSL",
   "1a964c624dcefd7f": "Nur das WSL-Backend ausführen. Winograd startet neu, wenn sich dies ändert.",
@@ -17179,6 +17181,13 @@
       "i": 1,
       "v": "v"
     }
+  ],
+  "d07b9a54a538fb70": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ist nicht mehr installiert. Andere Distribution auswählen."
   ],
   "2b382086196fdd96": "Standard-Distribution",
   "dd2ebe5b11195240": "Änderungen an der Netzwerkfreigabe starten das Backend neu und müssen dort gesteuert werden, wo der Serverprozess gestartet wird.",
@@ -21997,6 +22006,7 @@
   "9664d6196205ab00": "backend freigeben remote kopplung lokaler rechner schnittstellen host neustart",
   "e40a92cba662a890": "serve magicdns endpunkt remote sicher netzwerk",
   "da569a02e37e8e7a": "windows subsystem linux distro zweiter server projekte stoppen windows backend neustart nur wsl",
+  "ae50af38cb051e50": "windows subsystem linux distribution distro auswählen wählen wechseln ubuntu debian",
   "8e35418e7d8df684": "verwalteter tunnel cloud andere geräte remote tunnel limit t3 chat",
   "cbd886a9eb4918dc": "MCP-URL",
   "7d0153532b939385": "externe Agenten chatgpt claude codex gehostet Bot oauth Server Adresse kopieren",

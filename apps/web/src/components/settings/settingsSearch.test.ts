@@ -143,6 +143,7 @@ describe("searchSettings", () => {
       "hold-webhooks-while-offline",
       "tailscale-https",
       "wsl-backend",
+      "wsl-distro",
       "auto-settle-inactive-threads",
       "auto-settle-merged-threads",
       "days-before-auto-settle",

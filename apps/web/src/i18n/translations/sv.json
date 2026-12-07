@@ -16947,10 +16947,12 @@
   "51ea846864fce77a": "Kunde inte ändra WSL-backenden",
   "960a48b69a7e401e": "Kunde inte läsa in WSL-backendens status.",
   "6568a6668e0f3f9d": "WSL är inte tillgängligt, så Windows körs i stället. Stäng av WSL för att rensa den här inställningen.",
-  "9ad490d9e3c5baa8": "Av",
   "a9af05b578d4140b": "Standarddistribution",
-  "b008411ac60dead5": "Kör den valda WSL-distributionen parallellt med Windows. Projekt stannar kvar i sitt nuvarande filsystem.",
+  "033f0ff2ff3d63c7": [["distro"], " (inte installerad)"],
+  "d4693775900374c4": "Kör en WSL-distribution parallellt med Windows. Projekt stannar kvar i sitt nuvarande filsystem.",
   "4b3ae2362abf9fda": "WSL-backend",
+  "75ce71d977dd63ab": "Distributionen som WSL-backenden körs i. Installera dina leverantörers CLI:er i den.",
+  "a1af47573e130e98": "WSL-distribution",
   "40054beb65cb31c5": "(standard)",
   "d239ed7c6e542da6": "Endast WSL",
   "1a964c624dcefd7f": "Kör bara WSL-backenden. Winograd startar om när detta ändras.",
@@ -17014,6 +17016,13 @@
       "i": 1,
       "v": "v"
     }
+  ],
+  "d07b9a54a538fb70": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " är inte längre installerad. Välj en annan distribution."
   ],
   "2b382086196fdd96": "Standarddistribution",
   "dd2ebe5b11195240": "Ändringar av nätverksexponering startar om backenden och måste styras där serverprocessen startas.",
@@ -21804,6 +21813,7 @@
   "9664d6196205ab00": "exponera backend fjärr parkoppling lokal dator gränssnitt värd starta om",
   "e40a92cba662a890": "serve magicdns slutpunkt fjärr säkert nätverk",
   "da569a02e37e8e7a": "windows subsystem linux distro andra server projekt stoppa windows backend starta om bara wsl",
+  "ae50af38cb051e50": "windows subsystem linux distribution distro välj välja byt ubuntu debian",
   "8e35418e7d8df684": "hanterad tunnel moln andra enheter fjärr tunnlar gräns t3 chat",
   "cbd886a9eb4918dc": "MCP-URL",
   "7d0153532b939385": "externa agenter chatgpt claude codex molnbaserad bot oauth server adress kopiera",

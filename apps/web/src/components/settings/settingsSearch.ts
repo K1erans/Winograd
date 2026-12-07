@@ -1563,6 +1563,16 @@ const SETTINGS_SEARCH_ITEMS = [
     wslAvailableOnly: true,
   },
   {
+    id: "wsl-distro",
+    title: msg("WSL distro"),
+    to: "/settings/access",
+    searchTerms: [msg("windows subsystem linux distribution choose select switch ubuntu debian")],
+    desktopOnly: true,
+    windowsOnly: true,
+    localBackendManagementOnly: true,
+    wslAvailableOnly: true,
+  },
+  {
     id: "t3-connect",
     localEnvironmentOnly: true,
     title: msg("T3 Connect"),
