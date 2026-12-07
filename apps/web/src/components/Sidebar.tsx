@@ -174,7 +174,7 @@ import { useProjectPin } from "../hooks/useProjectGroupUpdate";
 import { useSidebarProjectGroups } from "../hooks/useSidebarProjectGroups";
 import { openProjectNestingDialog } from "../projectNesting";
 import { isCommandPaletteOpen, openCommandPalette } from "../commandPaletteBus";
-import { registerSettleAndAdvance } from "../settleAndAdvance";
+import { markSettleAdvancing, registerSettleAndAdvance } from "../settleAndAdvance";
 import { resolveThreadActionProjectRef, startNewThreadFromContext } from "../lib/chatThreadActions";
 import { useClientSettings } from "../hooks/useSettings";
 import { useCopyToClipboard } from "../hooks/useCopyToClipboard";
@@ -2458,8 +2458,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       const navigateAfterSettle = planForwardNavigation(threadKey, opts.coSettlingKeys);
 
       if (navigateAfterSettle) departRouteThread(threadKey);
+      const releaseAdvancing = navigateAfterSettle ? markSettleAdvancing(threadKey) : null;
       const result = await settleThread(threadRef);
       settlingThreadKeysRef.current.delete(threadKey);
+      releaseAdvancing?.();
 
       if (Predicate.isTagged(result, "Failure")) {
         stayOnRouteThread(threadKey);
@@ -3169,10 +3171,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           const navigateAfterSettle = planForwardNavigation(activeKey);
 
           if (navigateAfterSettle) departRouteThread(activeKey);
+          const releaseAdvancing = navigateAfterSettle ? markSettleAdvancing(activeKey) : null;
 
           const settled = await run(settleThread(threadRef), gt`Failed to settle thread`).finally(
             () => settlingThreadKeysRef.current.delete(activeKey),
           );
+
+          releaseAdvancing?.();
 
           if (
             settled &&

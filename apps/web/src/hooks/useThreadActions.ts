@@ -58,6 +58,7 @@ import { useRightPanelStore } from "../rightPanelStore";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
 import { removeThreadDetailsExpanded } from "../threadDetailsExpandedStore";
 import { buildThreadRouteParams, resolveThreadRouteRef } from "../threadRoutes";
+import { forgetSettledThreadTab, restoreSettledThreadTab } from "../threadTabs";
 import { formatWorktreePathForDisplay, getOrphanedWorktreePathForThread } from "../worktreeCleanup";
 import { stackedThreadToast, toastManager } from "../components/ui/toast";
 import { useClientSettings } from "./useSettings";
@@ -1025,6 +1026,7 @@ export function useThreadActions() {
     ThreadUndo.invalidate("pin", scopedThreadKey(target));
     ThreadUndo.invalidate("snooze", scopedThreadKey(target));
     const action = ThreadUndo.begin("settle", scopedThreadKey(target));
+    forgetSettledThreadTab(scopedThreadKey(target));
 
     const result = await settleThreadMutation({
       environmentId: target.environmentId,
@@ -1044,7 +1046,13 @@ export function useThreadActions() {
     showThreadUndoNotice({
       action: "Settled",
       claim: action,
-      undo: () => runUndoPlan(target, undoPlan),
+      undo: async () => {
+        const undone = await runUndoPlan(target, undoPlan);
+
+        if (Predicate.isTagged(undone, "Success")) restoreSettledThreadTab(scopedThreadKey(target));
+
+        return undone;
+      },
       failureTitle: m(msg("Failed to undo settle")),
     });
 

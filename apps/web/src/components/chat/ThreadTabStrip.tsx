@@ -6,17 +6,25 @@ import {
 import { useNavigate } from "@tanstack/react-router";
 import { useGT } from "gt-react";
 import { PlusIcon, XIcon } from "lucide-react";
-import type {
-  MouseEvent as ReactMouseEvent,
-  ReactNode,
-  WheelEvent as ReactWheelEvent,
+import {
+  type MouseEvent as ReactMouseEvent,
+  type ReactNode,
+  type WheelEvent as ReactWheelEvent,
+  useEffect,
+  useRef,
 } from "react";
 
 import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
 import { useProjects, useVisibleThreadShells } from "../../state/entities";
 import { buildThreadRouteParams } from "../../threadRoutes";
-import { threadTabAfterClose, useThreadTabKeys } from "../../threadTabs";
+import { isSettleAdvancing } from "../../settleAndAdvance";
+import {
+  rememberSettledThreadTab,
+  threadTabAfterClose,
+  threadTabsAfterSettle,
+  useThreadTabKeys,
+} from "../../threadTabs";
 import { ProjectFavicon, type ProjectFaviconProject } from "../ProjectFavicon";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
@@ -95,12 +103,14 @@ export function ThreadTabStrip(props: {
     project: props.activeProject,
   };
 
-  // Archived or deleted threads drop out; the shown thread stays even when its shell is hidden.
+  const isSettled = (key: string) => shellByKey.get(key)?.settledOverride === "settled";
+
+  // Archived, deleted or settled threads drop out; the shown thread stays even when its shell is hidden.
   const tabs = storedKeys.flatMap((key): TabEntry[] => {
     if (key === active.key) return [active];
     const shell = shellByKey.get(key);
 
-    if (!shell) return [];
+    if (!shell || isSettled(key)) return [];
 
     return [
       {
@@ -136,6 +146,35 @@ export function ThreadTabStrip(props: {
     if (next === null || next === DRAFT_TAB_KEY) void navigate({ to: "/" });
     else openTab(next);
   };
+
+  // Null until the shown thread's shell loads, so a cold start on a settled thread is no transition.
+  const shownShell = shellByKey.get(active.key);
+  const shownSettled = shownShell ? shownShell.settledOverride === "settled" : null;
+  const lastShown = useRef<{ readonly key: string; readonly settled: boolean | null } | null>(null);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- settles arrive from any client or the server; closing their tabs writes localStorage and may navigate
+  useEffect(() => {
+    const previous = lastShown.current;
+    lastShown.current = { key: active.key, settled: shownSettled };
+
+    const shownJustSettled =
+      shownSettled === true && previous?.key === active.key && previous.settled === false;
+
+    const remaining = threadTabsAfterSettle(storedKeys, {
+      isSettled,
+      shownKey: active.key,
+      shownJustSettled,
+    });
+
+    if (remaining !== storedKeys) {
+      storedKeys.forEach((key, index) => {
+        if (!remaining.includes(key)) rememberSettledThreadTab(key, index);
+      });
+      setStoredKeys(remaining);
+    }
+
+    if (shownJustSettled && !isSettleAdvancing(active.key)) closeTab(active.key);
+  }, [storedKeys, isSettled, active.key, shownSettled, setStoredKeys, closeTab]);
 
   const closeOnMiddleClick = (key: string) => (event: ReactMouseEvent) => {
     if (event.button !== 1) return;
