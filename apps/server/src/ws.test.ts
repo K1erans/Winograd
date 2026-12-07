@@ -99,6 +99,7 @@ import * as GitWorkflowService from "./git/GitWorkflowService.ts";
 import * as HostResources from "./resourceTelemetry/HostResources.ts";
 import * as ManagedProjectFolders from "./project/ManagedProjectFolders.ts";
 import * as ProjectRouter from "./project/ProjectRouter.ts";
+import * as OrganizeService from "./organize/OrganizeService.ts";
 import * as ThreadWorkspaceService from "./project/ThreadWorkspaceService.ts";
 import * as ThreadTopicService from "./orchestration-v2/ThreadTopicService.ts";
 import * as McpAppRequests from "./mcpApps/McpAppRequests.ts";
@@ -1030,6 +1031,7 @@ it.live.each([
         Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
         Layer.mock(ThreadTopicService.ThreadTopicService)({}),
         Layer.mock(ProjectRouter.ProjectRouter)({}),
+        Layer.mock(OrganizeService.OrganizeService)({}),
         Layer.mock(ProviderRegistry.ProviderRegistry)({}),
         Layer.mock(UsageLimitSources.UsageLimitSources)({}),
         Layer.mock(ExternalLauncher.ExternalLauncher)({}),
@@ -1200,6 +1202,7 @@ it.effect.each([
         Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
         Layer.mock(ThreadTopicService.ThreadTopicService)({}),
         Layer.mock(ProjectRouter.ProjectRouter)({}),
+        Layer.mock(OrganizeService.OrganizeService)({}),
         Layer.mock(ServerEnvironment.ServerEnvironment)({
           getDescriptor: Effect.succeed({
             environmentId: EnvironmentId.make("config-test"),
@@ -1466,6 +1469,7 @@ it.effect("access changes made while the snapshot loads reach the client after i
               Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
               Layer.mock(ThreadTopicService.ThreadTopicService)({}),
               Layer.mock(ProjectRouter.ProjectRouter)({}),
+              Layer.mock(OrganizeService.OrganizeService)({}),
               Layer.mock(ServerEnvironment.ServerEnvironment)({}),
               Layer.mock(EnvironmentAuth.EnvironmentAuth)({
                 listPairingLinks: () => Effect.succeed([]),
@@ -1635,6 +1639,7 @@ it.effect("on-demand clients get provider config without workspace snapshots", (
       Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
       Layer.mock(ThreadTopicService.ThreadTopicService)({}),
       Layer.mock(ProjectRouter.ProjectRouter)({}),
+      Layer.mock(OrganizeService.OrganizeService)({}),
       Layer.mock(ServerEnvironment.ServerEnvironment)({
         getDescriptor: Effect.succeed({
           environmentId: EnvironmentId.make("config-test"),
@@ -2044,6 +2049,7 @@ it.effect(
           Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
           Layer.mock(ThreadTopicService.ThreadTopicService)({}),
           Layer.mock(ProjectRouter.ProjectRouter)({}),
+          Layer.mock(OrganizeService.OrganizeService)({}),
           Layer.mock(ServerEnvironment.ServerEnvironment)({}),
           Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
         );
@@ -2143,6 +2149,7 @@ it.effect(
           Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
           Layer.mock(ThreadTopicService.ThreadTopicService)({}),
           Layer.mock(ProjectRouter.ProjectRouter)({}),
+          Layer.mock(OrganizeService.OrganizeService)({}),
           Layer.mock(ServerEnvironment.ServerEnvironment)({}),
           Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
         );
@@ -2237,6 +2244,7 @@ it.effect("a git action that fails partway still refreshes the repository status
       Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
       Layer.mock(ThreadTopicService.ThreadTopicService)({}),
       Layer.mock(ProjectRouter.ProjectRouter)({}),
+      Layer.mock(OrganizeService.OrganizeService)({}),
       Layer.mock(ServerEnvironment.ServerEnvironment)({}),
       Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
     );
@@ -2895,6 +2903,7 @@ it.effect("ACP session RPCs list a thread missing its history and repair it on i
       Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
       Layer.mock(ThreadTopicService.ThreadTopicService)({}),
       Layer.mock(ProjectRouter.ProjectRouter)({}),
+      Layer.mock(OrganizeService.OrganizeService)({}),
       Layer.mock(ServerEnvironment.ServerEnvironment)({}),
       Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
       Layer.mock(ProjectService.ProjectService)({
@@ -3110,6 +3119,7 @@ const makeWorkflowClient = Effect.fn("test.makeWorkflowClient")(function* (
     Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
     Layer.mock(ThreadTopicService.ThreadTopicService)({}),
     Layer.mock(ProjectRouter.ProjectRouter)({}),
+    Layer.mock(OrganizeService.OrganizeService)({}),
     Layer.mock(ServerEnvironment.ServerEnvironment)({}),
     Layer.mock(EnvironmentAuth.EnvironmentAuth)({
       // Another client's session beside this one: the answer names only the one that sent it.
@@ -3187,6 +3197,7 @@ const makeAcpRegistryClient = Effect.fn("test.makeAcpRegistryClient")(function* 
     Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
     Layer.mock(ThreadTopicService.ThreadTopicService)({}),
     Layer.mock(ProjectRouter.ProjectRouter)({}),
+    Layer.mock(OrganizeService.OrganizeService)({}),
     Layer.mock(ServerEnvironment.ServerEnvironment)({}),
     Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
     ServerSettings.layerTest({}, options.managedPolicy),

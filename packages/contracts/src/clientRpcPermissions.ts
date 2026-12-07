@@ -66,6 +66,11 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   // Routing is the first step of sending: it reads project names and starts threads in them.
   [WS_METHODS.projectsRoute]: AuthOrchestrationOperateScope,
   [WS_METHODS.threadsMoveWorkspace]: AuthOrchestrationOperateScope,
+  // Sweeping asks Jev with the stored key; accept and undo move chats between projects.
+  [WS_METHODS.organizeSweep]: AuthOrchestrationOperateScope,
+  [WS_METHODS.organizeEdit]: AuthOrchestrationOperateScope,
+  [WS_METHODS.organizeAccept]: AuthOrchestrationOperateScope,
+  [WS_METHODS.organizeUndo]: AuthOrchestrationOperateScope,
   [WS_METHODS.sourceControlCloneRepository]: AuthSourceControlWriteScope,
   [WS_METHODS.sourceControlPublishRepository]: AuthSourceControlWriteScope,
   [WS_METHODS.sourceControlStar]: AuthSourceControlWriteScope,

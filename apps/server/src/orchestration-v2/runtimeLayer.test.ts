@@ -32,6 +32,7 @@ import {
   type ModelSelection,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2Run,
+  type OrganizeBoard,
   type OrchestrationV2ServerCommand,
   type OrchestrationV2TurnItem,
   type OrchestrationV2ShellSnapshot,
@@ -65,8 +66,10 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
+import * as Redacted from "effect/Redacted";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -109,6 +112,10 @@ import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ThreadWorkspaceService from "../project/ThreadWorkspaceService.ts";
+import * as Jev from "../project/Jev.ts";
+import * as ProjectRouter from "../project/ProjectRouter.ts";
+import * as OrganizeService from "../organize/OrganizeService.ts";
+import * as OrganizeStore from "../organize/OrganizeStore.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
@@ -12338,6 +12345,354 @@ it.layer(layerScratchPromotionTest)("turning a Chats thread into a project", (it
       assert.equal((yield* root).workspaceRoot, replacement);
       assert.isUndefined(yield* session);
     }).pipe(Effect.scoped),
+  );
+});
+
+const ORGANIZE_CHATS_ID = ProjectId.make("runtime-layer-organize-chats");
+
+/** A test chat's or project's topic: the words before its colon. */
+const organizeTopic = (title: string) => title.split(":")[0]!.trim();
+
+/** The project Jev matches each topic to. */
+const organizeProjects = new Map<string, ProjectId>();
+
+const OrganizeSameTopicValue = Schema.Struct({
+  chats: Schema.Record(Schema.String, Schema.Struct({ title: Schema.String })),
+});
+
+const decodeOrganizeSameTopic = Schema.decodeUnknownEffect(OrganizeSameTopicValue);
+
+const layerOrganizeFolders = Layer.unwrap(
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const projects = yield* ProjectService.ProjectService;
+    const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-runtime-organize-" });
+    const chatsRoot = path.join(root, "chats");
+    const projectsRoot = path.join(root, "projects");
+    yield* fileSystem.makeDirectory(chatsRoot);
+    yield* fileSystem.makeDirectory(projectsRoot);
+    let made = 0;
+
+    const folderIn = (parent: string, name: string) =>
+      Effect.gen(function* () {
+        const folder = path.join(parent, `${name}-${++made}`);
+        yield* fileSystem.makeDirectory(folder);
+
+        return folder;
+      }).pipe(Effect.orDie);
+
+    return Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+      scratchRoot: Effect.succeedSome(chatsRoot),
+      isScratchProject: (projectId) => Effect.succeed(projectId === ORGANIZE_CHATS_ID),
+      namedProjectsRoot: projectsRoot,
+      ensureScratchProject: projects.getById(ORGANIZE_CHATS_ID).pipe(
+        Effect.flatMap((existing) =>
+          Option.isSome(existing)
+            ? Effect.void
+            : projects.create({
+                commandId: CommandId.make("runtime-layer-organize-chats-create"),
+                projectId: ORGANIZE_CHATS_ID,
+                title: "Chats",
+                workspaceRoot: chatsRoot,
+              }),
+        ),
+        Effect.as({ projectId: ORGANIZE_CHATS_ID }),
+        Effect.orDie,
+      ),
+      folderForThread: ({ projectId, threadId }) =>
+        projectId === ORGANIZE_CHATS_ID
+          ? folderIn(chatsRoot, threadId).pipe(Effect.asSome)
+          : Effect.succeedNone,
+      createNamedProject: (input) =>
+        Effect.gen(function* () {
+          const workspaceRoot = yield* folderIn(projectsRoot, "project");
+          const projectId = ProjectId.make(`runtime-layer-organize-project-${made}`);
+
+          const create = {
+            commandId: CommandId.make(`runtime-layer-organize-create-${made}`),
+            projectId,
+            title: input.name,
+            workspaceRoot,
+          };
+
+          yield* (
+            input.parentProjectId === undefined
+              ? projects.create(create)
+              : projects.create({ ...create, parentProjectId: input.parentProjectId })
+          ).pipe(Effect.orDie);
+
+          return { projectId, workspaceRoot };
+        }),
+    });
+  }),
+);
+
+const layerOrganizeTest = OrganizeService.layer.pipe(
+  Layer.provide(
+    Layer.mergeAll(
+      OrganizeStore.layer.pipe(Layer.provide(SqlitePersistence.layerMemory)),
+      ServerSettings.layerTest(),
+      Layer.mock(Jev.Jev)({
+        access: Effect.succeed(Jev.JevAccess.Ready({ apiKey: Redacted.make("runtime-layer-key") })),
+        ask: (request) =>
+          Effect.gen(function* () {
+            const { chats } = yield* decodeOrganizeSameTopic(request.value).pipe(Effect.orDie);
+            const topic = organizeTopic(chats["c"]!.title);
+
+            return new Map(
+              request.statements.map(({ key }) => [
+                key,
+                organizeTopic(chats[key]!.title) === topic ? 0.9 : 0.1,
+              ]),
+            );
+          }),
+      }),
+      Layer.mock(ProjectRouter.ProjectRouter)({
+        candidates: Effect.succeed([]),
+        score: (message) => {
+          const projectId = organizeProjects.get(organizeTopic(message));
+
+          return Effect.succeed(projectId === undefined ? [] : [{ projectId, score: 0.9 }]);
+        },
+      }),
+    ),
+  ),
+  Layer.provideMerge(ThreadWorkspaceService.layer),
+  Layer.provideMerge(layerOrganizeFolders),
+  Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+  Layer.provideMerge(layerProjectDeletionTest),
+);
+
+it.layer(layerOrganizeTest)("Organize through the real move path", (it) => {
+  const shellOf = (threadId: ThreadId) =>
+    Orchestrator.OrchestratorV2.pipe(
+      Effect.flatMap((orchestrator) => orchestrator.getThreadShell(threadId)),
+    );
+
+  const board = OrganizeService.OrganizeService.pipe(
+    Effect.flatMap((organize) => organize.board.pipe(Stream.runHead)),
+    Effect.map(Option.getOrThrow),
+  );
+
+  const sweep = Effect.gen(function* () {
+    const organize = yield* OrganizeService.OrganizeService;
+    assert.isTrue((yield* organize.sweep).started);
+
+    return yield* organize.board.pipe(
+      Stream.filter((next) => next.sweep?.state !== "running"),
+      Stream.runHead,
+      Effect.map(Option.getOrThrow),
+    );
+  });
+
+  const groupWith = (current: OrganizeBoard, threadId: ThreadId) => {
+    const group = current.groups.find((candidate) =>
+      candidate.chats.some((chat) => chat.threadId === threadId),
+    );
+
+    assert.isDefined(group);
+
+    return group!;
+  };
+
+  /** A loose chat with its own Chats folder holding one file. */
+  const chat = Effect.fn(function* (id: string, title: string) {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
+    const fileSystem = yield* FileSystem.FileSystem;
+    const { projectId } = yield* folders.ensureScratchProject;
+    const folder = `${Option.getOrThrow(yield* folders.scratchRoot)}/${id}`;
+    const threadId = ThreadId.make(`runtime-layer-organize-${id}`);
+    yield* fileSystem.makeDirectory(folder);
+    yield* fileSystem.writeFileString(`${folder}/notes.md`, `notes for ${title}`);
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      createdBy: "user",
+      creationSource: "web",
+      commandId: CommandId.make(`runtime-layer-organize-${id}-create`),
+      threadId,
+      projectId,
+      title,
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: folder,
+    });
+
+    return { threadId, folder };
+  });
+
+  const project = (name: string) =>
+    ManagedProjectFolders.ManagedProjectFolders.pipe(
+      Effect.flatMap((folders) => folders.createNamedProject({ name })),
+      Effect.map(({ projectId }) => projectId),
+    );
+
+  it.effect(
+    "moves a project group's chats only on accept, and undo returns them with their files",
+    () =>
+      Effect.gen(function* () {
+        const organize = yield* OrganizeService.OrganizeService;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const recipes = yield* project("recipes: Recipes");
+        organizeProjects.set("recipes", recipes);
+        const soup = yield* chat("soup", "recipes: Soup");
+        const stew = yield* chat("stew", "recipes: Stew");
+        const group = groupWith(yield* sweep, soup.threadId);
+
+        assert.deepEqual(group.target, { kind: "project", projectId: recipes });
+        assert.sameMembers(
+          group.chats.map((proposed) => proposed.threadId),
+          [soup.threadId, stew.threadId],
+        );
+        assert.equal((yield* shellOf(soup.threadId))?.projectId, ORGANIZE_CHATS_ID);
+
+        assert.deepEqual(yield* organize.accept({ groupIds: [group.id] }), {
+          results: [{ groupId: group.id, moved: 2, skipped: [] }],
+        });
+
+        for (const moved of [soup, stew]) {
+          const shell = yield* shellOf(moved.threadId);
+          assert.deepEqual([shell?.projectId, shell?.worktreePath], [recipes, null]);
+        }
+
+        assert.deepInclude(groupWith(yield* board, soup.threadId), {
+          status: "accepted",
+          acceptedProjectId: recipes,
+          canUndo: true,
+        });
+
+        assert.deepEqual(yield* organize.undo({ groupId: group.id }), {
+          returned: 2,
+          skipped: [],
+          notes: [],
+        });
+
+        for (const returned of [soup, stew]) {
+          const shell = yield* shellOf(returned.threadId);
+          assert.deepEqual(
+            [shell?.projectId, shell?.worktreePath],
+            [ORGANIZE_CHATS_ID, returned.folder],
+          );
+        }
+
+        assert.equal(
+          yield* fileSystem.readFileString(`${soup.folder}/notes.md`),
+          "notes for recipes: Soup",
+        );
+        assert.isFalse((yield* board).groups.some((candidate) => candidate.id === group.id));
+      }),
+  );
+
+  it.effect(
+    "creates a new group's project inside its parent, skips a busy chat, and undo archives the emptied project",
+    () =>
+      Effect.gen(function* () {
+        const organize = yield* OrganizeService.OrganizeService;
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const projects = yield* ProjectService.ProjectService;
+        const college = yield* project("College");
+        const seeds = yield* chat("seeds", "garden: Seeds");
+        const soil = yield* chat("soil", "garden: Soil");
+        const compost = yield* chat("compost", "garden: Compost");
+        const busy = yield* chat("busy", "garden: Watering");
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("runtime-layer-organize-busy-send"),
+          threadId: busy.threadId,
+          messageId: MessageId.make("runtime-layer-organize-busy-send"),
+          text: "Keep working.",
+          attachments: [],
+          modelSelection,
+          dispatchMode: { type: "start_immediately" },
+          createdBy: "user",
+          creationSource: "web",
+        });
+
+        const proposed = groupWith(yield* sweep, seeds.threadId);
+        const busyNote = "Finish or stop the thread's current work before moving it.";
+
+        assert.equal(proposed.target.kind, "new");
+        assert.equal(
+          proposed.chats.find((candidate) => candidate.threadId === busy.threadId)?.note,
+          busyNote,
+        );
+
+        yield* organize.edit({ type: "setParent", groupId: proposed.id, parentProjectId: college });
+
+        const { results } = yield* organize.accept({ groupIds: [proposed.id] });
+
+        assert.deepEqual(results, [
+          {
+            groupId: proposed.id,
+            moved: 3,
+            skipped: [{ threadId: busy.threadId, reason: busyNote }],
+          },
+        ]);
+
+        const accepted = groupWith(yield* board, seeds.threadId);
+        const created = Option.getOrThrow(yield* projects.getById(accepted.acceptedProjectId!));
+
+        assert.deepEqual(
+          [created.title, created.parentProjectId],
+          [proposed.target.kind === "new" ? proposed.target.name : "", college],
+        );
+
+        for (const moved of [seeds, soil, compost]) {
+          assert.equal((yield* shellOf(moved.threadId))?.projectId, created.id);
+        }
+
+        assert.equal((yield* shellOf(busy.threadId))?.projectId, ORGANIZE_CHATS_ID);
+        assert.deepEqual(yield* organize.undo({ groupId: proposed.id }), {
+          returned: 3,
+          skipped: [],
+          notes: [],
+        });
+        assert.isNotNull(Option.getOrThrow(yield* projects.getById(created.id)).archivedAt);
+      }),
+  );
+
+  it.effect(
+    "undo skips a chat moved again by hand, gives one whose folder is gone a new folder, and the group leaves the board",
+    () =>
+      Effect.gen(function* () {
+        const organize = yield* OrganizeService.OrganizeService;
+        const workspace = yield* ThreadWorkspaceService.ThreadWorkspaceService;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const music = yield* project("music: Music");
+        const elsewhere = yield* project("Elsewhere");
+        organizeProjects.set("music", music);
+        const piano = yield* chat("piano", "music: Piano");
+        const violin = yield* chat("violin", "music: Violin");
+        const group = groupWith(yield* sweep, piano.threadId);
+        yield* organize.accept({ groupIds: [group.id] });
+        yield* workspace.moveWorkspace({
+          threadId: piano.threadId,
+          target: { type: "project", projectId: elsewhere },
+        });
+        yield* fileSystem.remove(violin.folder, { recursive: true });
+
+        assert.deepEqual(yield* organize.undo({ groupId: group.id }), {
+          returned: 1,
+          skipped: [{ threadId: piano.threadId, reason: "Moved since Organize put it here." }],
+          notes: [
+            {
+              threadId: violin.threadId,
+              reason: "Its folder was gone, so it went back to a new Chats folder.",
+            },
+          ],
+        });
+
+        const returned = yield* shellOf(violin.threadId);
+
+        assert.equal(returned?.projectId, ORGANIZE_CHATS_ID);
+        assert.notEqual(returned?.worktreePath, violin.folder);
+        assert.isTrue(yield* fileSystem.exists(returned!.worktreePath!));
+        assert.equal((yield* shellOf(piano.threadId))?.projectId, elsewhere);
+        assert.isFalse((yield* board).groups.some((candidate) => candidate.id === group.id));
+      }),
   );
 });
 

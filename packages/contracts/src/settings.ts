@@ -41,6 +41,7 @@ import {
   ProviderOptionSelections,
 } from "./model.ts";
 import { ModelSelection } from "./modelSelection.ts";
+import { ORGANIZE_LOOKBACK_DAYS_DEFAULT, OrganizeLookbackDays } from "./organize.ts";
 import { ProjectScript, type ProjectMutation } from "./project.ts";
 import { DEFAULT_RUNTIME_MODE, RuntimeMode } from "./providerPolicy.ts";
 import { BrowserProfile, BrowserProfileId, DEFAULT_BROWSER_PROFILE_ID } from "./browserProfile.ts";
@@ -1610,6 +1611,10 @@ export const ProjectRoutingSettings = Schema.Struct({
   enabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   /** TypeSafe API key. */
   apiKey: SettingsSecretValue.pipe(Schema.withDecodingDefault(Effect.succeed("")), secretSetting),
+  /** How far back Organize looks for loose chats, by last activity. */
+  lookbackDays: OrganizeLookbackDays.pipe(
+    Schema.withDecodingDefault(Effect.succeed(ORGANIZE_LOOKBACK_DAYS_DEFAULT)),
+  ),
 });
 
 export type ProjectRoutingSettings = typeof ProjectRoutingSettings.Type;
@@ -1656,7 +1661,9 @@ export const ServerSettings = Schema.Struct({
     Schema.withDecodingDefault(Effect.succeed({ openai: "", xai: "", openrouter: "" })),
   ),
   projectRouting: ProjectRoutingSettings.pipe(
-    Schema.withDecodingDefault(Effect.succeed({ enabled: false, apiKey: "" })),
+    Schema.withDecodingDefault(
+      Effect.succeed({ enabled: false, apiKey: "", lookbackDays: ORGANIZE_LOOKBACK_DAYS_DEFAULT }),
+    ),
   ),
   speechModelId: Schema.String.pipe(
     Schema.withDecodingDefault(Effect.succeed("handy-computer/parakeet-unified-en-0.6b-gguf")),
@@ -2217,6 +2224,7 @@ export const ServerSettingsPatch = Schema.Struct({
     Schema.Struct({
       enabled: Schema.optionalKey(Schema.Boolean),
       apiKey: Schema.optionalKey(SettingsSecretValue),
+      lookbackDays: Schema.optionalKey(OrganizeLookbackDays),
     }),
   ),
   speechModelId: Schema.optionalKey(Schema.String),

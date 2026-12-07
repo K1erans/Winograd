@@ -133,10 +133,10 @@ import {
   isRoutableFirstSend,
   planFirstSend,
   type ProjectRouteNotice,
-  projectRouteMessage,
   shouldAskJev,
   withProjectRouteNoMatch,
 } from "@t3tools/client-runtime/project-routing";
+import { projectRouteMessage } from "@t3tools/shared/projectRouteMessage";
 import { withCodingConfirmation } from "./codingConfirmation";
 import { projectThreadRuntimeMode } from "./runtimeModeConfig";
 import { projectEnvironment } from "../../state/projects";

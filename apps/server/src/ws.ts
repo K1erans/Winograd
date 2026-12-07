@@ -254,6 +254,7 @@ import * as ProjectService from "./project/ProjectService.ts";
 import { threadWorkspaceRoot } from "./project/threadWorkspaceRoot.ts";
 import * as ManagedProjectFolders from "./project/ManagedProjectFolders.ts";
 import * as ProjectRouter from "./project/ProjectRouter.ts";
+import * as OrganizeService from "./organize/OrganizeService.ts";
 import * as ProjectContext from "./project/ProjectContext.ts";
 import * as ThreadWorkspaceService from "./project/ThreadWorkspaceService.ts";
 import * as ThreadTopicService from "./orchestration-v2/ThreadTopicService.ts";
@@ -1677,6 +1678,7 @@ export const layerWsRpc = (
       const managedFolders = yield* ManagedProjectFolders.ManagedProjectFolders;
       const projectRouter = yield* ProjectRouter.ProjectRouter;
       const threadWorkspace = yield* ThreadWorkspaceService.ThreadWorkspaceService;
+      const organize = yield* OrganizeService.OrganizeService;
       const threadTopics = yield* ThreadTopicService.ThreadTopicService;
       const eventLoopMonitor = yield* EventLoopMonitor.EventLoopMonitor;
       const threadSearch = yield* ThreadSearch.ThreadSearch;
@@ -3482,6 +3484,37 @@ export const layerWsRpc = (
         [WS_METHODS.projectsCreateFromThread]: (input) =>
           threadWorkspace
             .promote(input)
+            .pipe(
+              Effect.mapError(
+                (cause) => new OrchestrationDispatchCommandError({ message: cause.message, cause }),
+              ),
+            ),
+        [WS_METHODS.organizeSubscribe]: () => organize.board,
+        [WS_METHODS.organizePreview]: () => organize.preview,
+        [WS_METHODS.organizeSweep]: () =>
+          organize.sweep.pipe(
+            Effect.mapError(
+              (cause) => new OrchestrationDispatchCommandError({ message: cause.message, cause }),
+            ),
+          ),
+        [WS_METHODS.organizeEdit]: (input) =>
+          organize.edit(input).pipe(
+            Effect.as({}),
+            Effect.mapError(
+              (cause) => new OrchestrationDispatchCommandError({ message: cause.message, cause }),
+            ),
+          ),
+        [WS_METHODS.organizeAccept]: (input) =>
+          organize
+            .accept(input)
+            .pipe(
+              Effect.mapError(
+                (cause) => new OrchestrationDispatchCommandError({ message: cause.message, cause }),
+              ),
+            ),
+        [WS_METHODS.organizeUndo]: (input) =>
+          organize
+            .undo(input)
             .pipe(
               Effect.mapError(
                 (cause) => new OrchestrationDispatchCommandError({ message: cause.message, cause }),

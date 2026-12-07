@@ -19,12 +19,15 @@ import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.
 import * as AgentSessionImporter from "../project/AgentSessionImporter.ts";
 import * as AgentSessionScanner from "../project/AgentSessionScanner.ts";
 import * as ChatsFolderMigration from "../project/ChatsFolderMigration.ts";
+import * as Jev from "../project/Jev.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ProjectRouter from "../project/ProjectRouter.ts";
 import * as SecretResolverLayer from "../secrets/SecretResolver.ts";
 import * as ThreadWorkspaceService from "../project/ThreadWorkspaceService.ts";
+import * as OrganizeService from "../organize/OrganizeService.ts";
+import * as OrganizeStore from "../organize/OrganizeStore.ts";
 import * as CheckpointCaptureService from "./CheckpointCaptureService.ts";
 import * as CheckpointService from "./CheckpointService.ts";
 import * as CheckpointRollbackService from "./CheckpointRollbackService.ts";
@@ -326,15 +329,14 @@ const layerManagedProjectFoldersProvided = ManagedProjectFolders.layer.pipe(
   Layer.provide(layerProjectService),
 );
 
+const layerJevProvided = Jev.layer.pipe(
+  Layer.provide(Layer.mergeAll(SecretResolverLayer.layer, FetchHttpClient.layer)),
+);
+
 const layerProjectRouterProvided = ProjectRouter.layer.pipe(
+  Layer.provideMerge(layerJevProvided),
   Layer.provide(
-    Layer.mergeAll(
-      ProjectStore.layer,
-      ProjectionStore.layer,
-      layerManagedProjectFoldersProvided,
-      SecretResolverLayer.layer,
-      FetchHttpClient.layer,
-    ),
+    Layer.mergeAll(ProjectStore.layer, ProjectionStore.layer, layerManagedProjectFoldersProvided),
   ),
 );
 
@@ -395,6 +397,19 @@ const layerThreadWorkspaceServiceProvided = ThreadWorkspaceService.layer.pipe(
       layerThreadManagementProvided,
       layerScheduledTaskProvided,
     ).pipe(Layer.provideMerge(layerProjectService)),
+  ),
+);
+
+const layerOrganizeProvided = OrganizeService.layer.pipe(
+  Layer.provide(
+    Layer.mergeAll(
+      OrganizeStore.layer,
+      layerProjectRouterProvided,
+      layerThreadWorkspaceServiceProvided,
+      layerManagedProjectFoldersProvided,
+      layerOrchestratorProvided,
+      ProjectionStore.layer,
+    ),
   ),
 );
 
@@ -523,6 +538,7 @@ export const layerProduction = Layer.mergeAll(
   layerScheduledTaskProvided,
   layerWorkflowsProvided,
   layerThreadWorkspaceServiceProvided,
+  layerOrganizeProvided,
   layerChatsFolderMigrationProvided,
   layerSecretRequestsProvided,
   layerFeedbackStoreProvided,

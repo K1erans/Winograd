@@ -11,6 +11,7 @@ import {
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
@@ -19,6 +20,7 @@ import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Predicate from "effect/Predicate";
+import * as Redacted from "effect/Redacted";
 import * as References from "effect/References";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
@@ -28,6 +30,7 @@ import * as ServerConfig from "../config.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as Jev from "./Jev.ts";
 import * as ManagedProjectFolders from "./ManagedProjectFolders.ts";
 import * as ProjectRouter from "./ProjectRouter.ts";
 
@@ -147,6 +150,8 @@ interface Harness {
   readonly settings?: { readonly enabled: boolean; readonly apiKey?: string | SecretReference };
   readonly secretRead?: (reference: string) => string | undefined;
   readonly reply?: Reply;
+  /** Reading the threads never finishes. */
+  readonly threadsHang?: boolean;
 }
 
 const routerWith = Effect.fn("test.routerWith")(function* (harness: Harness) {
@@ -172,6 +177,7 @@ const routerWith = Effect.fn("test.routerWith")(function* (harness: Harness) {
   });
 
   const layer = ProjectRouter.layer.pipe(
+    Layer.provide(Jev.layer),
     Layer.provide(
       Layer.mergeAll(
         Layer.succeed(HttpClient.HttpClient, client),
@@ -192,7 +198,10 @@ const routerWith = Effect.fn("test.routerWith")(function* (harness: Harness) {
           listShells: () => Effect.succeed((harness.projects ?? []).map(shellOf)),
         }),
         Layer.mock(ProjectionStore.ProjectionStoreV2)({
-          listActiveThreads: () => Effect.succeed((harness.threads ?? []).map(threadOf)),
+          listActiveThreads: () =>
+            harness.threadsHang === true
+              ? Effect.never
+              : Effect.succeed((harness.threads ?? []).map(threadOf)),
         }),
         Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
           scratchRoot: Effect.succeed(Option.fromNullishOr(harness.scratchRoot)),
@@ -229,7 +238,7 @@ const routerWith = Effect.fn("test.routerWith")(function* (harness: Harness) {
       ),
     );
 
-  return { route, seen, logs };
+  return { router, route, seen, logs };
 });
 
 const assertNoLeak = (value: ReadonlyArray<ProjectRouteResult | string>) => {
@@ -717,12 +726,17 @@ it.layer(NodeServices.layer)("ProjectRouter", (it) => {
     Effect.gen(function* () {
       const { folder } = yield* workspace;
 
+      const asked = yield* Deferred.make<void>();
+
       const { route, seen, logs } = yield* routerWith({
         projects: [{ id: alphaId, title: "Alpha", workspaceRoot: yield* folder("a") }],
+        reply: () => Deferred.succeed(asked, undefined).pipe(Effect.andThen(Effect.never)),
       });
 
       const fiber = yield* Effect.forkChild(route());
 
+      // The README read is real I/O, so wait for the call before moving the clock.
+      yield* Deferred.await(asked);
       yield* TestClock.adjust("5 seconds");
 
       const result = yield* Fiber.join(fiber);
@@ -731,6 +745,24 @@ it.layer(NodeServices.layer)("ProjectRouter", (it) => {
       assert.lengthOf(seen, 1);
       assert.lengthOf(logs, 1);
       assertNoLeak([result, ...logs]);
+    }),
+  );
+
+  it.effect("gives up after the time limit when the projects can't be read in time", () =>
+    Effect.gen(function* () {
+      const { folder } = yield* workspace;
+
+      const { route, seen } = yield* routerWith({
+        projects: [{ id: alphaId, title: "Alpha", workspaceRoot: yield* folder("a") }],
+        threadsHang: true,
+      });
+
+      const fiber = yield* Effect.forkChild(route());
+
+      yield* TestClock.adjust("5 seconds");
+
+      assert.deepEqual(yield* Fiber.join(fiber), { matches: [], skipped: "unavailable" });
+      assert.lengthOf(seen, 0);
     }),
   );
 
@@ -816,6 +848,90 @@ it.layer(NodeServices.layer)("ProjectRouter", (it) => {
       assert.lengthOf(seen, 1);
       assert.lengthOf(logs, 1);
       assertNoLeak([result, ...logs]);
+    }),
+  );
+
+  it.effect("lists the projects a message could go to, the same ones route describes", () =>
+    Effect.gen(function* () {
+      const { folder } = yield* workspace;
+      const scratch = yield* folder("chats");
+
+      const { router, seen } = yield* routerWith({
+        scratchRoot: scratch,
+        projects: [
+          { id: alphaId, title: "Alpha", workspaceRoot: yield* folder("a") },
+          {
+            id: betaId,
+            title: "Beta",
+            workspaceRoot: yield* folder("b"),
+            updatedAt: "2026-03-01T00:00:00.000Z",
+          },
+          { id: scratchId, title: "Chats", workspaceRoot: scratch },
+        ],
+        reply: answering({}),
+      });
+
+      const candidates = yield* router.candidates;
+
+      assert.deepEqual(
+        candidates.map((candidate) => candidate.projectId),
+        [betaId, alphaId],
+      );
+      assert.lengthOf(seen, 0);
+    }),
+  );
+
+  it.effect("scores every answered candidate, best first, with no threshold", () =>
+    Effect.gen(function* () {
+      const { folder } = yield* workspace;
+
+      const { router, seen } = yield* routerWith({
+        projects: [
+          { id: alphaId, title: "Alpha", workspaceRoot: yield* folder("a") },
+          { id: betaId, title: "Beta", workspaceRoot: yield* folder("b") },
+          { id: gammaId, title: "Gamma", workspaceRoot: yield* folder("c") },
+          { id: archivedId, title: "Delta", workspaceRoot: yield* folder("d") },
+        ],
+        reply: answering({ Alpha: 0.2, Beta: 0.95, Gamma: 0.69 }),
+      });
+
+      const candidates = yield* router.candidates;
+      const scores = yield* router.score("another message", Redacted.make(KEY), candidates);
+
+      assert.deepEqual(scores, [
+        { projectId: betaId, score: 0.95 },
+        { projectId: gammaId, score: 0.69 },
+        { projectId: alphaId, score: 0.2 },
+      ]);
+      assert.lengthOf(seen, 1);
+      assert.equal(seen[0]?.sent.state.message, "another message");
+      assert.equal(seen[0]?.authorization, `Bearer ${KEY}`);
+    }),
+  );
+
+  it.effect("scores nothing without asking when there are no candidates", () =>
+    Effect.gen(function* () {
+      const { router, seen } = yield* routerWith({ reply: answering({}) });
+
+      assert.deepEqual(yield* router.score(MESSAGE, Redacted.make(KEY), []), []);
+      assert.lengthOf(seen, 0);
+    }),
+  );
+
+  it.effect("fails a score with the reason Jev could not answer", () =>
+    Effect.gen(function* () {
+      const { folder } = yield* workspace;
+
+      const { router } = yield* routerWith({
+        projects: [{ id: alphaId, title: "Alpha", workspaceRoot: yield* folder("a") }],
+        reply: (request) =>
+          Effect.succeed(HttpClientResponse.fromWeb(request, new Response("", { status: 401 }))),
+      });
+
+      const candidates = yield* router.candidates;
+      const error = yield* Effect.flip(router.score(MESSAGE, Redacted.make(KEY), candidates));
+
+      assert.equal(error.reason, "keyRejected");
     }),
   );
 });

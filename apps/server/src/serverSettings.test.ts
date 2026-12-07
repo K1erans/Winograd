@@ -1120,7 +1120,11 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
           xai: SECRET_REDACTED,
           openrouter: "",
         });
-        assert.deepEqual(legacy.projectRouting, { enabled: true, apiKey: SECRET_REDACTED });
+        assert.deepEqual(legacy.projectRouting, {
+          enabled: true,
+          apiKey: SECRET_REDACTED,
+          lookbackDays: 30,
+        });
         assert.equal(legacy.sourceControlHosts.bitbucket?.accessToken, SECRET_REDACTED);
         assert.equal(legacy.usageLimitSources[hub]?.managementKey, SECRET_REDACTED);
         assert.deepEqual(
@@ -1173,7 +1177,11 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
           xai: "literal-fixture",
           openrouter: "",
         });
-        assert.deepEqual(echoed.projectRouting, { enabled: true, apiKey: "literal-routing-key" });
+        assert.deepEqual(echoed.projectRouting, {
+          enabled: true,
+          apiKey: "literal-routing-key",
+          lookbackDays: 30,
+        });
         assert.deepEqual(echoed.easDeviceHosts[0]?.accessToken, easReference);
         assert.deepEqual(echoed.simlockDeviceHosts[0]?.agentToken, simlockReference);
         assert.deepEqual(configOf(echoed, antigravity)?.apiKey, antigravityReference);
@@ -1424,7 +1432,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       });
       assert.equal(removed.usageLimitSources[hub]?.managementKey, "");
       assert.deepEqual(removed.cloudSpeechCredentials, { openai: "", xai: work, openrouter: "" });
-      assert.deepEqual(removed.projectRouting, { enabled: true, apiKey: "" });
+      assert.deepEqual(removed.projectRouting, { enabled: true, apiKey: "", lookbackDays: 30 });
       assert.equal(removed.easDeviceHosts[0]?.accessToken, "");
       assert.deepEqual(Object.keys(removed.secretProviders), ["work"]);
     }).pipe(Effect.provide(layerServerSettingsWithSecrets())),

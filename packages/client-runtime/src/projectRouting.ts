@@ -1,7 +1,6 @@
 import {
   type OrchestrationMessageContext,
   type OrchestrationV2CodingConfirmationRoute,
-  PROJECT_ROUTE_MESSAGE_MAX_LENGTH,
   type ProjectId,
   type ProjectRouteResult,
   type ProjectRouteSkipReason,
@@ -31,22 +30,6 @@ export type ProjectRoutePlan =
   | { readonly kind: "skipped"; readonly notice: ProjectRouteNotice }
   /** The chosen project, or Jev's best known match. */
   | { readonly kind: "project"; readonly target: ProjectRouteTarget };
-
-/** The text Jev reads: the message trimmed and cut to the limit, or null when there is none to read. */
-export function projectRouteMessage(text: string): string | null {
-  let message = text.trim();
-
-  if (message.length > PROJECT_ROUTE_MESSAGE_MAX_LENGTH) {
-    message = message.slice(0, PROJECT_ROUTE_MESSAGE_MAX_LENGTH);
-    const last = message.charCodeAt(message.length - 1);
-
-    // A cut between the halves of a surrogate pair would leave half a character.
-    if (last >= 0xd800 && last <= 0xdbff) message = message.slice(0, -1);
-    message = message.trimEnd();
-  }
-
-  return message === "" ? null : message;
-}
 
 /** The send the app may start in a project: a New draft's first, plain, single-model send. */
 export function isRoutableFirstSend(input: {
