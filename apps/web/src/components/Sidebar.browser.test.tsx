@@ -27,6 +27,7 @@ import {
 } from "@t3tools/contracts";
 import { resolveSidebarRowLayout } from "./sidebar/sidebarRowLayout";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
+import * as Match from "effect/Match";
 import { AsyncResult } from "effect/reactivity";
 import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -829,6 +830,7 @@ describe("sidebar settled pagination", () => {
     await act(() => (moreButton.element() as HTMLButtonElement).click());
     await expect.element(retryButton).toBeInTheDocument();
     expect(settledRows()).toBe(10);
+    // SAFETY: the retry control is rendered as a <button>.
     await act(() => (retryButton.element() as HTMLButtonElement).click());
     await expect.element(moreButton).toBeInTheDocument();
     expect(settledRows()).toBe(35);
@@ -1124,12 +1126,14 @@ describe("sidebar thread card layout", () => {
           state === "long"
             ? "A thread title long enough that it can never fit on one sidebar line at all"
             : `Thread ${state}`,
-        branch:
-          state === "long"
-            ? "feature/a-branch-name-long-enough-to-crowd-the-line-it-sits-on-too"
-            : state === "plain"
-              ? null
-              : "fix/login",
+        branch: Match.value(state).pipe(
+          Match.when(
+            "long",
+            () => "feature/a-branch-name-long-enough-to-crowd-the-line-it-sits-on-too",
+          ),
+          Match.when("plain", () => null),
+          Match.orElse(() => "fix/login"),
+        ),
         pinnedAt: state === "pinned" ? "2026-01-01T00:00:00.000Z" : null,
         ...(state === "working" && {
           runtime: {
@@ -1273,7 +1277,11 @@ describe("sidebar thread card layout", () => {
         const lines = [...card.children];
         const statusLine = lines.findIndex((line) => line.contains(working));
         expect(statusLine, "working: line holding the status").toBe(
-          timeLine === "top" ? 0 : timeLine === "bottom" ? lines.length - 1 : 1,
+          Match.value(timeLine).pipe(
+            Match.when("top", () => 0),
+            Match.when("bottom", () => lines.length - 1),
+            Match.orElse(() => 1),
+          ),
         );
       }
 

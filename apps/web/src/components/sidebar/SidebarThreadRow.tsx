@@ -1,5 +1,6 @@
 import { useSharedThreadPullRequestBadge } from "~/state/pullRequests";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
+import * as Match from "effect/Match";
 import { asLaunchingThread } from "@t3tools/client-runtime/state/thread-inbox";
 import { ThreadHoverCard, ThreadHoverCardTrigger } from "../ThreadHoverCard";
 import { ThreadTerminalStatusButton } from "../ThreadStatusIndicators";
@@ -1051,12 +1052,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   const topStatus =
     status === "connecting" || status === "reconnecting" || status === "offline"
       ? {
-          label:
-            status === "connecting"
-              ? gt`Connecting`
-              : status === "reconnecting"
-                ? gt`Reconnecting`
-                : gt`Offline`,
+          label: Match.value(status).pipe(
+            Match.when("connecting", () => gt`Connecting`),
+            Match.when("reconnecting", () => gt`Reconnecting`),
+            Match.orElse(() => gt`Offline`),
+          ),
           icon: "connection" as const,
           className: "text-muted-foreground",
         }
@@ -1818,10 +1818,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     line: Exclude<SidebarRowLine, "hidden">,
     tokens: ReadonlyArray<SidebarRowToken>,
   ) => {
-    return tokens
-      .map((token) => ({ token, node: nodeFor(token) }))
-      .filter((item) => item.node !== null)
-      .map((item) => <Fragment key={item.token.key}>{item.node}</Fragment>);
+    return tokens.flatMap((token) => {
+      const node = nodeFor(token);
+
+      return node === null ? [] : [<Fragment key={token.key}>{node}</Fragment>];
+    });
   };
 
   const titleLine =
@@ -2215,6 +2216,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             "relative z-10 px-(--sidebar-row-content-inset) py-(--sidebar-content-inset)",
             titleGrows ? "min-h-(--sidebar-card-height)" : "h-(--sidebar-card-height)",
           )}
+          // SAFETY: CSSProperties has no index signature for custom properties; the one key is a CSS variable.
           style={{ "--sidebar-card-height": cardHeight } as CSSProperties}
         >
           <div
