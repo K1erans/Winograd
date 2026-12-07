@@ -67,7 +67,7 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as VcsProcess from "./vcs/VcsProcess.ts";
 import * as ProviderInstallationGate from "./provider/ProviderInstallationGate.ts";
 import * as Ws from "./ws.ts";
-import { RpcGroup, RpcMessage, RpcServer } from "effect/rpc";
+import { Rpc, RpcGroup, RpcMessage, RpcServer } from "effect/rpc";
 import * as RpcTest from "effect/rpc/RpcTest";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Statement from "effect/sql/Statement";
@@ -726,6 +726,7 @@ it.effect("shell enrichment loads only projects at refreshed workspace roots", (
             .listShells(options)
             .pipe(Effect.tap((rows) => Effect.sync(() => rowsRead.push(rows.length)))),
       }),
+      // SAFETY: the handlers under test never call ProjectService.
       Effect.provideService(
         ProjectService.ProjectService,
         {} as ProjectService.ProjectService["Service"],
@@ -1842,6 +1843,7 @@ it.effect("on-demand clients get provider config without workspace snapshots", (
     yield* Queue.offer(providerChanges, [{ ...heavy, checkedAt: "2026-10-25T00:10:00.000Z" }]);
     yield* Queue.take(pulled);
     yield* TestClock.adjust("1 second");
+    // SAFETY: the subscription under test emits this event next; the assertions below check its type.
     const delta = (yield* Queue.take(responses)) as ServerConfigStreamEvent;
 
     if (delta.type !== "providerStatusDeltas") return yield* Effect.die("Expected provider deltas");
@@ -1861,6 +1863,7 @@ it.effect("on-demand clients get provider config without workspace snapshots", (
     yield* Queue.offer(providerChanges, [{ ...heavy, checkedAt: "2026-10-25T00:09:00.000Z" }]);
     yield* Queue.take(pulled);
     yield* TestClock.adjust("1 second");
+    // SAFETY: the subscription under test emits this event next; the assertions below check its type.
     const backward = (yield* Queue.take(responses)) as ServerConfigStreamEvent;
 
     if (backward.type !== "providerStatusDeltas") {
@@ -1954,7 +1957,7 @@ it.effect("on-demand clients get provider config without workspace snapshots", (
 
     registryProviders = [withModels];
 
-    const snapshotWith = (id: string, payload: object) =>
+    const snapshotWith = (id: string, payload: Rpc.Payload<typeof WsSubscribeServerConfigRpc>) =>
       Effect.gen(function* () {
         const requestId = RpcMessage.RequestId(id);
         yield* server.write(0, {
@@ -1964,6 +1967,7 @@ it.effect("on-demand clients get provider config without workspace snapshots", (
           payload,
           headers: Headers.empty,
         });
+        // SAFETY: the subscription under test emits this event next; the checks below narrow its type.
         const event = (yield* Queue.take(responses)) as ServerConfigStreamEvent;
 
         if (event.type !== "snapshot" && event.type !== "compactSnapshot") {
@@ -2345,10 +2349,12 @@ it.effect.each([
         Effect.provideService(ProjectStore.ProjectStoreV2, {
           listShells: () => Effect.succeed([]),
         } as never),
+        // SAFETY: the handlers under test never call ProjectService.
         Effect.provideService(
           ProjectService.ProjectService,
           {} as ProjectService.ProjectService["Service"],
         ),
+        // SAFETY: the handlers under test call only the members this fake implements.
         Effect.provideService(ProjectEnrichment.ProjectEnrichmentService, {
           subscribeChanges: PubSub.subscribe(yield* PubSub.unbounded()),
         } as ProjectEnrichment.ProjectEnrichmentService["Service"]),
@@ -2486,10 +2492,12 @@ it.effect.each(["thread", "shell"] as const)(
         Effect.provideService(ProjectStore.ProjectStoreV2, {
           listShells: () => Effect.succeed([]),
         } as never),
+        // SAFETY: the handlers under test never call ProjectService.
         Effect.provideService(
           ProjectService.ProjectService,
           {} as ProjectService.ProjectService["Service"],
         ),
+        // SAFETY: the handlers under test call only the members this fake implements.
         Effect.provideService(ProjectEnrichment.ProjectEnrichmentService, {
           subscribeChanges: PubSub.subscribe(yield* PubSub.unbounded()),
         } as ProjectEnrichment.ProjectEnrichmentService["Service"]),
@@ -2625,6 +2633,7 @@ it.effect.each([
         Effect.provideService(ProjectStore.ProjectStoreV2, {
           listShells: () => Effect.succeed([project]),
         } as never),
+        // SAFETY: the handlers under test never call ProjectService.
         Effect.provideService(
           ProjectService.ProjectService,
           {} as ProjectService.ProjectService["Service"],
@@ -2668,6 +2677,8 @@ const acpSessionTags = [
   WS_METHODS.serverPrepareAcpRegistryAgent,
 ] as const;
 
+const acpSessionTagSet: ReadonlySet<string> = new Set(acpSessionTags);
+
 const acpSessionRpcs = WsRpcGroup.omit(
   ...[...WsRpcGroup.requests.keys()].filter(
     (
@@ -2675,7 +2686,7 @@ const acpSessionRpcs = WsRpcGroup.omit(
     ): tag is Exclude<
       keyof typeof RpcAuthorization.RPC_REQUIRED_SCOPES,
       (typeof acpSessionTags)[number]
-    > => !(acpSessionTags as ReadonlyArray<string>).includes(tag),
+    > => !acpSessionTagSet.has(tag),
   ),
 );
 
@@ -3102,6 +3113,7 @@ const makeWorkflowClient = Effect.fn("test.makeWorkflowClient")(function* (
     Layer.mock(ServerEnvironment.ServerEnvironment)({}),
     Layer.mock(EnvironmentAuth.EnvironmentAuth)({
       // Another client's session beside this one: the answer names only the one that sent it.
+      // SAFETY: the handler under test reads only `current` and `client`, which these partial sessions set.
       listClientSessions: () =>
         Effect.succeed([
           { current: false, client: { label: "Desktop", deviceType: "desktop" } },
