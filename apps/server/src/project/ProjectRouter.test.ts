@@ -42,6 +42,7 @@ const SentRequest = Schema.Struct({
       Schema.String,
       Schema.Struct({
         title: Schema.String,
+        path: Schema.optionalKey(Schema.String),
         folder: Schema.String,
         recentThreads: Schema.Array(Schema.String),
         about: Schema.optionalKey(Schema.String),
@@ -70,6 +71,7 @@ interface FakeProject {
   readonly workspaceRoot: string;
   readonly archived?: boolean;
   readonly updatedAt?: string;
+  readonly parentProjectId?: ProjectId;
 }
 
 interface FakeThread {
@@ -88,6 +90,9 @@ const shellOf = (project: FakeProject): OrchestrationProjectShell => ({
   archivedAt: project.archived === true ? "2026-01-01T00:00:00.000Z" : null,
   createdAt: "2026-01-01T00:00:00.000Z",
   updatedAt: project.updatedAt ?? "2026-01-01T00:00:00.000Z",
+  ...(project.parentProjectId === undefined
+    ? undefined
+    : { parentProjectId: project.parentProjectId }),
 });
 
 const threadOf = (thread: FakeThread, index: number) => {
@@ -257,6 +262,9 @@ const betaId = ProjectId.make("project-beta");
 const gammaId = ProjectId.make("project-gamma");
 const scratchId = ProjectId.make("project-scratch");
 const archivedId = ProjectId.make("project-archived");
+const collegeId = ProjectId.make("project-college");
+const co510Id = ProjectId.make("project-co510");
+const assignment2Id = ProjectId.make("project-assignment-2");
 
 const noMatches = { matches: [] } satisfies ProjectRouteResult;
 
@@ -452,6 +460,137 @@ it.layer(NodeServices.layer)("ProjectRouter", (it) => {
       }
 
       assert.isAtMost(described[0]?.recentThreads[0]?.length ?? 0, 80);
+    }),
+  );
+
+  it.effect("describes a sub-project by its path, and a top-level project as before", () =>
+    Effect.gen(function* () {
+      const { route, seen } = yield* routerWith({
+        projects: [
+          { id: collegeId, title: "College", workspaceRoot: "/nowhere/college" },
+          {
+            id: co510Id,
+            title: "CO510",
+            workspaceRoot: "/nowhere/college/co510",
+            parentProjectId: collegeId,
+          },
+          {
+            id: assignment2Id,
+            title: "Assignment 2",
+            workspaceRoot: "/nowhere/college/co510/assignment-2",
+            parentProjectId: co510Id,
+          },
+        ],
+        reply: answering({ CO510: 0.9, College: 0.8 }),
+      });
+
+      assert.deepEqual(yield* route(), { matches: [{ projectId: co510Id, score: 0.9 }] });
+
+      assert.deepEqual(Object.values(seen[0]?.sent.state.projects ?? {}), [
+        { title: "College", folder: "college", recentThreads: [] },
+        { title: "CO510", path: "College / CO510", folder: "co510", recentThreads: [] },
+        {
+          title: "Assignment 2",
+          path: "College / CO510 / Assignment 2",
+          folder: "assignment-2",
+          recentThreads: [],
+        },
+      ]);
+    }),
+  );
+
+  it.effect(
+    "clips a deep path from the top level, keeping the projects nearest the sub-project",
+    () =>
+      Effect.gen(function* () {
+        const level = (index: number) => `Level ${index} of the nested tree`;
+        const levelId = (index: number) => ProjectId.make(`project:level-${index}`);
+
+        const levelProject = (index: number) => ({
+          id: levelId(index),
+          title: level(index),
+          workspaceRoot: `/nowhere/level-${index}`,
+        });
+
+        const { route, seen } = yield* routerWith({
+          projects: [
+            levelProject(0),
+            ...[1, 2, 3, 4, 5, 6].map((index) => ({
+              ...levelProject(index),
+              parentProjectId: levelId(index - 1),
+            })),
+          ],
+          reply: answering({}),
+        });
+
+        yield* route();
+
+        const deepest = Object.values(seen[0]?.sent.state.projects ?? {}).find(
+          (project) => project.title === level(6),
+        );
+
+        assert.equal(deepest?.path, `… / ${[2, 3, 4, 5, 6].map(level).join(" / ")}`);
+      }),
+  );
+
+  const idleCollegeWithBusyCourse = (courseArchived: boolean) =>
+    routerWith({
+      projects: [
+        {
+          id: collegeId,
+          title: "College",
+          workspaceRoot: "/nowhere/college",
+          updatedAt: "2025-01-01T00:00:00.000Z",
+        },
+        {
+          id: co510Id,
+          title: "CO510",
+          workspaceRoot: "/nowhere/college/co510",
+          parentProjectId: collegeId,
+          archived: courseArchived,
+          updatedAt: "2025-01-01T00:00:00.000Z",
+        },
+        ...Array.from({ length: 28 }, (_, index) => ({
+          id: ProjectId.make(`project-${index}`),
+          title: `Project ${index}`,
+          workspaceRoot: `/nowhere/${index}`,
+          updatedAt: `2026-01-01T00:${String(index).padStart(2, "0")}:00.000Z`,
+        })),
+      ],
+      threads: [{ projectId: co510Id, title: "Week 3 lab", updatedAt: "2026-02-01T00:00:00.000Z" }],
+      reply: answering({}),
+    });
+
+  it.effect(
+    "keeps an idle project among the candidates while a sub-project inside it is active",
+    () =>
+      Effect.gen(function* () {
+        const { route, seen } = yield* idleCollegeWithBusyCourse(false);
+
+        yield* route();
+
+        const titles = Object.values(seen[0]?.sent.state.projects ?? {}).map(
+          (project) => project.title,
+        );
+
+        assert.lengthOf(titles, 24);
+        assert.includeMembers(titles, ["College", "CO510"]);
+      }),
+  );
+
+  it.effect("never lets an archived sub-project keep its parent among the candidates", () =>
+    Effect.gen(function* () {
+      const { route, seen } = yield* idleCollegeWithBusyCourse(true);
+
+      yield* route();
+
+      const titles = Object.values(seen[0]?.sent.state.projects ?? {}).map(
+        (project) => project.title,
+      );
+
+      assert.lengthOf(titles, 24);
+      assert.notInclude(titles, "College");
+      assert.notInclude(titles, "CO510");
     }),
   );
 

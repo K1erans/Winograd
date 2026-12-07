@@ -63,8 +63,7 @@ export const ProviderAdapterV2RuntimeWorkspace = Schema.Struct({
 
 export type ProviderAdapterV2RuntimeWorkspace = typeof ProviderAdapterV2RuntimeWorkspace.Type;
 
-/** What the user set on the thread's project page: instructions and the files added as context. */
-export const ProviderAdapterV2ProjectContext = Schema.Struct({
+const ProjectContextSource = Schema.Struct({
   instructions: Schema.String,
   /** The host folder holding the project's context, when anything was added. */
   contextDirectory: Schema.NullOr(Schema.String),
@@ -74,6 +73,17 @@ export const ProviderAdapterV2ProjectContext = Schema.Struct({
       kind: Schema.Literals(["file", "folder", "link"]),
       target: Schema.optional(Schema.String),
     }),
+  ),
+});
+
+/** What the user set on the thread's project page: instructions and the files added as context. */
+export const ProviderAdapterV2ProjectContext = Schema.Struct({
+  ...ProjectContextSource.fields,
+  /** Set with `inherited`: the project's titles from the top level down, joined with " / ". */
+  pathLabel: Schema.optional(Schema.String),
+  /** What the projects it sits inside set, outermost first. Absent when none of them set anything. */
+  inherited: Schema.optional(
+    Schema.Array(Schema.Struct({ pathLabel: Schema.String, ...ProjectContextSource.fields })),
   ),
 });
 

@@ -7,6 +7,8 @@ import {
   type ProjectRouteSkipReason,
 } from "@t3tools/contracts";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
+import { clipPathLabel } from "@t3tools/provider-core/server/runtimeInstructions";
+import { buildProjectTree } from "@t3tools/shared/projectTree";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Decision from "effect/ai/Decision";
@@ -47,6 +49,8 @@ const README_CONCURRENCY = 8;
 
 const ProjectDescription = Schema.Struct({
   title: Schema.String,
+  /** Titles from the top level down, for a project inside another. */
+  path: Schema.optionalKey(Schema.String),
   folder: Schema.String,
   recentThreads: Schema.Array(Schema.String),
   about: Schema.optionalKey(Schema.String),
@@ -63,6 +67,7 @@ interface Candidate {
   readonly projectId: ProjectId;
   readonly workspaceRoot: string;
   readonly title: string;
+  readonly path: string | undefined;
   readonly recentThreads: ReadonlyArray<string>;
 }
 
@@ -171,7 +176,9 @@ const make = Effect.gen(function* () {
       ManagedProjectFolders.legacyScratchFolderRoot(config.baseDir, path),
     ].map((root) => path.resolve(root));
 
-    const ranked = shells
+    const tree = buildProjectTree(shells);
+
+    const listed = shells
       .filter(
         (shell) =>
           shell.archivedAt == null && !systemRoots.includes(path.resolve(shell.workspaceRoot)),
@@ -189,13 +196,28 @@ const make = Effect.gen(function* () {
             projectId: shell.id,
             workspaceRoot: shell.workspaceRoot,
             title: shell.title,
+            path: tree.parentOf(shell.id) === undefined ? undefined : tree.pathLabel(shell.id),
             recentThreads: recent
               .slice(0, MAX_RECENT_THREADS)
               .map((thread) => clip(thread.title, MAX_THREAD_TITLE_LENGTH))
               .filter((title) => title !== ""),
           } satisfies Candidate,
         };
-      })
+      });
+
+    // A project is as active as the busiest listed project inside it, so a busy sub-project keeps its parent in.
+    const activityById = new Map(
+      listed.map(({ activity, candidate }) => [candidate.projectId, activity]),
+    );
+
+    const ranked = listed
+      .map(({ candidate }) => ({
+        candidate,
+        activity: tree.subtreeMax(
+          candidate.projectId,
+          (project) => activityById.get(project.id) ?? Number.NEGATIVE_INFINITY,
+        ),
+      }))
       .toSorted((a, b) => b.activity - a.activity)
       .slice(0, MAX_ROUTE_CANDIDATES);
 
@@ -206,6 +228,9 @@ const make = Effect.gen(function* () {
     readAbout(candidate.workspaceRoot).pipe(
       Effect.map((about): ProjectDescription => ({
         title: clip(candidate.title, MAX_PROJECT_TITLE_LENGTH),
+        ...(candidate.path === undefined
+          ? undefined
+          : { path: clipPathLabel(candidate.path.replace(/\s+/g, " ").trim()) }),
         folder: clip(path.basename(candidate.workspaceRoot), MAX_FOLDER_NAME_LENGTH),
         recentThreads: candidate.recentThreads,
         ...(about === undefined ? undefined : { about }),

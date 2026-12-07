@@ -3,6 +3,7 @@ import { assert, it } from "@effect/vitest";
 import {
   type ManagedPolicySummary,
   type ModelSelection,
+  type OrchestrationProjectShell,
   type OrchestrationV2AppThread,
   ProjectId,
   ProviderInstanceId,
@@ -16,7 +17,9 @@ import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
+import { buildProjectInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
 import * as ServerConfig from "../config.ts";
+import * as ProjectContext from "../project/ProjectContext.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ProjectStore from "./ProjectStore.ts";
@@ -38,6 +41,7 @@ function makeThread(input: {
   readonly now: DateTime.Utc;
   readonly worktreePath: string | null;
   readonly runtimeMode?: RuntimeMode;
+  readonly projectId?: ProjectId;
 }): OrchestrationV2AppThread {
   const threadId = ThreadId.make("thread:runtime-policy");
 
@@ -45,7 +49,7 @@ function makeThread(input: {
     createdBy: "user",
     creationSource: "web",
     id: threadId,
-    projectId,
+    projectId: input.projectId ?? projectId,
     title: "Runtime policy",
     providerInstanceId,
     modelSelection,
@@ -111,6 +115,10 @@ const layerWithPolicy = (
   policy?: ManagedPolicySummary,
   layerWorkspaceFolders: Layer.Layer<WorkspaceFolders.WorkspaceFolders> = layerWorkspaceFoldersTest,
   settings: Parameters<typeof ServerSettings.layerTest>[0] = {},
+  projectShells: Effect.Effect<
+    ReadonlyArray<OrchestrationProjectShell>,
+    ProjectStore.ProjectStoreV2Error
+  > = Effect.succeed([]),
 ) =>
   RuntimePolicy.layerFromProjectStore.pipe(
     Layer.provide(ServerSettings.layerTest(settings, policy)),
@@ -142,10 +150,12 @@ const layerWithPolicy = (
             trackedFolders: [],
             pinnedAt: null,
             archivedAt: null,
+            parentProjectId: null,
             createdAt: "2026-06-21T00:00:00.000Z",
             updatedAt: "2026-06-21T00:00:00.000Z",
             deletedAt: null,
           }),
+        listShells: () => projectShells,
       }),
     ),
   );
@@ -343,3 +353,175 @@ it.layer(
     }),
   );
 });
+
+const collegeId = ProjectId.make("project:college");
+const co510Id = ProjectId.make("project:co510");
+const assignment2Id = ProjectId.make("project:assignment-2");
+const co520Id = ProjectId.make("project:co520");
+
+const shellOf = (
+  id: ProjectId,
+  title: string,
+  parentProjectId: ProjectId | null,
+): OrchestrationProjectShell => ({
+  id,
+  title,
+  workspaceRoot: `/projects/${id}`,
+  defaultModelSelection: null,
+  scripts: [],
+  archivedAt: null,
+  parentProjectId,
+  createdAt: "2026-06-21T00:00:00.000Z",
+  updatedAt: "2026-06-21T00:00:00.000Z",
+});
+
+const collegeShells = [
+  shellOf(collegeId, "College", null),
+  shellOf(co510Id, "CO510", collegeId),
+  shellOf(assignment2Id, "Assignment 2", co510Id),
+  shellOf(co520Id, "CO520", collegeId),
+];
+
+const layerCollege = (instructions: Record<ProjectId, string>) =>
+  layerWithPolicy(
+    undefined,
+    layerWorkspaceFoldersTest,
+    {
+      projectSettingsOverrides: Object.fromEntries(
+        Object.entries(instructions).map(([id, projectInstructions]) => [
+          ProjectId.make(id),
+          { projectInstructions },
+        ]),
+      ),
+    },
+    Effect.succeed(collegeShells),
+  ).pipe(Layer.provideMerge(layerServerConfigTest));
+
+const resolveIn = (threadProjectId: ProjectId, worktreePath: string | null = null) =>
+  Effect.gen(function* () {
+    const policy = yield* RuntimePolicy.RuntimePolicyV2;
+
+    return yield* policy.resolve({
+      thread: makeThread({
+        now: yield* DateTime.now,
+        worktreePath,
+        projectId: threadProjectId,
+      }),
+      modelSelection,
+    });
+  });
+
+it.layer(
+  layerCollege({
+    [collegeId]: "College rules.",
+    [co510Id]: "CO510 rules.",
+    [assignment2Id]: "Assignment 2 rules.",
+    [co520Id]: "CO520 rules.",
+  }),
+)("RuntimePolicyV2 in a project inside other projects", (it) => {
+  it.effect(
+    "gives the instructions and context of every project it sits inside, outermost first",
+    () =>
+      Effect.gen(function* () {
+        const { directory } = yield* ProjectContext.addText({
+          projectId: collegeId,
+          title: "handbook",
+          contents: "Late work loses 10% a day.",
+        });
+
+        const resolved = yield* resolveIn(assignment2Id);
+        const text = buildProjectInstructions(resolved);
+
+        const order = [
+          "From College:",
+          "From College / CO510:",
+          "From College / CO510 / Assignment 2:",
+        ].map((heading) => text.indexOf(heading));
+
+        assert.isAbove(order[0]!, -1);
+        assert.deepEqual(
+          order,
+          order.toSorted((a, b) => a - b),
+        );
+        assert.include(text, "From College / CO510:\nCO510 rules.");
+        assert.include(text, `From College:\nThey are in ${directory}.\n- handbook.md`);
+        assert.include(resolved.workspace?.extraRoots ?? [], directory);
+      }),
+  );
+
+  it.effect("gives a project nothing from the projects inside it", () =>
+    Effect.gen(function* () {
+      const resolved = yield* resolveIn(collegeId);
+
+      assert.equal(resolved.project?.instructions, "College rules.");
+      assert.notInclude(buildProjectInstructions(resolved), "CO510");
+    }),
+  );
+
+  it.effect("gives a project nothing from its siblings", () =>
+    Effect.gen(function* () {
+      const text = buildProjectInstructions(yield* resolveIn(co520Id));
+
+      assert.include(text, "From College:\nCollege rules.");
+      assert.include(text, "From College / CO520:\nCO520 rules.");
+      assert.notInclude(text, "CO510");
+    }),
+  );
+});
+
+it.layer(layerCollege({}))("RuntimePolicyV2 inside projects that link the same folder", (it) => {
+  it.effect("grants the shared folder once", () =>
+    Effect.gen(function* () {
+      for (const linking of [collegeId, co510Id]) {
+        yield* ProjectContext.linkFolder({ projectId: linking, path: process.cwd() });
+      }
+
+      const resolved = yield* resolveIn(assignment2Id, "/work/assignment-2");
+      const roots = resolved.workspace?.extraRoots ?? [];
+
+      assert.deepEqual(resolved.workspace?.folders, []);
+      assert.equal(roots.filter((root) => root === process.cwd()).length, 1);
+      assert.equal(new Set(roots).size, roots.length);
+    }),
+  );
+});
+
+it.layer(
+  layerWithPolicy(
+    undefined,
+    layerWorkspaceFoldersTest,
+    { projectSettingsOverrides: { [projectId]: { projectInstructions: "Own rules." } } },
+    Effect.fail(
+      new ProjectStore.ProjectStoreV2Error({ operation: "listShells", cause: "offline" }),
+    ),
+  ).pipe(Layer.provideMerge(layerServerConfigTest)),
+)("RuntimePolicyV2 when the project list can't be read", (it) => {
+  it.effect("still gives the project's own instructions", () =>
+    Effect.gen(function* () {
+      const resolved = yield* resolveIn(projectId);
+
+      assert.deepEqual(resolved.project, {
+        instructions: "Own rules.",
+        contextDirectory: null,
+        contextEntries: [],
+      });
+    }),
+  );
+});
+
+it.layer(layerCollege({ [co520Id]: "CO520 rules." }))(
+  "RuntimePolicyV2 inside a project that sets nothing",
+  (it) => {
+    it.effect("gives the same context as a project that sits inside nothing", () =>
+      Effect.gen(function* () {
+        const resolved = yield* resolveIn(co520Id);
+
+        assert.deepEqual(resolved.project, {
+          instructions: "CO520 rules.",
+          contextDirectory: null,
+          contextEntries: [],
+        });
+      }),
+    );
+  },
+);

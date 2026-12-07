@@ -1,4 +1,5 @@
 import type { AgentFeedbackMode } from "@t3tools/contracts";
+import { PROJECT_PATH_SEPARATOR } from "@t3tools/shared/projectTree";
 
 import type { ProviderAdapterV2RuntimePolicy } from "./ProviderAdapter.ts";
 
@@ -130,43 +131,120 @@ export function buildWorkspaceInstructions(
 
 const PROJECT_CONTEXT_LISTED_ENTRIES = 100;
 
-/** The instructions and context the user set on the thread's project page. Empty when neither is set. */
+const INHERITED_NOTE =
+  "These come from this project and the projects it sits inside, outermost first. Later ones win when they conflict.";
+
+type ProjectSource = Omit<NonNullable<ProviderAdapterV2RuntimePolicy["project"]>, "inherited"> & {
+  readonly pathLabel: string;
+};
+
+type ProjectSourceWithContext = ProjectSource & { readonly contextDirectory: string };
+
+const setsInstructions = (source: ProjectSource) => source.instructions.trim() !== "";
+
+const setsContext = (source: ProjectSource): source is ProjectSourceWithContext =>
+  source.contextDirectory !== null && source.contextEntries.length > 0;
+
+function contextListing(source: ProjectSource): Array<string> {
+  const shown = source.contextEntries.slice(0, PROJECT_CONTEXT_LISTED_ENTRIES);
+  const hidden = source.contextEntries.length - shown.length;
+
+  return [
+    ...shown.map((entry) =>
+      entry.kind === "file"
+        ? `- ${folderPath(entry.name)}`
+        : entry.kind === "link" && entry.target !== undefined
+          ? `- ${folderPath(entry.name)}/ (linked folder: ${folderPath(entry.target)})`
+          : `- ${folderPath(entry.name)}/`,
+    ),
+    ...(hidden > 0 ? [`- Not listed: ${hidden} more`] : []),
+  ];
+}
+
+const PATH_LABEL_MAX_LENGTH = 160;
+const ELIDED_PATH_START = `…${PROJECT_PATH_SEPARATOR}`;
+
+/** A project path label cut to `limit` characters from the top level down, keeping its own title. */
+export function clipPathLabel(label: string, limit = PATH_LABEL_MAX_LENGTH): string {
+  if (label.length <= limit) return label;
+  const kept: Array<string> = [];
+  let length = ELIDED_PATH_START.length - PROJECT_PATH_SEPARATOR.length;
+
+  for (const title of label.split(PROJECT_PATH_SEPARATOR).toReversed()) {
+    length += PROJECT_PATH_SEPARATOR.length + title.length;
+
+    if (length > limit) break;
+    kept.unshift(title);
+  }
+
+  return kept.length === 0
+    ? `…${label.slice(1 - limit)}`
+    : `${ELIDED_PATH_START}${kept.join(PROJECT_PATH_SEPARATOR)}`;
+}
+
+function bySource<S extends ProjectSource>(
+  sources: ReadonlyArray<S>,
+  body: (source: S) => ReadonlyArray<string>,
+): Array<string> {
+  return sources.flatMap((source) => [
+    "",
+    `From ${folderPath(clipPathLabel(source.pathLabel))}:`,
+    ...body(source),
+  ]);
+}
+
+/**
+ * The instructions and context the user set on the thread's project page and on the projects it
+ * sits inside. Empty when none is set.
+ */
 export function buildProjectInstructions(
   runtimePolicy: Pick<ProviderAdapterV2RuntimePolicy, "project">,
 ): string {
   const project = runtimePolicy.project;
 
   if (project === undefined) return "";
-  const instructions = project.instructions.trim();
+  const inherited = project.inherited ?? [];
+  const own = { ...project, pathLabel: project.pathLabel ?? "" };
+  const sources = [...inherited, own];
+  const parts: Array<string> = [];
 
-  const parts =
-    instructions === ""
-      ? []
-      : [
-          [
-            "<project_instructions>",
-            "The user set these instructions for every thread in this project. Follow them alongside your other instructions:",
-            instructions,
-            "</project_instructions>",
-          ].join("\n"),
-        ];
+  // A block names its sources only when a project this one sits inside adds to it.
+  if (sources.some(setsInstructions)) {
+    parts.push(
+      [
+        "<project_instructions>",
+        "The user set these instructions for every thread in this project. Follow them alongside your other instructions:",
+        ...(inherited.some(setsInstructions)
+          ? [
+              INHERITED_NOTE,
+              ...bySource(sources.filter(setsInstructions), (source) => [
+                source.instructions.trim(),
+              ]),
+            ]
+          : [own.instructions.trim()]),
+        "</project_instructions>",
+      ].join("\n"),
+    );
+  }
 
-  if (project.contextDirectory !== null && project.contextEntries.length > 0) {
-    const shown = project.contextEntries.slice(0, PROJECT_CONTEXT_LISTED_ENTRIES);
-    const hidden = project.contextEntries.length - shown.length;
-
+  if (inherited.some(setsContext)) {
     parts.push(
       [
         "<project_context>",
-        `The user added these files and folders as context for this project. They are in ${folderPath(project.contextDirectory)}. Read the ones that bear on the task before answering; don't change them unless asked.`,
-        ...shown.map((entry) =>
-          entry.kind === "file"
-            ? `- ${folderPath(entry.name)}`
-            : entry.kind === "link" && entry.target !== undefined
-              ? `- ${folderPath(entry.name)}/ (linked folder: ${folderPath(entry.target)})`
-              : `- ${folderPath(entry.name)}/`,
-        ),
-        ...(hidden > 0 ? [`- Not listed: ${hidden} more`] : []),
+        "The user added these files and folders as context for this project. Read the ones that bear on the task before answering; don't change them unless asked.",
+        ...bySource(sources.filter(setsContext), (source) => [
+          `They are in ${folderPath(source.contextDirectory)}.`,
+          ...contextListing(source),
+        ]),
+        "</project_context>",
+      ].join("\n"),
+    );
+  } else if (setsContext(own)) {
+    parts.push(
+      [
+        "<project_context>",
+        `The user added these files and folders as context for this project. They are in ${folderPath(own.contextDirectory)}. Read the ones that bear on the task before answering; don't change them unless asked.`,
+        ...contextListing(own),
         "</project_context>",
       ].join("\n"),
     );

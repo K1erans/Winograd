@@ -17,6 +17,7 @@ import * as Schema from "effect/Schema";
 import type * as Types from "effect/Types";
 
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
+import { buildProjectTree } from "@t3tools/shared/projectTree";
 
 import * as ServerConfig from "../config.ts";
 import * as ProjectContext from "../project/ProjectContext.ts";
@@ -162,20 +163,62 @@ export const layerFromProjectStore: Layer.Layer<
     const projectContextFor = Effect.fn("RuntimePolicyV2.projectContext")(function* (
       projectId: ProjectId,
     ) {
-      const instructions = resolveProjectSettings(yield* serverSettings.getSettings, projectId)
-        .settings.projectInstructions;
+      const settings = yield* serverSettings.getSettings;
 
-      const context = yield* ProjectContext.readForAgents(projectId);
+      const shells = yield* projects
+        .listShells()
+        .pipe(
+          Effect.catch((cause) =>
+            Effect.logWarning("Could not read the projects this one sits inside.", cause).pipe(
+              Effect.as([]),
+            ),
+          ),
+        );
 
-      if (instructions === "" && context.entries.length === 0) return undefined;
+      const tree = buildProjectTree(shells);
 
-      return {
-        instructions,
-        contextDirectory: context.entries.length === 0 ? null : context.directory,
-        contextEntries: context.entries.map(({ name, kind, target }) =>
-          target === undefined ? { name, kind } : { name, kind, target },
-        ),
-      } satisfies ProviderAdapter.ProviderAdapterV2ProjectContext;
+      // A context folder that can't be read is left out; the instructions still apply.
+      const sourceOf = (sourceId: ProjectId) =>
+        ProjectContext.readForAgents(sourceId).pipe(
+          Effect.catch((cause) =>
+            Effect.logWarning("Could not read a project's context.", cause).pipe(
+              Effect.as({ directory: "", entries: [] }),
+            ),
+          ),
+          Effect.map((context): ProviderAdapter.ProviderAdapterV2ProjectContext => ({
+            instructions: resolveProjectSettings(settings, sourceId).settings.projectInstructions,
+            contextDirectory: context.entries.length === 0 ? null : context.directory,
+            contextEntries: context.entries.map(({ name, kind, target }) =>
+              target === undefined ? { name, kind } : { name, kind, target },
+            ),
+          })),
+        );
+
+      const contributes = (source: ProviderAdapter.ProviderAdapterV2ProjectContext) =>
+        source.instructions !== "" || source.contextDirectory !== null;
+
+      const [own, inherited] = yield* Effect.all(
+        [
+          sourceOf(projectId),
+          Effect.forEach(
+            tree.ancestors(projectId),
+            (ancestor) =>
+              sourceOf(ancestor.id).pipe(
+                Effect.map((source) => ({ ...source, pathLabel: tree.pathLabel(ancestor.id) })),
+              ),
+            { concurrency: "unbounded" },
+          ),
+        ],
+        { concurrency: "unbounded" },
+      );
+
+      const contributing = inherited.filter(contributes);
+
+      if (contributing.length > 0) {
+        return { ...own, pathLabel: tree.pathLabel(projectId), inherited: contributing };
+      }
+
+      return contributes(own) ? own : undefined;
     });
 
     return RuntimePolicyV2.of({
@@ -264,15 +307,22 @@ export const layerFromProjectStore: Layer.Layer<
           ),
         );
 
-        const contextRoots =
-          project?.contextDirectory == null
-            ? []
-            : [
-                project.contextDirectory,
-                ...project.contextEntries.flatMap((entry) =>
-                  entry.target === undefined ? [] : [entry.target],
+        const contextRoots = [
+          ...new Set(
+            project === undefined
+              ? []
+              : [...(project.inherited ?? []), project].flatMap((source) =>
+                  source.contextDirectory === null
+                    ? []
+                    : [
+                        source.contextDirectory,
+                        ...source.contextEntries.flatMap((entry) =>
+                          entry.target === undefined ? [] : [entry.target],
+                        ),
+                      ],
                 ),
-              ];
+          ),
+        ];
 
         if (workspace !== undefined && workspace.folders.length > 0) {
           policy.workspace =
