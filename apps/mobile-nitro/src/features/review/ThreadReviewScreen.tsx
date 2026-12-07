@@ -87,6 +87,7 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
   const theme = useTheme();
   const insets = useSafeArea("bottom", "left", "right");
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  // SAFETY: routeParams is read only when no inspector prop is given, which is when this screen is mounted as the ThreadReview detail route, so its params are that route's.
   const routeParams = useRoute().params as DetailRoutes["ThreadReview"];
   const inspector = props?.inspector;
   const environmentId = inspector?.environmentId ?? routeParams.environmentId;
@@ -119,9 +120,9 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
 
     if (result === null) return null;
 
-    if (result._tag === "Failure") return "failed" as const;
+    if (AsyncResult.isFailure(result)) return "failed" as const;
 
-    return result._tag === "Initial" || result.waiting ? ("loading" as const) : null;
+    return AsyncResult.isInitial(result) || result.waiting ? ("loading" as const) : null;
   };
 
   const checkpoints = useMemo(
@@ -187,14 +188,12 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
   const files = section?.files;
   const truncated = section?.truncated;
 
-  const parsed = useMemo(
-    () =>
-      applyReviewDiffMetadata(buildReviewParsedDiff(diffText, sectionKey, m), {
-        ...(files === undefined ? {} : { files }),
-        ...(truncated === undefined ? {} : { truncated }),
-      }),
-    [diffText, files, truncated, sectionKey, m],
-  );
+  const parsed = useMemo(() => {
+    const withFiles = files === undefined ? {} : { files };
+    const metadata = truncated === undefined ? withFiles : { ...withFiles, truncated };
+
+    return applyReviewDiffMetadata(buildReviewParsedDiff(diffText, sectionKey, m), metadata);
+  }, [diffText, files, truncated, sectionKey, m]);
 
   const pending = useAtomValue(pendingReviewCommentsAtom(threadRef));
 
@@ -306,7 +305,7 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
 
   const loading =
     section?.kind === "turn"
-      ? turnResult === null || turnResult._tag === "Initial" || turnResult.waiting
+      ? turnResult === null || AsyncResult.isInitial(turnResult) || turnResult.waiting
       : section !== null && (section.isLoading || access.isPending);
 
   const error =
@@ -433,6 +432,8 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
     .filter(Boolean)
     .join(" · ");
 
+  const titleText = section?.title ?? m(msg("Review changes"));
+
   const selectionTitle = rangeTarget
     ? m(msg`Comment on ${{ range: formatReviewSelectedRangeLabel(rangeTarget) }}`)
     : selection.pending
@@ -443,10 +444,7 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
     <View layout={{ flex: 1 }} style={{ background: theme.codeBackground }}>
       {canUseInspector ? <SplitInspector config={inspectorConfig} /> : null}
       <NavigationBar
-        title={{
-          text: section?.title ?? m(msg("Review changes")),
-          ...(subtitle ? { subtitle } : {}),
-        }}
+        title={subtitle ? { text: titleText, subtitle } : { text: titleText }}
         actions={{
           items:
             inspector === undefined
@@ -465,13 +463,14 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
         }}
         filters={{
           items: [
-            ...baseSections.map((option) => ({
-              id: option.id,
-              title: option.title,
-              ...(option.subtitle ? { subtitle: option.subtitle } : {}),
-              group: m(msg({ context: "menu section, diff selection" })`Diff`),
-              on: option.id === selectedId,
-            })),
+            ...baseSections.map((option) => {
+              const group = m(msg({ context: "menu section, diff selection" })`Diff`);
+              const on = option.id === selectedId;
+
+              return option.subtitle
+                ? { id: option.id, title: option.title, subtitle: option.subtitle, group, on }
+                : { id: option.id, title: option.title, group, on };
+            }),
             {
               id: "word-wrap",
               title: m(msg("Word wrap")),

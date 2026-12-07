@@ -7,6 +7,7 @@ import {
   ThreadHistoryController,
 } from "@t3tools/client-runtime/state/threads";
 import * as Layer from "effect/Layer";
+import * as Predicate from "effect/Predicate";
 import { Atom } from "effect/reactivity";
 import { Platform } from "nitro-ui-core";
 
@@ -70,7 +71,9 @@ function makePrefetchedResponse(
     json: async () => {
       consume();
 
-      return JSON.parse(prefetched.body) as unknown;
+      const parsed: unknown = JSON.parse(prefetched.body);
+
+      return parsed;
     },
     arrayBuffer: async () => {
       consume();
@@ -80,12 +83,15 @@ function makePrefetchedResponse(
     },
   };
 
-  return response as unknown as Response;
+  // SAFETY: this is not a complete Response: it has no blob, formData or bytes, and its body is
+  // null. It is returned only for the "Environment descriptor" GET in traceStartupFetch, whose
+  // body is read through text, json or arrayBuffer, and those three are implemented above.
+  return response as Response;
 }
 
 const traceStartupFetch: typeof platformFetch = (input, init) => {
   if (!startupTraceIsActive()) return platformFetch(input, init);
-  const url = typeof input === "string" || input instanceof URL ? input : input.url;
+  const url = Predicate.isString(input) || input instanceof URL ? input : input.url;
   const endpoint = URL.parse(url);
 
   if (endpoint === null) return platformFetch(input, init);
@@ -148,7 +154,7 @@ const traceStartupFetch: typeof platformFetch = (input, init) => {
 
       return response;
     },
-    (error: unknown) => {
+    (error) => {
       markStartupPhase(`${request} failed #${requestId}`);
       throw error;
     },

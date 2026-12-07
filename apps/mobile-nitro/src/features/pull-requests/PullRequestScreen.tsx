@@ -26,6 +26,7 @@ import type {
   PullRequestStack,
   PullRequestSummary,
 } from "@t3tools/contracts";
+import * as Predicate from "effect/Predicate";
 import { AsyncResult, Atom } from "effect/reactivity";
 import {
   createContext,
@@ -644,6 +645,7 @@ export function PullRequestScreen() {
   const insets = useSafeArea("left", "right");
   const embedWidth = useTimelineEmbedWidth();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  // SAFETY: this screen is only registered as the PullRequest detail route, so its params are that route's.
   const params = useRoute().params as DetailRoutes["PullRequest"];
   const target = useMemo(() => pullRequestTarget(params), [params]);
   const detailResult = useAtomValue(pullRequests.detail(target));
@@ -669,25 +671,29 @@ export function PullRequestScreen() {
     [baseDetail, checks],
   );
 
-  const summary = useMemo(
-    () =>
+  const summary = useMemo(() => {
+    const lookup = {
+      environmentId: params.environmentId,
+      projectId: params.projectId,
+      repository: params.repository,
+      number: params.number,
+    };
+
+    return (
       params.initialSummary ??
-      findCachedPullRequestSummary(appAtomRegistry, {
-        environmentId: params.environmentId,
-        projectId: params.projectId,
-        repository: params.repository,
-        number: params.number,
-        ...(params.host ? { host: params.host } : {}),
-      }),
-    [
-      params.environmentId,
-      params.host,
-      params.initialSummary,
-      params.number,
-      params.projectId,
-      params.repository,
-    ],
-  );
+      findCachedPullRequestSummary(
+        appAtomRegistry,
+        params.host ? { ...lookup, host: params.host } : lookup,
+      )
+    );
+  }, [
+    params.environmentId,
+    params.host,
+    params.initialSummary,
+    params.number,
+    params.projectId,
+    params.repository,
+  ]);
 
   const identity: PullRequestHeaderIdentity | null = pr ?? summary;
   const activity = AsyncResult.getOrElse(activityResult, () => null);
@@ -725,12 +731,12 @@ export function PullRequestScreen() {
   }, [pollChecks, pollMs, target]);
 
   const detailError =
-    detailResult._tag === "Failure" && baseDetail === null
+    Predicate.isTagged(detailResult, "Failure") && baseDetail === null
       ? formatQueryError(detailResult.cause)
       : null;
 
   const activityError =
-    activityResult._tag === "Failure" && activity === null
+    Predicate.isTagged(activityResult, "Failure") && activity === null
       ? formatQueryError(activityResult.cause)
       : null;
 
@@ -1055,12 +1061,14 @@ export function PullRequestScreen() {
             id: "submit-review",
             title: m(msg("Submit review")),
             icon: "text.bubble",
-            onPress: () =>
-              navigation.push("PullRequestReview", {
-                ...params,
-                mode: "review",
-                ...(pr?.headSha ? { reviewedHeadSha: pr.headSha } : {}),
-              }),
+            onPress: () => {
+              const review = { ...params, mode: "review" as const };
+
+              navigation.push(
+                "PullRequestReview",
+                pr?.headSha ? { ...review, reviewedHeadSha: pr.headSha } : review,
+              );
+            },
           },
         ]
       : []),

@@ -112,7 +112,7 @@ export function ProjectRepositoriesSection(props: {
 
     setIsSaving(false);
 
-    if (result._tag === "Failure") {
+    if (AsyncResult.isFailure(result)) {
       if (!isAtomCommandInterrupted(result)) {
         const error = squashAtomCommandFailure(result);
         alert(

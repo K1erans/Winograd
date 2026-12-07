@@ -9,8 +9,14 @@ import * as TanStackSourceMediaFetch from "./tanStackSourceMediaFetch.ts";
 
 const ASSET = "https://source.tanstack.com/acme/app.private/assets/shots/home.png";
 
+interface RecordedRequest {
+  url: string;
+  authorization?: string;
+  range?: string;
+}
+
 const harness = (signedIn: boolean, respond: (url: string) => Response) => {
-  const requests: Array<{ url: string; authorization?: string; range?: string }> = [];
+  const requests: Array<RecordedRequest> = [];
 
   const layer = Layer.merge(
     Layer.mock(Credentials.TanStackSourceCredentials)({
@@ -24,13 +30,12 @@ const harness = (signedIn: boolean, respond: (url: string) => Response) => {
       HttpClient.HttpClient,
       HttpClient.make((request) =>
         Effect.sync(() => {
-          requests.push({
-            url: request.url,
-            ...(request.headers.authorization
-              ? { authorization: request.headers.authorization }
-              : {}),
-            ...(request.headers.range ? { range: request.headers.range } : {}),
-          });
+          const recorded: RecordedRequest = { url: request.url };
+
+          if (request.headers.authorization) recorded.authorization = request.headers.authorization;
+
+          if (request.headers.range) recorded.range = request.headers.range;
+          requests.push(recorded);
 
           return HttpClientResponse.fromWeb(request, respond(request.url));
         }),

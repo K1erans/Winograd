@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { resolveViewedImageAsset } from "@t3tools/client-runtime/work-log/presentation";
 import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import { fileBasename } from "@t3tools/shared/path";
+import * as Predicate from "effect/Predicate";
 import { msg } from "gt-i18n";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Image, Text, View } from "nitro-ui-renderer";
@@ -86,22 +87,22 @@ export function ViewedImage(props: {
   const state = useAssetUrlState(props.environmentId, props.asset.resource);
   const cacheKey = `${props.environmentId}:${props.asset.resource.path}`;
 
-  if (state._tag === "Success" && state.imageDimensions !== undefined) {
+  if (Predicate.isTagged(state, "Success") && state.imageDimensions !== undefined) {
     rememberImageDimensions(cacheKey, state.imageDimensions);
   }
 
   const size = displaySize(
     props.width,
-    (state._tag === "Success" ? state.imageDimensions : undefined) ??
+    (Predicate.isTagged(state, "Success") ? state.imageDimensions : undefined) ??
       cachedImageDimensions(cacheKey),
   );
 
   const frame = { layout: size, style: { background: theme.codeBackground, cornerRadius: 10 } };
 
-  if (state._tag !== "Success") {
+  if (!Predicate.isTagged(state, "Success")) {
     return (
       <View {...frame} layout={{ ...size, alignItems: "center", justifyContent: "center" }}>
-        {state._tag === "Failure" ? (
+        {Predicate.isTagged(state, "Failure") ? (
           <Text fontSize={12} color={theme.muted} textAlign="center" layout={{ padding: 12 }}>
             {m(msg("Image unavailable"))}
           </Text>

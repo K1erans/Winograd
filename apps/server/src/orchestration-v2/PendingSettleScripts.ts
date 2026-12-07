@@ -3,6 +3,7 @@ import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
 
 export interface UnstartedSettleScript {
@@ -47,7 +48,7 @@ const make = Effect.gen(function* () {
   const unstarted = rows.flatMap((row) => {
     const settledAt = DateTime.make(row.settledAt);
 
-    return settledAt._tag === "Some"
+    return Option.isSome(settledAt)
       ? [{ threadId: ThreadId.make(row.threadId), settledAt: DateTime.toUtc(settledAt.value) }]
       : [];
   });

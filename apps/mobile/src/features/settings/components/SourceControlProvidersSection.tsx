@@ -11,7 +11,11 @@ import {
   type SourceControlHostCredentials,
   type SourceControlHostSettings,
 } from "@t3tools/client-runtime/source-control-clients";
-import type { EnvironmentId, SettingsSecretValue } from "@t3tools/contracts";
+import type {
+  EnvironmentId,
+  SettingsSecretValue,
+  SourceControlHostSettings as SavedSourceControlHostSettings,
+} from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { useNavigation } from "@react-navigation/native";
 import { msg, useGT, useMessages } from "gt-react-native";
@@ -307,7 +311,7 @@ export function SourceControlHostFieldsForm(props: {
   const { definition } = props;
   const { environmentId } = props.environment;
 
-  const saved: Readonly<Record<string, unknown>> =
+  const saved: SavedSourceControlHostSettings =
     props.environment.serverConfig.settings.sourceControlHosts[definition.kind] ?? {};
 
   const updateSettings = useAtomCommand(serverEnvironment.updateSettings, {

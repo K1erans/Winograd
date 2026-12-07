@@ -9,6 +9,7 @@ import {
   type OrchestrationV2ThreadHandoff,
   type OrchestratorMcpImportedMessage,
   type ProjectId,
+  type ProviderInstanceId,
   type RuntimeMode,
   type ThreadHandoffOption,
   type ThreadHandoffProjectChoice,
@@ -22,9 +23,12 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Match from "effect/Match";
 import * as Option from "effect/Option";
+import * as Result from "effect/Result";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
+import type * as Types from "effect/Types";
 import * as HttpBody from "effect/http/HttpBody";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
@@ -136,14 +140,14 @@ const make = Effect.gen(function* () {
   /** The thread's agent, acting on its own behalf there through the link. */
   const scopeFor = (thread: {
     readonly id: ThreadId;
-    readonly providerInstanceId: string;
+    readonly providerInstanceId: ProviderInstanceId;
   }): McpInvocationContext.McpThreadInvocationScope => ({
     environmentId: hereId,
     requestNamespace: `handoff:${thread.id}`,
     thread: {
       threadId: thread.id,
       providerSessionId: `handoff:${thread.id}`,
-      providerInstanceId: thread.providerInstanceId as never,
+      providerInstanceId: thread.providerInstanceId,
     },
     client: undefined,
     capabilities: new Set(["orchestration"]),
@@ -158,24 +162,26 @@ const make = Effect.gen(function* () {
     /** The move a clear ends, so clearing a later one is its own command. */
     clearing?: string,
     acceptRequestId?: TurnItemId,
-  ) =>
-    threads
-      .dispatch({
-        type: "thread.handoff.update",
-        commandId: CommandId.make(
-          `command:handoff:${threadId}:${handoff?.handoffId ?? clearing ?? "clear"}:${step}`,
-        ),
-        threadId,
-        expected,
-        handoff,
-        ...(acceptRequestId === undefined ? {} : { acceptRequestId }),
-      })
+  ) => {
+    const command = {
+      type: "thread.handoff.update" as const,
+      commandId: CommandId.make(
+        `command:handoff:${threadId}:${handoff?.handoffId ?? clearing ?? "clear"}:${step}`,
+      ),
+      threadId,
+      expected,
+      handoff,
+    };
+
+    return threads
+      .dispatch(acceptRequestId === undefined ? command : { ...command, acceptRequestId })
       .pipe(
         Effect.asVoid,
         Effect.mapError(
           (error) => new ThreadHandoffError({ reason: "refused", message: error.message }),
         ),
       );
+  };
 
   /**
    * The thread's mode there: its own, lowered to the most its link allows. The other
@@ -246,15 +252,16 @@ const make = Effect.gen(function* () {
 
     if (matches.length === 1) return { projectId: matches[0]!.id, reason: null } as const;
 
-    return {
+    const noSingleMatch = {
       projectId: null,
       projectSelectionRequired: true,
       reason:
         matches.length === 0
           ? `No project there has this repository (${key}). Add it there first.`
           : `Several projects there have this repository; pick one: ${matches.map((p) => p.title).join(", ")}.`,
-      ...(matches.length > 1 ? { projectChoices: matches } : {}),
     } as const;
+
+    return matches.length > 1 ? { ...noSingleMatch, projectChoices: matches } : noSingleMatch;
   });
 
   /** The project there with this thread's repository, or the one named. */
@@ -441,38 +448,40 @@ const make = Effect.gen(function* () {
       const attachmentId =
         packed === undefined ? undefined : yield* upload(scope, handoff.environmentId, packed);
 
+      const importInput = {
+        source: {
+          environmentId: hereId,
+          threadId,
+          handoffId: handoff.handoffId,
+        },
+        projectId,
+        title: thread.title,
+        modelSelection: thread.modelSelection,
+        runtimeMode: yield* modeWithinLink(handoff.environmentId, thread.runtimeMode),
+        interactionMode: thread.interactionMode,
+        messages: yield* conversation(threadId),
+        continuationPrompt:
+          handoff.continuationPrompt ??
+          (packed === undefined
+            ? "This thread was moved here with its conversation. Continue where it left off."
+            : DEFAULT_CONTINUATION),
+      };
+
       const importThere = forwarding.call(
         scope,
         ProjectToolkit.tools.t3_thread_import,
         handoff.environmentId,
-        {
-          source: {
-            environmentId: hereId,
-            threadId,
-            handoffId: handoff.handoffId,
-          },
-          projectId,
-          title: thread.title,
-          modelSelection: thread.modelSelection,
-          runtimeMode: yield* modeWithinLink(handoff.environmentId, thread.runtimeMode),
-          interactionMode: thread.interactionMode,
-          messages: yield* conversation(threadId),
-          continuationPrompt:
-            handoff.continuationPrompt ??
-            (packed === undefined
-              ? "This thread was moved here with its conversation. Continue where it left off."
-              : DEFAULT_CONTINUATION),
-          ...(packed === undefined || attachmentId === undefined
-            ? {}
-            : {
-                bundle: {
-                  attachmentId,
-                  branch: packed.branch,
-                  tip: packed.tip,
-                  snapshot: packed.snapshot,
-                },
-              }),
-        },
+        packed === undefined || attachmentId === undefined
+          ? importInput
+          : {
+              ...importInput,
+              bundle: {
+                attachmentId,
+                branch: packed.branch,
+                tip: packed.tip,
+                snapshot: packed.snapshot,
+              },
+            },
       );
 
       // Persist the fence before sending an import whose reply may be lost.
@@ -490,7 +499,7 @@ const make = Effect.gen(function* () {
 
       const reply = yield* Effect.result(importThere);
 
-      if (reply._tag === "Success") return reply.success;
+      if (Result.isSuccess(reply)) return reply.success;
 
       if (reply.failure.code !== "orchestration_error") return yield* fromRemote(reply.failure);
       uncertain = true;
@@ -498,7 +507,7 @@ const make = Effect.gen(function* () {
       return yield* importThere.pipe(Effect.mapError(() => fromRemote(reply.failure)));
     }).pipe(Effect.scoped, Effect.result);
 
-    if (result._tag === "Failure") {
+    if (Result.isFailure(result)) {
       if (uncertain) return yield* result.failure;
       yield* setHandoff(
         threadId,
@@ -598,12 +607,14 @@ const make = Effect.gen(function* () {
               return {
                 ...destination,
                 projectId: null,
-                reason:
-                  link.status === "expired"
-                    ? "The link expired."
-                    : link.status !== "reachable"
-                      ? "Not answering right now."
-                      : "This link is read-only, so nothing can be moved over it.",
+                reason: Match.value(link.status).pipe(
+                  Match.when("expired", () => "The link expired."),
+                  Match.when(
+                    "reachable",
+                    () => "This link is read-only, so nothing can be moved over it.",
+                  ),
+                  Match.orElse(() => "Not answering right now."),
+                ),
               };
             }
 
@@ -645,35 +656,45 @@ const make = Effect.gen(function* () {
 
   type RequestCard = Effect.Success<ReturnType<typeof requestCards>>[number];
 
-  const recordRequest = (
-    card: Pick<
-      RequestCard,
-      "id" | "threadId" | "runId" | "nodeId" | "environmentId" | "label" | "projectId"
-    > & { readonly continuationPrompt?: string | undefined },
+  type RecordedRequestCard = Pick<
+    RequestCard,
+    "id" | "threadId" | "runId" | "nodeId" | "environmentId" | "label" | "projectId"
+  > & { readonly continuationPrompt?: string | undefined };
+
+  const recordRequestCommand = (
+    card: RecordedRequestCard,
     handoffStatus: RequestCard["handoffStatus"],
-  ) =>
-    threads
-      .dispatch({
-        type: "handoff_request.record",
-        commandId: CommandId.make(`handoff-request:${card.id}:${handoffStatus}`),
-        threadId: card.threadId,
-        runId: card.runId,
-        nodeId: card.nodeId,
-        turnItemId: card.id,
-        ...(card.environmentId === undefined ? {} : { environmentId: card.environmentId }),
-        ...(card.label === undefined ? {} : { label: card.label }),
-        ...(card.projectId === undefined ? {} : { projectId: card.projectId }),
-        ...(card.continuationPrompt === undefined
-          ? {}
-          : { continuationPrompt: card.continuationPrompt }),
-        handoffStatus,
-      })
-      .pipe(
-        Effect.asVoid,
-        Effect.mapError(
-          (error) => new ThreadHandoffError({ reason: "refused", message: error.message }),
-        ),
-      );
+  ) => {
+    const command: Types.Mutable<
+      Extract<Parameters<typeof threads.dispatch>[0], { readonly type: "handoff_request.record" }>
+    > = {
+      type: "handoff_request.record",
+      commandId: CommandId.make(`handoff-request:${card.id}:${handoffStatus}`),
+      threadId: card.threadId,
+      runId: card.runId,
+      nodeId: card.nodeId,
+      turnItemId: card.id,
+      handoffStatus,
+    };
+
+    if (card.environmentId !== undefined) command.environmentId = card.environmentId;
+
+    if (card.label !== undefined) command.label = card.label;
+
+    if (card.projectId !== undefined) command.projectId = card.projectId;
+
+    if (card.continuationPrompt !== undefined) command.continuationPrompt = card.continuationPrompt;
+
+    return command;
+  };
+
+  const recordRequest = (card: RecordedRequestCard, handoffStatus: RequestCard["handoffStatus"]) =>
+    threads.dispatch(recordRequestCommand(card, handoffStatus)).pipe(
+      Effect.asVoid,
+      Effect.mapError(
+        (error) => new ThreadHandoffError({ reason: "refused", message: error.message }),
+      ),
+    );
 
   /** Ends requests still open, which a newer request or a move by other means replaces. */
   const closeOpenRequests = (threadId: ThreadId) =>
@@ -747,14 +768,14 @@ const make = Effect.gen(function* () {
               Effect.orElseSucceed(() => undefined),
             );
 
-      const suggestion =
-        input.environmentId === undefined
-          ? {}
-          : {
-              environmentId: input.environmentId,
-              ...(suggested === undefined ? {} : { label: suggested.label }),
-              ...(input.projectId === undefined ? {} : { projectId: input.projectId }),
-            };
+      const suggest = (environmentId: EnvironmentId) => {
+        const named =
+          suggested === undefined ? { environmentId } : { environmentId, label: suggested.label };
+
+        return input.projectId === undefined ? named : { ...named, projectId: input.projectId };
+      };
+
+      const suggestion = input.environmentId === undefined ? {} : suggest(input.environmentId);
 
       yield* closeOpenRequests(threadId);
       yield* recordRequest(
@@ -851,15 +872,17 @@ const make = Effect.gen(function* () {
           run.status === "preparing",
       );
 
-      const base = {
+      const handoffTarget = {
         handoffId,
         environmentId: input.environmentId,
         label: link.label,
         projectId,
-        ...(request?.continuationPrompt === undefined
-          ? {}
-          : { continuationPrompt: request.continuationPrompt }),
       };
+
+      const base =
+        request?.continuationPrompt === undefined
+          ? handoffTarget
+          : { ...handoffTarget, continuationPrompt: request.continuationPrompt };
 
       // Once the move starts, the server owns it even if the client stops waiting.
       return yield* Effect.gen(function* () {

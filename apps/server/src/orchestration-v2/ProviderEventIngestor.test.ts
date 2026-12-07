@@ -1420,16 +1420,20 @@ layer("ProviderEventIngestorV2", (it) => {
         itemId: steer.id,
       });
 
-      const steerUpdated = (status: "pending" | "completed") =>
-        ingest({
+      const steerUpdated = (status: "pending" | "completed") => {
+        const event = {
           type: "steer.updated",
           driver: CODEX_DRIVER,
           threadId: threadEvent.threadId,
           runId,
           messageId,
           status,
-          ...(atPromptStart && status === "completed" ? { atPromptStart: true } : {}),
-        });
+        } satisfies ProviderAdapter.ProviderAdapterV2Event;
+
+        return ingest(
+          atPromptStart && status === "completed" ? { ...event, atPromptStart: true } : event,
+        );
+      };
 
       yield* ingest({ type: "turn_item.updated", driver: CODEX_DRIVER, turnItem: steer });
       yield* steerUpdated("pending");

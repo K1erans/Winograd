@@ -165,6 +165,7 @@ export function PullRequestFilesScreen(props?: {
   const m = useMessages();
   const insets = useSafeArea("left", "right");
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  // SAFETY: as a route this screen is registered as PullRequestFiles, so its params are that route's; embedded with an `inspector` prop, `routeParams` is never read.
   const routeParams = useRoute().params as DetailRoutes["PullRequestFiles"];
   const params = props?.inspector ?? routeParams;
 

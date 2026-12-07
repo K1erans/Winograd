@@ -1,9 +1,12 @@
 import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-const server = vi.hoisted(() => ({
-  settings: null as unknown as import("effect/reactivity").Atom.Writable<ServerSettings>,
-}));
+interface ServerDouble {
+  settings: import("effect/reactivity").Atom.Writable<ServerSettings>;
+}
+
+// SAFETY: the `../state/server` mock factory below assigns the real atom before any test reads it.
+const server = vi.hoisted((): ServerDouble => ({ settings: null as never }));
 
 vi.mock(import("../state/server"), async () => {
   const { Atom } = await import("effect/reactivity");
@@ -18,6 +21,8 @@ vi.mock(import("../state/server"), async () => {
     accent: "#7aa2f7",
   } as const;
 
+  // SAFETY: the code under test only reads `themeServerSettingsAtom` and
+  // `themeServerEnvironmentThemesAtom` from this module, and the double provides both.
   return {
     themeServerSettingsAtom: server.settings,
     themeServerEnvironmentThemesAtom: Atom.make([nightfall]),
@@ -27,6 +32,7 @@ vi.mock(import("../state/server"), async () => {
 vi.mock(import("../state/primaryEnvironment"), async () => {
   const { Atom } = await import("effect/reactivity");
 
+  // SAFETY: the code under test only reads `localEnvironmentIdAtom` from this module, and the double provides it.
   return { localEnvironmentIdAtom: Atom.make("env-1") } as never;
 });
 

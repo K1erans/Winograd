@@ -139,14 +139,13 @@ export function groupProjectIdsByEnvironment(
   }
 
   const sortedEntries = [...grouped.entries()].sort(([left], [right]) => left.localeCompare(right));
-  const result: Record<string, ProjectId[]> = {};
 
-  for (const [environmentId, ids] of sortedEntries) {
-    ids.sort((left, right) => left.localeCompare(right));
-    result[environmentId] = ids;
-  }
-
-  return result;
+  return Object.fromEntries(
+    sortedEntries.map(([environmentId, ids]) => [
+      environmentId,
+      ids.sort((left, right) => left.localeCompare(right)),
+    ]),
+  );
 }
 
 const ThreadSearchKey = Schema.fromJsonString(
@@ -376,15 +375,7 @@ function buildThreadSearchSubject(
   // no record yet (an older server ignores opens).
   const opens =
     localOpenedAt > (thread.opens?.openedAt ?? 0)
-      ? {
-          score: 1,
-          picks: [],
-          ...thread.opens,
-          ...(thread.opens && thread.opens.scoredAt === undefined
-            ? { scoredAt: thread.opens.openedAt }
-            : {}),
-          openedAt: localOpenedAt,
-        }
+      ? reopenedStats(thread.opens, localOpenedAt)
       : (thread.opens ?? null);
 
   const untouchedAutomated =
@@ -392,7 +383,7 @@ function buildThreadSearchSubject(
     thread.latestUserAuthoredMessageAt === null &&
     opens === null;
 
-  return {
+  const subject: Types.Mutable<ThreadSearchSubject> = {
     id: thread.id,
     title: thread.title,
     branch: thread.branch,
@@ -401,10 +392,24 @@ function buildThreadSearchSubject(
     pullRequests: threadSearchPullRequests(thread),
     activityAt: Number.isFinite(activityAt) ? activityAt : null,
     opens,
-    ...(untouchedAutomated ? { untouchedAutomated: true } : {}),
-    ...(thread.settledOverride === "settled" ? { settled: true } : {}),
-    ...(thread.pinnedAt != null ? { pinned: true } : {}),
   };
+
+  if (untouchedAutomated) subject.untouchedAutomated = true;
+
+  if (thread.settledOverride === "settled") subject.settled = true;
+
+  if (thread.pinnedAt != null) subject.pinned = true;
+
+  return subject;
+}
+
+/** This client's own latest open on top of the server's stats, scored from the server's last open. */
+function reopenedStats(opens: ThreadSearchShell["opens"], openedAt: number) {
+  const held = { score: 1, picks: [], ...opens };
+
+  return opens && opens.scoredAt === undefined
+    ? { ...held, scoredAt: opens.openedAt, openedAt }
+    : { ...held, openedAt };
 }
 
 /** Message result keys in the order a search box last showed them for `query`. */

@@ -23,6 +23,7 @@ import { mcpAppFromToolItem } from "@t3tools/shared/toolOutput";
 import * as Predicate from "effect/Predicate";
 import { msg } from "gt-i18n";
 import { AsyncResult } from "effect/reactivity";
+import type * as Types from "effect/Types";
 import { useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { type EdgeInsets, Text, View } from "nitro-ui-renderer";
@@ -79,11 +80,12 @@ function storedToolCall(
   item: { readonly type: string; readonly input?: unknown; readonly output?: unknown } | null,
 ) {
   if (item?.type !== "dynamic_tool") return undefined;
-  const output = item.output as { readonly result?: unknown } | undefined;
+  const result = Predicate.hasProperty(item.output, "result") ? item.output.result : undefined;
 
   return {
     arguments: item.input,
-    result: output?.result as McpAppCallToolResult | undefined,
+    // SAFETY: dynamic_tool items store the CallToolResult the MCP server returned for the app.
+    result: result as McpAppCallToolResult | undefined,
   };
 }
 
@@ -96,14 +98,24 @@ function CenteredNote(props: { readonly text: string; readonly bordered?: boolea
 
   return (
     <View
-      layout={{
-        flex: 1,
-        alignItems: "center",
-        justifyContent: "center",
-        paddingLeft: 16,
-        paddingRight: 16,
-        ...(props.bordered === true ? { borderWidth: 1 } : {}),
-      }}
+      layout={
+        props.bordered === true
+          ? {
+              flex: 1,
+              alignItems: "center",
+              justifyContent: "center",
+              paddingLeft: 16,
+              paddingRight: 16,
+              borderWidth: 1,
+            }
+          : {
+              flex: 1,
+              alignItems: "center",
+              justifyContent: "center",
+              paddingLeft: 16,
+              paddingRight: 16,
+            }
+      }
       style={props.bordered === true ? { borderColor: theme.border, cornerRadius: 8 } : undefined}
     >
       <Text fontSize={14} color={theme.muted} textAlign="center">
@@ -171,7 +183,11 @@ export function McpAppFrame(props: {
 
   const asset = useAssetUrlState(props.environmentId, resource);
 
-  if (source === null && asset._tag === "Success" && asset.mcpAppDocumentProof !== undefined) {
+  if (
+    source === null &&
+    Predicate.isTagged(asset, "Success") &&
+    asset.mcpAppDocumentProof !== undefined
+  ) {
     setSource({
       html: mcpAppRelayDocument(
         asset.url,
@@ -185,7 +201,9 @@ export function McpAppFrame(props: {
   // Only a server that binds the app to its document gives it a bridge.
   const unsupported =
     bridgeMissing ||
-    (source === null && asset._tag === "Success" && asset.mcpAppDocumentProof === undefined);
+    (source === null &&
+      Predicate.isTagged(asset, "Success") &&
+      asset.mcpAppDocumentProof === undefined);
 
   const [generation, setGeneration] = useState(0);
   const [crashed, setCrashed] = useState(false);
@@ -303,7 +321,7 @@ export function McpAppFrame(props: {
       input: W,
     ): Promise<A> =>
       runAtomCommand(appAtomRegistry, command, input, { reportFailure: false }).then((result) => {
-        if (result._tag !== "Success") throw commandFailure(result);
+        if (!Predicate.isTagged(result, "Success")) throw commandFailure(result);
 
         return result.value;
       });
@@ -313,7 +331,7 @@ export function McpAppFrame(props: {
       const isFullscreen = current.props.displayMode === "fullscreen";
       const insets: EdgeInsets = current.insets;
 
-      return {
+      const context: Types.Mutable<McpAppHostContext> = {
         theme: current.theme.appearance,
         styles: { variables: mcpAppStyleVariables(current.theme.variables) },
         displayMode: isFullscreen ? "fullscreen" : "inline",
@@ -333,10 +351,13 @@ export function McpAppFrame(props: {
         safeAreaInsets: isFullscreen
           ? { top: 0, right: insets.right, bottom: 0, left: insets.left }
           : { top: 0, right: 0, bottom: 0, left: 0 },
-        ...(current.toolDefinition === undefined
-          ? {}
-          : { toolInfo: { tool: current.toolDefinition } }),
       };
+
+      if (current.toolDefinition !== undefined) {
+        context.toolInfo = { tool: current.toolDefinition };
+      }
+
+      return context;
     };
 
     const documentHost: McpAppHost = makeMcpAppHost({
@@ -424,7 +445,7 @@ export function McpAppFrame(props: {
 
         if (result === null) throw new McpAppHostRefusal({ message: "Request failed." });
 
-        if (result._tag !== "Success") throw commandFailure(result);
+        if (!Predicate.isTagged(result, "Success")) throw commandFailure(result);
       },
       updateModelContext: async (context) => {
         const { environmentId, input } = scope();
@@ -503,7 +524,7 @@ export function McpAppFrame(props: {
           requireCurrentDocument();
           let bytes: Uint8Array | undefined;
 
-          if (file._tag === "embedded") {
+          if (Predicate.isTagged(file, "embedded")) {
             bytes = file.bytes;
           } else {
             const { environmentId, input } = scope();
@@ -673,7 +694,7 @@ export function McpAppFrame(props: {
             userActive.current = false;
           }}
         />
-      ) : asset._tag === "Failure" || crashed ? (
+      ) : Predicate.isTagged(asset, "Failure") || crashed ? (
         <CenteredNote text={m(msg`Unable to load the ${{ server: app.server }} app`)} />
       ) : null}
       {source !== null && !loaded && !crashed && !navigatedAway && !unsupported ? (
@@ -755,6 +776,7 @@ export function McpAppScreen() {
   const theme = useTheme();
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  // SAFETY: detailScreens registers this component only as the McpApp screen, so its route params are that route's.
   const params = useRoute().params as DetailRoutes["McpApp"];
   const insets = useSafeArea("bottom", "left", "right", "top");
   const screen = useScreenSize();
@@ -769,11 +791,10 @@ export function McpAppScreen() {
   const detail = useAtomValue(
     orchestrationEnvironment.turnItem({
       environmentId: params.environmentId,
-      input: {
-        threadId: params.threadId,
-        itemId: params.itemId,
-        ...(params.revision === undefined ? {} : { revision: params.revision }),
-      },
+      input:
+        params.revision === undefined
+          ? { threadId: params.threadId, itemId: params.itemId }
+          : { threadId: params.threadId, itemId: params.itemId, revision: params.revision },
     }),
   );
 

@@ -877,20 +877,27 @@ const program = Effect.gen(function* () {
     Effect.gen(function* () {
       yield* requireAuthentication();
 
-      return {
-        sessions: [
-          {
-            sessionId,
-            cwd: request.cwd ?? process.cwd(),
-            ...(listedAdditionalDirectory === undefined
-              ? {}
-              : { additionalDirectories: [listedAdditionalDirectory] }),
-            title: "Mock session",
-            updatedAt: "1970-01-01T00:00:00.000Z",
-          },
-        ],
-        ...(sessionListNextCursor === undefined ? {} : { nextCursor: sessionListNextCursor }),
+      const session: Types.Mutable<AcpSchema.SessionInfo> = {
+        sessionId,
+        cwd: request.cwd ?? process.cwd(),
       };
+
+      if (listedAdditionalDirectory !== undefined) {
+        session.additionalDirectories = [listedAdditionalDirectory];
+      }
+
+      session.title = "Mock session";
+      session.updatedAt = "1970-01-01T00:00:00.000Z";
+
+      const response: Types.Mutable<AcpSchema.ListSessionsResponse> = {
+        sessions: [session],
+      };
+
+      if (sessionListNextCursor !== undefined) {
+        response.nextCursor = sessionListNextCursor;
+      }
+
+      return response;
     }),
   );
 

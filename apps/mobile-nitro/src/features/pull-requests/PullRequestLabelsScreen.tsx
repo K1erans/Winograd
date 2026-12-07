@@ -8,6 +8,7 @@ import {
 } from "@t3tools/client-runtime/pull-request-selection";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { PullRequestLabelCandidate } from "@t3tools/contracts";
+import * as Predicate from "effect/Predicate";
 import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -83,6 +84,7 @@ export function SelectionRow(props: {
 export function PullRequestLabelsScreen() {
   const theme = useTheme();
   const m = useMessages();
+  // SAFETY: this screen is only registered as the PullRequestLabels detail route, so its params are that route's.
   const params = useRoute().params as DetailRoutes["PullRequestLabels"];
   const target = pullRequestTarget(params);
   const pr = AsyncResult.getOrElse(useAtomValue(pullRequests.detail(target)), () => null);
@@ -157,7 +159,7 @@ export function PullRequestLabelsScreen() {
   );
 
   const loadError =
-    result._tag === "Failure" && data === null ? formatQueryError(result.cause) : null;
+    Predicate.isTagged(result, "Failure") && data === null ? formatQueryError(result.cause) : null;
 
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>

@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { formatBytes } from "@t3tools/shared/formatBytes";
+import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { useEffect, useState } from "react";
 import { Platform } from "nitro-ui-core";
@@ -130,6 +131,7 @@ function useCacheSizes(
         .split("\n")
         .filter(Boolean)
         .map(async (id) => {
+          // SAFETY: key is the caller's environmentIds joined with newlines and environment ids are single-line tokens, so each non-empty segment is one of those EnvironmentIds.
           const environmentId = id as EnvironmentId;
 
           return [environmentId, await environmentCacheSize(environmentId)] as const;
@@ -168,10 +170,9 @@ export function ClientStorageScreen() {
     void runAtomCommand(appAtomRegistry, clearEnvironmentCaches, environmentIds).then((result) =>
       setState({
         busy: false,
-        message:
-          result._tag === "Success"
-            ? mNow(msg("Cleared."))
-            : mNow(msg("Could not clear the cache.")),
+        message: AsyncResult.isSuccess(result)
+          ? mNow(msg("Cleared."))
+          : mNow(msg("Could not clear the cache.")),
       }),
     );
   };
@@ -300,6 +301,7 @@ export function LicenseDetailScreen() {
   const m = useMessages();
   const theme = useTheme();
   const typography = useAppearanceTypography();
+  // SAFETY: LicenseDetailScreen is mounted only as the "LicenseDetail" route in SettingsTab, and every push to it supplies { entryKey }.
   const { entryKey } = useRoute().params as SettingsRoutes["LicenseDetail"];
   const entry = findNitroLicense(NITRO_LICENSES, entryKey);
   const sourceUrl = entry?.source.match(/^https?:\/\//) ? entry.source : null;

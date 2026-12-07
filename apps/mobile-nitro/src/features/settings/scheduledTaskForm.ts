@@ -12,9 +12,14 @@ import {
   type ScheduledTaskUpsertSchedule,
   type ScheduledTaskWebhookSignature,
 } from "@t3tools/contracts";
+import type * as Types from "effect/Types";
 import { msg, part, plural, select } from "gt-i18n";
 
 import type { MessageResolver } from "../../i18n/messages.ts";
+
+type WebhookSchedule = Extract<ScheduledTaskUpsertSchedule, { readonly type: "webhook" }>;
+
+type FixedTimeSchedule = Extract<ScheduledTaskUpsertSchedule, { readonly type: "fixed_time" }>;
 
 /** apps/mobile's scheduledTaskDraft ScheduleDraft: every mode's fields, so switching modes keeps them. */
 export type ScheduleDraft = {
@@ -118,8 +123,16 @@ export function scheduleFromDraft(draft: ScheduleDraft): ScheduledTaskUpsertSche
 
     if (!("filters" in parsedFilters)) return null;
 
+    const dedupe: Types.Mutable<NonNullable<WebhookSchedule["dedupe"]>> = {};
+
+    if (replayKey) dedupe.replayKey = replayKey;
+
+    if (coalesceKey) dedupe.coalesceKey = coalesceKey;
+
+    if (coalesceWindowSeconds !== undefined) dedupe.coalesceWindowSeconds = coalesceWindowSeconds;
+
     // No secret is sent, so the server keeps the stored one.
-    return {
+    const schedule: Types.Mutable<WebhookSchedule> = {
       type: "webhook",
       signature:
         draft.signature === null
@@ -130,20 +143,15 @@ export function scheduleFromDraft(draft: ScheduleDraft): ScheduledTaskUpsertSche
               prefix: draft.signature.prefix,
             },
       maxDeliveryAgeMinutes,
-      ...(replayKey || coalesceKey || coalesceWindowSeconds !== undefined
-        ? {
-            dedupe: {
-              ...(replayKey ? { replayKey } : {}),
-              ...(coalesceKey ? { coalesceKey } : {}),
-              ...(coalesceWindowSeconds === undefined ? {} : { coalesceWindowSeconds }),
-            },
-          }
-        : { dedupe: {} }),
-      // Only edited filters are sent; the server keeps the stored ones otherwise.
-      ...(webhookFilterDraftsChanged(draft.savedFilters, draft.filters)
-        ? { filters: parsedFilters.filters }
-        : {}),
+      dedupe,
     };
+
+    // Only edited filters are sent; the server keeps the stored ones otherwise.
+    if (webhookFilterDraftsChanged(draft.savedFilters, draft.filters)) {
+      schedule.filters = parsedFilters.filters;
+    }
+
+    return schedule;
   }
 
   if (draft.mode === "once") {
@@ -169,11 +177,14 @@ export function scheduleFromDraft(draft: ScheduleDraft): ScheduledTaskUpsertSche
     return null;
   }
 
-  return {
+  const schedule: Types.Mutable<FixedTimeSchedule> = {
     type: "fixed_time",
     timeOfDay: draft.timeOfDay,
-    ...(weekdays.length === 7 ? {} : { weekdays }),
   };
+
+  if (weekdays.length !== 7) schedule.weekdays = weekdays;
+
+  return schedule;
 }
 
 /** Monday first, as apps/mobile lists them. */
@@ -204,9 +215,8 @@ export function repeatLabel(
   if (isWeekdays(weekdays)) return resolve(msg("Weekdays"));
 
   return (
-    DAYS.filter((day) => days.has(day))
-      .map((day) => weekdayLabel(day, locale))
-      .join(", ") || resolve(msg("Choose days"))
+    DAYS.flatMap((day) => (days.has(day) ? [weekdayLabel(day, locale)] : [])).join(", ") ||
+    resolve(msg("Choose days"))
   );
 }
 
@@ -388,11 +398,10 @@ export function formatNextScheduledTaskRun(
     );
   }
 
-  const date = next.toLocaleDateString([], {
-    month: "short",
-    day: "numeric",
-    ...(next.getFullYear() !== current.getFullYear() ? { year: "numeric" as const } : {}),
-  });
+  const dateOptions: Intl.DateTimeFormatOptions = { month: "short", day: "numeric" };
+
+  if (next.getFullYear() !== current.getFullYear()) dateOptions.year = "numeric";
+  const date = next.toLocaleDateString([], dateOptions);
 
   return resolve(msg`Next run ${{ date }} at ${{ time }}`);
 }

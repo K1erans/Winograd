@@ -26,8 +26,17 @@ vi.mock("./client.ts", async (importOriginal) => {
 
 import { makeBackgroundActivity } from "./backgroundActivity.ts";
 
+// SAFETY: the reporter only reads `entries` and calls `run` on the registry, which each caller fills in.
+const registryFixture = <Fields extends object>(fields: Fields) =>
+  fields as Fields & EnvironmentRegistry.EnvironmentRegistry["Service"];
+
+interface AppStateHarnessState {
+  current: string;
+  listener: ((next: string) => void) | undefined;
+}
+
 function makeAppState() {
-  const state: { current: string; listener: ((next: string) => void) | undefined } = {
+  const state: AppStateHarnessState = {
     current: "active",
     listener: undefined,
   };
@@ -157,14 +166,16 @@ describe("mobile background activity", () => {
 
       let calls = 0;
 
-      const registry = EnvironmentRegistry.EnvironmentRegistry.of({
-        entries,
-        run: () => {
-          calls += 1;
+      const registry = EnvironmentRegistry.EnvironmentRegistry.of(
+        registryFixture({
+          entries,
+          run: () => {
+            calls += 1;
 
-          return Effect.void;
-        },
-      } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
+            return Effect.void;
+          },
+        }),
+      );
 
       yield* Layer.build(
         activity.layerReporter.pipe(
@@ -220,13 +231,15 @@ describe("mobile background activity", () => {
       const appState = makeAppState();
       const sent = yield* Queue.unbounded<ClientActivityReportInput>();
 
-      const registry = EnvironmentRegistry.EnvironmentRegistry.of({
-        entries: yield* SubscriptionRef.make(
-          new Map([[EnvironmentId.make("environment-reporter-test"), {}]]),
-        ),
-        // The mocked request records its input as the report builds the call it passes here.
-        run: () => Queue.offer(sent, reports.at(-1)!),
-      } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
+      const registry = EnvironmentRegistry.EnvironmentRegistry.of(
+        registryFixture({
+          entries: yield* SubscriptionRef.make(
+            new Map([[EnvironmentId.make("environment-reporter-test"), {}]]),
+          ),
+          // The mocked request records its input as the report builds the call it passes here.
+          run: () => Queue.offer(sent, reports.at(-1)!),
+        }),
+      );
 
       yield* Layer.build(
         makeActivity(appState).layerReporter.pipe(
@@ -261,10 +274,12 @@ describe("mobile background activity", () => {
 
       const entries = yield* SubscriptionRef.make(new Map<EnvironmentId, object>());
 
-      const registry = EnvironmentRegistry.EnvironmentRegistry.of({
-        entries,
-        run: () => Effect.void,
-      } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
+      const registry = EnvironmentRegistry.EnvironmentRegistry.of(
+        registryFixture({
+          entries,
+          run: () => Effect.void,
+        }),
+      );
 
       yield* Layer.build(
         activity.layerReporter.pipe(

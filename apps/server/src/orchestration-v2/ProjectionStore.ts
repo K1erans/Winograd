@@ -2266,9 +2266,10 @@ export function threadShellFromProjection(
     ),
     ...changedFilesField(projectionHasChangedFiles(projection)),
     pendingBackgroundTasks: [...pendingBackgroundTasks],
-    ...(runningSubagentCount > 0 || pendingBackgroundTasks.some((task) => task.kind === "subagent")
-      ? { runningSubagentCount }
-      : {}),
+    ...runningSubagentCountField(
+      runningSubagentCount,
+      runningSubagentCount > 0 || pendingBackgroundTasks.some((task) => task.kind === "subagent"),
+    ),
     providerInstanceHistory: providerInstanceHistoryForShell({
       threadId: projection.thread.id,
       providerThreads: projection.providerThreads,
@@ -2528,10 +2529,22 @@ function visibleItemCountForShell(input: {
   );
 }
 
+interface ThreadHistoryPageOptionalFields<Subagents> {
+  hasEarlierUserMessage?: true;
+  subagents?: Subagents;
+}
+
 function changedFilesField(
   hasChangedFiles: boolean,
 ): Pick<OrchestrationV2ThreadShell, "hasChangedFiles"> {
   return hasChangedFiles ? { hasChangedFiles: true } : {};
+}
+
+function runningSubagentCountField(
+  runningSubagentCount: number,
+  present: boolean,
+): Pick<OrchestrationV2ThreadShell, "runningSubagentCount"> {
+  return present ? { runningSubagentCount } : {};
 }
 
 // Mirrors has_changed_files in selectShellThreadRows.
@@ -2603,10 +2616,11 @@ function shellFromState(input: {
     hasActionableProposedPlan: input.state.hasActionableProposedPlan,
     ...changedFilesField(input.state.hasChangedFiles),
     pendingBackgroundTasks: input.state.pendingBackgroundTasks,
-    ...(input.state.runningSubagentCount > 0 ||
-    (input.state.pendingBackgroundTasks?.some((task) => task.kind === "subagent") ?? false)
-      ? { runningSubagentCount: input.state.runningSubagentCount }
-      : {}),
+    ...runningSubagentCountField(
+      input.state.runningSubagentCount,
+      input.state.runningSubagentCount > 0 ||
+        (input.state.pendingBackgroundTasks?.some((task) => task.kind === "subagent") ?? false),
+    ),
     providerInstanceHistory: input.state.providerInstanceHistory,
     goal: input.state.goal,
     itemCount: input.state.itemCount,
@@ -8668,6 +8682,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           return {
             indexed,
             selection: yield* select(indexed),
+            // SAFETY: `undefined` is a member of the asserted union, so this only widens the property type to match the windowed result, whose prefix may be set; the value stays undefined.
             prefix: undefined as ThreadHistoryPrefix | undefined,
             olderUserTurn: olderUserTurn(local, lower),
             interruptRequests,
@@ -8923,6 +8938,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               return {
                 indexed,
                 selection,
+                // SAFETY: `undefined` is a member of the asserted union, so this only widens the property type to match the windowed result, whose prefix may be set; the value stays undefined.
                 prefix: undefined as ThreadHistoryPrefix | undefined,
                 olderUserTurn: Effect.succeed(false),
                 interruptRequests: Effect.succeed(indexed),
@@ -9152,10 +9168,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   ? bounded.hasEarlierUserMessage
                   : page.hasEarlierUserMessage;
 
-            const optionalFields: {
-              hasEarlierUserMessage?: true;
-              subagents?: typeof subagents;
-            } = {};
+            const optionalFields: ThreadHistoryPageOptionalFields<typeof subagents> = {};
 
             if (hasEarlierUserMessage === true) optionalFields.hasEarlierUserMessage = true;
 
@@ -10591,15 +10604,20 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               }
 
               return yield* decodeThreadPayload(row.payload_json).pipe(
-                Effect.map((thread): ProjectionThreadPullRequests => ({
-                  id: thread.id,
-                  projectId: thread.projectId,
-                  lineage: thread.lineage,
-                  settledOverride: thread.settledOverride,
-                  settledAt: thread.settledAt,
-                  ...(thread.handoff === undefined ? {} : { handoff: thread.handoff }),
-                  pullRequests: thread.pullRequests ?? [],
-                })),
+                Effect.map((thread): ProjectionThreadPullRequests => {
+                  const projected: ProjectionThreadPullRequests = {
+                    id: thread.id,
+                    projectId: thread.projectId,
+                    lineage: thread.lineage,
+                    settledOverride: thread.settledOverride,
+                    settledAt: thread.settledAt,
+                    pullRequests: thread.pullRequests ?? [],
+                  };
+
+                  return thread.handoff === undefined
+                    ? projected
+                    : { ...projected, handoff: thread.handoff };
+                }),
                 Effect.tap((thread) =>
                   Effect.sync(() =>
                     decodedPullRequestThreads.set(row.thread_id, { digest, thread }),
@@ -11117,33 +11135,36 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             providerThreadsByThreadId,
             pendingTurnItemsByThreadId,
           }).pipe(
-            Effect.map((state): AgentAwarenessThread => ({
-              id: state.thread.id,
-              projectId: state.thread.projectId,
-              creationSource: state.thread.creationSource,
-              archivedAt: state.thread.archivedAt,
-              snoozedUntil: state.thread.snoozedUntil ?? null,
-              snoozedAt: state.thread.snoozedAt ?? null,
-              pendingGuestMessageCount: pendingGuestMessageCount(state.thread.guestShare),
-              activeRunId: state.activeRunId,
-              latestRunId: state.latestRunId,
-              hasActionableProposedPlan: state.hasActionableProposedPlan,
-              title: state.thread.title,
-              lineage: state.thread.lineage,
-              ...(state.thread.delegatedFrom == null
-                ? {}
-                : { delegatedFrom: state.thread.delegatedFrom }),
-              modelSelection: state.thread.modelSelection,
-              settledOverride: state.thread.settledOverride,
-              updatedAt: state.updatedAt,
-              status: state.latestRunStatus,
-              activityRunStatus: state.activityRunStatus,
-              latestRunCompletedAt: state.latestRunCompletedAt,
-              latestRunStopRequested: state.latestRunStopRequested,
-              latestRunBackgroundWake: state.latestRunBackgroundWake,
-              pendingRuntimeRequest: state.pendingRuntimeRequest,
-              pendingBackgroundTasks: state.pendingBackgroundTasks,
-            })),
+            Effect.map((state): AgentAwarenessThread => {
+              const awareness: AgentAwarenessThread = {
+                id: state.thread.id,
+                projectId: state.thread.projectId,
+                creationSource: state.thread.creationSource,
+                archivedAt: state.thread.archivedAt,
+                snoozedUntil: state.thread.snoozedUntil ?? null,
+                snoozedAt: state.thread.snoozedAt ?? null,
+                pendingGuestMessageCount: pendingGuestMessageCount(state.thread.guestShare),
+                activeRunId: state.activeRunId,
+                latestRunId: state.latestRunId,
+                hasActionableProposedPlan: state.hasActionableProposedPlan,
+                title: state.thread.title,
+                lineage: state.thread.lineage,
+                modelSelection: state.thread.modelSelection,
+                settledOverride: state.thread.settledOverride,
+                updatedAt: state.updatedAt,
+                status: state.latestRunStatus,
+                activityRunStatus: state.activityRunStatus,
+                latestRunCompletedAt: state.latestRunCompletedAt,
+                latestRunStopRequested: state.latestRunStopRequested,
+                latestRunBackgroundWake: state.latestRunBackgroundWake,
+                pendingRuntimeRequest: state.pendingRuntimeRequest,
+                pendingBackgroundTasks: state.pendingBackgroundTasks,
+              };
+
+              return state.thread.delegatedFrom == null
+                ? awareness
+                : { ...awareness, delegatedFrom: state.thread.delegatedFrom };
+            }),
           ),
         );
 
@@ -11289,30 +11310,34 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         ORDER BY t.updated_at ASC, t.thread_id ASC
       `;
 
-      return rows.map((row): ActiveShellIndexEntry => ({
-        id: ThreadId.make(row.thread_id),
-        projectId: ProjectId.make(row.project_id),
-        lineage: shellIndexLineage(row),
-        ...(row.delegated_from_environment_id === null || row.delegated_from_thread_id === null
-          ? {}
+      return rows.map((row): ActiveShellIndexEntry => {
+        const entry: ActiveShellIndexEntry = {
+          id: ThreadId.make(row.thread_id),
+          projectId: ProjectId.make(row.project_id),
+          lineage: shellIndexLineage(row),
+          settledOverride:
+            row.settled_override === "settled" || row.settled_override === "active"
+              ? row.settled_override
+              : null,
+          settledAt: row.settled_at === null ? null : DateTime.makeUnsafe(row.settled_at),
+          pinnedAt: row.pinned_at === null ? null : DateTime.makeUnsafe(row.pinned_at),
+          pinOrderKey: row.pin_order_key,
+          snoozedUntil: row.snoozed_until === null ? null : DateTime.makeUnsafe(row.snoozed_until),
+          mayBeLive: row.may_be_live === 1,
+          hasRemoteTasks: row.has_remote_tasks === 1,
+        };
+
+        return row.delegated_from_environment_id === null || row.delegated_from_thread_id === null
+          ? entry
           : {
+              ...entry,
               delegatedFrom: {
                 environmentId: EnvironmentId.make(row.delegated_from_environment_id),
                 threadId: ThreadId.make(row.delegated_from_thread_id),
                 title: row.delegated_from_title ?? "",
               },
-            }),
-        settledOverride:
-          row.settled_override === "settled" || row.settled_override === "active"
-            ? row.settled_override
-            : null,
-        settledAt: row.settled_at === null ? null : DateTime.makeUnsafe(row.settled_at),
-        pinnedAt: row.pinned_at === null ? null : DateTime.makeUnsafe(row.pinned_at),
-        pinOrderKey: row.pin_order_key,
-        snoozedUntil: row.snoozed_until === null ? null : DateTime.makeUnsafe(row.snoozed_until),
-        mayBeLive: row.may_be_live === 1,
-        hasRemoteTasks: row.has_remote_tasks === 1,
-      }));
+            };
+      });
     }, Effect.mapError(shellSnapshotReadError));
 
     const listActiveThreads = Effect.fn("ProjectionStore.listActiveThreads")(function* (

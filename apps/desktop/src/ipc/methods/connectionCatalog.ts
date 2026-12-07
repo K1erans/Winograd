@@ -1,5 +1,6 @@
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as Electron from "electron";
 
@@ -29,7 +30,7 @@ export const setConnectionCatalog = DesktopIpc.makeIpcMethod({
   handler: Effect.fn("desktop.ipc.connectionCatalog.set")(function* (input, event) {
     const store = yield* DesktopConnectionCatalogStore.DesktopConnectionCatalogStore;
 
-    if (typeof input === "string") return yield* store.set(input);
+    if (Predicate.isString(input)) return yield* store.set(input);
     const renderer = event === undefined ? undefined : Electron.webContents.fromId(event.sender.id);
 
     return renderer === undefined

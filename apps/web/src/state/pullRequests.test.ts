@@ -18,6 +18,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 const listAnswers = vi.hoisted(() => new Map<string, unknown>());
 
+// SAFETY: `undefined` is a member of the declared union, so the assertion only names the type later assigned.
 const observations = vi.hoisted(() => ({
   handlers: undefined as PullRequestAnswerHandlers | undefined,
 }));

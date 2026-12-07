@@ -136,7 +136,7 @@ function parseField(
     case "string": {
       // ACP treats a null `enum` or `oneOf` like an omitted one.
       if ((property.enum ?? property.oneOf ?? undefined) === undefined) {
-        const allowsEmpty = !(typeof property.minLength === "number" && property.minLength > 0);
+        const allowsEmpty = !(Predicate.isNumber(property.minLength) && property.minLength > 0);
 
         return { field: { kind: "text", allowsEmpty }, options: [] };
       }

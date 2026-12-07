@@ -192,7 +192,8 @@ export const preparePairingRegistration = Effect.fn(
     }).pipe(
       // A rejected pairing code carries no DPoP reason; only a reported DPoP failure gets its hint.
       Effect.mapError((error) =>
-        error._tag === "EnvironmentAuthInvalidError" && error.dpopFailureReason !== undefined
+        Predicate.isTagged(error, "EnvironmentAuthInvalidError") &&
+        error.dpopFailureReason !== undefined
           ? mapRemoteDpopEnvironmentError(error, "direct")
           : mapRemoteEnvironmentError(error),
       ),
@@ -417,10 +418,14 @@ const registerSshConnection = Effect.fn(
           return yield* differentMachineError(label);
         }
 
-        return yield* registry.register(registration, {
-          knownAddressOnly: input.expectedEnvironmentId === undefined,
-          ...(sshTunnelClaim === undefined ? {} : { sshTunnelClaim }),
-        });
+        const knownAddressOnly = input.expectedEnvironmentId === undefined;
+
+        return yield* registry.register(
+          registration,
+          sshTunnelClaim === undefined
+            ? { knownAddressOnly }
+            : { knownAddressOnly, sshTunnelClaim },
+        );
       }).pipe(
         Effect.onExit(
           (exit) => finishTunnelClaim?.(Exit.isSuccess(exit) && exit.value) ?? Effect.void,

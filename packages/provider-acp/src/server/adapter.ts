@@ -2088,6 +2088,7 @@ export function acpUnnamedTextEndsInsideCode(text: string): boolean {
       const info = openMatch[2] ?? "";
 
       if (marker[0] === "~" || !info.includes("`")) {
+        // SAFETY: ACP_FENCE_OPEN_RE captures a marker of only "`" or "~" characters, so its first character is one of the two.
         fenceChar = marker[0] as "`" | "~";
         fenceLength = marker.length;
         inlineCodeTicks = 0;
@@ -2801,6 +2802,10 @@ type AcpFailedTurnTerminal = Types.Mutable<
     ProviderAdapter.ProviderAdapterV2Event,
     { readonly type: "turn.terminal"; readonly status: "failed" }
   >
+>;
+
+type AcpSteerUpdate = Types.Mutable<
+  Extract<ProviderAdapter.ProviderAdapterV2Event, { readonly type: "steer.updated" }>
 >;
 
 type AcpTurnItemOf<Type extends OrchestrationV2TurnItem["type"]> = Types.Mutable<
@@ -4648,6 +4653,29 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               updatedAt: now,
             };
 
+            const assistantTurnItem: AcpTurnItemOf<"assistant_message"> = {
+              id: turnItemId,
+              threadId: context.input.threadId,
+              runId: context.input.runId,
+              nodeId,
+              providerThreadId: context.input.providerThread.id,
+              providerTurnId: context.providerTurnId,
+              nativeItemRef,
+              parentItemId: null,
+              ordinal,
+              status: completed ? "completed" : "running",
+              title: null,
+              startedAt: segment.startedAt,
+              completedAt: completed ? now : null,
+              updatedAt: now,
+              type: "assistant_message",
+              messageId,
+              text,
+              streaming: !completed,
+            };
+
+            if (segment.finalAnswer === true) assistantTurnItem.phase = "final_answer";
+
             yield* emitProviderEvent({ type: "message.updated", driver, message });
             yield* emitProviderEvent(
               kind === "user"
@@ -4681,27 +4709,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 : {
                     type: "turn_item.updated",
                     driver,
-                    turnItem: {
-                      id: turnItemId,
-                      threadId: context.input.threadId,
-                      runId: context.input.runId,
-                      nodeId,
-                      providerThreadId: context.input.providerThread.id,
-                      providerTurnId: context.providerTurnId,
-                      nativeItemRef,
-                      parentItemId: null,
-                      ordinal,
-                      status: completed ? "completed" : "running",
-                      title: null,
-                      startedAt: segment.startedAt,
-                      completedAt: completed ? now : null,
-                      updatedAt: now,
-                      type: "assistant_message",
-                      ...(segment.finalAnswer === true ? { phase: "final_answer" as const } : {}),
-                      messageId,
-                      text,
-                      streaming: !completed,
-                    },
+                    turnItem: assistantTurnItem,
                   },
             );
 
@@ -4829,16 +4837,20 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           messageId: MessageId,
           status: "pending" | "completed" | "cancelled",
           atPromptStart = false,
-        ) =>
-          emitProviderEvent({
+        ) => {
+          const update: AcpSteerUpdate = {
             type: "steer.updated",
             driver,
             threadId: context.input.threadId,
             runId: context.input.runId,
             messageId,
             status,
-            ...(atPromptStart ? { atPromptStart: true } : {}),
-          });
+          };
+
+          if (atPromptStart) update.atPromptStart = true;
+
+          return emitProviderEvent(update);
+        };
 
         const emitPendingSteer = Effect.fnUntraced(function* (
           context: ActiveAcpTurn,

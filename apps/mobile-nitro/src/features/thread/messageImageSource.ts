@@ -1,18 +1,21 @@
 import { classifyMarkdownImageSource } from "@t3tools/client-runtime/markdown-images";
 import { resolveMediaSource } from "@t3tools/client-runtime/media-source";
-import type { AssetResource, EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { AssetResource, type EnvironmentId, type ThreadId } from "@t3tools/contracts";
 import {
   normalizeMarkdownLinkDestination,
   parseMarkdownFileLink,
 } from "@t3tools/shared/markdownLinks";
 import { mediaMimeTypeFromExtension } from "@t3tools/shared/mediaPreview";
 import { fileBasename } from "@t3tools/shared/path";
+import * as Predicate from "effect/Predicate";
+import type * as Types from "effect/Types";
 
 import type { ImageGalleryItem } from "../files/FilePreviews.tsx";
 import { forgeMediaSource } from "../forge/forgeMediaSource.ts";
 import type { MarkdownImage } from "../markdown/markdownDocument.ts";
 
 const DIRECT_SVG_DATA_URL = /^data:image\/svg\+xml\b/i;
+const DraftWorkspaceFileResource = AssetResource.members[2];
 
 export interface MessageImageContext {
   readonly environmentId: EnvironmentId;
@@ -97,17 +100,20 @@ export function resolveMessageMedia(
 
   const classified = classifyMarkdownImageSource(normalized, baseRoot);
 
-  if (classified._tag === "Blocked") {
+  if (Predicate.isTagged(classified, "Blocked")) {
     return { kind: "unavailable", alt };
   }
 
   // Reject non-image/non-video data URIs (e.g. `data:text/html,...`).
-  if (classified._tag === "Direct" && /^data:(?!image\/|video\/)/i.test(classified.uri)) {
+  if (
+    Predicate.isTagged(classified, "Direct") &&
+    /^data:(?!image\/|video\/)/i.test(classified.uri)
+  ) {
     return { kind: "unavailable", alt };
   }
 
   // Non-media workspace files embedded with `![](...)` (e.g. `.pdf`, `.ts`) stay file links like RN.
-  if (classified._tag === "WorkspaceFile") {
+  if (Predicate.isTagged(classified, "WorkspaceFile")) {
     const basename = fileBasename(classified.path);
     const dot = basename.lastIndexOf(".");
     const ext = dot >= 0 ? basename.slice(dot).toLowerCase() : "";
@@ -123,7 +129,7 @@ export function resolveMessageMedia(
     imageEmbed: true,
   });
 
-  if (classified._tag === "Direct") {
+  if (Predicate.isTagged(classified, "Direct")) {
     const uri = normalizeDirectUri(classified.uri);
     const title = alt || media?.name || fileBasename(uri.split(/[?#]/)[0]!) || "Image";
 
@@ -138,14 +144,17 @@ export function resolveMessageMedia(
 
     const forge = forgeMediaSource(uri, forgeLocation);
 
-    return {
+    const image: Types.Mutable<Extract<ResolvedMessageMedia, { readonly kind: "direct-image" }>> = {
       kind: "direct-image",
       uri,
       svg: isSvgPathOrUri(uri),
       title,
       alt,
-      ...("resource" in forge ? { forgeResource: forge.resource } : {}),
     };
+
+    if ("resource" in forge) image.forgeResource = forge.resource;
+
+    return image;
   }
 
   if (media === null) {
@@ -158,8 +167,11 @@ export function resolveMessageMedia(
   > | null =
     media.access === "environment"
       ? media.resource
-      : baseRoot !== null
-        ? { _tag: "draft-workspace-file", cwd: baseRoot, path: classified.path }
+      : baseRoot !== null && Predicate.isTagged(classified, "WorkspaceFile")
+        ? DraftWorkspaceFileResource.make(
+            { cwd: baseRoot, path: classified.path },
+            { disableChecks: true },
+          )
         : null;
 
   if (resource === null) {

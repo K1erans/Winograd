@@ -45,6 +45,7 @@ export function GitOverviewScreen(props?: { readonly inspector?: GitOverviewInsp
   const m = useMessages();
   const noWrite = m(msg("This connection cannot change source control."));
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  // SAFETY: the GitOverview detail route registers this screen with those params; the inspector embed in ThreadScreen always passes `inspector`, so routeParams is read only when mounted as that route.
   const routeParams = useRoute().params as DetailRoutes["GitOverview"];
   const inspectorPane = useInspectorPane();
   const inspector = props?.inspector;

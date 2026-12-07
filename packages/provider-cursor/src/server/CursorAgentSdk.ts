@@ -71,6 +71,13 @@ const decodeErrorName = Schema.decodeUnknownOption(Schema.Struct({ name: Schema.
 const decodeErrorStatus = Schema.decodeUnknownOption(Schema.Struct({ status: Schema.Number }));
 const decodeErrorCause = Schema.decodeUnknownOption(Schema.Struct({ cause: Schema.Unknown }));
 
+const decodeInlineMcpServersBlocked = Schema.decodeUnknownOption(
+  Schema.Struct({
+    name: Schema.Literal("InlineMcpServersBlockedError"),
+    servers: Schema.Array(Schema.Unknown),
+  }),
+);
+
 export function isCursorUsageLimitError(cause: unknown): boolean {
   const error = isCursorAgentSdkRunnerError(cause) ? cause.cause : cause;
 
@@ -94,20 +101,19 @@ export function blockedInlineMcpServers(cause: unknown): ReadonlyArray<string> {
   const seen = new Set<unknown>();
   let current = isCursorAgentSdkRunnerError(cause) ? cause.cause : cause;
 
-  while (typeof current === "object" && current !== null && !seen.has(current)) {
+  while (Predicate.isObjectOrArray(current) && !seen.has(current)) {
     seen.add(current);
-    const servers = Reflect.get(current, "servers");
+    const blocked = Option.getOrUndefined(decodeInlineMcpServersBlocked(current));
 
-    if (Reflect.get(current, "name") === "InlineMcpServersBlockedError" && Array.isArray(servers)) {
-      return servers.flatMap((server: unknown) => {
-        const name =
-          typeof server === "object" && server !== null ? Reflect.get(server, "name") : undefined;
+    if (blocked !== undefined) {
+      return blocked.servers.flatMap((server) => {
+        const name = Option.getOrUndefined(decodeErrorName(server))?.name;
 
-        return typeof name === "string" ? [name] : [];
+        return name === undefined ? [] : [name];
       });
     }
 
-    current = Reflect.get(current, "cause");
+    current = Option.getOrUndefined(decodeErrorCause(current))?.cause;
   }
 
   return [];

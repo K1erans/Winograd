@@ -211,6 +211,7 @@ export function serverConfigForCwd<C extends T3ServerConfig | null | undefined>(
     byCwd.set(cwd, resolved);
   }
 
+  // SAFETY: `byCwd` is keyed by this exact config, so `resolved` is the config itself or a copy of it whose `providers` keep the same provider type (`resolveProvidersForCwd` is generic in it); it has every field of C.
   return resolved as C;
 }
 

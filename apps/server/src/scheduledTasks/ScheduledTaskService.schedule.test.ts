@@ -438,6 +438,7 @@ it.effect(
       const taskId = "scheduled-task:awaiting";
 
       // The previous occurrence ended its turn after registering a wait on a running command.
+      // SAFETY: the service under test only reads id, status, userMessageId and the optional queueHeld from a run, and the first three are set here.
       const previousRun = {
         id: RunId.make("run:previous"),
         status: "completed",
@@ -490,6 +491,7 @@ it.effect(
           isScratchProject: () => Effect.succeed(false),
         }),
         Layer.mock(ThreadManagementService.ThreadManagementService)({
+          // SAFETY: the service discards the send result (dispatch maps it to the thread id), so only its type needs satisfying.
           sendToThread: (input) =>
             Ref.update(sends, (count) => count + 1).pipe(
               Effect.as({
@@ -497,8 +499,11 @@ it.effect(
                 run: { id: RunId.make(`run:${input.messageId}`), status: "running" },
               } as ThreadManagementService.ThreadManagementSendResult),
             ),
+          // SAFETY: the service only destructures runs, providerThreads and messages from the records, and `records` sets all three.
           getThreadRecords: () => Effect.succeed(records as never),
+          // SAFETY: ScheduledTaskService never calls getThreadProjection; the minimal `records` fixture only has to satisfy its type.
           getThreadProjection: () => Effect.succeed(records as never),
+          // SAFETY: the service only reads projectId, deletedAt and archivedAt from the shell, and all three are set here.
           getThreadShell: () =>
             Effect.succeed({
               projectId: "project-awaiting",

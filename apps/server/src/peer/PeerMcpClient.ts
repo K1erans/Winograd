@@ -11,6 +11,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
@@ -405,10 +406,10 @@ const make = Effect.gen(function* () {
         Effect.tapError((error) =>
           // Listing checks again whether the peer answers, so a stored
           // "did not answer" would only outlast the peer waking up.
-          error._tag === "HttpClientError" ||
-          error._tag === "PeerSessionNotStarted" ||
-          error._tag === "PeerGatewayError" ||
-          (error._tag === "PeerLinkError" && error.reason === "unreachable")
+          Predicate.isTagged(error, "HttpClientError") ||
+          Predicate.isTagged(error, "PeerSessionNotStarted") ||
+          Predicate.isTagged(error, "PeerGatewayError") ||
+          (Predicate.isTagged(error, "PeerLinkError") && error.reason === "unreachable")
             ? Effect.void
             : links.recordOutcome(input.environmentId, { error: error.message }),
         ),

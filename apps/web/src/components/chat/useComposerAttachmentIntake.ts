@@ -416,8 +416,9 @@ export function useComposerAttachmentIntake(input: {
     );
 
     const completionErrors = [...compressionErrors]
-      .filter(([id]) => isPreparingComposerImage(completionTargetKey, id))
-      .map(([, message]) => message)
+      .flatMap(([id, message]) =>
+        isPreparingComposerImage(completionTargetKey, id) ? [message] : [],
+      )
       .slice(-1);
 
     // Keep the placeholders until the draft decides whether the recovered images fit,

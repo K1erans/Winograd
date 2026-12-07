@@ -178,9 +178,7 @@ export interface ResolvedMcpServer {
 }
 
 /** Variables as a provider needs them; a redacted value that never materialized is dropped. */
-export function mcpServerVariableRecord(
-  variables: ReadonlyArray<McpServerVariable>,
-): Record<string, string> {
+export function mcpServerVariableRecord(variables: ReadonlyArray<McpServerVariable>) {
   const record: Record<string, string> = {};
 
   for (const variable of variables) {

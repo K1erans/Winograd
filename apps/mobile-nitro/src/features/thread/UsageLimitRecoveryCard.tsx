@@ -9,6 +9,7 @@ import {
   CHATGPT_WORKSPACE_ADMIN_REQUEST,
   CHATGPT_WORKSPACE_USAGE_LIMIT_CODE,
 } from "@t3tools/shared/usageLimits";
+import * as Predicate from "effect/Predicate";
 import { msg } from "gt-i18n";
 import { useState } from "react";
 import { Text, View } from "nitro-ui-renderer";
@@ -124,7 +125,7 @@ export function UsageLimitRecoveryCard(props: {
 
     setPending(false);
 
-    if (result._tag === "Failure") {
+    if (Predicate.isTagged(result, "Failure")) {
       setError(
         errorDisplayMessage(squashAtomCommandFailure(result), mNow) ??
           mNow(msg("Could not change limit recovery.")),

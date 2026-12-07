@@ -6,7 +6,7 @@ import * as Schema from "effect/Schema";
 import { parseTimeOfDay } from "../scheduledTasks/Schedule.ts";
 import { checkOptions, durationOf } from "./options.ts";
 import type { Issue, PullRequest } from "./WorkflowForge.ts";
-import { Predicate } from "effect";
+import { Match, Predicate } from "effect";
 
 /** The time a scheduled run was due, which is not the time it started. */
 export const Tick = Schema.Struct({ scheduledAt: Schema.String });
@@ -160,12 +160,13 @@ export const checkTriggers = (
 
   for (const trigger of triggers) {
     // Labels are all-of, so repeats match the same issues; saved ids keep them to keep cursors.
-    const id =
-      trigger.kind === "webhook"
-        ? `webhook:${trigger.name}`
-        : trigger.kind === "issues"
-          ? openedId("issues", { ...trigger, labels: [...new Set(trigger.labels)] })
-          : trigger.id;
+    const id = Match.value(trigger).pipe(
+      Match.when({ kind: "webhook" }, (hook) => `webhook:${hook.name}`),
+      Match.when({ kind: "issues" }, (issues) =>
+        openedId("issues", { ...issues, labels: [...new Set(issues.labels)] }),
+      ),
+      Match.orElse((other) => other.id),
+    );
 
     if (seen.has(id)) {
       throw new Error(

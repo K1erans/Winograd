@@ -43,7 +43,12 @@ export function buildPairingUrl(host: string, code: string): string {
   }
 }
 
-export function parsePairingUrl(url: string): { host: string; code: string } {
+interface PairingTarget {
+  host: string;
+  code: string;
+}
+
+export function parsePairingUrl(url: string): PairingTarget {
   const trimmed = url.trim();
 
   if (!trimmed) return { host: "", code: "" };

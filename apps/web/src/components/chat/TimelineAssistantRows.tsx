@@ -345,6 +345,12 @@ export function ProposedPlanTimelineRow({
   row: Extract<TimelineRow, { kind: "proposed-plan" }>;
 }) {
   const ctx = use(TimelineRowCtx);
+  const messageId = MessageId.make(row.id);
+  const citation = { itemKey: row.id, request: ctx.citationRequest, listRef: ctx.listRef };
+
+  const citationSource = ctx.threadRef
+    ? { messageId, threadRef: ctx.threadRef, ...citation }
+    : { messageId, ...citation };
 
   return (
     <div className="min-w-0 px-1 py-0.5">
@@ -355,13 +361,7 @@ export function ProposedPlanTimelineRow({
         cwd={ctx.markdownCwd}
         workspaceRoot={ctx.workspaceRoot}
         findActive={ctx.findActive}
-        citationSource={{
-          messageId: MessageId.make(row.id),
-          ...(ctx.threadRef ? { threadRef: ctx.threadRef } : {}),
-          itemKey: row.id,
-          request: ctx.citationRequest,
-          listRef: ctx.listRef,
-        }}
+        citationSource={citationSource}
       />
     </div>
   );

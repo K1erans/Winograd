@@ -6,7 +6,12 @@ import * as Effect from "effect/Effect";
 import { T3_HOME } from "../e2e.config.ts";
 import { rpcClient, runPromise, test, WEB } from "./t3.ts";
 
-type Observed = { attached: string[]; closedEvents: number };
+declare global {
+  interface Window {
+    attached: string[];
+    closedEvents: number;
+  }
+}
 
 test(
   "A panel terminal closed by another client while it loads leaves the panel",
@@ -24,7 +29,7 @@ test(
     const threadId = ThreadId.make(thread.threadId);
 
     await browser.addInitScript(() => {
-      const observed = window as unknown as Observed;
+      const observed = window;
       observed.attached = [];
       observed.closedEvents = 0;
       const sockets = new WeakSet<WebSocket>();
@@ -70,10 +75,8 @@ test(
     await screen.getByRole("button", /^Terminal/).tap();
     const tab = screen.getByRole("button", "Close Terminal 1", { exact: true });
     await tab.waitFor();
-    await expect
-      .poll(() => browser.evaluate(() => (window as unknown as Observed).attached[0] ?? ""))
-      .not.toBe("");
-    const terminalId = await browser.evaluate(() => (window as unknown as Observed).attached[0]!);
+    await expect.poll(() => browser.evaluate(() => window.attached[0] ?? "")).not.toBe("");
+    const terminalId = await browser.evaluate(() => window.attached[0]!);
 
     await runPromise(
       Effect.gen(function* () {
@@ -81,9 +84,7 @@ test(
         yield* client["terminal.close"]({ threadId, terminalId, deleteHistory: true });
       }).pipe(Effect.scoped),
     );
-    await expect
-      .poll(() => browser.evaluate(() => (window as unknown as Observed).closedEvents))
-      .toBeGreaterThan(0);
+    await expect.poll(() => browser.evaluate(() => window.closedEvents)).toBeGreaterThan(0);
     releaseRenderer();
 
     await app.screenshot("after-close-while-loading");

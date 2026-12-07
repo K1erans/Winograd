@@ -503,7 +503,9 @@ describe("DesktopShellEnvironment", () => {
           stateDir,
           platform: "darwin",
           handler: (command) =>
-            fallbackAnswered && command._tag === "StandardCommand" && command.command === "/bin/zsh"
+            fallbackAnswered &&
+            Predicate.isTagged(command, "StandardCommand") &&
+            command.command === "/bin/zsh"
               ? envOutput({ PATH: "/fallback/bin", DO_NOT_TRACK: "1" })
               : { output: "", exitCode: 7 },
           use: (service) =>

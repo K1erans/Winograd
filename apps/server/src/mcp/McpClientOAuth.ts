@@ -11,8 +11,10 @@ import * as Base64Url from "effect/encoding/Base64Url";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import type * as Types from "effect/Types";
 
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 
@@ -59,6 +61,9 @@ type StoredToken = typeof StoredToken.Type;
 const decodeStored = Schema.decodeUnknownOption(StoredToken);
 const encodeStored = Schema.encodeEffect(StoredToken);
 const JsonObject = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown));
+
+type JsonObject = typeof JsonObject.Type;
+
 const decodeJsonObject = Schema.decodeUnknownOption(JsonObject);
 
 const encodeRegistration = Schema.encodeEffect(
@@ -72,6 +77,11 @@ interface Discovery {
   readonly registrationEndpoint: string | undefined;
   readonly scopes: ReadonlyArray<string>;
   readonly basicAuthOnly: boolean;
+}
+
+interface RegisteredClient {
+  readonly clientId: string;
+  readonly issuedClientSecret: string | undefined;
 }
 
 interface PendingSignIn {
@@ -114,7 +124,7 @@ const MAX_RESPONSE_BYTES = 256 * 1024;
 const TERMINAL_OAUTH_ERRORS: ReadonlySet<string> = new Set(["invalid_grant"]);
 const REQUEST_TIMEOUT = "15 seconds";
 
-const stringOf = (value: unknown) => (typeof value === "string" ? value : undefined);
+const stringOf = <Value>(value: Value) => (Predicate.isString(value) ? value : undefined);
 
 /** The body as text, or undefined once it passes `MAX_RESPONSE_BYTES`; it is read no further. */
 const readCapped = <E>(body: Stream.Stream<Uint8Array, E>) =>
@@ -222,8 +232,8 @@ const grantMatches = (
 
 function discoveryFrom(
   issuer: string,
-  protectedResource: Readonly<Record<string, unknown>> | undefined,
-  authServer: Readonly<Record<string, unknown>> | undefined,
+  protectedResource: JsonObject | undefined,
+  authServer: JsonObject | undefined,
 ): Discovery | null {
   // The metadata must name the issuer it was fetched for, or another server's endpoints could
   // stand in for it (RFC 8414 §3.3).
@@ -233,7 +243,7 @@ function discoveryFrom(
 
   // Codes, verifiers, client secrets and refresh tokens go to these, so each must pass the
   // same policy as the server itself; a discovery document can name any address.
-  const endpoint = (value: unknown) => {
+  const endpoint = <Value>(value: Value) => {
     const text = stringOf(value);
 
     return text === undefined ? undefined : parseCredentialDestination(text)?.toString();
@@ -253,9 +263,7 @@ function discoveryFrom(
     // Like the token endpoint, wherever the issuer's verified metadata puts it: registration
     // sends no secret, and any secret it issues is the issuer's own.
     registrationEndpoint: endpoint(authServer?.registration_endpoint),
-    scopes: Array.isArray(scopes)
-      ? scopes.filter((scope): scope is string => typeof scope === "string")
-      : [],
+    scopes: Array.isArray(scopes) ? scopes.filter(Predicate.isString) : [],
     // RFC 8414 §2: without the list, the server takes `client_secret_basic`.
     basicAuthOnly:
       methods === undefined ||
@@ -406,7 +414,7 @@ const make = Effect.gen(function* () {
     const servers = protectedResource?.authorization_servers;
 
     const issuerText =
-      Array.isArray(servers) && typeof servers[0] === "string" ? servers[0] : resource.origin;
+      Array.isArray(servers) && Predicate.isString(servers[0]) ? servers[0] : resource.origin;
 
     const issuer = parseCredentialDestination(issuerText);
 
@@ -471,19 +479,21 @@ const make = Effect.gen(function* () {
     client: { readonly id: string; readonly secret: string | undefined },
     basicAuthOnly: boolean,
   ) {
-    const fields: Record<string, string> = { ...form, client_id: client.id };
+    const clientFields = { ...form, client_id: client.id };
+
+    const fields =
+      client.secret !== undefined && !basicAuthOnly
+        ? { ...clientFields, client_secret: client.secret }
+        : clientFields;
+
     let request = HttpClientRequest.post(endpoint);
 
-    if (client.secret !== undefined) {
-      if (basicAuthOnly) {
-        request = HttpClientRequest.basicAuth(
-          request,
-          encodeURIComponent(client.id),
-          encodeURIComponent(client.secret),
-        );
-      } else {
-        fields.client_secret = client.secret;
-      }
+    if (client.secret !== undefined && basicAuthOnly) {
+      request = HttpClientRequest.basicAuth(
+        request,
+        encodeURIComponent(client.id),
+        encodeURIComponent(client.secret),
+      );
     }
 
     const response = yield* send(HttpClientRequest.bodyUrlParams(request, fields)).pipe(
@@ -497,27 +507,37 @@ const make = Effect.gen(function* () {
       const refreshToken = stringOf(response.body?.refresh_token);
       const now = yield* Clock.currentTimeMillis;
 
-      return {
+      const granted: Types.Mutable<
+        Pick<StoredToken, "accessToken" | "refreshToken" | "expiresAt">
+      > = {
         accessToken,
-        ...(refreshToken === undefined ? {} : { refreshToken }),
-        ...(typeof expiresIn === "number" ? { expiresAt: now + expiresIn * 1000 } : {}),
       };
+
+      if (refreshToken !== undefined) {
+        granted.refreshToken = refreshToken;
+      }
+
+      if (Predicate.isNumber(expiresIn)) {
+        granted.expiresAt = now + expiresIn * 1000;
+      }
+
+      return granted;
     }
 
     // The server's error code only: some descriptions echo the request.
     const sent = stringOf(response.body?.error);
     const code = sent !== undefined && OAUTH_ERROR_CODES.has(sent) ? sent : "";
 
-    return yield* new McpClientOAuthError({
-      server: server.name,
-      ...((response.status === 400 || response.status === 401) && TERMINAL_OAUTH_ERRORS.has(code)
-        ? { rejected: true }
-        : {}),
-      detail:
-        code === "invalid_client"
-          ? `${server.name} didn't accept the client. Check its client ID and secret.`
-          : `${server.name} didn't accept the sign-in${code ? ` (${code})` : ""}. Start again.`,
-    });
+    const detail =
+      code === "invalid_client"
+        ? `${server.name} didn't accept the client. Check its client ID and secret.`
+        : `${server.name} didn't accept the sign-in${code ? ` (${code})` : ""}. Start again.`;
+
+    if ((response.status === 400 || response.status === 401) && TERMINAL_OAUTH_ERRORS.has(code)) {
+      return yield* new McpClientOAuthError({ server: server.name, rejected: true, detail });
+    }
+
+    return yield* new McpClientOAuthError({ server: server.name, detail });
   });
 
   const register = Effect.fn("McpClientOAuth.register")(function* (
@@ -572,7 +592,7 @@ const make = Effect.gen(function* () {
     const registered =
       server.transport.type === "http" ? server.transport.oauth?.clientId : undefined;
 
-    let client: { readonly clientId: string; readonly issuedClientSecret: string | undefined };
+    let client: RegisteredClient;
 
     if (registered !== undefined) {
       if (!configuredIssuerAllowed(server, discovery.issuer)) return yield* refuseTrust(server);
@@ -708,19 +728,26 @@ const make = Effect.gen(function* () {
       attempt.discovery.basicAuthOnly,
     );
 
-    const grant: StoredToken = {
+    const grant: Types.Mutable<StoredToken> = {
       ...granted,
       tokenEndpoint: attempt.discovery.tokenEndpoint,
       clientId: attempt.clientId,
       issuer: attempt.discovery.issuer,
-      ...(attempt.configuredClient ? { configuredClient: true } : {}),
-      ...(attempt.discovery.basicAuthOnly ? { basicAuth: true } : {}),
-      ...(attempt.issuedClientSecret === undefined
-        ? {}
-        : { issuedClientSecret: attempt.issuedClientSecret }),
       resource: attempt.url,
       url: attempt.url,
     };
+
+    if (attempt.configuredClient) {
+      grant.configuredClient = true;
+    }
+
+    if (attempt.discovery.basicAuthOnly) {
+      grant.basicAuth = true;
+    }
+
+    if (attempt.issuedClientSecret !== undefined) {
+      grant.issuedClientSecret = attempt.issuedClientSecret;
+    }
 
     // Under the refresh lock: a refresh already running must not overwrite the new grant. The
     // attempt must still be the current one, or a sign-out or a newer sign-in came meanwhile.
@@ -794,7 +821,7 @@ const make = Effect.gen(function* () {
               token.basicAuth === true,
             ).pipe(Effect.result);
 
-            if (refreshed._tag === "Failure") {
+            if (Predicate.isTagged(refreshed, "Failure")) {
               // The request took time: the old token must still be good now, not when it began.
               const after = yield* Clock.currentTimeMillis;
 

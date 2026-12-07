@@ -9,13 +9,10 @@ import type { IssueRowTarget } from "./IssueRow";
 export function issuePanelReference(
   target: Omit<IssueRef, "host"> & { readonly host?: string | undefined },
 ): IssueRef {
-  return {
-    projectId: target.projectId,
-    tracker: target.tracker,
-    ...(target.host ? { host: target.host.toLowerCase() } : {}),
-    scope: target.scope,
-    key: target.key,
-  };
+  const head = { projectId: target.projectId, tracker: target.tracker };
+  const tail = { scope: target.scope, key: target.key };
+
+  return target.host ? { ...head, host: target.host.toLowerCase(), ...tail } : { ...head, ...tail };
 }
 
 export function useIssueIntentPrefetch(isListed: (target: IssueRowTarget) => boolean) {

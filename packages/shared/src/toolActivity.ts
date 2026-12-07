@@ -236,7 +236,7 @@ function collectPaths(value: unknown, paths: string[], seen: Set<string>, depth:
   for (const key of PATH_KEYS) {
     const candidate = record[key];
 
-    if (typeof candidate !== "string" || !candidate.trim() || seen.has(candidate)) {
+    if (!Predicate.isString(candidate) || !candidate.trim() || seen.has(candidate)) {
       continue;
     }
 

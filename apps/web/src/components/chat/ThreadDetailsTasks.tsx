@@ -1,4 +1,5 @@
 import type { OrchestrationV2PlanStep } from "@t3tools/contracts";
+import { Match } from "effect";
 import { CheckIcon, ChevronDownIcon, CircleDotIcon, CircleIcon } from "lucide-react";
 import { msg, useGT, useMessages, type Msg } from "gt-react";
 import { useState } from "react";
@@ -96,29 +97,27 @@ export function ThreadDetailsTasks({
               aria-hidden
               className={cn(
                 "flex h-4 shrink-0 items-center [&>svg]:size-3.5",
-                step.status === "completed"
-                  ? "text-success"
-                  : step.status === "running"
-                    ? "text-primary"
-                    : "text-muted-foreground/40",
+                Match.value(step.status).pipe(
+                  Match.when("completed", () => "text-success"),
+                  Match.when("running", () => "text-primary"),
+                  Match.orElse(() => "text-muted-foreground/40"),
+                ),
               )}
             >
-              {step.status === "completed" ? (
-                <CheckIcon />
-              ) : step.status === "running" ? (
-                <CircleDotIcon />
-              ) : (
-                <CircleIcon />
+              {Match.value(step.status).pipe(
+                Match.when("completed", () => <CheckIcon />),
+                Match.when("running", () => <CircleDotIcon />),
+                Match.orElse(() => <CircleIcon />),
               )}
             </span>
             <span
               className={cn(
                 "min-w-0 flex-1 wrap-anywhere",
-                step.status === "completed"
-                  ? "text-muted-foreground/60"
-                  : step.status === "running"
-                    ? "text-foreground/90"
-                    : "text-muted-foreground",
+                Match.value(step.status).pipe(
+                  Match.when("completed", () => "text-muted-foreground/60"),
+                  Match.when("running", () => "text-foreground/90"),
+                  Match.orElse(() => "text-muted-foreground"),
+                ),
               )}
             >
               <span className="sr-only">{m(STATUS_LABEL[step.status])}: </span>

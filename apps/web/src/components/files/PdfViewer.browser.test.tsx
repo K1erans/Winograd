@@ -196,7 +196,7 @@ it("offers to load a large remote PDF and reports an unavailable PDF separately"
     await expect.element(screen.getByRole("button", { name: "Next page" })).not.toBeInTheDocument();
     await expect.element(screen.getByRole("button", { name: "Zoom in" })).not.toBeInTheDocument();
     const region = screen.getByRole("region", { name: "Remote PDF" });
-    (region.element() as HTMLElement).focus();
+    region.element().focus();
     await userEvent.keyboard("{ControlOrMeta>}f{/ControlOrMeta}");
     await expect
       .element(screen.getByRole("searchbox", { name: "Find in PDF" }))

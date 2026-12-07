@@ -128,7 +128,7 @@ export async function fetchAscBuildNumbers({
 
   return builds
     .map((build) => build?.attributes?.version)
-    .filter((version) => typeof version === "string" && version.length > 0);
+    .filter((version) => String(version) === version && version.length > 0);
 }
 
 export async function resolveNextBuildNumber({

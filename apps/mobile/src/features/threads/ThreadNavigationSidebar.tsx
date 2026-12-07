@@ -359,9 +359,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     searchQuery: props.searchQuery,
     searchMatches: threadSearchMatchByKey,
     projectTitleByKey: searchProjectTitleByKey,
-    ...(searchEnvironmentLabelById === undefined
-      ? {}
-      : { environmentLabelById: searchEnvironmentLabelById }),
+    environmentLabelById: searchEnvironmentLabelById,
     settlementEnvironmentIds,
     snoozeEnvironmentIds,
     pinReorderEnvironmentIds,

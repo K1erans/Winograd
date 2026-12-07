@@ -25,7 +25,7 @@ import { authenticateMediaRequest, failEnvironmentInternal } from "../auth/http.
 import * as SessionStore from "../auth/SessionStore.ts";
 import { assetResponseHeaders } from "../http.ts";
 import * as PreviewBrowserHost from "./PreviewBrowserHost.ts";
-import { makePreviewFrameWindow } from "./PreviewFrameWindow.ts";
+import * as PreviewFrameWindow from "./PreviewFrameWindow.ts";
 import * as ServerBrowser from "./ServerBrowser.ts";
 import { requestUrl } from "../requestUrl.ts";
 import { Predicate } from "effect";
@@ -153,7 +153,7 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
       // the link is done with it. One frame is on the wire and only the newest waits behind
       // it, so replies never queue behind stale images on a slow link. Only a link measured
       // as fast carries several unacked frames.
-      const window = makePreviewFrameWindow();
+      const window = PreviewFrameWindow.makePreviewFrameWindow();
       let pending: Frame | null = null;
       // Chromium's ack for each unacked frame, or null once it has been released.
       const held: Array<Effect.Effect<void> | null> = [];

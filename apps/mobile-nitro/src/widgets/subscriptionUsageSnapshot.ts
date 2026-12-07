@@ -69,7 +69,7 @@ const PROVIDER_WIDGET_COLORS = {
   codex: { light: "#3c3c43", dark: "#e6e6e6" },
 } as const;
 
-export function createWidgetRefresher<Id>(refresh: (id: Id) => Promise<unknown>) {
+export function createWidgetRefresher<Id, Result>(refresh: (id: Id) => Promise<Result>) {
   const attempted = new Map<Id, number>();
   const pending = new Set<Id>();
 
@@ -139,27 +139,26 @@ function widgetAccounts(window: LimitPoolWindow, resolve: MessageResolver): Widg
 
     used.add(name);
     const color = normalizeProviderAccentColor(column.account.accentColor);
-    const account = { name, ...(color ? { color } : {}) };
+    const account = color ? { name, color } : { name };
 
     if (column.window === null) return account;
     const checkedAt = Date.parse(column.account.limits.checkedAt);
     const resetsAt = column.window.resetsAt ? Date.parse(column.window.resetsAt) : NaN;
     const reset = resetsAt > checkedAt;
 
-    return {
+    const remaining = {
       ...account,
       remaining: remainingPercent(column.window),
       refill: reset ? column.refillPercent : 0,
-      ...(reset
-        ? {
-            resetsAt,
-            reset: clockLabel(resetsAt, checkedAt),
-          }
-        : {}),
-      ...(column.window.windowDurationMins
-        ? { durationMs: column.window.windowDurationMins * 60_000 }
-        : {}),
     };
+
+    const withReset = reset
+      ? { ...remaining, resetsAt, reset: clockLabel(resetsAt, checkedAt) }
+      : remaining;
+
+    return column.window.windowDurationMins
+      ? { ...withReset, durationMs: column.window.windowDurationMins * 60_000 }
+      : withReset;
   });
 }
 
@@ -227,62 +226,69 @@ function subscriptionUsageProps(
 ): SubscriptionUsageSnapshot {
   const pools = collectLimitPools(accounts, now);
 
-  const checked = accounts
-    .filter((account) => account.driver === "codex" || account.driver === "claudeAgent")
-    .map((account) => Date.parse(account.limits.checkedAt));
+  const checked = accounts.flatMap((account) =>
+    account.driver === "codex" || account.driver === "claudeAgent"
+      ? [Date.parse(account.limits.checkedAt)]
+      : [],
+  );
 
   return {
     checkedAt: checked.length > 0 && checked.every(Number.isFinite) ? Math.min(...checked) : 0,
-    providers: (["codex", "claudeAgent"] as const)
-      .filter(
-        (driver) =>
-          configuredDrivers.has(driver) || accounts.some((account) => account.driver === driver),
-      )
-      .map((driver) => {
-        const pool = pools.find((candidate) => candidate.driver === driver);
-        const name = driver === "codex" ? "Codex" : "Claude";
+    providers: (["codex", "claudeAgent"] as const).flatMap((driver) => {
+      if (
+        !configuredDrivers.has(driver) &&
+        !accounts.some((account) => account.driver === driver)
+      ) {
+        return [];
+      }
 
-        const colors =
-          driver === "codex" ? PROVIDER_WIDGET_COLORS.codex : PROVIDER_WIDGET_COLORS.claude;
+      const pool = pools.find((candidate) => candidate.driver === driver);
+      const name = driver === "codex" ? "Codex" : "Claude";
 
-        if (!pool) {
-          return {
+      const colors =
+        driver === "codex" ? PROVIDER_WIDGET_COLORS.codex : PROVIDER_WIDGET_COLORS.claude;
+
+      if (!pool) {
+        return [
+          {
             name,
             colors,
             detail: resolve(msg("No limits available")),
             windows: [],
             expiresAt: 0,
             totalWindows: 0,
-          };
-        }
+          },
+        ];
+      }
 
-        const checkedAt = Math.min(...pool.accounts.map((a) => Date.parse(a.limits.checkedAt)));
+      const checkedAt = Math.min(...pool.accounts.map((a) => Date.parse(a.limits.checkedAt)));
 
-        const expiresAt = Math.min(
-          checkedAt + SNAPSHOT_MAX_AGE,
-          ...pool.windows.flatMap((window) =>
-            window.resets.filter(isUpcoming).map((reset) => reset.at),
-          ),
-        );
+      const expiresAt = Math.min(
+        checkedAt + SNAPSHOT_MAX_AGE,
+        ...pool.windows.flatMap((window) =>
+          window.resets.filter(isUpcoming).map((reset) => reset.at),
+        ),
+      );
 
-        const fresh = Number.isFinite(expiresAt) && expiresAt > now;
+      const fresh = Number.isFinite(expiresAt) && expiresAt > now;
 
-        const sortedWindows = [...pool.windows].sort(
-          (a, b) => a.remainingPercent - b.remainingPercent,
-        );
+      const sortedWindows = [...pool.windows].sort(
+        (a, b) => a.remainingPercent - b.remainingPercent,
+      );
 
-        const selectedWindows = [
-          ...new Set([
-            sortedWindows.find((window) => window.kind === "session"),
-            sortedWindows.find((window) => window.kind === "weekly"),
-            ...sortedWindows,
-          ]),
-        ]
-          .filter((window) => window !== undefined)
-          .slice(0, maxWindowsPerProvider)
-          .sort((a, b) => a.remainingPercent - b.remainingPercent);
+      const selectedWindows = [
+        ...new Set([
+          sortedWindows.find((window) => window.kind === "session"),
+          sortedWindows.find((window) => window.kind === "weekly"),
+          ...sortedWindows,
+        ]),
+      ]
+        .filter((window) => window !== undefined)
+        .slice(0, maxWindowsPerProvider)
+        .sort((a, b) => a.remainingPercent - b.remainingPercent);
 
-        return {
+      return [
+        {
           name,
           colors,
           detail: !fresh
@@ -313,8 +319,9 @@ function subscriptionUsageProps(
                 accounts: widgetAccounts(window, resolve),
               }))
             : [],
-        };
-      }),
+        },
+      ];
+    }),
   };
 }
 

@@ -1,4 +1,5 @@
 import { CALM_HOST_PRESSURE, EnvironmentId, type HostPressure, ThreadId } from "@t3tools/contracts";
+import type { Atom } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import "~/index.css";
@@ -24,7 +25,7 @@ vi.mock("@effect/atom-react", async (importOriginal) => {
 
   return {
     ...actual,
-    useAtomValue: (atom: unknown, ...rest: ReadonlyArray<unknown>) => {
+    useAtomValue: <A, B>(atom: symbol | Atom.Atom<A>, select?: (value: A) => B) => {
       if (atom === state.presentationsAtom) {
         return new Map(
           [...state.configs.keys()].map((id) => [
@@ -38,7 +39,12 @@ vi.mock("@effect/atom-react", async (importOriginal) => {
         return new Map([...state.configs].map(([id, config]) => [id, config.hostPressure]));
       }
 
-      return (actual.useAtomValue as (...args: ReadonlyArray<unknown>) => unknown)(atom, ...rest);
+      // SAFETY: the only non-atoms the tests pass are the two symbols in `state`, which return above.
+      const realAtom = atom as Atom.Atom<A>;
+
+      return select === undefined
+        ? actual.useAtomValue(realAtom)
+        : actual.useAtomValue(realAtom, select);
     },
   };
 });

@@ -25,6 +25,7 @@ import {
 } from "@t3tools/contracts";
 import { restoreAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
+import * as Predicate from "effect/Predicate";
 import { Atom } from "effect/reactivity";
 
 import { connectionAtomRuntime } from "../connection/runtime.ts";
@@ -120,9 +121,9 @@ export function selectThreadModel(ref: ThreadRef, modelSelection: ModelSelection
     input: { threadId: ref.threadId, modelSelection: pick },
   }).then((result) => {
     // Released on the reply, so a later pick from another client shows.
-    if (result._tag !== "Success") return;
+    if (!Predicate.isTagged(result, "Success")) return;
     updateComposerSettings(ref, ({ modelSelection: current, ...rest }) =>
-      current === pick ? rest : { ...rest, ...(current ? { modelSelection: current } : {}) },
+      current === pick || !current ? rest : { ...rest, modelSelection: current },
     );
   });
 }
@@ -130,6 +131,14 @@ export function selectThreadModel(ref: ThreadRef, modelSelection: ModelSelection
 /** The permissions the next message runs with; the server records them on the turn. */
 export function setComposerRuntimeMode(ref: ThreadRef, runtimeMode: RuntimeMode) {
   updateComposerSettings(ref, (current) => ({ ...current, runtimeMode }));
+}
+
+function startTurnInput<Head extends object, Tail extends object>(
+  head: Head,
+  modelSelection: ModelSelection | undefined,
+  tail: Tail,
+) {
+  return modelSelection ? { ...head, modelSelection, ...tail } : { ...head, ...tail };
 }
 
 const BUSY_THREAD_STATUSES: ReadonlySet<string> = new Set([
@@ -171,72 +180,81 @@ export function sendMessage(
 
   const running = thread.projection.runs.some((run) => BUSY_THREAD_STATUSES.has(run.status));
 
+  const resolveDispatchMode = () => {
+    const options = {
+      running,
+      alternateModifier: false,
+      activeTurnDefault: readPreferences().followUpBehavior,
+    };
+
+    return resolveComposerDispatchMode(
+      input.canSteer === undefined ? options : { ...options, canSteer: input.canSteer },
+    );
+  };
+
   // Queued, since steering a running turn with a compaction is rejected.
   const dispatchMode = input.compactFirst
     ? ("queue" as const)
     : running && input.followUp !== undefined
       ? input.followUp
-      : resolveComposerDispatchMode({
-          running,
-          alternateModifier: false,
-          activeTurnDefault: readPreferences().followUpBehavior,
-          ...(input.canSteer === undefined ? {} : { canSteer: input.canSteer }),
-        });
+      : resolveDispatchMode();
 
   const runtimeMode = settings.runtimeMode ?? thread.projection.thread.runtimeMode;
   const interactionMode = thread.projection.thread.interactionMode;
+  const turnSettings = { runtimeMode, interactionMode };
 
   const compaction = input.compactFirst
     ? runAtomCommand(appAtomRegistry, threadEnvironment.startTurn, {
         environmentId: input.environmentId,
-        input: {
-          threadId: input.threadId,
-          message: {
-            messageId: MessageId.make(randomUUID()),
-            role: "user",
-            text: "/compact",
-            attachments: [],
-            idleCompaction: "onReturn",
+        input: startTurnInput(
+          {
+            threadId: input.threadId,
+            message: {
+              messageId: MessageId.make(randomUUID()),
+              role: "user" as const,
+              text: "/compact",
+              attachments: [],
+              idleCompaction: "onReturn" as const,
+            },
           },
-          ...(modelSelection ? { modelSelection } : {}),
-          runtimeMode,
-          interactionMode,
-          dispatchMode: "queue",
-        },
+          modelSelection,
+          { ...turnSettings, dispatchMode: "queue" as const },
+        ),
       })
     : null;
 
-  const send = () =>
-    runAtomCommand(appAtomRegistry, threadEnvironment.startTurn, {
-      environmentId: input.environmentId,
-      input: {
+  const send = () => {
+    const messageBase = {
+      messageId: MessageId.make(randomUUID()),
+      role: "user" as const,
+      text: restoreAttachmentOnlyBootstrapPrompt(input.text, (input.attachments ?? []).length > 0),
+      attachments: input.attachments ?? [],
+    };
+
+    const turn = startTurnInput(
+      {
         threadId: input.threadId,
-        message: {
-          messageId: MessageId.make(randomUUID()),
-          role: "user",
-          text: restoreAttachmentOnlyBootstrapPrompt(
-            input.text,
-            (input.attachments ?? []).length > 0,
-          ),
-          attachments: input.attachments ?? [],
-          ...(input.context === undefined ? {} : { context: input.context }),
-        },
-        ...(modelSelection ? { modelSelection } : {}),
-        runtimeMode,
-        interactionMode,
-        dispatchMode,
-        ...(input.freshContext ? { freshContext: true } : {}),
+        message:
+          input.context === undefined ? messageBase : { ...messageBase, context: input.context },
       },
+      modelSelection,
+      { ...turnSettings, dispatchMode },
+    );
+
+    return runAtomCommand(appAtomRegistry, threadEnvironment.startTurn, {
+      environmentId: input.environmentId,
+      input: input.freshContext ? { ...turn, freshContext: true } : turn,
     });
+  };
 
   return (
     compaction === null
       ? send()
-      : compaction.then((result) => (result._tag === "Success" ? send() : result))
+      : compaction.then((result) => (Predicate.isTagged(result, "Success") ? send() : result))
   ).then((result) => {
-    if (result._tag === "Success" && pick !== undefined) {
+    if (Predicate.isTagged(result, "Success") && pick !== undefined) {
       updateComposerSettings(input, ({ modelSelection: current, ...rest }) =>
-        current === pick ? rest : { ...rest, ...(current ? { modelSelection: current } : {}) },
+        current === pick || !current ? rest : { ...rest, modelSelection: current },
       );
     }
 

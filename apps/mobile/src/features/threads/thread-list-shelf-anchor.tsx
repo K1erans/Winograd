@@ -142,10 +142,7 @@ export function useThreadListShelfAnchor(input: {
   readonly nativeTopInset: number;
   readonly paddingBottom: number;
   readonly hasShelves: boolean;
-}): {
-  readonly store: ThreadListShelfAnchorStore;
-  readonly sync: () => void;
-} {
+}) {
   const [store] = useState(createThreadListShelfAnchorStore);
   const syncingRef = useRef(false);
 

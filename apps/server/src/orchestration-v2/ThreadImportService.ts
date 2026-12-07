@@ -142,7 +142,7 @@ const make = Effect.gen(function* () {
           const workspace = input.workspace === undefined ? undefined : yield* input.workspace;
           const now = yield* DateTime.now;
 
-          const thread: OrchestrationV2AppThread = {
+          const baseThread: OrchestrationV2AppThread = {
             createdBy: "agent",
             creationSource: "mcp",
             id: threadId,
@@ -159,7 +159,6 @@ const make = Effect.gen(function* () {
             branchPullRequest: null,
             activeProviderThreadId: null,
             historyOrigin: "v1_import",
-            ...(input.linkOrigin === undefined ? {} : { linkOrigin: input.linkOrigin }),
             lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
             forkedFrom: null,
             createdAt: now,
@@ -176,6 +175,11 @@ const make = Effect.gen(function* () {
             lastVisitedAt: null,
             deletedAt: null,
           };
+
+          const thread: OrchestrationV2AppThread =
+            input.linkOrigin === undefined
+              ? baseThread
+              : { ...baseThread, linkOrigin: input.linkOrigin };
 
           landed = yield* sink
             .write({

@@ -634,6 +634,7 @@ it("revokes across windows even before the storage event and survives stale pref
   try {
     const storage = other.contentWindow!.localStorage;
     const key = "t3code:voice-audio-grant:v1";
+    // SAFETY: the app wrote this grant as `{ id }` when recording started, so the stored JSON has that shape.
     const grant = JSON.parse(storage.getItem(key)!) as { id: string };
     const canSend = bindAudioGrant(grant.id);
     expect(canSend()).toBe(true);

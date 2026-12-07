@@ -9,8 +9,11 @@ export async function stubIssueDetail(browser: Browser) {
     ({ exitFrame, successExit }) => {
       const send = WebSocket.prototype.send;
       WebSocket.prototype.send = function (data) {
+        // oxlint-disable-next-line anti-slop/no-runtime-typeof -- this function is serialized into the browser page, where no decoder can be imported, and `send` takes a string or binary data by its DOM type
+        const text = typeof data === "string" ? data : null;
+
         const request: { _tag: string; id: string; tag: string; payload: IssueRef } | null =
-          typeof data === "string" ? JSON.parse(data) : null;
+          text === null ? null : JSON.parse(text);
 
         if (request?._tag !== "Request" || request.tag !== "issues.detail")
           return send.call(this, data);

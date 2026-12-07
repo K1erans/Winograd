@@ -1,4 +1,5 @@
 import { Atom, AsyncResult } from "effect/reactivity";
+import type { ConnectionOnboarding } from "@t3tools/client-runtime/connection";
 import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
 import { useState } from "react";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -8,12 +9,12 @@ import { render, stubGlobal } from "../../../test/render";
 import { AppAtomRegistryProvider } from "../../rpc/atomRegistry";
 
 const mocks = vi.hoisted(() => ({
-  connectSshEnvironment: vi.fn<(input: unknown) => Promise<AtomCommandResult<void, Error>>>(
-    async () => AsyncResult.success(undefined),
-  ),
-  connectPairing: vi.fn<(input: unknown) => Promise<AtomCommandResult<void, Error>>>(async () =>
-    AsyncResult.success(undefined),
-  ),
+  connectSshEnvironment: vi.fn<
+    (input: ConnectionOnboarding.SshConnectionInput) => Promise<AtomCommandResult<void, Error>>
+  >(async () => AsyncResult.success(undefined)),
+  connectPairing: vi.fn<
+    (input: ConnectionOnboarding.PairingConnectionInput) => Promise<AtomCommandResult<void, Error>>
+  >(async () => AsyncResult.success(undefined)),
   refresh: () => {},
 }));
 
@@ -27,6 +28,7 @@ vi.mock(import("~/connection/onboarding"), async (original) => ({
   ...(await original()),
   // SAFETY: test double; the code under test only calls what this stub implements.
   connectSshEnvironment: mocks.connectSshEnvironment as never,
+  // SAFETY: test double; the code under test only calls what this stub implements.
   connectPairing: mocks.connectPairing as never,
 }));
 

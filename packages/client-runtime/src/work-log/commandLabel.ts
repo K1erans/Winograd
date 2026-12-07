@@ -1,3 +1,5 @@
+import * as Match from "effect/Match";
+
 type CommandWrapper = "env" | "sudo";
 
 type CommandProgramContext = "exec" | "shell";
@@ -475,13 +477,13 @@ function quotedExpansionEnd(text: string, start: number, quote: ShellQuote | nul
         i += 2;
       } else {
         push(
-          pair === "("
-            ? "$)"
-            : pair === "{"
-              ? top === '"' || top === '"}'
-                ? quotedParamFrame(text, i + 1)
-                : "}"
-              : "$'",
+          Match.value(pair).pipe(
+            Match.when("(", () => "$)"),
+            Match.when("{", () =>
+              top === '"' || top === '"}' ? quotedParamFrame(text, i + 1) : "}",
+            ),
+            Match.orElse(() => "$'"),
+          ),
         );
         i += 1;
       }

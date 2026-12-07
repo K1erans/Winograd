@@ -1,4 +1,5 @@
 import { trimAsciiWhitespace, type EnvironmentId } from "@t3tools/contracts";
+import * as Predicate from "effect/Predicate";
 import type { AsyncResult } from "effect/reactivity";
 import { useGT, useMessages, plural, part } from "gt-react";
 import { ChevronDownIcon, GitBranchIcon } from "lucide-react";
@@ -19,7 +20,7 @@ import { Button } from "./ui/button";
 import { ComboboxTrigger } from "./ui/combobox";
 
 const hasStatusSnapshot = (result: AsyncResult.AsyncResult<unknown, unknown>) =>
-  result._tag !== "Initial";
+  !Predicate.isTagged(result, "Initial");
 
 export function WorktreeBaseBranchPicker({
   environmentId,

@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 
 import { T3_HOME } from "../e2e.config.ts";
+import { rpcExitFrame, rpcSuccessExit } from "./rpc-wire.ts";
 import { rpcClient, runPromise, test, WEB } from "./t3.ts";
 
 test(
@@ -35,7 +36,7 @@ test(
     );
 
     await browser.addInitScript(
-      ({ projectId }) => {
+      ({ projectId, exitFrame, successExit }) => {
         const labels = {
           bug: { name: "bug", color: "ff0000" },
           docs: { name: "docs", color: "0066ff" },
@@ -89,9 +90,9 @@ test(
               this.dispatchEvent(
                 new MessageEvent("message", {
                   data: JSON.stringify({
-                    _tag: "Exit",
+                    ...exitFrame,
                     requestId: request.id,
-                    exit: { _tag: "Success", value },
+                    exit: { ...successExit, value },
                   }),
                 }),
               ),
@@ -133,7 +134,7 @@ test(
           return send.call(this, data);
         };
       },
-      { projectId },
+      { projectId, exitFrame: rpcExitFrame(), successExit: rpcSuccessExit() },
     );
 
     await t3.open("/pull-requests");

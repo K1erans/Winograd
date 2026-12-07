@@ -7,7 +7,11 @@ import { type SettingsSearchItem } from "./settingsSearch";
 
 const THEME_ITEM: SettingsSearchItem = { id: "theme", title: "Theme", to: "/settings/appearance" };
 
-const settingsSearch = vi.hoisted((): { items: ReadonlyArray<SettingsSearchItem> } => ({
+interface SettingsSearchMock {
+  items: ReadonlyArray<SettingsSearchItem>;
+}
+
+const settingsSearch = vi.hoisted((): SettingsSearchMock => ({
   items: [],
 }));
 

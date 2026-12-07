@@ -106,6 +106,7 @@ test(
           String("/src/components/pullRequest/pullRequestDetail.logic.ts")
         );
 
+        // SAFETY: `detailJson` is JSON.stringify of the PullRequestDetail built above, whose fields are plain JSON values, so parsing restores that shape.
         const detail = JSON.parse(detailJson) as PullRequestDetail;
         writePullRequestDetailSnapshot(localStorage, environment, { ...detail, host }, detail);
 

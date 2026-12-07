@@ -19,9 +19,18 @@ import {
   clearProjectSettingsOverrides,
   resolveProjectSettings,
 } from "@t3tools/shared/projectSettings";
+import type * as Types from "effect/Types";
 import { msg } from "gt-i18n";
 
 import type { MessageResolver } from "../../i18n/messages.ts";
+
+type ProjectOverridesPatch = NonNullable<ServerSettingsPatch["projectSettingsOverrides"]>;
+
+type ProjectOverrideEntry = NonNullable<ProjectOverridesPatch[ProjectId]>;
+
+type ProjectOverrideField =
+  | ProjectOverrideEntry[keyof ProjectOverrideEntry]
+  | ServerSettingsPatch[keyof ServerSettingsPatch];
 
 export interface ScopedSettingsEnvironment {
   readonly environmentId: EnvironmentId;
@@ -139,13 +148,14 @@ export function planMobileScopedSettingsPatch(
 
   if (
     keys.some(
+      // SAFETY: includes only compares the string with the key literals at runtime; the cast just satisfies the tuple's element type and the result is never used as a key.
       (key) => !PROJECT_SCOPED_SERVER_SETTING_KEYS.includes(key as ProjectScopedServerSettingKey),
     )
   ) {
     return [];
   }
 
-  const writes = new Map<EnvironmentId, Record<string, unknown>>();
+  const writes = new Map<EnvironmentId, Types.Mutable<ProjectOverridesPatch>>();
 
   for (const target of targets) {
     if (target.projectId === null) continue;
@@ -153,18 +163,21 @@ export function planMobileScopedSettingsPatch(
     const current =
       target.environment.serverConfig.settings.projectSettingsOverrides[target.projectId] ?? {};
 
-    const next: Record<string, unknown> = { ...current };
+    const fields = new Map<string, ProjectOverrideField>(Object.entries(current));
 
     for (const [key, value] of Object.entries(patch)) {
       if (
         value === null &&
+        // SAFETY: the early return above guarantees every key of patch is a project-scoped setting key.
         !isNullableProjectSettingsOverride(key as ProjectScopedServerSettingKey)
       ) {
-        delete next[key];
+        fields.delete(key);
       } else {
-        next[key] = value;
+        fields.set(key, value);
       }
     }
+
+    const next: Types.Mutable<ProjectOverrideEntry> = Object.fromEntries(fields);
 
     const overrides = writes.get(target.environment.environmentId) ?? {};
     overrides[target.projectId] = next;
@@ -173,7 +186,7 @@ export function planMobileScopedSettingsPatch(
 
   return [...writes].map(([environmentId, projectSettingsOverrides]) => ({
     environmentId,
-    patch: { projectSettingsOverrides } as ServerSettingsPatch,
+    patch: { projectSettingsOverrides },
   }));
 }
 
@@ -191,6 +204,7 @@ export function planServerSettingsWrites(
   const capable = targets.filter(syncEligible);
   const others = targets.filter((target) => !syncEligible(target));
 
+  // SAFETY: every ServerSettingsPatch field is optional and the filter only drops whole entries, so the remaining entries keep their original types.
   const othersPatch = Object.fromEntries(
     Object.entries(patch).filter(([key]) => !AUTO_SETTLE_SETTING_KEYS.has(key)),
   ) as ServerSettingsPatch;
@@ -207,7 +221,7 @@ export function planMobileScopedSettingsClear(
   targets: readonly ScopedMobileSettingsTarget[],
   keys: readonly ProjectScopedServerSettingKey[],
 ): ReadonlyArray<{ readonly environmentId: EnvironmentId; readonly patch: ServerSettingsPatch }> {
-  const writes = new Map<EnvironmentId, Record<string, unknown>>();
+  const writes = new Map<EnvironmentId, Types.Mutable<ProjectOverridesPatch>>();
 
   for (const target of targets) {
     if (target.projectId === null) continue;
@@ -222,7 +236,7 @@ export function planMobileScopedSettingsClear(
 
   return [...writes].map(([environmentId, projectSettingsOverrides]) => ({
     environmentId,
-    patch: { projectSettingsOverrides } as ServerSettingsPatch,
+    patch: { projectSettingsOverrides },
   }));
 }
 

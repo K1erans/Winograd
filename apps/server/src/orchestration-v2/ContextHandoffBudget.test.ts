@@ -245,9 +245,9 @@ describe("handoff budget", () => {
     const budget = handoffByteCap(DEFAULT_HANDOFF_TOKEN_CAP);
 
     const conversationIds = (candidates: ReadonlyArray<OrchestrationV2HistoricalMessage>) =>
-      candidates
-        .filter((m) => m.kind === "user_message" || m.kind === "assistant_message")
-        .map((m) => m.itemId);
+      candidates.flatMap((m) =>
+        m.kind === "user_message" || m.kind === "assistant_message" ? [m.itemId] : [],
+      );
 
     it("keeps every plan ahead of capped command output, and the latest command outcome", () => {
       const candidates = [1, 2, 3, 4, 5, 6].flatMap((run) => [

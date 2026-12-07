@@ -1746,6 +1746,13 @@ type MutableTurnItem<K extends OrchestrationV2TurnItem["type"]> = Types.Mutable<
   Extract<OrchestrationV2TurnItem, { readonly type: K }>
 >;
 
+interface CodexAgentMessageItem {
+  readonly id: string;
+  readonly text: string;
+  readonly interrupted?: boolean;
+  readonly discarded?: boolean;
+}
+
 type CodexRootTerminalEvent = Extract<
   ProviderAdapter.ProviderAdapterV2Event,
   { readonly type: "turn.terminal" }
@@ -2025,22 +2032,41 @@ function codexUserMcpServers(
             args: [...server.transport.args],
             env: mcpServerVariableRecord(server.transport.env),
           }
-        : {
-            url: server.transport.url,
-            http_headers: mcpServerVariableRecord(server.transport.headers),
-            ...(server.transport.oauth === undefined
-              ? {}
-              : {
-                  oauth: {
-                    client_id: server.transport.oauth.clientId,
-                    ...(server.transport.oauth.clientSecret?.value
-                      ? { client_secret: server.transport.oauth.clientSecret.value }
-                      : {}),
-                  },
-                }),
-          },
+        : codexHttpMcpServer(server.transport),
     ]),
   );
+}
+
+type CodexOAuthClientConfig = {
+  readonly client_id: string;
+  readonly client_secret?: string;
+};
+
+type CodexHttpMcpServerConfig = {
+  readonly url: string;
+  readonly http_headers: ReturnType<typeof mcpServerVariableRecord>;
+  readonly oauth?: CodexOAuthClientConfig;
+};
+
+function codexHttpMcpServer(
+  transport: Extract<ResolvedMcpServer["transport"], { type: "http" }>,
+): CodexHttpMcpServerConfig {
+  const server: Types.Mutable<CodexHttpMcpServerConfig> = {
+    url: transport.url,
+    http_headers: mcpServerVariableRecord(transport.headers),
+  };
+
+  if (transport.oauth !== undefined) {
+    const oauth: Types.Mutable<CodexOAuthClientConfig> = { client_id: transport.oauth.clientId };
+
+    if (transport.oauth.clientSecret?.value) {
+      oauth.client_secret = transport.oauth.clientSecret.value;
+    }
+
+    server.oauth = oauth;
+  }
+
+  return server;
 }
 
 const decodeCodexResumeMetadata = Schema.decodeUnknownEffect(
@@ -2282,13 +2308,11 @@ function redactCodexProtocolValue(value: CodexProtocolValue): CodexProtocolValue
 }
 
 // Any value in an MCP server's env or headers may be a secret, whatever its name.
-function isVariableMap(key: string, value: unknown): value is Record<string, unknown> {
-  return (
-    (key === "env" || key === "http_headers") &&
-    typeof value === "object" &&
-    value !== null &&
-    !Array.isArray(value)
-  );
+function isVariableMap(
+  key: string,
+  value: CodexProtocolValue,
+): value is Record<string, CodexProtocolValue> {
+  return (key === "env" || key === "http_headers") && Predicate.isObject(value);
 }
 
 function isSensitiveCodexProtocolKey(key: string): boolean {
@@ -4918,12 +4942,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
         // Reasoning and assistant-text coalescers build these artifacts on every streamed update.
         const buildAgentMessageArtifacts = Effect.fnUntraced(function* (
           context: ActiveCodexTurnContext,
-          item: {
-            readonly id: string;
-            readonly text: string;
-            readonly interrupted?: boolean;
-            readonly discarded?: boolean;
-          },
+          item: CodexAgentMessageItem,
           completed: boolean,
         ) {
           const updatedAt = yield* DateTime.now;
@@ -5159,14 +5178,15 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 }
               }
 
-              const message = {
+              const message: Types.Mutable<CodexAgentMessageItem> = {
                 id: update.itemId,
                 text: update.text,
-                ...(update.discarded ? { discarded: true } : {}),
                 interrupted:
                   update.completed &&
                   (yield* Ref.get(terminalizedNonCompletedNativeTurns)).has(update.turnId),
               };
+
+              if (update.discarded) message.discarded = true;
 
               const artifacts = yield* buildAgentMessageArtifacts(
                 context,
@@ -5409,7 +5429,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               completedAt,
             };
 
-            const turnItem: OrchestrationV2TurnItem = {
+            const turnItem: MutableTurnItem<"file_change"> = {
               id: turnItemId,
               threadId: context.projectionThreadId,
               runId: context.projectionRunId,
@@ -5424,7 +5444,6 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               startedAt,
               completedAt,
               updatedAt,
-              ...(item.status === "declined" ? { toolNonExecutionKind: "declined" } : {}),
               type: "file_change",
               fileName: firstChange.path,
               // A lone added or deleted file's contents can themselves look like a patch.
@@ -5441,6 +5460,8 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   : { operation: change.kind.type, path: change.path };
               }),
             };
+
+            if (item.status === "declined") turnItem.toolNonExecutionKind = "declined";
 
             return { node, turnItem };
           },

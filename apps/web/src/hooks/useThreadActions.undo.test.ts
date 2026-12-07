@@ -1,4 +1,4 @@
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId, type ScopedThreadRef } from "@t3tools/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { AsyncResult } from "effect/reactivity";
 
@@ -101,7 +101,7 @@ const threadShell = vi.hoisted((): ThreadShellFixture => ({
 
 // Archived rows have no loaded shell, so deleting one takes the unresolved path.
 const shellLoaded = vi.hoisted(() => ({ current: true }));
-const waitForThreadShell = vi.hoisted(() => vi.fn(async (_ref: unknown) => true));
+const waitForThreadShell = vi.hoisted(() => vi.fn(async (_ref: ScopedThreadRef) => true));
 
 vi.mock("../state/entities", async (original) => ({
   ...(await original<typeof import("../state/entities")>()),

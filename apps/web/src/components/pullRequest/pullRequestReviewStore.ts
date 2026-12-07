@@ -45,45 +45,6 @@ const isCommentDraft = Schema.is(PullRequestReviewCommentDraft);
 const isPendingComment = (entry: unknown): entry is PendingReviewComment =>
   isCommentDraft(entry) && Predicate.hasProperty(entry, "id") && Predicate.isString(entry.id);
 
-type PersistedReviewDrafts = Pick<
-  PullRequestReviewStoreState,
-  "drafts" | "summaries" | "commentBodies"
->;
-
-function restoreReviewDrafts(persisted: unknown): PersistedReviewDrafts {
-  const persistedDrafts = Predicate.hasProperty(persisted, "drafts") ? persisted.drafts : undefined;
-
-  const persistedSummaries = Predicate.hasProperty(persisted, "summaries")
-    ? persisted.summaries
-    : undefined;
-
-  const persistedCommentBodies = Predicate.hasProperty(persisted, "commentBodies")
-    ? persisted.commentBodies
-    : undefined;
-
-  const drafts: Record<string, ReadonlyArray<PendingReviewComment>> = {};
-
-  for (const [key, comments] of Object.entries(persistedDrafts ?? {})) {
-    const valid = Array.isArray(comments) ? comments.filter(isPendingComment) : [];
-
-    if (valid.length > 0) drafts[key] = valid;
-  }
-
-  const summaries: Record<string, string> = {};
-
-  for (const [key, body] of Object.entries(persistedSummaries ?? {})) {
-    if (Predicate.isString(body)) summaries[key] = body;
-  }
-
-  const commentBodies: Record<string, string> = {};
-
-  for (const [key, body] of Object.entries(persistedCommentBodies ?? {})) {
-    if (Predicate.isString(body)) commentBodies[key] = body;
-  }
-
-  return { drafts, summaries, commentBodies };
-}
-
 export const usePullRequestReviewStore = create<PullRequestReviewStoreState>()(
   persist(
     (set) => ({
@@ -153,7 +114,41 @@ export const usePullRequestReviewStore = create<PullRequestReviewStoreState>()(
         resolveStorage(typeof localStorage !== "undefined" ? localStorage : undefined),
       ),
       partialize: ({ drafts, summaries, commentBodies }) => ({ drafts, summaries, commentBodies }),
-      merge: (persisted, current) => ({ ...current, ...restoreReviewDrafts(persisted) }),
+      merge: (persisted, current) => {
+        const persistedDrafts = Predicate.hasProperty(persisted, "drafts")
+          ? persisted.drafts
+          : undefined;
+
+        const persistedSummaries = Predicate.hasProperty(persisted, "summaries")
+          ? persisted.summaries
+          : undefined;
+
+        const persistedCommentBodies = Predicate.hasProperty(persisted, "commentBodies")
+          ? persisted.commentBodies
+          : undefined;
+
+        const drafts: Record<string, ReadonlyArray<PendingReviewComment>> = {};
+
+        for (const [key, comments] of Object.entries(persistedDrafts ?? {})) {
+          const valid = Array.isArray(comments) ? comments.filter(isPendingComment) : [];
+
+          if (valid.length > 0) drafts[key] = valid;
+        }
+
+        const summaries: Record<string, string> = {};
+
+        for (const [key, body] of Object.entries(persistedSummaries ?? {})) {
+          if (Predicate.isString(body)) summaries[key] = body;
+        }
+
+        const commentBodies: Record<string, string> = {};
+
+        for (const [key, body] of Object.entries(persistedCommentBodies ?? {})) {
+          if (Predicate.isString(body)) commentBodies[key] = body;
+        }
+
+        return { ...current, drafts, summaries, commentBodies };
+      },
     },
   ),
 );

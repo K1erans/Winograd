@@ -399,7 +399,7 @@ const make = Effect.gen(function* () {
       }).pipe(
         // Bytes that do not match the catalog are discarded; an error status keeps them.
         Effect.tapError((error) =>
-          error._tag === "SpeechModelDownloadError" && error.reason !== "status"
+          Predicate.isTagged(error, "SpeechModelDownloadError") && error.reason !== "status"
             ? fs.remove(partialPath, { force: true }).pipe(Effect.ignore)
             : Effect.void,
         ),

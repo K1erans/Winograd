@@ -3,9 +3,13 @@ import { getFiletypeFromFileName } from "@pierre/diffs/utils/getFiletypeFromFile
 
 import { HIGHLIGHTS_LANGUAGE_IDS } from "./highlights.generated.ts";
 
+function isHighlightsLanguage(language: string): language is keyof typeof HIGHLIGHTS_LANGUAGE_IDS {
+  return Object.hasOwn(HIGHLIGHTS_LANGUAGE_IDS, language);
+}
+
 /** The native lexer ID for a @pierre/highlights language name, or 0 (plain text). */
 export function highlightLanguageId(language: string): number {
-  return Object.hasOwn(HIGHLIGHTS_LANGUAGE_IDS, language) ? HIGHLIGHTS_LANGUAGE_IDS[language]! : 0;
+  return isHighlightsLanguage(language) ? HIGHLIGHTS_LANGUAGE_IDS[language] : 0;
 }
 
 /** A @pierre/highlights language for a fence language or file path, or `text`. */

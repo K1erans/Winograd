@@ -33,6 +33,7 @@ import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as Tracer from "effect/Tracer";
+import type * as Types from "effect/Types";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Statement from "effect/sql/Statement";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -73,21 +74,27 @@ const makeTestLayer = (
   wrapProjectionStore?: (
     store: ProjectionStore.ProjectionStoreV2["Service"],
   ) => ProjectionStore.ProjectionStoreV2["Service"],
-) =>
-  Layer.mergeAll(
+) => {
+  const harnessOptions: Types.Mutable<
+    Parameters<typeof ProviderReplayHarness.layerWithRegistry>[2]
+  > = {
+    databaseLayer: layerDatabase,
+    runEffectWorker: false,
+  };
+
+  if (wrapProjectionStore) harnessOptions.wrapProjectionStore = wrapProjectionStore;
+
+  return Layer.mergeAll(
     layerDatabase,
     ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest), Layer.provide(layerDatabase)),
     EffectOutbox.layer.pipe(Layer.provide(layerDatabase)),
     ProviderReplayHarness.layerWithRegistry(
       { name: "control-reads" },
       ProviderAdapterRegistry.layerFromAdapters([adapter]),
-      {
-        databaseLayer: layerDatabase,
-        runEffectWorker: false,
-        ...(wrapProjectionStore ? { wrapProjectionStore } : {}),
-      },
+      harnessOptions,
     ),
   );
+};
 
 const layerTest = makeTestLayer();
 

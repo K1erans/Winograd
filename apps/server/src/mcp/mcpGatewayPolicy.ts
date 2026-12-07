@@ -1,4 +1,5 @@
 import type { ServerSettings, ThreadToolOverrides, ProjectId } from "@t3tools/contracts";
+import * as Predicate from "effect/Predicate";
 
 import type { McpGatewayUpstream } from "./McpGateway.ts";
 import { REFERENCE } from "./mcpEnvironmentReferences.ts";
@@ -25,13 +26,22 @@ const fillsTemplate = (template: string, value: string) => {
   return new RegExp(`${pattern}${escapeRegExp(template.slice(last))}$`).test(value);
 };
 
+type ConfigValue =
+  | string
+  | number
+  | boolean
+  | null
+  | undefined
+  | ReadonlyArray<ConfigValue>
+  | { readonly [key: string]: ConfigValue };
+
 /**
  * Whether a routed config is the configured one with its `${NAME}` references expanded, as a
  * session expands them. Key order can differ between a read and a copy; values can't.
  */
-const expandsTo = (configured: unknown, routed: unknown): boolean => {
-  if (typeof configured === "string") {
-    return typeof routed === "string" && fillsTemplate(configured, routed);
+const expandsTo = (configured: ConfigValue, routed: ConfigValue): boolean => {
+  if (Predicate.isString(configured)) {
+    return Predicate.isString(routed) && fillsTemplate(configured, routed);
   }
 
   if (Array.isArray(configured)) {
@@ -42,15 +52,13 @@ const expandsTo = (configured: unknown, routed: unknown): boolean => {
     );
   }
 
-  if (configured !== null && typeof configured === "object") {
-    if (routed === null || typeof routed !== "object" || Array.isArray(routed)) return false;
-    const left = configured as Record<string, unknown>;
-    const right = routed as Record<string, unknown>;
-    const keys = Object.keys(left).filter((key) => left[key] !== undefined);
+  if (Predicate.isObject(configured)) {
+    if (!Predicate.isObject(routed)) return false;
+    const keys = Object.keys(configured).filter((key) => configured[key] !== undefined);
 
     return (
-      keys.length === Object.keys(right).filter((key) => right[key] !== undefined).length &&
-      keys.every((key) => expandsTo(left[key], right[key]))
+      keys.length === Object.keys(routed).filter((key) => routed[key] !== undefined).length &&
+      keys.every((key) => expandsTo(configured[key], routed[key]))
     );
   }
 

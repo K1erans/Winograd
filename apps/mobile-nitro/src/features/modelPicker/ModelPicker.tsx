@@ -15,6 +15,7 @@ import { getProviderOptionCurrentValue } from "@t3tools/shared/model";
 import { themeColorWithAlpha } from "@t3tools/shared/mobileTheme";
 import { resolveModelPreferences } from "@t3tools/shared/serverSettings";
 import { T3UIKit } from "app-t3uikit";
+import * as Predicate from "effect/Predicate";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import {
@@ -513,9 +514,8 @@ function OptionsCardView(props: { readonly state: OptionsState; readonly bottomI
 
   for (const item of state.descriptors) {
     if (item.type === "select" && item.options.length > 0) {
-      const selectedValue = getProviderOptionCurrentValue(item, state.selection) as
-        | string
-        | undefined;
+      const currentValue = getProviderOptionCurrentValue(item, state.selection);
+      const selectedValue = Predicate.isString(currentValue) ? currentValue : undefined;
 
       const valueLabel =
         item.options.find((option) => option.id === selectedValue)?.label ?? selectedValue ?? "";
@@ -777,20 +777,25 @@ function ModelPickerContent() {
         const settings = config?.settings;
 
         if (target === null || !settings) return;
+
+        const favoritePatch = {
+          setModelFavorites: [
+            {
+              provider: option.selection.instanceId,
+              model: option.selection.model,
+              favorite: !favoriteKeys.has(option.key),
+            },
+          ],
+        };
+
         void runAtomCommand(appAtomRegistry, serverEnvironment.updateSettings, {
           environmentId: target.environmentId,
           input: {
-            patch: {
-              setModelFavorites: [
-                {
-                  provider: option.selection.instanceId,
-                  model: option.selection.model,
-                  favorite: !favoriteKeys.has(option.key),
-                },
-              ],
-              // A first write claims the list, as apps/mobile's migration does.
-              ...(settings.favorites === null ? { migrateModelPreferences: { favorites } } : {}),
-            },
+            // A first write claims the list, as apps/mobile's migration does.
+            patch:
+              settings.favorites === null
+                ? { ...favoritePatch, migrateModelPreferences: { favorites } }
+                : favoritePatch,
           },
         });
       },
@@ -891,14 +896,14 @@ function ModelPickerContent() {
     {
       type: "rail" as const,
       key: "favorites",
-      data: { id: "favorites" as Rail, driver: null, selected: rail === "favorites" },
+      data: { id: "favorites", driver: null, selected: rail === "favorites" },
     },
     ...groups.map((group) => ({
       type: "rail" as const,
       key: `provider:${group.providerKey}`,
       data: {
-        id: group.providerKey as Rail,
-        driver: group.driver as string | null,
+        id: group.providerKey,
+        driver: group.driver,
         selected: rail === group.providerKey,
       },
     })),

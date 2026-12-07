@@ -1,4 +1,5 @@
 import type { ServerProviderUsageWindow } from "@t3tools/contracts";
+import type * as Types from "effect/Types";
 import { mFallback } from "gt-i18n";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -6,14 +7,18 @@ import { paceTickFraction, refillLabel, resetLabels } from "./limitLabels.ts";
 
 const now = Date.parse("2026-11-27T12:00:00.000Z");
 
-const windowResetting = (resetsAt: string | undefined) =>
-  ({
+const windowResetting = (resetsAt: string | undefined) => {
+  const window: Types.Mutable<ServerProviderUsageWindow> = {
     id: "weekly",
     kind: "weekly",
     label: "Weekly",
     usedPercent: 40,
-    ...(resetsAt === undefined ? {} : { resetsAt }),
-  }) as ServerProviderUsageWindow;
+  };
+
+  if (resetsAt !== undefined) window.resetsAt = resetsAt;
+
+  return window;
+};
 
 describe("resetLabels", () => {
   it("counts down to a future reset", () => {

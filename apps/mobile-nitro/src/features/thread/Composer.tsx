@@ -48,6 +48,8 @@ import {
 import { isUsageLimitsCommand } from "@t3tools/shared/usageLimits";
 import { msg } from "gt-i18n";
 import * as Cause from "effect/Cause";
+import * as Predicate from "effect/Predicate";
+import type * as Types from "effect/Types";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Platform } from "nitro-ui-core";
 import { LiquidGlassView } from "nitro-ui-glass";
@@ -283,6 +285,7 @@ function SendButton(props: {
               group: "",
               on: action === presentation.action,
             }))}
+            // SAFETY: every item id is an entry of `actions`, a list of ActiveTurnComposerAction, so the menu can only select one of them.
             onSelect={(id) => props.onSend(id as ActiveTurnComposerAction)}
             onPress={() => props.onSend()}
           />
@@ -840,7 +843,7 @@ export function Composer(props: {
       const uploaded = await uploadAttachmentsForSend(environmentId, sending);
       setUploading(false);
 
-      if (uploaded._tag === "Failed") {
+      if (Predicate.isTagged(uploaded, "Failed")) {
         setError(uploaded.message);
 
         return;
@@ -895,7 +898,7 @@ export function Composer(props: {
         runtimeMode: picks.runtimeMode,
       });
 
-      if (started._tag === "Failed") {
+      if (Predicate.isTagged(started, "Failed")) {
         settle(started.message ?? "Could not start a side chat.");
 
         return;
@@ -955,21 +958,29 @@ export function Composer(props: {
       followUp === undefined &&
       compaction.compactsOnSend(reviewComments.text);
 
-    const result = await sendMessage({
+    const sendInput: Types.Mutable<Parameters<typeof sendMessage>[0]> = {
       ...props.threadRef,
       text: reviewComments.text,
       attachments: references,
-      ...(mergedRecords.length > 0 ? { context: { version: 1, records: mergedRecords } } : {}),
-      ...(approvals.length > 0 ? { followUp: "steer" as const } : followUp ? { followUp } : {}),
-      ...(controls ? { canSteer: controls.canSteer } : {}),
-      ...(freshContext ? { freshContext: true } : {}),
-      ...(compactFirst ? { compactFirst: true } : {}),
-    });
+    };
+
+    if (mergedRecords.length > 0) sendInput.context = { version: 1, records: mergedRecords };
+
+    if (approvals.length > 0) sendInput.followUp = "steer";
+    else if (followUp) sendInput.followUp = followUp;
+
+    if (controls) sendInput.canSteer = controls.canSteer;
+
+    if (freshContext) sendInput.freshContext = true;
+
+    if (compactFirst) sendInput.compactFirst = true;
+
+    const result = await sendMessage(sendInput);
 
     const failure =
       result === null
         ? "This thread is still loading."
-        : result._tag === "Failure"
+        : Predicate.isTagged(result, "Failure")
           ? failureText(result.cause)
           : null;
 

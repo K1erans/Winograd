@@ -35,7 +35,7 @@ function useResult<A, E>(atom: Atom.Atom<AsyncResult.AsyncResult<A, E>> | null) 
 
   return {
     data: AsyncResult.getOrElse(result, () => null),
-    error: result._tag === "Failure" ? terminalErrorText(result.cause) : null,
+    error: AsyncResult.isFailure(result) ? terminalErrorText(result.cause) : null,
     isPending: atom !== null && result.waiting,
   };
 }

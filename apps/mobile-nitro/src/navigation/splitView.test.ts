@@ -119,9 +119,7 @@ describe("selectSplitDetail", () => {
 
     type Routes = { Thread: { readonly id: string }; Settings: undefined };
 
-    const nav = { dispatch, push } as unknown as Parameters<
-      typeof selectSplitDetail<Routes, "Thread">
-    >[0];
+    const nav: Parameters<typeof selectSplitDetail<Routes, "Thread">>[0] = { dispatch, push };
 
     selectSplitDetail<Routes, "Thread">(nav, "sidebar", "Thread", { id: "t1" });
     expect(dispatch).toHaveBeenCalledWith({

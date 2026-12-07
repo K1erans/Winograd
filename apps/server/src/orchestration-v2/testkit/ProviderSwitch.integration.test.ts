@@ -548,13 +548,14 @@ function makeTestAdapter(input: {
                       ? providerThread
                       : {
                           ...providerThread,
-                          ...(input.rollback === "replaces_provider_thread"
-                            ? {
-                                id: ProviderThreadId.make(`${providerThread.id}:after-rollback`),
-                                firstRunOrdinal: null,
-                                lastRunOrdinal: null,
-                              }
-                            : {}),
+                          ...Match.value(input.rollback).pipe(
+                            Match.when("replaces_provider_thread", () => ({
+                              id: ProviderThreadId.make(`${providerThread.id}:after-rollback`),
+                              firstRunOrdinal: null,
+                              lastRunOrdinal: null,
+                            })),
+                            Match.orElse(() => ({})),
+                          ),
                           nativeThreadRef: {
                             ...providerThread.nativeThreadRef,
                             nativeId: `${providerThread.nativeThreadRef.nativeId}:after-rollback`,

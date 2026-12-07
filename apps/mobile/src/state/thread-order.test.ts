@@ -35,6 +35,7 @@ vi.mock("./use-thread-outbox", async () => {
   return { queuedThreadKeysAtom: Atom.make(new Set<string>()).pipe(Atom.keepAlive) };
 });
 
+// SAFETY: the mocked ./threads module above exports this atom as a keepAlive Atom.make([]), which is writable with the shell list.
 const shellsAtom = steadyNavigationThreadShellsAtom as Atom.Writable<
   readonly EnvironmentThreadShell[],
   readonly EnvironmentThreadShell[]

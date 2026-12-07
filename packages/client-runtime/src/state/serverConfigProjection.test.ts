@@ -123,19 +123,23 @@ describe("expandServerConfigStreamEvent", () => {
       },
     ];
 
-    const snapshot = expandServerConfigStreamEvent({
-      version: 1,
-      type: "compactSnapshot",
-      config: { providers, modelCapabilityProfiles },
-    } as unknown as ServerConfigStreamEvent);
+    const snapshot = expandServerConfigStreamEvent(
+      eventFixture({
+        version: 1,
+        type: "compactSnapshot",
+        config: { providers, modelCapabilityProfiles },
+      }),
+    );
 
     expect(snapshot).toEqual({ version: 1, type: "snapshot", config: { providers: expected } });
 
-    const delta = expandServerConfigStreamEvent({
-      version: 1,
-      type: "providerStatusDeltas",
-      payload: { providers, modelCapabilityProfiles },
-    } as unknown as ServerConfigStreamEvent);
+    const delta = expandServerConfigStreamEvent(
+      eventFixture({
+        version: 1,
+        type: "providerStatusDeltas",
+        payload: { providers, modelCapabilityProfiles },
+      }),
+    );
 
     expect(delta).toEqual({
       version: 1,

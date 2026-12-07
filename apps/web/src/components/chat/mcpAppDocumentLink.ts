@@ -1,12 +1,19 @@
+import type { McpAppHost, McpAppHostOptions } from "@t3tools/client-runtime/mcp-apps";
 import { MCP_APP_DOCUMENT_MESSAGE, MCP_APP_DOCUMENT_TIMEOUT_MS } from "@t3tools/shared/mcpApp";
 import { Predicate } from "effect";
 
 const MAX_UNCONFIRMED_MESSAGES = 256;
 
+/** What the app host receives from the document, as its own contract defines it. */
+type McpAppInboundMessage = Parameters<McpAppHost["receive"]>[0];
+
+/** What the app host posts to the document, as its own contract defines it. */
+type McpAppOutboundMessage = Parameters<McpAppHostOptions["post"]>[0];
+
 export function attachMcpAppDocumentLink(
   frame: HTMLIFrameElement,
   proof: string,
-  deliver: (data: unknown) => void,
+  deliver: (data: McpAppInboundMessage) => void,
   onStop: (reason: "missing" | "navigated") => void,
 ) {
   let port: MessagePort | undefined;
@@ -97,7 +104,7 @@ export function attachMcpAppDocumentLink(
 
   return {
     dispose,
-    post: (message: unknown) => {
+    post: (message: McpAppOutboundMessage) => {
       port?.postMessage({ message, origin: window.location.origin });
     },
   };

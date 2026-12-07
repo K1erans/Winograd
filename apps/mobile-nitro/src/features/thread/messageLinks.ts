@@ -75,6 +75,7 @@ interface StackRoute {
 
 function isThreadRoute(route: StackRoute | undefined, ref: ScopedThreadRef): boolean {
   if (route?.name !== "Thread") return false;
+  // SAFETY: the route is named "Thread" (checked above), and a Thread route's params hold environmentId and threadId; Partial covers a route with no params.
   const params = (route.params ?? {}) as Partial<ScopedThreadRef>;
 
   return params.environmentId === ref.environmentId && params.threadId === ref.threadId;

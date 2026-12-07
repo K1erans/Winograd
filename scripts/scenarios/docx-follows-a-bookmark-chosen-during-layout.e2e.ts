@@ -51,7 +51,12 @@ test(
           Worker.prototype.postMessage = postMessage;
           document.addEventListener(
             "resume-docx-layout",
-            () => Reflect.apply(postMessage, this, [request, options]),
+            () =>
+              postMessage.call(
+                this,
+                request,
+                Array.isArray(options) ? { transfer: options } : options,
+              ),
             { once: true },
           );
           document.documentElement.dataset.docxLayoutHeld = "true";
@@ -59,7 +64,7 @@ test(
           return;
         }
 
-        Reflect.apply(postMessage, this, [request, options]);
+        postMessage.call(this, request, Array.isArray(options) ? { transfer: options } : options);
       };
     });
     await t3.open();

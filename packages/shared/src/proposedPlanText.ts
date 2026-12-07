@@ -22,8 +22,11 @@ function* planHeadings(lines: readonly string[]) {
       end > index
         ? lines
             .slice(index, end)
-            .map((line) => line.trim())
-            .filter(Boolean)
+            .flatMap((line) => {
+              const trimmed = line.trim();
+
+              return trimmed === "" ? [] : [trimmed];
+            })
             .join(" ")
         : headingText(lines[index] ?? "");
 

@@ -70,6 +70,8 @@ describe("ConnectionDriver", () => {
       const dead = new BearerConnectionTarget({ ...environment, connectionId: "dead-tailnet" });
       const slow = new BearerConnectionTarget({ ...environment, connectionId: "slow-lan" });
 
+      // SAFETY: connectOverRoutes only spreads this connection into its result and the test compares
+      // `prepared` by identity, so neither stub is read for any field beyond what the test sets.
       const connection = {
         prepared: { target: slow } as PreparedConnection,
         session: {} as RpcSession.RpcSession,
@@ -140,6 +142,9 @@ describe("ConnectionDriver", () => {
 
         const relay = new RelayConnectionTarget(environment);
 
+        // SAFETY: connectOverRoutes only spreads this connection into its result and the test
+        // compares `prepared` by identity, so neither stub is read for any field beyond what the
+        // test sets.
         const connection = {
           prepared: { target: secondLate } as PreparedConnection,
           session: {} as RpcSession.RpcSession,

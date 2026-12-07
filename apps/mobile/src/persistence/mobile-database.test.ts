@@ -111,6 +111,7 @@ describe("offline pull request cache", () => {
         // Adding a newest entry pushes total over 32 MiB, evicting the expired entry and `patch-7` (highest key on tie).
         yield* database.saveCache(environmentId, "pull-request", "newest", 1, "ok");
 
+        // SAFETY: the SELECT lists only the cache_key column, which the schema stores as TEXT.
         const remaining = (
           sqlite
             .prepare(
@@ -131,6 +132,7 @@ describe("offline pull request cache", () => {
         ]);
 
         // Verify other environment and other kind rows survived intact.
+        // SAFETY: COUNT(*) always returns exactly one row with an integer count column.
         const untouched = sqlite
           .prepare(
             "SELECT COUNT(*) AS count FROM client_cache WHERE environment_id = ? OR kind = ?",
@@ -156,6 +158,7 @@ describe("offline pull request cache", () => {
 
         yield* database.saveCache(environmentId, "pull-request", "row-top", 1, "x");
 
+        // SAFETY: COUNT(*) always returns exactly one row with an integer count column.
         const countRow = sqlite
           .prepare(
             "SELECT COUNT(*) AS count FROM client_cache WHERE environment_id = ? AND kind = 'pull-request'",

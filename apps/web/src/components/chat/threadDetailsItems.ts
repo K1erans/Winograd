@@ -115,6 +115,9 @@ const DEFAULT_BLOCK_ORDER = THREAD_DETAILS_BLOCKS.map((block) => block.id);
 export function resolveThreadDetailsOrder(
   settings: Pick<ClientSettings, "threadDetailsOrder">,
 ): ReadonlyArray<ThreadDetailsBlockId> {
+  // SAFETY: saved ids are plain strings and `includes` only accepts a block id type. It compares by
+  // value, so the assertion changes nothing at runtime: an id that is not a block id fails the
+  // check and is dropped, and the type guard then holds only for the ids that passed.
   const order = [
     ...new Set(
       settings.threadDetailsOrder.filter((id): id is ThreadDetailsBlockId =>

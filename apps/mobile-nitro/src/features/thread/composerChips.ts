@@ -21,12 +21,13 @@ import {
 } from "@t3tools/shared/mobileTheme";
 import { fileDisplayName } from "@t3tools/shared/path";
 import { videoMimeType } from "@t3tools/shared/video";
+import * as Predicate from "effect/Predicate";
 import { msg } from "gt-i18n";
 
 import { currentFormattingLocale, m as mNow, type MessageResolver } from "../../i18n/messages.ts";
 
 import type { ComposerChip } from "../../ui/ComposerEditor.tsx";
-import { chipIcons, fileIconAssets } from "../../ui/icons/chipIcons.ts";
+import { chipIcon, fileIconAsset } from "../../ui/icons/chipIcons.ts";
 import type { Theme } from "../../ui/theme.ts";
 
 /**
@@ -90,10 +91,12 @@ function presentation(kind: string, record: KnownRecord | undefined) {
       pullRequest?.state === "open" && pullRequest.isDraft ? "draft" : (pullRequest?.state ?? "");
 
     if (Object.hasOwn(PULL_REQUEST_PRESENTATIONS, state)) {
+      // SAFETY: Object.hasOwn just confirmed `state` is an own key of PULL_REQUEST_PRESENTATIONS, whose keys are exactly keyof typeof PULL_REQUEST_PRESENTATIONS.
       return PULL_REQUEST_PRESENTATIONS[state as keyof typeof PULL_REQUEST_PRESENTATIONS];
     }
   }
 
+  // SAFETY: the Object.hasOwn check makes `kind` an own key of PRESENTATIONS, whose keys are exactly keyof typeof PRESENTATIONS.
   return Object.hasOwn(PRESENTATIONS, kind)
     ? PRESENTATIONS[kind as keyof typeof PRESENTATIONS]
     : UNAVAILABLE;
@@ -123,9 +126,11 @@ function chipColor(theme: Theme, accent: string): string {
         ["--color-thread-canvas", "--color-md-body"],
         ["--color-composer-surface", "--color-foreground"],
       ] as const
-    )
-      .filter(([, text]) => isDarkThemeColor(v[text]) === darkText)
-      .map(([surface]) => flattenThemeColor(v[surface], v["--color-screen"]));
+    ).flatMap(([surface, text]) =>
+      isDarkThemeColor(v[text]) === darkText
+        ? [flattenThemeColor(v[surface], v["--color-screen"])]
+        : [],
+    );
 
     color = themeAccentWithContrast(accent, surfaces, 5);
     cache.set(accent, color);
@@ -162,18 +167,16 @@ export interface ComposerChipInputs {
  * apps/mobile's composerContextEditorTokens as native chips: file mentions and `$skill`s, context
  * references to the draft's records, `model:` mentions and assistant quotes. Formulas stay text.
  */
-export function composerChips(input: ComposerChipInputs): {
-  readonly chips: ReadonlyArray<ComposerChip>;
-  readonly inlineTokens: ReadonlyArray<ComposerInlineToken>;
-} {
+export function composerChips(input: ComposerChipInputs) {
   const { text, theme } = input;
   // Parsing for formulas costs a Markdown pass; only `$` can open one.
   const findMath = text.includes("$") ? markdownMathRanges : undefined;
+  const tokenOptions = { preserveTrailingFrom: input.previous };
 
-  const inlineTokens = collectComposerInlineTokens(text, {
-    preserveTrailingFrom: input.previous,
-    ...(findMath ? { findMath } : {}),
-  });
+  const inlineTokens = collectComposerInlineTokens(
+    text,
+    findMath ? { ...tokenOptions, findMath } : tokenOptions,
+  );
 
   const references = collectComposerContextReferences(text);
   const citations = collectAssistantCitations(text);
@@ -224,8 +227,8 @@ export function composerChips(input: ComposerChipInputs): {
       look.icon === null
         ? path === ""
           ? ""
-          : (fileIconAssets[resolveMarkdownFileIcon(path)] ?? "")
-        : (chipIcons[look.icon]?.asset ?? ""),
+          : (fileIconAsset(resolveMarkdownFileIcon(path)) ?? "")
+        : (chipIcon(look.icon)?.asset ?? ""),
     tintsIcon: look.icon !== null,
     color: chipColor(theme, look.accent),
   });
@@ -254,9 +257,9 @@ export function composerChips(input: ComposerChipInputs): {
           : reference.label,
         presentation(reference.kind, known),
         sizeDetail(known, resolve, locale),
-        known !== undefined && "path" in known && typeof known.path === "string"
+        known !== undefined && "path" in known && Predicate.isString(known.path)
           ? known.path
-          : known !== undefined && "name" in known && typeof known.name === "string"
+          : known !== undefined && "name" in known && Predicate.isString(known.name)
             ? known.name
             : "",
       );

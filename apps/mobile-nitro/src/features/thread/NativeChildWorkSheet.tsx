@@ -2,6 +2,7 @@ import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import type { OrchestrationV2NativeChildWork } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
+import * as Predicate from "effect/Predicate";
 import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { useState } from "react";
@@ -25,6 +26,7 @@ const stepLabel = (type: string) => {
 export function NativeChildWorkSheet() {
   const theme = useTheme();
   const m = useMessages();
+  // SAFETY: this sheet is only presented as the NativeChildWork detail route, so its params are that route's.
   const params = useRoute().params as DetailRoutes["NativeChildWork"];
 
   const [queryAtom] = useState(() =>
@@ -38,11 +40,10 @@ export function NativeChildWorkSheet() {
   const refresh = useAtomRefresh(queryAtom);
   const data = AsyncResult.getOrElse(result, () => null);
 
-  const error =
-    result._tag === "Failure"
-      ? (errorDisplayMessage(Cause.squash(result.cause), m) ??
-        m(msg("Could not load subagent work.")))
-      : null;
+  const error = Predicate.isTagged(result, "Failure")
+    ? (errorDisplayMessage(Cause.squash(result.cause), m) ??
+      m(msg("Could not load subagent work.")))
+    : null;
 
   const pending = AsyncResult.isInitial(result) || result.waiting;
   const children = data?.children;

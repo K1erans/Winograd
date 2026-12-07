@@ -47,6 +47,7 @@ vi.mock(import("../../state/use-atom-command"), async (original) => ({
 
 vi.mock(import("~/state/session"), async (original) => ({
   ...(await original()),
+  // SAFETY: test double; the code under test only calls what this stub implements.
   readEnvironmentScope: (() => true) as never,
 }));
 

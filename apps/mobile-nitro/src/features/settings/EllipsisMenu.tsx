@@ -20,6 +20,7 @@ export function EllipsisMenu(props: {
   const theme = useTheme();
   const disabled = props.disabled === true;
   const pill = props.pill === true;
+  const opacity = disabled ? 0.5 : 1;
 
   return (
     <View
@@ -29,10 +30,7 @@ export function EllipsisMenu(props: {
         alignItems: "center",
         justifyContent: "center",
       }}
-      style={{
-        ...(pill ? { background: theme.secondaryButton, cornerRadius: 18 } : {}),
-        opacity: disabled ? 0.5 : 1,
-      }}
+      style={pill ? { background: theme.secondaryButton, cornerRadius: 18, opacity } : { opacity }}
     >
       <Icon
         name="ellipsis"

@@ -23,6 +23,7 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import { restoreAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
+import * as Predicate from "effect/Predicate";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 
@@ -245,18 +246,22 @@ export async function saveQueuedRunEdit(
 
   if (finish === null) return null;
 
+  const request = {
+    threadId: ref.threadId,
+    runId: edit.runId,
+    text: restoreAttachmentOnlyBootstrapPrompt(text.trim(), attachments.length > 0),
+  };
+
+  const editedMessage = { messageId: edit.messageId, attachments };
+
   const result = await runAtomCommand(appAtomRegistry, threadEnvironment.editQueuedRun, {
     environmentId: ref.environmentId,
-    input: {
-      threadId: ref.threadId,
-      runId: edit.runId,
-      text: restoreAttachmentOnlyBootstrapPrompt(text.trim(), attachments.length > 0),
-      ...(edit.followsThreadSelection ? {} : { modelSelection: edit.modelSelection }),
-      edit: { messageId: edit.messageId, attachments },
-    },
+    input: edit.followsThreadSelection
+      ? { ...request, edit: editedMessage }
+      : { ...request, modelSelection: edit.modelSelection, edit: editedMessage },
   });
 
-  if (result._tag === "Success") {
+  if (Predicate.isTagged(result, "Success")) {
     finish(true);
 
     return null;

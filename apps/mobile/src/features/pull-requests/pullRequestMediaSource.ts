@@ -1,3 +1,4 @@
+import { Predicate } from "effect";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { SOURCE_CONTROL_MEDIA_ASSET, type EnvironmentId } from "@t3tools/contracts";
 import type { FilePreviewItem } from "../../components/ui/FilePreviewModal.types";
@@ -39,18 +40,14 @@ export function pullRequestImageSource(
  * A connected server that refuses to sign the URL cannot fetch that host (an older release, or a
  * host turned off), so load it directly as the web does: public media still shows.
  */
-export function pullRequestMediaUri(
-  url: string,
-  proxied: boolean,
-  asset: AssetUrlState,
-): { readonly uri: string | null; readonly proxied: boolean; readonly unavailable: boolean } {
-  if (!proxied || (asset._tag === "Failure" && asset.reason === "failed")) {
+export function pullRequestMediaUri(url: string, proxied: boolean, asset: AssetUrlState) {
+  if (!proxied || (Predicate.isTagged(asset, "Failure") && asset.reason === "failed")) {
     return { uri: url, proxied: false, unavailable: false };
   }
 
   return {
-    uri: asset._tag === "Success" ? asset.url : null,
+    uri: Predicate.isTagged(asset, "Success") ? asset.url : null,
     proxied: true,
-    unavailable: asset._tag === "Failure",
+    unavailable: Predicate.isTagged(asset, "Failure"),
   };
 }

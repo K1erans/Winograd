@@ -12,6 +12,7 @@ import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Match from "effect/Match";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
@@ -565,12 +566,15 @@ const probeClaudeCapabilities = (
 
     const platform = yield* HostProcess.Platform;
 
-    const spawnVia =
-      platform === "win32"
-        ? "launcher-thread"
-        : platform === "linux"
-          ? LaunchedChild.makeLaunch(yield* ChildProcessSpawner.ChildProcessSpawner)
-          : undefined;
+    const spawnVia = yield* Match.value(platform).pipe(
+      Match.when("win32", () => Effect.succeed("launcher-thread" as const)),
+      Match.when("linux", () =>
+        Effect.gen(function* () {
+          return LaunchedChild.makeLaunch(yield* ChildProcessSpawner.ChildProcessSpawner);
+        }),
+      ),
+      Match.orElse(() => Effect.undefined),
+    );
 
     return yield* Effect.tryPromise({
       try: async () => {

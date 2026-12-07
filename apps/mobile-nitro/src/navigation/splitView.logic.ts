@@ -333,14 +333,6 @@ export function shouldHideComposeTabBar(input: {
   return input.visibleBaseRouteCount > 1;
 }
 
-interface SelectableNavigation {
-  readonly dispatch: (action: {
-    readonly type: "SHOW_DETAIL";
-    readonly payload: { readonly name: string; readonly params?: object };
-  }) => void;
-  readonly push: (screen: never, params?: never) => void;
-}
-
 /**
  * Opens `screen` as the active detail when called from a split sidebar (replacing any prior detail
  * cleanly, or keeping an already-open route with the same `getId`), and pushes when drilling in
@@ -357,10 +349,9 @@ export function selectSplitDetail<
     : [screen: RouteName, params: ParamList[RouteName]]
 ): void {
   const [name, params] = args;
-  const nav = navigation as unknown as SelectableNavigation;
 
   if (role === "sidebar") {
-    nav.dispatch({
+    navigation.dispatch({
       type: "SHOW_DETAIL",
       payload: params === undefined ? { name } : { name, params },
     });
@@ -368,5 +359,6 @@ export function selectSplitDetail<
     return;
   }
 
-  nav.push(name as never, params as never);
+  // SAFETY: `name` and `params` come from `args`, which the signature types as a matching route name and its params, so the pair is valid for this navigator's `push`; `never` only erases the generic ParamList that TypeScript cannot resolve through the deferred conditional.
+  navigation.push(...([name, params] as never));
 }

@@ -155,3 +155,13 @@ export const makeLoadOrCreateProofKey = Effect.fn("dpop.loadOrCreateProofKey")(f
       }),
   } satisfies DpopProof.DpopProofKey;
 });
+
+/**
+ * The relay DPoP signer over the native key store, which is first asked for when a key loads.
+ * The Keychain-backed key reports as "expo-secure-store", the only native store the contract names.
+ */
+export const layerSigner = (native: () => DpopNative) =>
+  DpopProof.layerSigner({
+    keyStore: "expo-secure-store",
+    loadOrCreateKey: Effect.suspend(() => makeLoadOrCreateProofKey(native())),
+  });

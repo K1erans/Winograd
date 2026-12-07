@@ -191,7 +191,7 @@ export class GhosttyRuntime {
   }
 
   // Enum-typed fields name their enum; every libghostty-vt enum is a 32-bit integer.
-  private scalarType(structName: string, fieldName: string): { offset: number; type: string } {
+  private scalarType(structName: string, fieldName: string) {
     const field = this.layout(structName).fields[fieldName];
 
     if (!field) throw new Error(`libghostty-vt field is unavailable: ${structName}.${fieldName}`);

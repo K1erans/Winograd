@@ -12,6 +12,8 @@ import {
   type ProviderInstanceMutation,
   type ServerSettings,
 } from "@t3tools/contracts";
+import * as Predicate from "effect/Predicate";
+import type * as Types from "effect/Types";
 import { msg } from "gt-i18n";
 
 import type { MessageResolver } from "../../i18n/messages.ts";
@@ -24,16 +26,16 @@ export interface ClaudeAccountDraft {
   readonly configDir: string;
 }
 
-function configRecord(instance: ProviderInstanceConfig | undefined): Record<string, unknown> {
+function configRecord(instance: ProviderInstanceConfig | undefined) {
   const config = instance?.config;
 
-  return config !== null && typeof config === "object" ? (config as Record<string, unknown>) : {};
+  return Predicate.isObjectOrArray(config) ? Object.fromEntries(Object.entries(config)) : {};
 }
 
 export function claudeConfigDir(instance: ProviderInstanceConfig | undefined): string {
   const homePath = configRecord(instance).homePath;
 
-  return typeof homePath === "string" ? homePath : "";
+  return Predicate.isString(homePath) ? homePath : "";
 }
 
 /** Adds a Claude instance (`instanceId` null) or edits one, keeping every field the form doesn't show. */
@@ -84,12 +86,13 @@ export function planClaudeAccountSave(
   const { homePath: _homePath, ...config } = configRecord(current);
   const nextConfig = configDir ? { ...config, homePath: configDir } : config;
 
-  const instance: ProviderInstanceConfig = {
-    ...rest,
-    ...(adding ? { enabled: true } : {}),
-    ...(name ? { displayName: name } : {}),
-    ...(Object.keys(nextConfig).length > 0 ? { config: nextConfig } : {}),
-  };
+  const instance: Types.Mutable<ProviderInstanceConfig> = { ...rest };
+
+  if (adding) instance.enabled = true;
+
+  if (name) instance.displayName = name;
+
+  if (Object.keys(nextConfig).length > 0) instance.config = nextConfig;
 
   return {
     mutation: { operation: adding ? "create" : "upsert", instanceId, instance },

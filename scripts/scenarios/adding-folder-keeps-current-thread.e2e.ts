@@ -37,6 +37,7 @@ test(
       };
 
       const listen = WebSocket.prototype.addEventListener;
+      // SAFETY: the wrapper implements the generic (string, listener, options) overload and forwards every call to the original (wrapping only function listeners for "message"); only the keyed-event overloads cannot be spelled by one function expression.
       WebSocket.prototype.addEventListener = function (
         this: WebSocket,
         type: string,
@@ -51,6 +52,7 @@ test(
           this,
           type,
           (event: Event) => {
+            // SAFETY: this listener is registered only for the "message" type (other types return early above), and WebSocket dispatches those events as MessageEvent.
             const { data } = event as MessageEvent;
             const wire = typeof data === "string" ? [JSON.parse(data)].flat() : [];
 

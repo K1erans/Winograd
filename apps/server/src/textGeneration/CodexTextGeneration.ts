@@ -224,18 +224,22 @@ export const createCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(fu
     readonly env: NodeJS.ProcessEnv;
     readonly launchArgs: ReadonlyArray<string>;
   }) {
-    const failed = (reason: string, cause?: unknown) =>
-      Effect.logWarning("codex mcp list failed; text generation stops", { reason }).pipe(
+    const failed = (reason: string, cause?: unknown) => {
+      const fields = {
+        operation: input.operation,
+        detail: "Codex could not list its MCP servers to turn them off for this request.",
+      };
+
+      return Effect.logWarning("codex mcp list failed; text generation stops", { reason }).pipe(
         Effect.andThen(
           Effect.fail(
-            new TextGenerationError({
-              operation: input.operation,
-              detail: "Codex could not list its MCP servers to turn them off for this request.",
-              ...(cause === undefined ? {} : { cause }),
-            }),
+            cause === undefined
+              ? new TextGenerationError(fields)
+              : new TextGenerationError({ ...fields, cause }),
           ),
         ),
       );
+    };
 
     const listed = yield* Effect.gen(function* () {
       const spawnCommand = yield* resolveSpawnCommand(

@@ -24,7 +24,9 @@ import {
 import { restoreAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
 import { buildTemporaryWorktreeBranchName } from "@t3tools/shared/git";
 import * as Cause from "effect/Cause";
+import * as Data from "effect/Data";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
@@ -229,15 +231,19 @@ function replaceChat(messageId: MessageId, change: (chat: QueuedNewChat) => Queu
   return setOutbox(chats);
 }
 
-type Outcome =
-  | { readonly _tag: "Delivered" }
-  | { readonly _tag: "Failed"; readonly message: string };
+type Outcome = Data.TaggedEnum<{
+  Delivered: {};
+  Failed: { readonly message: string };
+  Queued: {};
+}>;
 
-const waiters = new Map<MessageId, (outcome: Outcome | { readonly _tag: "Queued" }) => void>();
+const Outcome = Data.taggedEnum<Outcome>();
+
+const waiters = new Map<MessageId, (outcome: Outcome) => void>();
 const attempts = new Map<MessageId, number>();
 const inFlight = new Set<MessageId>();
 
-function settle(messageId: MessageId, outcome: Outcome | { readonly _tag: "Queued" }) {
+function settle(messageId: MessageId, outcome: Outcome) {
   waiters.get(messageId)?.(outcome);
   waiters.delete(messageId);
 }
@@ -245,7 +251,7 @@ function settle(messageId: MessageId, outcome: Outcome | { readonly _tag: "Queue
 function finish(chat: QueuedNewChat) {
   attempts.delete(chat.messageId);
   discardAttachmentFiles(chat.attachments);
-  settle(chat.messageId, { _tag: "Delivered" });
+  settle(chat.messageId, Outcome.Delivered());
 
   return replaceChat(chat.messageId, () => null);
 }
@@ -254,7 +260,7 @@ function scheduleRetry(chat: QueuedNewChat) {
   const attempt = (attempts.get(chat.messageId) ?? 0) + 1;
   attempts.set(chat.messageId, attempt);
   toggle(retryingAtom, chat.messageId, true);
-  settle(chat.messageId, { _tag: "Queued" });
+  settle(chat.messageId, Outcome.Queued());
   setTimeout(() => toggle(retryingAtom, chat.messageId, false), threadOutboxRetryDelayMs(attempt));
 }
 
@@ -263,7 +269,7 @@ function fail(chat: QueuedNewChat, message: string) {
 
   // A send the composer is waiting on goes back to it instead of staying listed.
   if (waiters.has(chat.messageId)) {
-    settle(chat.messageId, { _tag: "Failed", message });
+    settle(chat.messageId, Outcome.Failed({ message }));
 
     return replaceChat(chat.messageId, () => null);
   }
@@ -275,6 +281,20 @@ const randomHex = (byteLength: number) =>
   Array.from(new Uint8Array(t3Platform().randomBytes(byteLength)), (byte) =>
     byte.toString(16).padStart(2, "0"),
   ).join("");
+
+function worktreePreparation(chat: QueuedNewChat) {
+  const base = {
+    projectCwd: chat.projectCwd,
+    baseBranch: chat.branch ?? "HEAD",
+    branch: buildTemporaryWorktreeBranchName(randomHex),
+  };
+
+  const withOrigin = chat.startFromOrigin ? { ...base, startFromOrigin: true } : base;
+
+  return chat.repositories === undefined
+    ? withOrigin
+    : { ...withOrigin, repositories: chat.repositories.map((path) => ({ path })) };
+}
 
 /**
  * One `startTurn` whose bootstrap creates the thread and, for a new worktree, prepares it first,
@@ -296,7 +316,7 @@ async function deliver(chat: QueuedNewChat) {
 
     const uploaded = await uploadAttachmentsForSend(chat.environmentId, chat.attachments);
 
-    if (uploaded._tag === "Failed") {
+    if (Predicate.isTagged(uploaded, "Failed")) {
       if (readEnvironmentReady(chat.environmentId)) await fail(chat, uploaded.message);
       else scheduleRetry(chat);
 
@@ -308,6 +328,30 @@ async function deliver(chat: QueuedNewChat) {
     if (workspace === null) return;
     const isWorktree = workspace.workspaceMode === "worktree";
 
+    const messageBase = {
+      messageId: chat.messageId,
+      role: "user" as const,
+      text: restoreAttachmentOnlyBootstrapPrompt(chat.text, uploaded.references.length > 0),
+      attachments: uploaded.references,
+    };
+
+    const message = chat.context ? { ...messageBase, context: chat.context } : messageBase;
+
+    const createThread = {
+      projectId: chat.projectId,
+      title: chat.title,
+      modelSelection: chat.modelSelection,
+      runtimeMode: chat.runtimeMode,
+      interactionMode: chat.interactionMode,
+      branch: workspace.branch,
+      worktreePath: workspace.worktreePath,
+      createdAt: chat.createdAt,
+    };
+
+    const bootstrap = isWorktree
+      ? { createThread, prepareWorktree: worktreePreparation(chat), runSetupScript: true }
+      : { createThread };
+
     const result = await runAtomCommand(
       appAtomRegistry,
       threadEnvironment.startTurn,
@@ -317,50 +361,19 @@ async function deliver(chat: QueuedNewChat) {
           commandId: chat.commandId,
           creationSource: "mobile",
           threadId: chat.threadId,
-          message: {
-            messageId: chat.messageId,
-            role: "user",
-            text: restoreAttachmentOnlyBootstrapPrompt(chat.text, uploaded.references.length > 0),
-            attachments: uploaded.references,
-            ...(chat.context ? { context: chat.context } : {}),
-          },
+          message,
           modelSelection: chat.modelSelection,
           titleSeed: chat.title,
           runtimeMode: chat.runtimeMode,
           interactionMode: chat.interactionMode,
-          bootstrap: {
-            createThread: {
-              projectId: chat.projectId,
-              title: chat.title,
-              modelSelection: chat.modelSelection,
-              runtimeMode: chat.runtimeMode,
-              interactionMode: chat.interactionMode,
-              branch: workspace.branch,
-              worktreePath: workspace.worktreePath,
-              createdAt: chat.createdAt,
-            },
-            ...(isWorktree
-              ? {
-                  prepareWorktree: {
-                    projectCwd: chat.projectCwd,
-                    baseBranch: chat.branch ?? "HEAD",
-                    branch: buildTemporaryWorktreeBranchName(randomHex),
-                    ...(chat.startFromOrigin ? { startFromOrigin: true } : {}),
-                    ...(chat.repositories === undefined
-                      ? {}
-                      : { repositories: chat.repositories.map((path) => ({ path })) }),
-                  },
-                  runSetupScript: true,
-                }
-              : {}),
-          },
+          bootstrap,
           createdAt: chat.createdAt,
         },
       },
       { reportFailure: false },
     );
 
-    if (result._tag === "Success") {
+    if (Predicate.isTagged(result, "Success")) {
       await finish(chat);
 
       return;
@@ -405,7 +418,7 @@ async function pullRequestWorkspace(chat: QueuedNewChat) {
     { reportFailure: false },
   );
 
-  if (checkout._tag !== "Success") {
+  if (!Predicate.isTagged(checkout, "Success")) {
     await retryOrFail(
       chat,
       checkout.cause,
@@ -472,20 +485,16 @@ export function startThreadOutbox(): Promise<void> {
  * (the chat is then dropped so the caller can restore its draft), or `Queued` when it will go
  * later and stays listed.
  */
-export async function enqueueNewChat(
-  chat: QueuedNewChat,
-): Promise<Outcome | { readonly _tag: "Queued" }> {
+export async function enqueueNewChat(chat: QueuedNewChat): Promise<Outcome> {
   await startThreadOutbox();
 
   if (!readEnvironmentReady(chat.environmentId)) {
     await setOutbox([...readOutbox(), chat]);
 
-    return { _tag: "Queued" };
+    return Outcome.Queued();
   }
 
-  const outcome = new Promise<Outcome | { readonly _tag: "Queued" }>((resolve) =>
-    waiters.set(chat.messageId, resolve),
-  );
+  const outcome = new Promise<Outcome>((resolve) => waiters.set(chat.messageId, resolve));
 
   await setOutbox([...readOutbox(), chat]);
 

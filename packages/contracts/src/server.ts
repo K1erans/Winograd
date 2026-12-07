@@ -429,16 +429,38 @@ type ProviderWithModelCatalog = {
   readonly workspaceSnapshots?: ReadonlyArray<ServerProviderWorkspaceSnapshot> | undefined;
 };
 
+interface ProviderCatalogOverrides {
+  models?: ReadonlyArray<ServerProviderModel>;
+  workspaceSnapshots?: ReadonlyArray<ServerProviderWorkspaceSnapshot>;
+}
+
+/** The provider with the given catalog lists swapped in; an absent list leaves the provider's own. */
+function withProviderCatalog<T extends ProviderWithModelCatalog>(
+  provider: T,
+  models: ReadonlyArray<ServerProviderModel> | undefined,
+  workspaceSnapshots: ReadonlyArray<ServerProviderWorkspaceSnapshot> | undefined,
+) {
+  const overrides: ProviderCatalogOverrides = {};
+
+  if (models !== undefined) overrides.models = models;
+
+  if (workspaceSnapshots !== undefined) overrides.workspaceSnapshots = workspaceSnapshots;
+
+  return { ...provider, ...overrides };
+}
+
+interface CompactedProviderModelCapabilities<T extends ProviderWithModelCatalog> {
+  readonly providers: ReadonlyArray<T>;
+  readonly modelCapabilityProfiles?: ModelCapabilityProfiles;
+}
+
 /**
  * Hoists repeated `capabilities.optionDescriptors` arrays into a shared profile table,
  * replacing inline arrays with `optionProfileId` only when a profile repeats across models.
  */
 export function compactProviderModelCapabilities<T extends ProviderWithModelCatalog>(
   providers: ReadonlyArray<T>,
-): {
-  readonly providers: ReadonlyArray<T>;
-  readonly modelCapabilityProfiles?: ModelCapabilityProfiles;
-} {
+): CompactedProviderModelCapabilities<T> {
   const counts = new Map<string, number>();
   const descriptorsByKey = new Map<string, ReadonlyArray<ProviderOptionDescriptor>>();
 
@@ -525,13 +547,7 @@ export function compactProviderModelCapabilities<T extends ProviderWithModelCata
 
     if (nextModels === provider.models && !snapshotsChanged) return provider;
 
-    return {
-      ...provider,
-      ...(nextModels !== undefined ? { models: nextModels } : {}),
-      ...(snapshotsChanged && nextSnapshots !== undefined
-        ? { workspaceSnapshots: nextSnapshots }
-        : {}),
-    };
+    return withProviderCatalog(provider, nextModels, snapshotsChanged ? nextSnapshots : undefined);
   });
 
   return {
@@ -591,13 +607,7 @@ export function expandProviderModelCapabilities<T extends ProviderWithModelCatal
     if (nextModels === provider.models && !snapshotsChanged) return provider;
     anyProviderChanged = true;
 
-    return {
-      ...provider,
-      ...(nextModels !== undefined ? { models: nextModels } : {}),
-      ...(snapshotsChanged && nextSnapshots !== undefined
-        ? { workspaceSnapshots: nextSnapshots }
-        : {}),
-    };
+    return withProviderCatalog(provider, nextModels, snapshotsChanged ? nextSnapshots : undefined);
   });
 
   return anyProviderChanged ? expanded : providers;

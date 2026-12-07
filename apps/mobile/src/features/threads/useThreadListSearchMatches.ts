@@ -6,6 +6,7 @@ import {
   threadSearchSubject,
   type EnvironmentThreadSearchMatch,
   type ShownOrder,
+  type ThreadSearchScope,
 } from "@t3tools/client-runtime/state/thread-search";
 import type {
   EnvironmentProject,
@@ -42,6 +43,7 @@ export function useThreadListSearchMatches(input: {
   const environmentLabelById = useMemo(() => {
     if (Object.keys(input.savedConnectionsById).length <= 1) return undefined;
 
+    // SAFETY: the saved connections map is built from catalog EnvironmentIds (`savedConnectionsByIdAtom`), so its string keys are EnvironmentIds.
     return new Map(
       Object.entries(input.savedConnectionsById).map(
         ([environmentId, connection]) =>
@@ -74,12 +76,20 @@ export function useThreadListSearchMatches(input: {
           }),
         );
 
-  const search = useThreadSearch(input.environmentIds, input.query, {
-    ...(input.projectRefs === null
-      ? {}
-      : { projectIdsByEnvironment: groupProjectIdsByEnvironment(input.projectRefs) }),
-    ...(environmentLabels === undefined ? {} : { environmentLabels }),
-  });
+  let searchScope: ThreadSearchScope = {};
+
+  if (input.projectRefs !== null) {
+    searchScope = {
+      ...searchScope,
+      projectIdsByEnvironment: groupProjectIdsByEnvironment(input.projectRefs),
+    };
+  }
+
+  if (environmentLabels !== undefined) {
+    searchScope = { ...searchScope, environmentLabels };
+  }
+
+  const search = useThreadSearch(input.environmentIds, input.query, searchScope);
 
   const rankedKeys = useMemo(() => {
     if (search.matches.length === 0) return [];

@@ -5,6 +5,7 @@ import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
 // @effect-diagnostics nodeBuiltinImport:off
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import type * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import { expect, it } from "@effect/vitest";
 import { EnvironmentId, ProviderInstanceId, ProviderSessionId, ThreadId } from "@t3tools/contracts";
@@ -18,6 +19,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as PlatformError from "effect/PlatformError";
+import * as Predicate from "effect/Predicate";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Sink from "effect/Sink";
@@ -120,9 +122,7 @@ const fromTimer = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   effect.pipe(Effect.delay("1 millis"), Effect.forkChild);
 
 // Parent folders registered here are watched silently; a test reports their changes itself.
-const parentWatches = vi.hoisted(
-  () => new Map<string, ((event: string, filename: string | null) => void) | undefined>(),
-);
+const parentWatches = vi.hoisted(() => new Map<string, NodeFS.WatchListener<string> | undefined>());
 
 vi.mock("node:fs", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs")>();
@@ -130,8 +130,8 @@ vi.mock("node:fs", async (importOriginal) => {
   const watch = (...args: Parameters<typeof actual.watch>) => {
     const [path, listener] = args;
 
-    if (typeof path !== "string" || !parentWatches.has(path)) return actual.watch(...args);
-    parentWatches.set(path, listener as (event: string, filename: string | null) => void);
+    if (!Predicate.isString(path) || !parentWatches.has(path)) return actual.watch(...args);
+    parentWatches.set(path, listener);
 
     return { on: () => undefined, close: () => undefined };
   };

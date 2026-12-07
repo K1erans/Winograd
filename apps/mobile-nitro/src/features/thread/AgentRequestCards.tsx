@@ -41,6 +41,8 @@ import {
   type OrchestrationV2ProjectedTurnItem,
   type SecretProviderId,
 } from "@t3tools/contracts";
+import * as Match from "effect/Match";
+import * as Predicate from "effect/Predicate";
 import { msg } from "gt-i18n";
 import { useRef, useState } from "react";
 import { Text, View } from "nitro-ui-renderer";
@@ -82,16 +84,21 @@ export function AgentRequestCard(props: {
 }) {
   const { projectedItem } = props;
 
-  const content =
-    projectedItem.item.type === "secret_request" ? (
+  const content = Match.value(projectedItem.item.type).pipe(
+    Match.when("secret_request", () => (
       <SecretRequestCard environmentId={props.environmentId} projectedItem={projectedItem} />
-    ) : projectedItem.item.type === "feedback_request" ? (
+    )),
+    Match.when("feedback_request", () => (
       <FeedbackRequestCard environmentId={props.environmentId} projectedItem={projectedItem} />
-    ) : projectedItem.item.type === "handoff_request" ? (
+    )),
+    Match.when("handoff_request", () => (
       <HandoffRequestCard environmentId={props.environmentId} projectedItem={projectedItem} />
-    ) : projectedItem.item.type === "link_request" ? (
+    )),
+    Match.when("link_request", () => (
       <LinkRequestCard environmentId={props.environmentId} projectedItem={projectedItem} />
-    ) : null;
+    )),
+    Match.orElse(() => null),
+  );
 
   return <View layout={{ paddingLeft: 16, paddingRight: 16, paddingBottom: 12 }}>{content}</View>;
 }
@@ -217,7 +224,7 @@ function PendingSecretRequest(props: {
 
     setSubmitting(false);
 
-    if (result._tag === "Success") {
+    if (Predicate.isTagged(result, "Success")) {
       setReference("");
     } else if (!isAtomCommandInterrupted(result)) {
       setError(secretRequestFailureMessage(squashAtomCommandFailure(result), mNow));
@@ -447,7 +454,7 @@ function PendingFeedbackRequest(props: {
       setSubmitting(false);
     });
 
-    if (result._tag === "Success" || isAtomCommandInterrupted(result)) return;
+    if (Predicate.isTagged(result, "Success") || isAtomCommandInterrupted(result)) return;
     setError(feedbackRequestFailureMessage(squashAtomCommandFailure(result), mNow));
   };
 

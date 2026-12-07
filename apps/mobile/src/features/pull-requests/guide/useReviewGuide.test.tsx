@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
     // SAFETY: starts empty; tests assign runs of the tagged shape the hook reads.
     data: null as { run: { _tag: "Running" | "Completed" | "Failed" } | null } | null,
     isPending: false,
+    // SAFETY: the mock query starts without an error; the assertion only widens null to the error message type the hook reads.
     error: null as string | null,
     refresh: vi.fn<() => void>(),
   },

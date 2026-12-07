@@ -1,4 +1,5 @@
 import { Tooltip as TooltipPrimitive } from "@base-ui/react/tooltip";
+import { Predicate } from "effect";
 import {
   createContext,
   use,
@@ -210,7 +211,7 @@ function TooltipPopup({
           {...props}
         >
           <div className="min-w-0 px-2 py-1" data-slot="tooltip-viewport">
-            {variant === "path" && typeof children === "string" ? (
+            {variant === "path" && Predicate.isString(children) ? (
               <TooltipPath>{children}</TooltipPath>
             ) : (
               children

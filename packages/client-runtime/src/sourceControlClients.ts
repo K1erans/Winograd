@@ -12,6 +12,7 @@ import type {
 } from "@t3tools/contracts";
 import { parseGitRemoteRepository } from "@t3tools/shared/git";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import { mFallback, msg, type M } from "gt-i18n";
 
@@ -141,9 +142,10 @@ export function sourceControlHostSettingsFields(settings: SourceControlHostSetti
       return [
         {
           key,
-          label: typeof annotations?.title === "string" ? annotations.title : key,
-          description:
-            typeof annotations?.description === "string" ? annotations.description : undefined,
+          label: Predicate.isString(annotations?.title) ? annotations.title : key,
+          description: Predicate.isString(annotations?.description)
+            ? annotations.description
+            : undefined,
           placeholder: form.placeholder,
           secret: form.control === "password",
         },

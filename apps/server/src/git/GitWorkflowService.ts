@@ -2,6 +2,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as FileSystem from "effect/FileSystem";
+import * as Predicate from "effect/Predicate";
 
 import {
   GitManagerError,
@@ -201,7 +202,7 @@ function nonRepositoryListRefs(): VcsListRefsResult {
 }
 
 const detectionDetail = (cause: VcsError, fallback: string) =>
-  cause._tag === "VcsRepositoryDetectionError" ? cause.detail : fallback;
+  Predicate.isTagged(cause, "VcsRepositoryDetectionError") ? cause.detail : fallback;
 
 /** @public */
 export const make = Effect.gen(function* () {

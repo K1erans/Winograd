@@ -20,6 +20,7 @@ export function GitConfirmScreen() {
   const theme = useTheme();
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  // SAFETY: this screen is only registered as the GitConfirm detail route, so its params are that route's.
   const params = useRoute().params as DetailRoutes["GitConfirm"];
 
   const [threadRef] = useState(() => ({

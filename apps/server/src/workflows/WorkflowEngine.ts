@@ -35,6 +35,7 @@ import {
   WorkflowRunsChange,
   type PullRequestListCursors,
   type WorkflowRunProgress,
+  type WorkflowRunsSnapshot,
   type WorkflowRunsUpdate,
   workflowQuestionKey,
 } from "@t3tools/contracts";
@@ -1300,15 +1301,15 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
           questions: Math.max(0, waiting.questions - open.length),
         };
 
-        return {
-          whole,
-          list: {
-            workflows: summaries,
-            runs,
-            questions: open,
-            ...(unlisted.runs === 0 && unlisted.questions === 0 ? {} : { unlisted }),
-          },
+        const list: Types.Mutable<WorkflowRunsSnapshot> = {
+          workflows: summaries,
+          runs,
+          questions: open,
         };
+
+        if (unlisted.runs !== 0 || unlisted.questions !== 0) list.unlisted = unlisted;
+
+        return { whole, list };
       });
 
       return Stream.concat(

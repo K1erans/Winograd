@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { normalizePreviewUrl, previewPdfAssetUrl } from "@t3tools/shared/preview";
+import * as Option from "effect/Option";
 import { msg } from "gt-i18n";
 import { useEffect, useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
@@ -40,6 +41,7 @@ export function BrowserPreviewScreen(props?: {
   readonly inspector?: BrowserPreviewInspectorProps;
 }) {
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  // SAFETY: detailScreens registers this component as the ThreadBrowserPreview screen, so its route params are that route's; when rendered as an inspector the params are never read because every access is guarded by `inspector`.
   const routeParams = useRoute().params as DetailRoutes["ThreadBrowserPreview"];
   const inspector = props?.inspector;
   const environmentId = inspector?.environmentId ?? routeParams.environmentId;
@@ -49,7 +51,7 @@ export function BrowserPreviewScreen(props?: {
   const m = useMessages();
   const theme = useTheme();
   const prepared = useAtomValue(environmentSession.preparedConnectionValueAtom(environmentId));
-  const httpBaseUrl = prepared._tag === "Some" ? prepared.value.httpBaseUrl : null;
+  const httpBaseUrl = Option.isSome(prepared) ? prepared.value.httpBaseUrl : null;
   const focused = useIsFocused();
   const foreground = useAppForeground();
   const [selectedTabId, setSelectedTabId] = useState(initialTabId ?? null);
@@ -204,11 +206,10 @@ export function useOpenBrowserPreview(environmentId: EnvironmentId, threadId: Th
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
 
   return (tabId?: string) =>
-    navigation.push("ThreadBrowserPreview", {
-      environmentId,
-      threadId,
-      ...(tabId === undefined ? {} : { tabId }),
-    });
+    navigation.push(
+      "ThreadBrowserPreview",
+      tabId === undefined ? { environmentId, threadId } : { environmentId, threadId, tabId },
+    );
 }
 
 function normalizedOrNull(value: string): string | null {

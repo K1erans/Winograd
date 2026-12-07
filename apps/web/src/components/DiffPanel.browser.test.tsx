@@ -19,6 +19,7 @@ import {
   type VcsStatusResult,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
+import * as Predicate from "effect/Predicate";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -167,9 +168,10 @@ vi.mock(import("~/assets/assetUrls"), async (original) => {
       const valid =
         environmentId === EnvironmentId.make("environment") &&
         resource !== null &&
-        (resource._tag === "draft-workspace-file"
+        (Predicate.isTagged(resource, "draft-workspace-file")
           ? resource.cwd === cwd && resource.path.startsWith(`${cwd}/`)
-          : (resource._tag === "workspace-file" || resource._tag === "media-file") &&
+          : (Predicate.isTagged(resource, "workspace-file") ||
+              Predicate.isTagged(resource, "media-file")) &&
             state.thread !== null &&
             resource.threadId === state.thread.id &&
             resource.path.startsWith(`${cwd}/`));

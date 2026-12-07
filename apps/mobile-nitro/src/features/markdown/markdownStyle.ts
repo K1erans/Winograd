@@ -56,9 +56,11 @@ function chipAccent(theme: Theme, accent: string): string {
       ["--color-thread-canvas", "--color-md-body"],
       ["--color-composer-surface", "--color-foreground"],
     ] as const
-  )
-    .filter(([, text]) => isDarkThemeColor(v[text]) === darkText)
-    .map(([surface]) => flattenThemeColor(v[surface], v["--color-screen"]));
+  ).flatMap(([surface, text]) =>
+    isDarkThemeColor(v[text]) === darkText
+      ? [flattenThemeColor(v[surface], v["--color-screen"])]
+      : [],
+  );
 
   return themeAccentWithContrast(accent, surfaces, 5);
 }
@@ -88,13 +90,16 @@ function hostLinkVariants(linkColor: string) {
 
     const escaped = host.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
+    const variant = {
+      pattern: `(?i)^https?://(?:[^/?#@]+\\.)?${escaped}(?::\\d+)?(?:[/?#]|$)`,
+      color: linkColor,
+      icon: `link-icons/${definition.kind}.png`,
+    };
+
     return [
-      {
-        pattern: `(?i)^https?://(?:[^/?#@]+\\.)?${escaped}(?::\\d+)?(?:[/?#]|$)`,
-        color: linkColor,
-        icon: `link-icons/${definition.kind}.png`,
-        ...(isMonochromeSourceControlIcon(definition.icon) ? { iconTint: linkColor } : {}),
-      },
+      isMonochromeSourceControlIcon(definition.icon)
+        ? { ...variant, iconTint: linkColor }
+        : variant,
     ];
   });
 }
@@ -204,7 +209,7 @@ function buildStyleJson(
     };
   };
 
-  const groups: Record<string, Record<string, string | number | boolean>> = {
+  const groups = {
     paragraph: body,
     h1: heading(1),
     h2: heading(2),
@@ -318,9 +323,9 @@ function buildStyleJson(
     superscript: { FontScale: 0.75, BaselineOffsetScale: 0.35 },
     subscript: { FontScale: 0.75, BaselineOffsetScale: 0.2 },
     highlight: { Color: bodyColor, BackgroundColor: "#fef08a" },
-  };
+  } satisfies Record<string, Record<string, string | number | boolean>>;
 
-  const flat: Record<string, unknown> = {
+  const flat = {
     codeBlockSyntaxColors: theme.syntax,
     linkVariants: hostLinkVariants(linkColor),
     inlineCodeLinkPattern: INLINE_CODE_FILE_LINK_REGEX.source,
@@ -333,11 +338,12 @@ function buildStyleJson(
       copyImageUrl: resolve(msg("Copy Image URL")),
       copyImageUrls: resolve(msg("Copy Image URLs")),
     },
+    ...Object.fromEntries(
+      Object.entries<Record<string, string | number | boolean>>(groups).flatMap(([group, values]) =>
+        Object.entries(values).map(([key, value]) => [`${group}${key}`, value] as const),
+      ),
+    ),
   };
-
-  for (const [group, values] of Object.entries(groups)) {
-    for (const [key, value] of Object.entries(values)) flat[`${group}${key}`] = value;
-  }
 
   return JSON.stringify(flat);
 }

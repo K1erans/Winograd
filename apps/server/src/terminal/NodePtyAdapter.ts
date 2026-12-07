@@ -290,7 +290,7 @@ class NodePtyProcess implements PtyAdapter.PtyProcess {
   }
 
   get device(): string | undefined {
-    return "ptsName" in this.process && typeof this.process.ptsName === "string"
+    return "ptsName" in this.process && Predicate.isString(this.process.ptsName)
       ? this.process.ptsName
       : undefined;
   }

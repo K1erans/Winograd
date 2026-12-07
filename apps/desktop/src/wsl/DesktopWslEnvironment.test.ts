@@ -298,7 +298,7 @@ const registrySpawner = (keys: ReadonlyArray<string>) =>
         exitStatus: Effect.succeed({
           _tag: "Exited",
           code: ChildProcessSpawner.ExitCode(
-            command._tag === "StandardCommand" &&
+            Predicate.isTagged(command, "StandardCommand") &&
               command.command === "reg.exe" &&
               [SERVICES_ROOT, ...keys].some((key) => command.args.includes(key))
               ? 0

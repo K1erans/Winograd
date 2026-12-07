@@ -109,6 +109,7 @@ import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import {
+  type AtomCommandResult,
   executeAtomQuery,
   isAtomCommandInterrupted,
   settlePromise,
@@ -413,7 +414,7 @@ export interface ThreadFeedHistoryControls {
   /** Loads the entry: the history down to it, or the page around it when it is far back. */
   readonly onLoadThrough: (entryId: string) => void;
   readonly gaps: ReadonlyArray<ThreadHistoryGapSeam>;
-  readonly onLoadGap: (seamItemId: string) => Promise<unknown>;
+  readonly onLoadGap: (seamItemId: string) => Promise<AtomCommandResult<unknown, unknown>>;
 }
 
 export interface ThreadFeedProps {
@@ -5157,7 +5158,9 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   );
 });
 
-function ThreadFeedGapControl(props: { onLoad: () => Promise<unknown> }) {
+function ThreadFeedGapControl(props: {
+  onLoad: () => Promise<AtomCommandResult<unknown, unknown>>;
+}) {
   const gt = useGT();
   const [loading, setLoading] = useState(false);
 

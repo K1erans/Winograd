@@ -16,7 +16,9 @@ import {
 } from "@t3tools/contracts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
+import * as Predicate from "effect/Predicate";
 import { Atom } from "effect/reactivity";
+import type * as Types from "effect/Types";
 import { msg } from "gt-i18n";
 
 import { buildModelOptions } from "../features/modelPicker/modelOptions.ts";
@@ -97,10 +99,10 @@ export function beginNewChat(): void {
         ? { environmentId: previous.environmentId, projectId: previous.projectId }
         : undefined;
 
-  appAtomRegistry.set(newChatDraftAtom, {
-    ...freshDraft(),
-    ...(seed === undefined ? {} : seed),
-  });
+  appAtomRegistry.set(
+    newChatDraftAtom,
+    seed === undefined ? freshDraft() : { ...freshDraft(), ...seed },
+  );
 }
 
 /** Opens a draft on the pull request's project, to run in the PR's worktree. */
@@ -133,11 +135,10 @@ export function updateNewChat(patch: Partial<Omit<NewChatDraft, "threadId">>): v
     (patch.environmentId === undefined || patch.environmentId === current.environmentId) &&
     (patch.projectId === undefined || patch.projectId === current.projectId);
 
-  appAtomRegistry.set(newChatDraftAtom, {
-    ...rest,
-    ...(sameProject && pullRequestReference !== undefined ? { pullRequestReference } : {}),
-    ...patch,
-  });
+  const kept: NewChatDraft =
+    sameProject && pullRequestReference !== undefined ? { ...rest, pullRequestReference } : rest;
+
+  appAtomRegistry.set(newChatDraftAtom, { ...kept, ...patch });
 }
 
 export function projectSettingsOf(config: ServerConfig | null, project: EnvironmentProject | null) {
@@ -177,14 +178,17 @@ export function defaultNewThreadModel(
     options[0]?.selection ??
     null;
 
-  return resolveNewThreadModelSelection({
+  const resolution: Types.Mutable<Parameters<typeof resolveNewThreadModelSelection>[0]> = {
     defaultSelection,
     fallbackSelection: config?.settings.fallbackModelSelection ?? null,
     providers: config?.providers ?? [],
     now: Date.now(),
-    ...(config ? { settings: config.settings } : {}),
     projectId: project?.id ?? null,
-  }).selection;
+  };
+
+  if (config) resolution.settings = config.settings;
+
+  return resolveNewThreadModelSelection(resolution).selection;
 }
 
 export function defaultNewThreadRuntimeMode(
@@ -279,14 +283,12 @@ export async function startNewChat(input: {
     mNow,
   );
 
-  const outcome = await enqueueNewChat({
+  const chat: Types.Mutable<Parameters<typeof enqueueNewChat>[0]> = {
     environmentId,
     threadId: draft.threadId,
     messageId: MessageId.make(randomUUID()),
     commandId: CommandId.make(randomUUID()),
     text: chips.text,
-    ...(records.length > 0 ? { context: { version: 1 as const, records } } : {}),
-    ...(draft.pullRequestReference ? { pullRequestReference: draft.pullRequestReference } : {}),
     attachments: input.attachments,
     title,
     modelSelection,
@@ -298,13 +300,20 @@ export async function startNewChat(input: {
     workspaceMode,
     branch,
     startFromOrigin,
-    ...(workspaceMode === "worktree" && draft.repositories !== null
-      ? { repositories: draft.repositories }
-      : {}),
     createdAt: new Date().toISOString(),
-  });
+  };
 
-  if (outcome._tag === "Failed") {
+  if (records.length > 0) chat.context = { version: 1, records };
+
+  if (draft.pullRequestReference) chat.pullRequestReference = draft.pullRequestReference;
+
+  if (workspaceMode === "worktree" && draft.repositories !== null) {
+    chat.repositories = draft.repositories;
+  }
+
+  const outcome = await enqueueNewChat(chat);
+
+  if (Predicate.isTagged(outcome, "Failed")) {
     chips.restore();
 
     return { failure: outcome.message };
@@ -329,5 +338,5 @@ export async function startNewChat(input: {
     readPreferences().useLastProjectForNewThreads ? freshDraft(draft) : freshDraft(),
   );
 
-  return { failure: null, queued: outcome._tag === "Queued" };
+  return { failure: null, queued: Predicate.isTagged(outcome, "Queued") };
 }

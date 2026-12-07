@@ -5,6 +5,7 @@ import {
   type AssetResource,
   type AuthSessionState,
 } from "@t3tools/contracts";
+import { Match } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { beforeEach, expect, it, vi } from "vite-plus/test";
 
@@ -83,7 +84,11 @@ vi.mock("./attachmentDownload", () => ({
 
 vi.mock("./saveToMediaLibrary", () => ({
   mediaLibraryKind: (mimeType: string) =>
-    mimeType === "image/png" ? "image" : mimeType === "video/mp4" ? "video" : null,
+    Match.value(mimeType).pipe(
+      Match.when("image/png", () => "image"),
+      Match.when("video/mp4", () => "video"),
+      Match.orElse(() => null),
+    ),
   saveToMediaLibrary: state.saveImage,
 }));
 

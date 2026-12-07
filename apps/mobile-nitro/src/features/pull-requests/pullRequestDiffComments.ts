@@ -1,5 +1,7 @@
 import type { PendingReviewComment } from "@t3tools/client-runtime/pull-request-review-drafts";
 import type { PullRequestReviewPosition, PullRequestReviewThread } from "@t3tools/contracts";
+import * as Match from "effect/Match";
+import type * as Types from "effect/Types";
 import { msg, plural, part } from "gt-i18n";
 
 import type { MessageResolver } from "../../i18n/messages.ts";
@@ -82,14 +84,14 @@ export function annotatePullRequestDiff(
   ) => {
     if (!anchor) return;
     const rows = anchors.get(anchor.id) ?? [];
-    rows.push({
-      kind: "comment",
-      id,
-      ...(anchor.fileId ? { fileId: anchor.fileId } : {}),
-      ...(anchor.filePath ? { filePath: anchor.filePath } : {}),
-      commentText: body,
-      commentRangeLabel: label,
-    });
+    const comment: Types.Mutable<NativeReviewDiffRow> = { kind: "comment", id };
+
+    if (anchor.fileId) comment.fileId = anchor.fileId;
+
+    if (anchor.filePath) comment.filePath = anchor.filePath;
+    comment.commentText = body;
+    comment.commentRangeLabel = label;
+    rows.push(comment);
     anchors.set(anchor.id, rows);
   };
 
@@ -118,12 +120,11 @@ export function annotatePullRequestDiff(
   for (const draft of drafts) {
     if (draft.headSha !== headSha) continue;
 
-    const side =
-      draft.position.kind === "deleted"
-        ? "left"
-        : draft.position.kind === "context"
-          ? draft.position.side
-          : "right";
+    const side = Match.value(draft.position).pipe(
+      Match.when({ kind: "deleted" }, () => "left" as const),
+      Match.when({ kind: "context" }, (position) => position.side),
+      Match.orElse(() => "right" as const),
+    );
 
     const line = reviewLine(draft.position);
     attach(

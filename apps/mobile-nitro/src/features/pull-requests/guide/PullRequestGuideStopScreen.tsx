@@ -63,6 +63,7 @@ export function PullRequestGuideStopScreen() {
   const m = useMessages();
   const theme = useTheme();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  // SAFETY: this screen is only registered as the PullRequestGuideStop detail route, so its params are that route's.
   const params = useRoute().params as DetailRoutes["PullRequestGuideStop"];
   const state = useReviewGuide(params);
 

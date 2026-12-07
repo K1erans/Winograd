@@ -59,6 +59,8 @@ const PUSHED: Options = {};
 
 /** A stack's `screenOptions`: how `route` appears. */
 export function routePresentation({ route }: { readonly route: { readonly name: string } }) {
+  // SAFETY: the cast only permits the lookup of an arbitrary route name; presentations is a
+  // Partial, so a name it does not list yields undefined at runtime, which `?? PUSHED` covers.
   return presentations[route.name as keyof typeof presentations] ?? PUSHED;
 }
 

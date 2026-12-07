@@ -19,7 +19,7 @@ import {
 import type { EnvironmentId } from "@t3tools/contracts";
 import { T3Clerk } from "app-t3clerk";
 import * as Effect from "effect/Effect";
-import { Atom } from "effect/reactivity";
+import { AsyncResult, Atom } from "effect/reactivity";
 import type { ViewController } from "nitro-ui-renderer";
 
 import {
@@ -156,7 +156,7 @@ export function startCloudAccount(): Promise<void> {
       activate();
       appAtomRegistry.set(cloudAccountLoadedAtom, true);
     })
-    .catch((error: unknown) => {
+    .catch((error) => {
       started = undefined;
       throw error;
     });
@@ -202,7 +202,7 @@ export async function signOutOfConnect(): Promise<void> {
   for (const command of [environmentCatalog.removeRelayEnvironments, resetRelayTokenCache]) {
     const result = await runAtomCommand(appAtomRegistry, command, undefined);
 
-    if (result._tag !== "Success") throw squashAtomCommandFailure(result);
+    if (!AsyncResult.isSuccess(result)) throw squashAtomCommandFailure(result);
   }
 
   await nativeClerk().signOut();
@@ -221,5 +221,5 @@ export async function connectRelayEnvironment(
     }),
   );
 
-  if (result._tag !== "Success") throw squashAtomCommandFailure(result);
+  if (!AsyncResult.isSuccess(result)) throw squashAtomCommandFailure(result);
 }

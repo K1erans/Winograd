@@ -2,6 +2,8 @@
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import { foldSearchQuery } from "@t3tools/shared/paletteSearch";
+import * as Data from "effect/Data";
+import type * as Types from "effect/Types";
 import { mFallback, msg, type M } from "gt-i18n";
 
 import { resolveThreadProviderStack, type EnvironmentThreadShell } from "./models.ts";
@@ -13,6 +15,7 @@ import {
   partitionThreadList,
   resolveThreadListSection,
   searchThreadList,
+  type ThreadListSearchOptions,
 } from "./threadList.ts";
 import {
   applyPendingThreadOrder,
@@ -158,17 +161,21 @@ function presetOptions(presets: ReadonlyArray<SnoozePresetSetting> | undefined) 
   return presets ? { presets } : {};
 }
 
+type ThreadListV2SnoozeMenuSelection =
+  | { readonly _tag: "selected"; readonly preset: SnoozePreset }
+  | { readonly _tag: "expired" }
+  | { readonly _tag: "not-snooze" };
+
+const ThreadListV2SnoozeMenuSelection = Data.taggedEnum<ThreadListV2SnoozeMenuSelection>();
+
 export function resolveThreadListV2SnoozeMenuSelection(input: {
   readonly event: string;
   readonly displayedPresets: ReadonlyArray<SnoozePreset>;
   readonly now: Date;
   readonly presets: ReadonlyArray<SnoozePresetSetting> | undefined;
   readonly resolve?: M;
-}):
-  | { readonly _tag: "selected"; readonly preset: SnoozePreset }
-  | { readonly _tag: "expired" }
-  | { readonly _tag: "not-snooze" } {
-  if (!input.event.startsWith("snooze:")) return { _tag: "not-snooze" };
+}): ThreadListV2SnoozeMenuSelection {
+  if (!input.event.startsWith("snooze:")) return ThreadListV2SnoozeMenuSelection["not-snooze"]();
 
   const preset = pickSnoozePreset({
     shown: input.displayedPresets,
@@ -178,7 +185,14 @@ export function resolveThreadListV2SnoozeMenuSelection(input: {
     resolve: input.resolve ?? mFallback,
   });
 
-  return preset ? { _tag: "selected", preset } : { _tag: "expired" };
+  return preset
+    ? ThreadListV2SnoozeMenuSelection.selected({ preset })
+    : ThreadListV2SnoozeMenuSelection.expired();
+}
+
+interface ThreadListV2SwipeActions {
+  readonly primary: Exclude<ThreadListV2SwipeAction, "snooze">;
+  readonly secondary: "snooze" | null;
 }
 
 export function resolveThreadListV2SwipeActions(input: {
@@ -187,10 +201,7 @@ export function resolveThreadListV2SwipeActions(input: {
   readonly snoozeSupported: boolean;
   readonly snoozable: boolean;
   readonly snoozed?: boolean;
-}): {
-  readonly primary: Exclude<ThreadListV2SwipeAction, "snooze">;
-  readonly secondary: "snooze" | null;
-} {
+}): ThreadListV2SwipeActions {
   if (input.snoozed === true) {
     return { primary: "unsnooze", secondary: null };
   }
@@ -748,25 +759,24 @@ export function buildThreadListV2Items(input: {
     // server's order. Each row keeps its shelf's look.
     const { projectTitleByKey, environmentLabelById } = input;
 
+    const searchOptions: Types.Mutable<ThreadListSearchOptions<EnvironmentThreadShell>> = {};
+
+    if (projectTitleByKey !== undefined) {
+      searchOptions.projectTitleOf = (thread) =>
+        projectTitleByKey.get(`${thread.environmentId}:${thread.projectId}`) ?? null;
+    }
+
+    if (environmentLabelById !== undefined) {
+      searchOptions.environmentLabelOf = (thread) =>
+        environmentLabelById.get(thread.environmentId) ?? null;
+    }
+
     const { titleMatches, contentMatches } = searchThreadList(
       filterSearchableThreads(partition.searchableThreads),
       input.searchQuery,
       input.matchedThreadKeys,
       Date.parse(now),
-      {
-        ...(projectTitleByKey === undefined
-          ? {}
-          : {
-              projectTitleOf: (thread) =>
-                projectTitleByKey.get(`${thread.environmentId}:${thread.projectId}`) ?? null,
-            }),
-        ...(environmentLabelById === undefined
-          ? {}
-          : {
-              environmentLabelOf: (thread) =>
-                environmentLabelById.get(thread.environmentId) ?? null,
-            }),
-      },
+      searchOptions,
     );
 
     const contentOnlyThreadKeys = new Set(
@@ -828,13 +838,13 @@ export function buildThreadListV2Items(input: {
 
   const push = (
     threads: ReadonlyArray<EnvironmentThreadShell>,
-    shape: Pick<ThreadListV2Item, "variant" | "snoozed" | "pinned">,
+    appearance: Pick<ThreadListV2Item, "variant" | "snoozed" | "pinned">,
   ) => {
     for (const thread of threads) {
       items.push({
         thread,
-        ...shape,
-        wokeAt: shape.variant === "card" ? resolveThreadListV2WokeAt(thread, { now }) : null,
+        ...appearance,
+        wokeAt: appearance.variant === "card" ? resolveThreadListV2WokeAt(thread, { now }) : null,
         isLast: false,
       });
     }

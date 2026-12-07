@@ -29,6 +29,7 @@ import {
 import { formatBytes } from "@t3tools/shared/formatBytes";
 import { speechModelDownloadPercent } from "@t3tools/shared/speech";
 import { cloudSpeechDisclosure } from "@t3tools/shared/speechCopy";
+import * as Predicate from "effect/Predicate";
 import { AsyncResult } from "effect/reactivity";
 import * as Schema from "effect/Schema";
 import { msg, part, plural, type Msg } from "gt-i18n";
@@ -683,6 +684,7 @@ export function CloudVoiceScreen() {
   const m = useMessages();
   const theme = useTheme();
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
+  // SAFETY: CloudVoiceScreen is mounted only as the "CloudVoice" route in SettingsTab, and every push to it supplies { environmentId }.
   const { environmentId } = useRoute().params as SettingsRoutes["CloudVoice"];
   const presentation = useAtomValue(environmentPresentations.presentationAtom(environmentId));
   const grant = useAtomValue(voiceGrantAtom);
@@ -784,7 +786,7 @@ export function CloudVoiceScreen() {
 
     setSaving(false);
 
-    if (result._tag === "Failure") {
+    if (Predicate.isTagged(result, "Failure")) {
       alert(
         m(msg("Could not update the API key")),
         m(msg("Check the environment connection and your settings permissions.")),
@@ -807,11 +809,11 @@ export function CloudVoiceScreen() {
             title={
               !connection
                 ? m(msg("Environment not connected"))
-                : keysResult._tag === "Failure"
+                : Predicate.isTagged(keysResult, "Failure")
                   ? m(msg("Could not load keys · Retry"))
                   : m(msg("Checking API keys…"))
             }
-            disabled={!connection || keysResult._tag !== "Failure"}
+            disabled={!connection || !Predicate.isTagged(keysResult, "Failure")}
             onPress={reloadKeys}
           />
         </GroupedSection>
@@ -1144,6 +1146,7 @@ export function CloudVoiceScreen() {
 
 export function VoiceModelsScreen() {
   const m = useMessages();
+  // SAFETY: VoiceModelsScreen is mounted only as the "VoiceModels" route in SettingsTab, and every push to it supplies { environmentId }.
   const { environmentId } = useRoute().params as SettingsRoutes["VoiceModels"];
   const connection = useAtomValue(voiceConnectionAtom(environmentId));
   const status = AsyncResult.getOrElse(useAtomValue(voiceStatusAtom(environmentId)), () => null);
@@ -1187,7 +1190,7 @@ export function VoiceModelsScreen() {
 
     setBusy(null);
 
-    if (result._tag === "Failure") {
+    if (Predicate.isTagged(result, "Failure")) {
       const failure = squashAtomCommandFailure(result);
       setError(
         failure instanceof Error
@@ -1221,7 +1224,7 @@ export function VoiceModelsScreen() {
         <Note>{m(msg("This connection can't change this environment's settings."))}</Note>
       )}
       <GroupedSection
-        {...(modelsResult._tag === "Initial"
+        {...(Predicate.isTagged(modelsResult, "Initial")
           ? { footer: m(msg("Loading models…")) }
           : models.length === 0
             ? { footer: m(msg("This environment has no models to list.")) }

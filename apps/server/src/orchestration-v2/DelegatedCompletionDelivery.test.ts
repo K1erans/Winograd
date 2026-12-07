@@ -356,19 +356,23 @@ it.layer(layerTest)("delegated completion delivery repairs", (it) => {
         const runId = RunId.make(`run:wake-handoff-successor-${name}`);
         const deliveredTaskId = NodeId.make(`node:wake-handoff-successor-${name}-delivered`);
         const taskId = NodeId.make(`node:wake-handoff-successor-${name}-pending`);
-        yield* seedParentWithTerminalTask({
+
+        const seedInput: Types.Mutable<Parameters<typeof seedParentWithTerminalTask>[0]> = {
           threadId,
           projectId: ProjectId.make(`project:wake-handoff-successor-${name}`),
           runId,
           rootNodeId: NodeId.make(`node:wake-handoff-successor-${name}-root`),
           taskId,
           deliveryState: "pending",
-          ...(reserved ? { deliveryTaskIds: [deliveredTaskId] } : {}),
           siblingTasks: [{ id: deliveredTaskId, deliveryState: "delivered" }],
           parentRunStatus,
           completionWake: "always",
           now,
-        });
+        };
+
+        if (reserved) seedInput.deliveryTaskIds = [deliveredTaskId];
+
+        yield* seedParentWithTerminalTask(seedInput);
         yield* sink.write({
           events: [
             subagentTurnItemEvent({
@@ -635,7 +639,7 @@ it.layer(layerTest)("delegated completion delivery repairs", (it) => {
               parent = Option.getOrUndefined(parent.parent);
             }
 
-            if (typeof query === "string" && parent !== undefined) acceptReads.push(query);
+            if (Predicate.isString(query) && parent !== undefined) acceptReads.push(query);
           };
 
           return span;

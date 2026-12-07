@@ -898,11 +898,9 @@ export const make = Effect.gen(function* () {
           nonEmptyPath(patch.PATH),
         ]);
 
-        next = {
-          ...patch,
-          ...Object.fromEntries(keptValues),
-          ...(Option.isSome(path) ? { PATH: path.value } : {}),
-        };
+        next = { ...patch, ...Object.fromEntries(keptValues) };
+
+        if (Option.isSome(path)) next = { ...next, PATH: path.value };
         yield* publish(next, prepared);
       } else if (prepared || Option.isNone(yield* Ref.get(latest))) {
         yield* publish(patch, prepared);

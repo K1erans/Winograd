@@ -131,16 +131,17 @@ export function useDraftGitMenu(
       return;
     }
 
+    const actionInput = {
+      actionId: randomUUID(),
+      action: quickAction.action,
+      projectId: project.id,
+    };
+
     const result = await runAtomCommand(
       appAtomRegistry,
       vcsActionManager.runStackedAction({ environmentId, cwd }),
-      {
-        actionId: randomUUID(),
-        action: quickAction.action,
-        projectId: project.id,
-        // The server refuses if the checkout moved off the branch this menu showed.
-        ...(status?.refName ? { expectedBranch: status.refName } : {}),
-      },
+      // The server refuses if the checkout moved off the branch this menu showed.
+      status?.refName ? { ...actionInput, expectedBranch: status.refName } : actionInput,
       { reportFailure: false },
     );
 
@@ -163,6 +164,25 @@ export function useDraftGitMenu(
 
   const afterFirstMessage = m(msg("Available after the first message"));
 
+  const quickActionItem = () => {
+    const base = {
+      id: "git-quick-action",
+      title: quickAction.label,
+      icon: quickActionIcon(quickAction.kind, quickAction.action),
+      disabled: quickAction.disabled,
+    };
+
+    const onPress = () => void runQuickAction();
+
+    return quickAction.disabled
+      ? {
+          ...base,
+          subtitle: quickAction.hint ?? m(msg("This action is unavailable.")),
+          onPress,
+        }
+      : { ...base, onPress };
+  };
+
   return {
     id: "git",
     title: m(msg("Git controls")),
@@ -179,16 +199,7 @@ export function useDraftGitMenu(
               subtitle: compactStatus(status, m),
               onPress: () => {},
             },
-            {
-              id: "git-quick-action",
-              title: quickAction.label,
-              icon: quickActionIcon(quickAction.kind, quickAction.action),
-              disabled: quickAction.disabled,
-              ...(quickAction.disabled
-                ? { subtitle: quickAction.hint ?? m(msg("This action is unavailable.")) }
-                : {}),
-              onPress: () => void runQuickAction(),
-            },
+            quickActionItem(),
           ]),
       {
         id: "git-review",

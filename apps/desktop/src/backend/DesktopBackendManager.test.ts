@@ -340,13 +340,13 @@ describe("DesktopBackendManager", () => {
             if (Predicate.isTagged(command, "StandardCommand")) {
               const fd3 = command.options.additionalFds?.fd3;
 
-              if (typeof fd3 === "object" && fd3.type === "input" && fd3.stream) {
+              if (Predicate.isObjectKeyword(fd3) && fd3.type === "input" && fd3.stream) {
                 bootstrapJson = yield* fd3.stream.pipe(Stream.decodeText(), Stream.mkString);
               }
 
               const fd4 = command.options.additionalFds?.fd4;
 
-              if (typeof fd4 === "object" && fd4.type === "input" && fd4.stream) {
+              if (Predicate.isObjectKeyword(fd4) && fd4.type === "input" && fd4.stream) {
                 telemetryJson = yield* fd4.stream.pipe(Stream.decodeText(), Stream.mkString);
               }
             }

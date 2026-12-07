@@ -8,6 +8,7 @@ import {
   normalizeMarkdownLinkDestination,
   parseMarkdownFileLink,
 } from "@t3tools/shared/markdownLinks";
+import * as Match from "effect/Match";
 
 // apps/mobile's useEnrichedLinkVariants pill geometry.
 const PILL = { radius: 6, paddingHorizontal: 5, paddingVertical: 2 };
@@ -448,8 +449,12 @@ function parseMarkdownImageAt(
     if (pos < text.length && text[pos] !== ")") {
       const openQuote = text[pos]!;
 
-      const closeQuote =
-        openQuote === '"' ? '"' : openQuote === "'" ? "'" : openQuote === "(" ? ")" : null;
+      const closeQuote = Match.value(openQuote).pipe(
+        Match.when('"', () => '"'),
+        Match.when("'", () => "'"),
+        Match.when("(", () => ")"),
+        Match.orElse(() => null),
+      );
 
       if (closeQuote === null) return null;
       pos += 1;
@@ -724,12 +729,11 @@ export const markdownParts = cached((markdown: string): ReadonlyArray<MarkdownPa
         flush();
 
         for (const [slot, image] of split.images.entries()) {
-          parts.push({
-            kind: "image",
-            line: index,
-            ...(slot > 0 ? { slot } : {}),
-            image,
-          });
+          parts.push(
+            slot > 0
+              ? { kind: "image", line: index, slot, image }
+              : { kind: "image", line: index, image },
+          );
         }
 
         continue;

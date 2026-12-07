@@ -1,5 +1,6 @@
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
+import type { MessageResolver } from "../../i18n/messages.ts";
 import {
   mentionedSkills,
   mentionLinkPattern,
@@ -15,7 +16,10 @@ import {
 } from "./threadLinkChips.logic.ts";
 
 const environmentId = EnvironmentId.make("env-a");
-const resolve = (message: unknown) => String(message);
+
+// SAFETY: String(message) gives a message's plain text, which is all liveThreadLinkMarkdown reads from a resolver here; M's overloads cannot be written as one implementation signature.
+const resolve = ((message) => String(message)) as MessageResolver;
+
 const look = { color: "#009c96", fontFamily: "" };
 
 function titles(entries: Record<string, ThreadLinkTitle>) {
@@ -33,7 +37,7 @@ describe("thread link chips", () => {
       "See [old name](t3-thread://v1/t1) and <t3-thread://v1/t2>.",
       environmentId,
       titles({ t1: "Fix the build", t2: "Ship it" }),
-      resolve as never,
+      resolve,
     );
 
     expect(live).toBe("See [Fix the build](t3-thread://v1/t1) and [Ship it](t3-thread://v1/t2).");
@@ -48,7 +52,7 @@ describe("thread link chips", () => {
       "Gone: <t3-thread://v1/t9> and [docs](https://example.com).",
       environmentId,
       titles({}),
-      resolve as never,
+      resolve,
     );
 
     expect(live).not.toContain("t3-thread://");

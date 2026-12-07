@@ -57,6 +57,7 @@ test(
       ),
     );
 
+    // SAFETY: `thread start --wait --json` prints one JSON object whose `threadId` is the thread id string (the finishRun summary or the launch result in apps/server/src/cli/thread.ts), and exit code 1 (run ended) still prints it first.
     const thread = JSON.parse(stdout) as { threadId: string };
 
     const snapshot = await runPromise(

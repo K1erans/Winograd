@@ -229,15 +229,19 @@ export function NavigationBar(props: {
     ...visibleMenus.flatMap((entry) => entry.items),
   ];
 
-  const toNativeMenuItem = (item: MenuItem, id = item.id): NavigationMenuItem => ({
-    id,
-    title: item.title,
-    systemImage: item.icon,
-    ...(item.subtitle === undefined ? {} : { subtitle: item.subtitle }),
-    destructive: item.destructive === true,
-    disabled: item.disabled === true,
-    on: item.selected === true,
-  });
+  const toNativeMenuItem = (item: MenuItem, id = item.id): NavigationMenuItem => {
+    const lead = { id, title: item.title, systemImage: item.icon };
+
+    const state = {
+      destructive: item.destructive === true,
+      disabled: item.disabled === true,
+      on: item.selected === true,
+    };
+
+    return item.subtitle === undefined
+      ? { ...lead, ...state }
+      : { ...lead, subtitle: item.subtitle, ...state };
+  };
 
   const effectiveMenuItems: NavigationMenuItem[] = [
     ...(menu === undefined ? [] : menu.items.map((item) => toNativeMenuItem(item))),

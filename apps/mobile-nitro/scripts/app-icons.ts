@@ -15,7 +15,7 @@ const requireFromMobile = NodeModule.createRequire(NodePath.join(mobile, "packag
 
 // apps/mobile/src/components/ui/AppSymbol.tsx's CUSTOM_ICONS, plus the glyph names this app
 // already used for them.
-const TABLER_GLYPHS: Record<string, string> = {
+const TABLER_GLYPHS = {
   "file.diff": "IconFileDiff",
   "arrow.triangle.pull": "IconGitPullRequest",
   "arrow.triangle.merge": "IconGitMerge",
@@ -30,10 +30,7 @@ const TABLER_GLYPHS: Record<string, string> = {
 
 type SvgNode = readonly [string, Record<string, string>];
 
-function tablerIcon(component: string): {
-  readonly kind: "outline" | "filled";
-  readonly nodes: ReadonlyArray<SvgNode>;
-} {
+function tablerIcon(component: string) {
   const source = NodeFS.readFileSync(
     requireFromMobile.resolve(`@tabler/icons-react-native/${component}`),
     "utf8",
@@ -45,7 +42,10 @@ function tablerIcon(component: string): {
 
   if (match === null) throw new Error(`Could not read the nodes of ${component}`);
 
-  return { kind: match[1] as "outline" | "filled", nodes: JSON.parse(match[2]!) };
+  const kind = match[1] === "filled" ? "filled" : "outline";
+  const nodes: ReadonlyArray<SvgNode> = JSON.parse(match[2]!);
+
+  return { kind, nodes };
 }
 
 const element = ([tag, { key: _key, ...attributes }]: SvgNode) =>
@@ -137,6 +137,18 @@ const directory = NodePath.join(import.meta.dirname, "../src/ui/icons");
 NodeFS.rmSync(directory, { recursive: true, force: true });
 
 NodeFS.mkdirSync(NodePath.join(directory, "files"), { recursive: true });
+
+// A table keeps the keys it was written with (`satisfies`), so a runtime string reads it through
+// a lookup that narrows the string to one of them first.
+const lookupSource = (table: string, lookup: string, doc: string) => {
+  const guard = `is${lookup.charAt(0).toUpperCase()}${lookup.slice(1)}Name`;
+
+  return (
+    `const ${guard} = (name: string): name is keyof typeof ${table} => name in ${table};\n\n` +
+    `/** ${doc} */\n` +
+    `export const ${lookup} = (name: string) => (${guard}(name) ? ${table}[name] : undefined);\n`
+  );
+};
 
 const glyphImports: string[] = [];
 const glyphEntries: string[] = [];
@@ -245,9 +257,14 @@ NodeFS.writeFileSync(
     'import type { ImageLoader } from "nitro-ui-renderer/hybrids";\n\n' +
     androidImports.join("\n") +
     "\n\n/** Android Tabler vector fallbacks for SF Symbol names used across mobile-nitro. */\n" +
-    "export const androidSymbolIcons: Record<string, ImageLoader> = {\n" +
+    "export const androidSymbolIcons = {\n" +
     androidEntries.join("\n") +
-    "\n};\n",
+    "\n} satisfies Record<string, ImageLoader>;\n\n" +
+    lookupSource(
+      "androidSymbolIcons",
+      "androidSymbolIcon",
+      "The Android fallback for the SF Symbol `name`, if there is one.",
+    ),
 );
 
 const fileImports: string[] = [];
@@ -322,13 +339,20 @@ NodeFS.writeFileSync(
     'import type { ImageLoader } from "nitro-ui-renderer/hybrids";\n\n' +
     chipImports.join("\n") +
     "\n\n/** apps/mobile's chip glyphs and provider logos, with the asset name native chips load. */\n" +
-    "export const chipIcons: Record<string, { readonly image: ImageLoader; readonly asset: string }> = {\n" +
+    "const chipIcons = {\n" +
     chipEntries.join("\n") +
-    "\n};\n\n" +
+    "\n} satisfies Record<string, { readonly image: ImageLoader; readonly asset: string }>;\n\n" +
     "/** `fileIcons`' asset names, for native views that draw file icons themselves. */\n" +
-    "export const fileIconAssets: Record<string, string> = {\n" +
+    "const fileIconAssets = {\n" +
     fileAssetEntries.join("\n") +
-    "\n};\n",
+    "\n} satisfies Record<string, string>;\n\n" +
+    lookupSource("chipIcons", "chipIcon", "The chip icon named `name`, if there is one.") +
+    "\n" +
+    lookupSource(
+      "fileIconAssets",
+      "fileIconAsset",
+      "The asset name of the file icon for the token `name`, if there is one.",
+    ),
 );
 
 NodeFS.writeFileSync(
@@ -337,13 +361,16 @@ NodeFS.writeFileSync(
     'import type { ImageLoader } from "nitro-ui-renderer/hybrids";\n\n' +
     [...glyphImports, ...fileImports].join("\n") +
     "\n\n/** Monochrome glyphs by the SF Symbol-style names apps/mobile gives them; drawn as a tinted mask. */\n" +
-    "export const glyphIcons: Record<string, ImageLoader> = {\n" +
+    "const glyphIcons = {\n" +
     glyphEntries.join("\n") +
-    "\n};\n\n" +
+    "\n} satisfies Record<string, ImageLoader>;\n\n" +
     "/** Pierre file icons in their own colors, by `resolveMarkdownFileIcon` token. */\n" +
-    "export const fileIcons: Record<string, ImageLoader> = {\n" +
+    "export const fileIcons = {\n" +
     fileEntries.join("\n") +
-    "\n};\n",
+    "\n} satisfies Record<string, ImageLoader>;\n\n" +
+    lookupSource("glyphIcons", "glyphIcon", "The glyph named `name`, if the app draws one.") +
+    "\n" +
+    lookupSource("fileIcons", "fileIcon", "The file icon for the token `name`, if there is one."),
 );
 
 console.log(`Wrote ${glyphImports.length} glyphs and ${tokens.length} file icons to ${directory}`);

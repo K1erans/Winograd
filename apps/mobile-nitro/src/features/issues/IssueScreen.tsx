@@ -11,6 +11,7 @@ import type {
   IssueReaction,
   IssueState,
 } from "@t3tools/contracts";
+import * as Predicate from "effect/Predicate";
 import { AsyncResult } from "effect/reactivity";
 import { msg, plural, part } from "gt-i18n";
 import { createContext, useContext, useEffect, useMemo, useState } from "react";
@@ -295,10 +296,11 @@ function Bar(props: {
 
   return (
     <View
-      layout={{
-        height: props.height,
-        ...(props.width === undefined ? {} : { width: props.width }),
-      }}
+      layout={
+        props.width === undefined
+          ? { height: props.height }
+          : { height: props.height, width: props.width }
+      }
       style={{ background: theme.subtle, cornerRadius: props.radius ?? 4 }}
     />
   );
@@ -357,22 +359,21 @@ function Reactions(props: {
       reactions={props.reactions}
       canReact={props.canReact}
       onReact={async (content, reacted) =>
-        (
+        Predicate.isTagged(
           await runAtomCommand(
             appAtomRegistry,
             issues.react,
             {
               ...target,
-              input: {
-                ...target.input,
-                ...(props.subjectId === undefined ? {} : { subjectId: props.subjectId }),
-                content,
-                reacted,
-              },
+              input:
+                props.subjectId === undefined
+                  ? { ...target.input, content, reacted }
+                  : { ...target.input, subjectId: props.subjectId, content, reacted },
             },
             { reportFailure: false },
-          )
-        )._tag === "Success"
+          ),
+          "Success",
+        )
       }
     />
   );
@@ -445,6 +446,23 @@ function LinkedPullRequests(props: Rows["linkedPullRequests"]) {
       {props.detail.linkedPullRequests.map((link) => {
         const status = pullRequestStatus(link);
 
+        const pullRequestRoute = params.host
+          ? {
+              environmentId: params.environmentId,
+              projectId: params.projectId,
+              host: params.host,
+              repository: link.repository,
+              number: link.number,
+              title: `#${link.number}`,
+            }
+          : {
+              environmentId: params.environmentId,
+              projectId: params.projectId,
+              repository: link.repository,
+              number: link.number,
+              title: `#${link.number}`,
+            };
+
         return (
           <LinkCard
             key={`${link.repository}#${link.number}`}
@@ -453,16 +471,7 @@ function LinkedPullRequests(props: Rows["linkedPullRequests"]) {
             title={link.title}
             subtitle={`${link.repository}#${link.number}${link.closesIssue ? ` · ${m(msg({ context: "the pull request closes this issue" })`closes`)}` : ""}`}
             onPress={() =>
-              sameHost
-                ? navigation.push("PullRequest", {
-                    environmentId: params.environmentId,
-                    projectId: params.projectId,
-                    ...(params.host ? { host: params.host } : {}),
-                    repository: link.repository,
-                    number: link.number,
-                    title: `#${link.number}`,
-                  })
-                : openUrl(link.url)
+              sameHost ? navigation.push("PullRequest", pullRequestRoute) : openUrl(link.url)
             }
           />
         );
@@ -766,6 +775,7 @@ function IssueDetailsInspectorPane(props: {
 }
 
 export function IssueScreen() {
+  // SAFETY: IssueScreen is only registered for the Issue route, so its params are the DetailRoutes["Issue"] payload.
   const route = useRoute().params as DetailRoutes["Issue"];
   const params = useMemo(() => issueIdentity(route), [route]);
 
@@ -783,7 +793,11 @@ function IssueRoute(props: { readonly params: IssueParams }) {
   const detailAtom = issues.detail(target);
   const detailResult = useAtomValue(detailAtom);
   const detail = AsyncResult.getOrElse(detailResult, () => null);
-  const detailError = detailResult._tag === "Failure" ? formatQueryError(detailResult.cause) : null;
+
+  const detailError = Predicate.isTagged(detailResult, "Failure")
+    ? formatQueryError(detailResult.cause)
+    : null;
+
   const access = useIssueAccess(params, detail);
   const [pager] = useState(() => createIssueCommentPager(detailAtom));
   const { comments, nextCursor, loadingOlder, canLoadOlder } = useAtomValue(pager.view);

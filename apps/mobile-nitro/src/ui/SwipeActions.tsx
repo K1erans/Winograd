@@ -1,3 +1,4 @@
+import * as Predicate from "effect/Predicate";
 import { type SwipeAction, SwipeActionsView } from "app-t3uikit";
 import { type ReactNode, useCallback, useLayoutEffect, useRef } from "react";
 import { registerView, type SharedViewProps, viewPropsSetters } from "nitro-ui-renderer";
@@ -107,7 +108,7 @@ export function SwipeActions(
   },
 ) {
   const theme = useTheme();
-  const lazy = typeof props.actions === "function";
+  const lazy = Predicate.isFunction(props.actions);
   const stateRef = useRef({ onAction: props.onAction, actions: props.actions, theme });
   useLayoutEffect(() => {
     stateRef.current = { onAction: props.onAction, actions: props.actions, theme };
@@ -132,7 +133,7 @@ export function SwipeActions(
         view.setActionProvider(() => {
           const { actions, theme: currentTheme } = stateRef.current;
 
-          return toNativeActions(typeof actions === "function" ? actions() : actions, currentTheme);
+          return toNativeActions(Predicate.isFunction(actions) ? actions() : actions, currentTheme);
         });
       }
 
@@ -150,7 +151,7 @@ export function SwipeActions(
       {...(props.style === undefined ? {} : { style: props.style })}
       {...(lazy
         ? { hasActions: props.hasActions ?? true }
-        : { actions: toNativeActions(props.actions as ReadonlyArray<SwipeActionSpec>, theme) })}
+        : { actions: toNativeActions(props.actions, theme) })}
       compact={props.compact ?? false}
       actionsBackground={props.background}
       labelColor={theme.muted}

@@ -88,6 +88,7 @@ describe("pull request review drafts", () => {
 
       thisTab.usePullRequestReviewStore.getState().setCommentBody("review-a", "Comment A");
 
+      // SAFETY: the persist middleware stores a JSON object of the form { state, version }.
       const saved = JSON.parse(String(sharedStorage.getItem(storageKey))) as {
         state: unknown;
       };

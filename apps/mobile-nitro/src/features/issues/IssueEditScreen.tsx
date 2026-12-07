@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import * as Predicate from "effect/Predicate";
 import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { useRef, useState } from "react";
@@ -27,11 +28,16 @@ export function IssueEditScreen() {
   const theme = useTheme();
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  // SAFETY: IssueEditScreen is only registered for the IssueEdit route, so its params are the DetailRoutes["IssueEdit"] payload.
   const params = useRoute().params as DetailRoutes["IssueEdit"];
   const target = issueTarget(params);
   const detailResult = useAtomValue(issues.detail(target));
   const detail = AsyncResult.getOrElse(detailResult, () => null);
-  const detailError = detailResult._tag === "Failure" ? formatQueryError(detailResult.cause) : null;
+
+  const detailError = Predicate.isTagged(detailResult, "Failure")
+    ? formatQueryError(detailResult.cause)
+    : null;
+
   const access = useIssueAccess(params, detail);
   const isTitle = params.field === "title";
   const original = detail ? (isTitle ? detail.title : detail.body) : null;

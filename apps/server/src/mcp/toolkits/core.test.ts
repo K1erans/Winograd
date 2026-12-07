@@ -252,10 +252,7 @@ it.effect("returns an HTML render reference that Codex and Claude tool rows both
       server
         .callTool({
           name,
-          arguments: {
-            html,
-            ...(name === "html_render" ? { title: "Revenue", height: 240 } : {}),
-          },
+          arguments: name === "html_render" ? { html, title: "Revenue", height: 240 } : { html },
         })
         .pipe(
           Effect.provideService(McpInvocationContext.McpInvocationContext, caller),

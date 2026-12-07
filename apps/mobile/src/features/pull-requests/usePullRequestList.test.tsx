@@ -13,6 +13,7 @@ type ListOverride = (
   input: PullRequestListInput,
 ) => Partial<PullRequestListResult> | Promise<Partial<PullRequestListResult>>;
 
+// SAFETY: `onList` starts unset; tests that need a page override assign a ListOverride, so the assertion only widens null to the override type.
 const mocks = vi.hoisted(() => ({ failPage: false, onList: null as ListOverride | null }));
 
 vi.mock("../../connection/catalog", async () => {

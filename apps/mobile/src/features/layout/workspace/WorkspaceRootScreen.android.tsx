@@ -56,6 +56,8 @@ function WorkspaceRoot() {
 
   // Each pane gets values for its own tab, so switching tabs leaves every pane's context alone
   // and hidden panes do not re-render.
+  // Only the listed tabs have a pane. Nothing selects the unlisted workflows tab here, so each
+  // `panes[tab]!` below reads a listed tab's pane.
   const panes = useMemo(() => {
     const paneFor = (paneTab: WorkspaceTab) => {
       const bottomClearance = layout.usesSplitView
@@ -78,10 +80,7 @@ function WorkspaceRoot() {
       };
     };
 
-    return Object.fromEntries(TABS.map((paneTab) => [paneTab, paneFor(paneTab)])) as Record<
-      WorkspaceTab,
-      ReturnType<typeof paneFor>
-    >;
+    return Object.fromEntries(TABS.map((paneTab) => [paneTab, paneFor(paneTab)]));
   }, [controls, layout.usesSplitView, floatingTabsEnabled, insets, fabClearance, fabSize]);
 
   const selectTab = useSelectWorkspaceTab();
@@ -137,13 +136,13 @@ function WorkspaceRoot() {
     );
 
   return (
-    <WorkspaceTabsContext value={panes[tab].context}>
+    <WorkspaceTabsContext value={panes[tab]!.context}>
       <View className={layout.usesSplitView ? "flex-1 bg-screen" : "flex-1 bg-header"}>
         {!layout.usesSplitView ? (
           <NativeStackScreenOptions options={{ headerShown: false }} />
         ) : null}
         {enabled.length === 0 ? (
-          <SafeAreaInsetsContext value={panes[tab].insets}>
+          <SafeAreaInsetsContext value={panes[tab]!.insets}>
             {layout.usesSplitView ? <View className="flex-1 bg-screen" /> : <WorkspaceNoTabs />}
           </SafeAreaInsetsContext>
         ) : (
@@ -152,8 +151,8 @@ function WorkspaceRoot() {
               tabs={TABS}
               selected={tab}
               renderTab={(tab) => (
-                <WorkspaceTabsContext value={panes[tab].context}>
-                  <SafeAreaInsetsContext value={panes[tab].insets}>
+                <WorkspaceTabsContext value={panes[tab]!.context}>
+                  <SafeAreaInsetsContext value={panes[tab]!.insets}>
                     {renderPane(tab)}
                   </SafeAreaInsetsContext>
                 </WorkspaceTabsContext>

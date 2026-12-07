@@ -49,10 +49,12 @@ export interface SerializedWorkerError {
   readonly cause?: SerializedWorkerError;
 }
 
-function serializeBlockedMcpServers(value: unknown): ReadonlyArray<string> | undefined {
-  if (!Array.isArray(value)) return undefined;
+function serializeBlockedMcpServers(
+  servers: ReadonlyArray<unknown> | undefined,
+): ReadonlyArray<string> | undefined {
+  if (servers === undefined) return undefined;
 
-  const names = value.flatMap((server: unknown) => {
+  const names = servers.flatMap((server) => {
     const name = safeDecodeField(decodeErrorName, server)?.name;
 
     return name === undefined ? [] : [name];
@@ -223,7 +225,10 @@ const decodeErrorStack = Schema.decodeUnknownOption(Schema.Struct({ stack: Schem
 const decodeErrorCode = Schema.decodeUnknownOption(Schema.Struct({ code: Schema.String }));
 const decodeErrorStatus = Schema.decodeUnknownOption(Schema.Struct({ status: Schema.Number }));
 const decodeErrorCause = Schema.decodeUnknownOption(Schema.Struct({ cause: Schema.Unknown }));
-const decodeErrorServers = Schema.decodeUnknownOption(Schema.Struct({ servers: Schema.Unknown }));
+
+const decodeErrorServers = Schema.decodeUnknownOption(
+  Schema.Struct({ servers: Schema.Array(Schema.Unknown) }),
+);
 
 function safeDecodeField<A>(
   decode: (cause: unknown) => Option.Option<A>,

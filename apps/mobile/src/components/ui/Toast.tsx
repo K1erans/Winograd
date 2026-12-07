@@ -1,3 +1,4 @@
+import { Match } from "effect";
 import { useGT } from "gt-react-native";
 import { cn } from "../../lib/cn";
 import { MOBILE_MOTION, MOBILE_CORNER_RADIUS } from "../../lib/designTokens";
@@ -121,13 +122,11 @@ function ToastContent(props: ToastProps & { readonly glassReady?: boolean }) {
                   : "checkmark.circle"
               }
               size={20}
-              tintColorClassName={
-                props.tone === "danger"
-                  ? "accent-danger-foreground"
-                  : props.tone === "warning"
-                    ? "accent-warning-foreground"
-                    : "accent-icon"
-              }
+              tintColorClassName={Match.value(props.tone).pipe(
+                Match.when("danger", () => "accent-danger-foreground"),
+                Match.when("warning", () => "accent-warning-foreground"),
+                Match.orElse(() => "accent-icon"),
+              )}
             />
           )}
           <View className="min-w-0 flex-1" accessibilityLiveRegion="polite">

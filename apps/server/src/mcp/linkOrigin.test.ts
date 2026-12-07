@@ -406,6 +406,7 @@ it.layer(Layer.provideMerge(layerTools, layerOrchestration))("work a link starts
       // The link may change what it started.
       const renamed = yield* rename(laptop, ownLaunch);
       assert.equal(renamed.isError, false);
+      // SAFETY: a successful t3_thread_update returns ThreadMetadataMcpUpdateResult, whose `title` is a string.
       assert.equal((renamed.structuredContent as { title: string }).title, "Renamed by laptop");
       assert.equal((yield* projections.getThreadShell(ownLaunch))?.title, "Renamed by laptop");
       // Not the user's own thread, nor another link's.

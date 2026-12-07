@@ -1384,10 +1384,7 @@ interface FeedRunGroup {
 }
 
 /** Groups each run's output under the run it folds with. Also returns the last prompt's runless key. */
-function groupFeedEntriesByRun(feed: ReadonlyArray<ThreadFeedEntry>): {
-  groupsByRunId: Map<RunId, FeedRunGroup>;
-  runlessKey: RunId | null;
-} {
+function groupFeedEntriesByRun(feed: ReadonlyArray<ThreadFeedEntry>) {
   const promptIndexByRunId = new Map<RunId, number>();
 
   for (const [index, entry] of feed.entries()) {

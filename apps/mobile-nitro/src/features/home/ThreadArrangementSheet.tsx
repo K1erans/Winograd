@@ -578,6 +578,7 @@ export function ThreadArrangementSheet() {
                           if (id === "up") void moveThread(thread, "up");
                           else if (id === "down") void moveThread(thread, "down");
                           else if (id.startsWith("section:")) {
+                            // SAFETY: the only `section:` menu ids are built above from the "pinned", "active" and "settled" loop values, so the suffix is one of those three.
                             const targetSection = id.slice("section:".length) as
                               | "pinned"
                               | "active"

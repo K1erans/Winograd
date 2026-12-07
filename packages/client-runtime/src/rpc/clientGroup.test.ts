@@ -30,7 +30,7 @@ const decodeThread = Schema.decodeUnknownSync(threadCodec);
 const wireThread = (thread: Partial<OrchestrationV2ThreadShell>) =>
   structuredClone(encodeThread({ ...v2ThreadShell, ...thread }));
 
-function decodeThreadUpdated(thread: unknown) {
+function decodeThreadUpdated(thread: Schema.Json) {
   const [item] = decodeChunk([{ kind: "thread.updated", sequence: 1, location: "active", thread }]);
 
   return Predicate.hasProperty(item, "thread") ? item.thread : undefined;

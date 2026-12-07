@@ -313,10 +313,7 @@ function projectMonogramColor(title: string): ProjectIconColor {
   return ProjectIconColor.literals[index] ?? "blue";
 }
 
-export function projectChipColors(
-  title: string,
-  color?: ProjectIconColor,
-): { background: string; foreground: string } {
+export function projectChipColors(title: string, color?: ProjectIconColor) {
   const foreground = PROJECT_ICON_COLORS[color ?? projectMonogramColor(title)];
 
   return { background: `${foreground}26`, foreground };

@@ -1,5 +1,6 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { ScopedThreadRef } from "@t3tools/contracts";
+import { Predicate } from "effect";
 import { useSyncExternalStore } from "react";
 
 import { createMemoryStorage } from "./lib/storage";
@@ -23,9 +24,9 @@ function browserStorage(): Storage | null {
   try {
     const storage = window.localStorage;
 
-    return typeof storage?.getItem === "function" &&
-      typeof storage?.setItem === "function" &&
-      typeof storage?.removeItem === "function"
+    return Predicate.isFunction(storage?.getItem) &&
+      Predicate.isFunction(storage?.setItem) &&
+      Predicate.isFunction(storage?.removeItem)
       ? storage
       : null;
   } catch {
@@ -97,7 +98,7 @@ function subscribeKey(key: string | null, listener: () => void): () => void {
   };
 }
 
-if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+if (typeof window !== "undefined" && Predicate.isFunction(window.addEventListener)) {
   const handleStorage = (event: StorageEvent) => {
     if (event.key === null) {
       memoryOverrides.clear();

@@ -5,6 +5,9 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import type { AuthClientPresentationMetadata, EnvironmentId } from "@t3tools/contracts";
+import * as Match from "effect/Match";
+import * as Predicate from "effect/Predicate";
+import type * as Types from "effect/Types";
 import { msg } from "gt-i18n";
 import { Platform } from "nitro-ui-core";
 
@@ -25,23 +28,37 @@ function nitroClientMetadata(): AuthClientPresentationMetadata {
   const osMajorVersion = Number.parseInt(build.systemVersion.split(".")[0] ?? "", 10);
   const deviceModel = build.deviceName.trim();
 
-  return {
+  const os = Match.value(Platform.OS).pipe(
+    Match.when("ios", () => "iOS" as const),
+    Match.when("android", () => "Android" as const),
+    Match.orElse(() => undefined),
+  );
+
+  const metadata: Types.Mutable<AuthClientPresentationMetadata> = {
     // oxlint-disable-next-line t3code/no-untranslated-copy -- product name
     label: "T3 Code Mobile",
     deviceType: "mobile",
-    ...(Platform.OS === "ios"
-      ? { os: "iOS" as const }
-      : Platform.OS === "android"
-        ? { os: "Android" as const }
-        : {}),
-    ...(Number.isFinite(osMajorVersion) && osMajorVersion > 0 ? { osMajorVersion } : {}),
-    ...(deviceModel ? { deviceModel } : {}),
     surface: "mobile",
-    ...(build.version ? { appVersion: build.version } : {}),
   };
+
+  if (os !== undefined) metadata.os = os;
+
+  if (Number.isFinite(osMajorVersion) && osMajorVersion > 0)
+    metadata.osMajorVersion = osMajorVersion;
+
+  if (deviceModel) metadata.deviceModel = deviceModel;
+
+  if (build.version) metadata.appVersion = build.version;
+
+  return metadata;
 }
 
-function errorText(error: unknown, fallback: string): string {
+function errorText(
+  failure: Parameters<typeof squashAtomCommandFailure>[0],
+  fallback: string,
+): string {
+  const error = squashAtomCommandFailure(failure);
+
   return error instanceof Error ? (errorDisplayMessage(error, mNow) ?? error.message) : fallback;
 }
 
@@ -73,13 +90,10 @@ export async function startTriage(environmentId: EnvironmentId): Promise<void> {
     { reportFailure: false },
   );
 
-  if (scratch._tag === "Failure") {
+  if (Predicate.isTagged(scratch, "Failure")) {
     if (!isAtomCommandInterrupted(scratch)) {
       showTriageFailure(
-        errorText(
-          squashAtomCommandFailure(scratch),
-          mNow(msg("This machine cannot start threads without a project.")),
-        ),
+        errorText(scratch, mNow(msg("This machine cannot start threads without a project."))),
       );
     }
 
@@ -93,14 +107,9 @@ export async function startTriage(environmentId: EnvironmentId): Promise<void> {
     { reportFailure: false },
   );
 
-  if (prepared._tag === "Failure") {
+  if (Predicate.isTagged(prepared, "Failure")) {
     if (!isAtomCommandInterrupted(prepared)) {
-      showTriageFailure(
-        errorText(
-          squashAtomCommandFailure(prepared),
-          mNow(msg("The server could not prepare it.")),
-        ),
-      );
+      showTriageFailure(errorText(prepared, mNow(msg("The server could not prepare it."))));
     }
 
     return;

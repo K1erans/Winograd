@@ -598,6 +598,9 @@ function registrySpanNames<A, E, R>(effect: Effect.Effect<A, E, R>) {
   return effect.pipe(Effect.withTracer(tracer), Effect.as(names));
 }
 
+// SAFETY: the registry reads only directEndpoints from the server config, which each caller fills in.
+const configFixture = <Fields extends object>(fields: Fields) => fields as Fields & ServerConfig;
+
 function awaitConnectionState(
   registry: EnvironmentRegistry.EnvironmentRegistry["Service"],
   environmentId: EnvironmentId,
@@ -1174,9 +1177,9 @@ describe("EnvironmentRegistry", () => {
             Effect.as({
               version: 1,
               type: "snapshot",
-              config: {
+              config: configFixture({
                 directEndpoints: [{ kind: "lan", httpBaseUrl: "http://192.168.1.10:3773/" }],
-              } as unknown as ServerConfig,
+              }),
             } satisfies ServerConfigStreamEvent),
           ),
         ),

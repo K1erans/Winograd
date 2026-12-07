@@ -330,6 +330,7 @@ export function useThreadRunningTerminalIds(input: {
     },
   );
 
+  // SAFETY: A non-empty encoded value is always JSON.stringify of the id array from selectRunningSubprocessTerminalIds in the selector above.
   return encoded === ""
     ? EMPTY_RUNNING_TERMINAL_IDS
     : (JSON.parse(encoded) as ReadonlyArray<string>);

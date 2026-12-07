@@ -91,6 +91,7 @@ export function previewStreamDocument(
 
 export function previewStreamMessage(data: string): PreviewStreamMessage | null {
   try {
+    // SAFETY: the WebView only loads previewStreamDocument's own viewer script, which posts nothing but the PreviewStreamMessage shapes declared above; text that is not JSON throws here and yields null.
     return JSON.parse(data) as PreviewStreamMessage;
   } catch {
     return null;

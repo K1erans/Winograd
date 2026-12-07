@@ -3,10 +3,13 @@ import { expect, it, vi } from "vite-plus/test";
 
 vi.mock(import("../state/session"), () => ({ useEnvironmentScope: () => true }));
 
+// SAFETY: the hook under test only reads `data` from the query result, and the double provides it.
 vi.mock(import("../state/query"), () => ({
   useEnvironmentQuery: () => ({ data: undefined }) as never,
 }));
 
+// SAFETY: the hook under test only calls `projectEnvironment.fileMetadata` with `{ input: { path } }`,
+// which the double accepts.
 vi.mock(import("../state/projects"), () => ({
   projectEnvironment: {
     fileMetadata: ({ input }: { input: { path: string } }) => input.path,

@@ -15,20 +15,26 @@ import {
 const ENV_A = EnvironmentId.make("env-a");
 const ENV_B = EnvironmentId.make("env-b");
 
+// SAFETY: each fixture carries only the session fields the permissions atom reads: authenticated and scopes.
+const sessionFixture = <Fields>(fields: Fields): AuthSessionState => fields as AuthSessionState;
+
+// SAFETY: each fixture carries only the config fields the permissions atom reads: settings and capabilities.
+const serverConfigFixture = <Fields>(fields: Fields): ServerConfig => fields as ServerConfig;
+
 function sessionState(scopes: ReadonlyArray<string>): AuthSessionState {
-  return {
+  return sessionFixture({
     authenticated: true,
     sessionId: "session-1",
     role: "client",
     scopes: [...scopes],
-  } as unknown as AuthSessionState;
+  });
 }
 
 function serverConfig(options: {
   readonly guestSharingEnabled?: boolean;
   readonly linkedEnvironmentsEnabled?: boolean;
 }): ServerConfig {
-  return {
+  return serverConfigFixture({
     environment: {
       capabilities: {
         peerLinks: true,
@@ -38,7 +44,7 @@ function serverConfig(options: {
       guestSharingEnabled: options.guestSharingEnabled ?? false,
       linkedEnvironmentsEnabled: options.linkedEnvironmentsEnabled ?? false,
     },
-  } as unknown as ServerConfig;
+  });
 }
 
 describe("createThreadRowPermissionsAtom", () => {

@@ -19,6 +19,7 @@ import * as Exit from "effect/Exit";
 import { codexAuthCallbackPage, codexAuthReturnUrl } from "./CodexAuthCallbackPage.ts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as ProviderAuthFlow from "@t3tools/provider-core/server/providerAuthFlow";
@@ -421,7 +422,7 @@ export const createCodexChatGptAuth = Effect.fn("makeCodexChatGptAuth")(function
     const ok = httpResponse.status >= 200 && httpResponse.status < 300;
     const parsedBody = yield* httpResponse.json.pipe(Effect.result);
 
-    if (parsedBody._tag === "Failure") {
+    if (Result.isFailure(parsedBody)) {
       if (isTransientHttpStatus(httpResponse.status))
         return yield* new TransientExchangeError({
           detail: "ChatGPT sign-in is temporarily unavailable. Try again.",
@@ -717,7 +718,7 @@ export const createCodexChatGptAuth = Effect.fn("makeCodexChatGptAuth")(function
       ).pipe(
         Effect.catch((error) =>
           Effect.gen(function* () {
-            if (error._tag === "CodexChatGptTransientExchangeError") {
+            if (Predicate.isTagged(error, "CodexChatGptTransientExchangeError")) {
               return yield* failure("exchange", error.detail);
             }
 

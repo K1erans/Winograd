@@ -26,6 +26,7 @@ import { useMessages } from "./i18n/messages.ts";
 import { createSheetSplitNavigator } from "./navigation/createSheetSplitNavigator.tsx";
 import { detailScreens } from "./navigation/detailScreens.tsx";
 import {
+  isNavigationTab,
   NAVIGATION_TAB_LABELS,
   type NavigationTab,
   visibleNavigationTabs,
@@ -227,9 +228,9 @@ function TabsScreen() {
   const m = useMessages();
   const visibleTabsKey = useAtomValue(visibleTabsKeyAtom);
 
-  const visibleTabs = (
-    visibleTabsKey ? visibleTabsKey.split(",") : []
-  ) as ReadonlyArray<NavigationTab>;
+  const visibleTabs: ReadonlyArray<NavigationTab> = visibleTabsKey
+    ? visibleTabsKey.split(",").filter(isNavigationTab)
+    : [];
 
   const [initialTabsKey] = useState(visibleTabsKey);
   const tabsReordered = visibleTabsKey !== initialTabsKey;
@@ -246,9 +247,9 @@ function TabsScreen() {
 
   // The compose button floats beside the native tab bar (T3UIKit), like apps/mobile's.
   useEffect(() => {
-    const activeTabs = (
-      visibleTabsKey ? visibleTabsKey.split(",") : []
-    ) as ReadonlyArray<NavigationTab>;
+    const activeTabs: ReadonlyArray<NavigationTab> = visibleTabsKey
+      ? visibleTabsKey.split(",").filter(isNavigationTab)
+      : [];
 
     // Selected-state symbols per tab, in active tab order: Chats fills its bubble like apps/mobile.
     const selectedSymbols = activeTabs.map((tab) => (tab === "threads" ? "text.bubble.fill" : ""));

@@ -107,9 +107,7 @@ function layerPairingHttp(
               _tag: "EnvironmentAuthInvalidError",
               code: "auth_invalid",
               reason: "invalid_credential",
-              ...(options.failExchangeDpopReason !== undefined
-                ? { dpopFailureReason: options.failExchangeDpopReason }
-                : {}),
+              dpopFailureReason: options.failExchangeDpopReason,
               traceId: "trace-pairing-test",
             },
             { status: 401 },

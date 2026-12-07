@@ -61,7 +61,7 @@ import {
   probeAcpRegistryConfiguration,
   setAcpRegistryProvider,
 } from "./probe.ts";
-import { makeAcpRegistrySessionPages } from "./sessionPages.ts";
+import * as AcpRegistrySessionPages from "./sessionPages.ts";
 import * as AcpRegistrySupport from "./AcpRegistrySupport.ts";
 import * as AcpRegistryRuntimeCoordinator from "./AcpRegistryRuntimeCoordinator.ts";
 import * as AcpRegistryAuth from "./auth.ts";
@@ -1349,7 +1349,11 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
       ),
     );
 
-    const sessionPages = yield* makeAcpRegistrySessionPages.pipe(
+    // A local build: every driver instance keeps its own session list continuations.
+    const sessionPages = yield* Effect.service(
+      AcpRegistrySessionPages.AcpRegistrySessionPages,
+    ).pipe(
+      Effect.provide(AcpRegistrySessionPages.layer, { local: true }),
       Effect.provideService(SecureRandom.SecureRandom, random),
     );
 

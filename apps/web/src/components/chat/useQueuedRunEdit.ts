@@ -517,7 +517,7 @@ export function useQueuedRunEdit(input: {
     const draftBeforeCancel = useComposerDraftStore.getState().getComposerDraft(draftTarget);
     const result = await cancelQueuedRun({ environmentId, input: { threadId, runId } });
 
-    if (result._tag !== "Success") {
+    if (!Predicate.isTagged(result, "Success")) {
       move.unstash();
       finishRemoval(false);
       toastManager.add({

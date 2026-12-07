@@ -9,7 +9,16 @@ import { T3_HOME } from "../e2e.config.ts";
 import { createState, rpcClient, runPromise, test, WEB } from "./t3.ts";
 
 const PLAN = "Release plan\n============\n\nSummary\n-------\n\nRun a smoke check.";
-const SettingsJson = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown));
+
+const SettingsJson = Schema.fromJsonString(
+  Schema.StructWithRest(
+    Schema.Struct({
+      providerInstances: Schema.optionalKey(Schema.Record(Schema.String, Schema.Json)),
+    }),
+    [Schema.Record(Schema.String, Schema.Json)],
+  ),
+);
+
 const decodeSettings = Schema.decodeEffect(SettingsJson);
 const encodeSettings = Schema.encodeEffect(SettingsJson);
 
@@ -59,7 +68,7 @@ test("A proposed plan omits its underlined Summary heading", WEB, async ({ t3, a
       };
 
       const providerInstances = {
-        ...(settings.providerInstances as object),
+        ...settings.providerInstances,
         "plan-agent": planAgent,
       };
 
@@ -108,6 +117,7 @@ test("A proposed plan omits its underlined Summary heading", WEB, async ({ t3, a
       ]),
     );
 
+    // SAFETY: `thread start --wait --json` prints one JSON object whose `threadId` is the thread id string (the finishRun summary or the launch result in apps/server/src/cli/thread.ts).
     const { threadId } = JSON.parse(started.stdout) as { threadId: string };
     await t3.open({ threadId });
     await screen.getByText("Run a smoke check.", { exact: true }).waitFor();

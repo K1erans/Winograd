@@ -1,6 +1,7 @@
 import { T, useGT, useMessages, Var } from "gt-react";
 import type { SideThreadOpenIntent } from "@t3tools/client-runtime/side-thread";
 import type { ThreadRunSummary } from "@t3tools/client-runtime/state/models";
+import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
 import {
   historyGapSeamsByRow,
   threadErrorText,
@@ -263,7 +264,7 @@ export interface MessagesTimelineHistoryControls {
   readonly error: string | null;
   readonly onLoadEarlier: (throughEntryId?: string) => void;
   readonly gaps?: ReadonlyArray<ThreadHistoryGapSeam>;
-  readonly onLoadGap?: (seamItemId: string) => Promise<unknown>;
+  readonly onLoadGap?: (seamItemId: string) => Promise<AtomCommandResult<unknown, unknown>>;
 }
 
 interface MessagesTimelineProps {
@@ -1740,7 +1741,11 @@ function TimelineHistoryControl(props: MessagesTimelineHistoryControls) {
   );
 }
 
-function TimelineHistoryGap({ onLoad }: { onLoad: () => Promise<unknown> }) {
+function TimelineHistoryGap({
+  onLoad,
+}: {
+  onLoad: () => Promise<AtomCommandResult<unknown, unknown>>;
+}) {
   const gt = useGT();
   const [loading, setLoading] = useState(false);
 

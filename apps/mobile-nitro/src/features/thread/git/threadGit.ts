@@ -16,6 +16,7 @@ import {
   AuthSourceControlWriteScope,
   type EnvironmentId,
   type GitRunStackedActionResult,
+  type ProjectId,
   type ScopedThreadRef,
   type VcsStatusResult,
 } from "@t3tools/contracts";
@@ -25,6 +26,8 @@ import {
   sanitizeFeatureBranchName,
 } from "@t3tools/shared/git";
 import { Atom, AsyncResult } from "effect/reactivity";
+import * as Match from "effect/Match";
+import type * as Types from "effect/Types";
 import { msg, select } from "gt-i18n";
 import type { StackNavigationProp } from "nitro-ui-navigation";
 
@@ -380,22 +383,29 @@ export function runThreadGitAction(
     "run_change_request",
     m(msg("Running source control action")),
     async () => {
+      const actionInput: Types.Mutable<RunVcsStackedActionInput> = {
+        actionId: randomUUID(),
+        action: input.action,
+        threadId: target.threadId,
+      };
+
+      if (input.commitMessage) actionInput.commitMessage = input.commitMessage;
+
+      if (input.featureBranch) actionInput.featureBranch = input.featureBranch;
+
+      if (input.expectedBranch !== undefined) actionInput.expectedBranch = input.expectedBranch;
+
+      if (input.filePaths?.length) actionInput.filePaths = [...input.filePaths];
+
+      if (input.onProgress) actionInput.onProgress = input.onProgress;
+
       const result = await runAtomCommand(
         appAtomRegistry,
         vcsActionManager.runStackedAction({
           environmentId: target.environmentId,
           cwd: target.cwd,
         }),
-        {
-          actionId: randomUUID(),
-          action: input.action,
-          ...(input.commitMessage ? { commitMessage: input.commitMessage } : {}),
-          ...(input.featureBranch ? { featureBranch: input.featureBranch } : {}),
-          ...(input.expectedBranch !== undefined ? { expectedBranch: input.expectedBranch } : {}),
-          ...(input.filePaths?.length ? { filePaths: [...input.filePaths] } : {}),
-          threadId: target.threadId,
-          ...(input.onProgress ? { onProgress: input.onProgress } : {}),
-        },
+        actionInput,
         { reportFailure: false },
       );
 
@@ -451,6 +461,7 @@ async function readLocalBranches(target: ThreadGitTarget) {
 export function returnToThread(navigation: Navigation, target: ScopedThreadRef) {
   const state = navigation.getState();
 
+  // SAFETY: the assertion sits behind the `route.name === "Thread"` check, and a Thread route carries DetailRoutes["Thread"] params (or none).
   const index = state.routes.findLastIndex(
     (route) =>
       route.name === "Thread" &&
@@ -467,7 +478,11 @@ export type TermKind = "pr" | "mr" | "cr";
 export function termKind(status: VcsStatusResult | null): TermKind {
   const { singular } = changeRequestTerminologyFor(status);
 
-  return singular === "merge request" ? "mr" : singular === "change request" ? "cr" : "pr";
+  return Match.value(singular).pipe(
+    Match.when("merge request", () => "mr" as const),
+    Match.when("change request", () => "cr" as const),
+    Match.orElse(() => "pr" as const),
+  );
 }
 
 /** Opens a change request in its PR screen when a project here reads it, else in Safari. */
@@ -478,13 +493,14 @@ export function openThreadPullRequest(
 ) {
   const projects = appAtomRegistry.get(environmentProjects.projectsAtom);
 
+  // SAFETY: target.projectId is always a project id read from a thread shell, a project or a route's projectId; ProjectId is a type-only brand over that string.
   const link = resolveChangeRequestLinkTarget({
     url,
     projects,
     configLoaded: (environmentId) =>
       appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId)) !== null,
     environmentId: target.environmentId,
-    projectId: target.projectId as never,
+    projectId: target.projectId as ProjectId,
     lendHostProject: true,
   });
 
@@ -494,14 +510,16 @@ export function openThreadPullRequest(
     return;
   }
 
-  navigation.push("PullRequest", {
+  const params: Types.Mutable<DetailRoutes["PullRequest"]> = {
     environmentId: target.environmentId,
     projectId: link.project.id,
     repository: link.repository,
     number: link.number,
     title: `#${link.number}`,
-    ...(link.host === undefined ? {} : { host: link.host }),
-  });
+  };
+
+  if (link.host !== undefined) params.host = link.host;
+  navigation.push("PullRequest", params);
 }
 
 export function openExistingPullRequest(
@@ -589,11 +607,11 @@ export async function continueDefaultBranchAction(
   returnToThread(navigation, git.target);
 
   if (!featureBranch) {
-    await runThreadGitAction(
-      git.target,
-      { action, ...(expectedBranch !== undefined ? { expectedBranch } : {}) },
-      navigation,
-    );
+    const input: Types.Mutable<GitActionRequestInput> = { action };
+
+    if (expectedBranch !== undefined) input.expectedBranch = expectedBranch;
+
+    await runThreadGitAction(git.target, input, navigation);
 
     return;
   }

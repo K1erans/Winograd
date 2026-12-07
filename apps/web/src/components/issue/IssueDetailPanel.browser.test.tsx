@@ -57,12 +57,15 @@ const detail = await vi.hoisted(async (): Promise<IssueDetail> => {
   };
 });
 
+/** What the page passes to an issue command: the environment and the command's own input. */
+type IssueCommandRun = { readonly environmentId: EnvironmentId; readonly input: object };
+
 const state = vi.hoisted(() => ({
   openLink: vi.fn(async () => {}),
-  comment: vi.fn(async (_value: unknown): Promise<AsyncResult.AsyncResult<void, string>> =>
+  comment: vi.fn(async (_value: IssueCommandRun): Promise<AsyncResult.AsyncResult<void, string>> =>
     AsyncResult.success(undefined),
   ),
-  update: vi.fn(async (_value: unknown): Promise<AsyncResult.AsyncResult<void, string>> =>
+  update: vi.fn(async (_value: IssueCommandRun): Promise<AsyncResult.AsyncResult<void, string>> =>
     AsyncResult.success(undefined),
   ),
 }));

@@ -12,6 +12,7 @@ import {
   type UsageAccessRequest,
 } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
+import { Predicate } from "effect";
 import { useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
 import { View } from "react-native";
@@ -95,10 +96,10 @@ export function UsageAccessCard({ prompts }: { readonly prompts: readonly UsageA
     setSaving(false);
 
     const failure = results.find(
-      (result) => result._tag === "Failure" && !isAtomCommandInterrupted(result),
+      (result) => Predicate.isTagged(result, "Failure") && !isAtomCommandInterrupted(result),
     );
 
-    if (failure !== undefined && failure._tag === "Failure") {
+    if (failure !== undefined && Predicate.isTagged(failure, "Failure")) {
       const cause = squashAtomCommandFailure(failure);
       setError(
         cause instanceof Error

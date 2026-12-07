@@ -140,11 +140,13 @@ export function useSettingsScopeFilter() {
   };
 }
 
-/** The environment single-target pages edit: the one picked last, else the first connected. */
-export function useSettingsTarget(): {
+interface SettingsTargetState {
   readonly targets: ReadonlyArray<SettingsTarget>;
   readonly target: SettingsTarget | null;
-} {
+}
+
+/** The environment single-target pages edit: the one picked last, else the first connected. */
+export function useSettingsTarget(): SettingsTargetState {
   const targets = useAtomValue(settingsTargetsAtom);
   const chosen = useAtomValue(chosenEnvironmentAtom);
   const target = targets.find((entry) => entry.environmentId === chosen) ?? targets[0] ?? null;
@@ -152,17 +154,19 @@ export function useSettingsTarget(): {
   return { targets, target };
 }
 
-/**
- * The Settings header filter menu: chooses which connected environments and optional project scope
- * server-backed pages edit.
- */
-export function useSettingsEnvironmentMenu(): {
+interface SettingsEnvironmentMenu {
   readonly filters: {
     readonly items: ReadonlyArray<NavigationFilter>;
     readonly onSelect: (id: string) => void;
   } | null;
   readonly noServerTargets: boolean;
-} {
+}
+
+/**
+ * The Settings header filter menu: chooses which connected environments and optional project scope
+ * server-backed pages edit.
+ */
+export function useSettingsEnvironmentMenu(): SettingsEnvironmentMenu {
   const m = useMessages();
 
   const {
@@ -231,6 +235,7 @@ export function useSettingsEnvironmentMenu(): {
               }
 
               if (id.startsWith("env:")) {
+                // SAFETY: "env:"-prefixed ids are only built above as `env:${entry.environmentId}` (plus "env:all", handled earlier), so the remainder is an EnvironmentId.
                 const envId = id.slice(4) as EnvironmentId;
                 toggleEnvironment(envId);
 

@@ -16,6 +16,7 @@ import {
   type ThreadEnvMode,
   type WorktreeSubmodules,
 } from "@t3tools/contracts";
+import * as Predicate from "effect/Predicate";
 import { msg, part, plural, type Msg } from "gt-i18n";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useNavigation, useRoute } from "nitro-ui-navigation";
@@ -447,6 +448,7 @@ function BranchNamingSettings(props: {
 }
 
 export function ServerSettingsScreen() {
+  // SAFETY: ServerSettingsScreen is mounted only as the "ServerSettings" route in SettingsTab, and every push to it supplies { page }.
   const { page } = useRoute().params as SettingsRoutes["ServerSettings"];
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
   const theme = useTheme();
@@ -513,9 +515,9 @@ export function ServerSettingsScreen() {
       ),
     )
       .then((results) => {
-        const failed = results.find((result) => result._tag === "Failure");
+        const failed = results.find((result) => Predicate.isTagged(result, "Failure"));
 
-        if (failed?._tag === "Failure") {
+        if (Predicate.isTagged(failed, "Failure")) {
           const cause = squashAtomCommandFailure(failed);
           setError(cause instanceof Error ? cause.message : mNow(msg("Could not save settings")));
         }
@@ -601,8 +603,7 @@ export function ServerSettingsScreen() {
     !canWrite ||
     pending ||
     managed(key) !== undefined ||
-    (projectSelected &&
-      !PROJECT_SCOPED_SERVER_SETTING_KEYS.includes(key as ProjectScopedServerSettingKey));
+    (projectSelected && !PROJECT_SCOPED_SERVER_SETTING_KEYS.some((scoped) => scoped === key));
 
   const managedOrganizations = [
     ...new Set(
@@ -657,6 +658,9 @@ export function ServerSettingsScreen() {
     const filtered =
       nullable && projectSelected ? options.filter((o) => o.value !== null) : options;
 
+    // SAFETY: choices is only called with keys whose ServerSettingsPatch field has the same value type as ServerSettings[K] (defaultThreadEnvMode, defaultRuntimeMode, responseStreamingMode, worktreeSubmodules), so the one-key object is a valid patch.
+    const patchFor = (value: ServerSettings[K]) => ({ [key]: value }) as ServerSettingsPatch;
+
     return (
       <GroupedSection
         title={mixed ? `${title} · ${m(msg("Mixed"))}` : title}
@@ -669,7 +673,7 @@ export function ServerSettingsScreen() {
             description={m(option.description)}
             selected={!(nullable && isMixed(key)) && uniform(key) === option.value}
             disabled={disabledFor(key)}
-            onPress={() => write({ [key]: option.value } as ServerSettingsPatch)}
+            onPress={() => write(patchFor(option.value))}
           />
         ))}
       </GroupedSection>
@@ -680,10 +684,12 @@ export function ServerSettingsScreen() {
     const lockedReason = managed(key);
 
     const envOnlyNote =
-      projectSelected &&
-      !PROJECT_SCOPED_SERVER_SETTING_KEYS.includes(key as ProjectScopedServerSettingKey)
+      projectSelected && !PROJECT_SCOPED_SERVER_SETTING_KEYS.some((scoped) => scoped === key)
         ? m(msg("Environment-wide setting. Select All projects to change it."))
         : description;
+
+    // SAFETY: toggle is only called with boolean settings whose ServerSettingsPatch field is also a boolean, so the one-key object is a valid patch.
+    const patchFor = (value: boolean) => ({ [key]: value }) as ServerSettingsPatch;
 
     return (
       <ToggleRow
@@ -691,7 +697,7 @@ export function ServerSettingsScreen() {
         description={lockedReason ?? envOnlyNote}
         value={uniform(key)}
         disabled={disabledFor(key)}
-        onChange={(value) => write({ [key]: value } as ServerSettingsPatch)}
+        onChange={(value) => write(patchFor(value))}
       />
     );
   };

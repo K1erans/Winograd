@@ -20,13 +20,22 @@ import { appAtomRegistry } from "../../state/registry.ts";
 export type IssueParams = Omit<DetailRoutes["Issue"], "title">;
 
 export function issueTarget(params: IssueParams) {
-  const input: IssueRef = {
-    projectId: params.projectId,
-    tracker: IssueTrackerKind.make(params.tracker),
-    ...(params.host ? { host: params.host } : {}),
-    scope: params.scope,
-    key: params.issueKey,
-  };
+  const tracker = IssueTrackerKind.make(params.tracker);
+
+  const input: IssueRef = params.host
+    ? {
+        projectId: params.projectId,
+        tracker,
+        host: params.host,
+        scope: params.scope,
+        key: params.issueKey,
+      }
+    : {
+        projectId: params.projectId,
+        tracker,
+        scope: params.scope,
+        key: params.issueKey,
+      };
 
   return { environmentId: params.environmentId, input };
 }

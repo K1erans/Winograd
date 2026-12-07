@@ -302,10 +302,12 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
       Effect.map(Effect.service(Socket.Socket), joinSocketFrameParts),
     ).pipe(
       Layer.provide(
-        Socket.layerWebSocket(socketUrl.toString(), {
-          openTimeout: SOCKET_OPEN_TIMEOUT,
-          ...(connection.socketHeaders ? { headers: connection.socketHeaders } : {}),
-        }),
+        Socket.layerWebSocket(
+          socketUrl.toString(),
+          connection.socketHeaders
+            ? { openTimeout: SOCKET_OPEN_TIMEOUT, headers: connection.socketHeaders }
+            : { openTimeout: SOCKET_OPEN_TIMEOUT },
+        ),
       ),
       Layer.provide(Layer.succeed(Socket.WebSocketConstructor, countingWebSocketConstructor)),
     );

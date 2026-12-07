@@ -19,20 +19,23 @@ export type ThreadMoveDestination =
       readonly placement: "before" | "after";
     };
 
+function isStepMove(destination: ThreadMoveDestination): destination is "up" | "down" {
+  return destination === "up" || destination === "down";
+}
+
 export function threadOrderAfterMove(
   orderedIds: readonly string[],
   movedId: string,
   destination: ThreadMoveDestination,
 ): string[] | null {
-  if (typeof destination === "object" && destination.section === "settled") return null;
+  if (!isStepMove(destination) && destination.section === "settled") return null;
   const from = orderedIds.indexOf(movedId);
 
-  if (from < 0 && (typeof destination === "string" || destination.section === undefined))
-    return null;
+  if (from < 0 && (isStepMove(destination) || destination.section === undefined)) return null;
   const result = orderedIds.filter((id) => id !== movedId);
   let to: number;
 
-  if (typeof destination === "string") {
+  if (isStepMove(destination)) {
     to = from + (destination === "up" ? -1 : 1);
 
     if (to < 0 || to >= orderedIds.length) return null;

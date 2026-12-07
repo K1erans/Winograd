@@ -1245,18 +1245,21 @@ it.effect("command reads narrow records and prompts without compaction", () =>
     const ordinals = (ids: ReadonlyArray<string | null>) =>
       [...new Set(ids.map((id) => Number(id?.split(":").at(-1)) || 1))].toSorted((a, b) => a - b);
 
-    const read = (keepRunIds: ReadonlyArray<RunId> = [], keepMessageId?: MessageId) =>
-      store
+    const read = (keepRunIds: ReadonlyArray<RunId> = [], keepMessageId?: MessageId) => {
+      const recentCommandRuns: Types.Mutable<
+        NonNullable<ProjectionStore.ProjectionRecordFilter["recentCommandRuns"]>
+      > = { keepRunIds };
+
+      if (keepMessageId !== undefined) recentCommandRuns.keepMessageId = keepMessageId;
+
+      return store
         .getThreadRecords(
           threadId,
           ["runs", "attempts", "nodes", "providerTurns", "messages", "turnItems"],
           {
             messageRoles: ["user"],
             omitSettledLeafNodes: true,
-            recentCommandRuns: {
-              keepRunIds,
-              ...(keepMessageId === undefined ? {} : { keepMessageId }),
-            },
+            recentCommandRuns,
           },
         )
         .pipe(
@@ -1269,6 +1272,7 @@ it.effect("command reads narrow records and prompts without compaction", () =>
             turnItems: ordinals(records.turnItems.map((row) => row.runId)),
           })),
         );
+    };
 
     const all = [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
 
@@ -4468,8 +4472,9 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
 
           if (
             query.includes("SELECT item.thread_id, item.turn_item_id, item.payload_json") &&
-            typeof params[0] === "string"
+            Predicate.isString(params[0])
           ) {
+            // SAFETY: this query's only string parameter is `sources`, a JSON-encoded array of `{ threadId, id }` entries.
             bytePageMaterializedRows += (JSON.parse(params[0]) as ReadonlyArray<unknown>).length;
           }
 

@@ -6,7 +6,9 @@ import {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
+import * as Predicate from "effect/Predicate";
 import { Atom } from "effect/reactivity";
+import * as Schema from "effect/Schema";
 import { msg } from "gt-i18n";
 import type { ComponentRef } from "react";
 import { Platform } from "nitro-ui-core";
@@ -51,9 +53,12 @@ export interface ActiveNavigationRoute {
   readonly threadRef: ScopedThreadRef | null;
 }
 
+/** A screen's route params as the navigator keeps them: plain serializable values by name. */
+export type NavigationParams = Readonly<Record<string, Schema.Json>>;
+
 export interface SelectedSplitDetail {
   readonly name: string;
-  readonly params: Readonly<Record<string, unknown>>;
+  readonly params: NavigationParams;
 }
 
 export const activeNavigationRouteAtom = Atom.make<ActiveNavigationRoute>({
@@ -131,6 +136,9 @@ export function flushRootNavigation(): void {
 function tabsState(): NavState | undefined {
   const tabs = container?.getRootState()?.routes[0]?.state;
 
+  // SAFETY: the first route of the root state is the tab navigator, whose nested state has the
+  // shape of NavState; a partial state only lacks fields this module does not read from it (it
+  // reads `routes` and `index`, and stackOf checks `key` before using a tab's stack).
   return tabs === undefined ? undefined : (tabs as NavState);
 }
 
@@ -142,7 +150,9 @@ function stackOf(tab: keyof TabRoutes): NavState | undefined {
   const stack = tabsState()?.routes.find((route) => route.name === tab)?.state;
 
   // A partial state (no key) belongs to a tab that has not mounted yet.
-  return typeof stack?.key === "string" ? (stack as NavState) : undefined;
+  // SAFETY: a nested state with a string key was created by the navigator, so it is complete and
+  // has the shape of NavState; the key check in this expression rules out the partial states.
+  return Predicate.isString(stack?.key) ? (stack as NavState) : undefined;
 }
 
 function activeTabEntry():
@@ -154,8 +164,11 @@ function activeTabEntry():
   if (selected === undefined) return undefined;
   const stack = selected.state;
 
-  if (typeof stack?.key !== "string") return undefined;
+  if (!Predicate.isString(stack?.key)) return undefined;
 
+  // SAFETY: the tab navigator is created as createBottomTabNavigator<TabRoutes>(), so its route
+  // names are keys of TabRoutes, and the string key checked above rules out a partial state, so
+  // the stack has the shape of NavState.
   return { name: selected.name as keyof TabRoutes, stack: stack as NavState };
 }
 
@@ -171,6 +184,8 @@ export function syncComposeTabVisibility(): void {
   const presented = routes.findIndex((route) => isPresentedRoute(route.name));
   const visibleBaseRouteCount = presented < 0 ? routes.length : presented;
 
+  // SAFETY: the tab navigator is created as createBottomTabNavigator<TabRoutes>(), so its route
+  // names are keys of TabRoutes.
   const splitLayout =
     selected === undefined ? null : getTabSplitLayout(selected.name as keyof TabRoutes);
 
@@ -273,9 +288,11 @@ export function openNewChatWithDraft(): void {
 }
 
 /** Pushes a drill-in detail screen onto `tab`'s stack (used by Command Palette and global shortcuts). */
-export function openTabDetail(tab: keyof TabRoutes, name: string, params?: object): void {
+export function openTabDetail(tab: keyof TabRoutes, name: string, params?: NavigationParams): void {
   if (container === null || !container.isReady()) return;
-  pushInTab(tab, [{ name, ...(params === undefined ? {} : { params }) }], (route) => {
+  const screen = params === undefined ? { name } : { name, params };
+
+  pushInTab(tab, [screen], (route) => {
     if (route.name !== name) return false;
 
     return JSON.stringify(route.params ?? {}) === JSON.stringify(params ?? {});
@@ -379,8 +396,10 @@ function threadParams(environmentId: string, threadId: string) {
   return { ...ref, title: shell?.title ?? "", subtitle: project?.title ?? "" };
 }
 
+// SAFETY: route params are set only from the serializable param objects of routes.ts (strings,
+// numbers, booleans, null, arrays and plain objects), which the navigator stores as given.
 const routeParams = (route: { readonly params?: object }) =>
-  (route.params ?? {}) as Readonly<Record<string, unknown>>;
+  (route.params ?? {}) as NavigationParams;
 
 function isThreadOnActiveStack(ref: ScopedThreadRef): boolean {
   const chats = stackOf("Chats");
@@ -540,19 +559,22 @@ export function openAppLink(link: AppLink): void {
             return { name: "GitCommit" as const, params: ref };
           case "thread-git-branches":
             return { name: "GitBranches" as const, params: ref };
-          case "thread-mcp-app":
+          case "thread-mcp-app": {
+            const app = { ...ref, itemId: TurnItemId.make(link.itemId) };
+
+            const conversational = link.conversationThreadId
+              ? { ...app, conversationThreadId: ThreadId.make(link.conversationThreadId) }
+              : app;
+
+            const revised = link.revision
+              ? { ...conversational, revision: link.revision }
+              : conversational;
+
             return {
               name: "McpApp" as const,
-              params: {
-                ...ref,
-                itemId: TurnItemId.make(link.itemId),
-                ...(link.conversationThreadId
-                  ? { conversationThreadId: ThreadId.make(link.conversationThreadId) }
-                  : {}),
-                ...(link.revision ? { revision: link.revision } : {}),
-                title: link.title ?? "",
-              },
+              params: { ...revised, title: link.title ?? "" },
             };
+          }
         }
       })();
 
@@ -579,14 +601,13 @@ export function openAppLink(link: AppLink): void {
     }
 
     case "pull-request": {
-      const params = {
+      const head = {
         environmentId: EnvironmentId.make(link.environmentId),
         projectId: ProjectId.make(link.projectId),
-        ...(link.host ? { host: link.host } : {}),
-        repository: link.repository,
-        number: link.number,
-        title: `#${link.number}`,
       };
+
+      const tail = { repository: link.repository, number: link.number, title: `#${link.number}` };
+      const params = link.host ? { ...head, host: link.host, ...tail } : { ...head, ...tail };
 
       showDetailInTab(
         hasTab("PullRequests") ? "PullRequests" : "SettingsTab",
@@ -603,15 +624,14 @@ export function openAppLink(link: AppLink): void {
     }
 
     case "issue": {
-      const params = {
+      const head = {
         environmentId: EnvironmentId.make(link.environmentId),
         projectId: ProjectId.make(link.projectId),
         tracker: link.tracker,
-        ...(link.host ? { host: link.host } : {}),
-        scope: link.scope,
-        issueKey: link.issueKey,
-        title: `#${link.issueKey}`,
       };
+
+      const tail = { scope: link.scope, issueKey: link.issueKey, title: `#${link.issueKey}` };
+      const params = link.host ? { ...head, host: link.host, ...tail } : { ...head, ...tail };
 
       const targetTab: keyof TabRoutes = hasTab("IssuesTab")
         ? "IssuesTab"
@@ -691,12 +711,12 @@ export function openAppLink(link: AppLink): void {
           ? { environmentId: EnvironmentId.make(params.environmentId) }
           : params;
 
+      const settingsDetail =
+        Object.keys(environmentParams).length > 0 ? { name, params: environmentParams } : { name };
+
       showDetailInTab(
         "SettingsTab",
-        {
-          name,
-          ...(Object.keys(environmentParams).length > 0 ? { params: environmentParams } : {}),
-        },
+        settingsDetail,
         [],
         (route) =>
           route.name === name &&
@@ -714,7 +734,7 @@ export function recordRootNavigationState(): void {
   const params = route ? routeParams(route) : {};
 
   const threadRef: ScopedThreadRef | null =
-    typeof params.environmentId === "string" && typeof params.threadId === "string"
+    Predicate.isString(params.environmentId) && Predicate.isString(params.threadId)
       ? {
           environmentId: EnvironmentId.make(params.environmentId),
           threadId: ThreadId.make(params.threadId),
@@ -741,6 +761,8 @@ export function recordRootNavigationState(): void {
     const nextMap: Partial<Record<keyof TabRoutes, SelectedSplitDetail>> = {};
 
     for (const tabRoute of tabs.routes) {
+      // SAFETY: the tab navigator is created as createBottomTabNavigator<TabRoutes>(), so its
+      // route names are keys of TabRoutes.
       const tabName = tabRoute.name as keyof TabRoutes;
       const tabStackRoutes = tabRoute.state?.routes ?? [];
       const firstDetail = tabStackRoutes[1];

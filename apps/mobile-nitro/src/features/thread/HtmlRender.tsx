@@ -1,4 +1,4 @@
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { AssetResource, type EnvironmentId, type ThreadId } from "@t3tools/contracts";
 import {
   htmlRenderFileName,
   htmlRenderFrameHeight,
@@ -7,6 +7,9 @@ import {
   type HtmlRenderReference,
   type HtmlRenderTheme,
 } from "@t3tools/shared/htmlRender";
+import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
+import * as Schema from "effect/Schema";
 import { msg } from "gt-i18n";
 import { useEffect, useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
@@ -37,35 +40,32 @@ type Overflow = { readonly x: boolean; readonly y: boolean };
 
 const NO_OVERFLOW: Overflow = { x: false, y: false };
 
+const OverflowMessage = Schema.Struct({
+  type: Schema.Literal(OVERFLOW_MESSAGE_TYPE),
+  x: Schema.Boolean,
+  y: Schema.Boolean,
+});
+
+const decodeOverflowMessage = Schema.decodeUnknownOption(Schema.fromJsonString(OverflowMessage));
+
 function readOverflowMessage(data: string): Overflow | null {
-  let message: unknown;
+  const message = decodeOverflowMessage(data);
 
-  try {
-    message = JSON.parse(data);
-  } catch {
-    return null;
-  }
-
-  return typeof message === "object" &&
-    message !== null &&
-    "type" in message &&
-    message.type === OVERFLOW_MESSAGE_TYPE &&
-    "x" in message &&
-    typeof message.x === "boolean" &&
-    "y" in message &&
-    typeof message.y === "boolean"
-    ? { x: message.x, y: message.y }
-    : null;
+  return Option.isSome(message) ? { x: message.value.x, y: message.value.y } : null;
 }
 
+const AttachmentAssetResource = AssetResource.members[3];
+
 function htmlRenderResource(attachmentId: string, title: string) {
-  return {
-    _tag: "attachment",
-    attachmentId,
-    fileName: htmlRenderFileName(title),
-    mimeType: "text/html",
-    disposition: "inline",
-  } as const;
+  return AttachmentAssetResource.make(
+    {
+      attachmentId,
+      fileName: htmlRenderFileName(title),
+      mimeType: "text/html",
+      disposition: "inline",
+    },
+    { disableChecks: true },
+  );
 }
 
 /**
@@ -180,7 +180,7 @@ export function TimelineHtmlRender(props: {
   // Signed URLs are re-minted periodically; following them would reload the page.
   const [uri, setUri] = useState<string | null>(null);
 
-  if (uri === null && asset._tag === "Success") setUri(asset.url);
+  if (uri === null && Predicate.isTagged(asset, "Success")) setUri(asset.url);
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const retried = useRef(false);
@@ -247,7 +247,7 @@ export function TimelineHtmlRender(props: {
             nested
             onLoadError={handleLoadError}
           />
-        ) : failed || asset._tag === "Failure" ? (
+        ) : failed || Predicate.isTagged(asset, "Failure") ? (
           <Pressable
             onPress={() => {
               retried.current = false;
@@ -279,19 +279,20 @@ export function TimelineHtmlRender(props: {
 export function HtmlRenderScreen() {
   const theme = useTheme();
   const m = useMessages();
+  // SAFETY: detailScreens registers this component only as the HtmlRender screen, so its route params are that route's.
   const params = useRoute().params as DetailRoutes["HtmlRender"];
   const resource = htmlRenderResource(params.attachmentId, params.title);
   const asset = useAssetUrlState(params.environmentId, resource);
   const [uri, setUri] = useState<string | null>(null);
 
-  if (uri === null && asset._tag === "Success") setUri(asset.url);
+  if (uri === null && Predicate.isTagged(asset, "Success")) setUri(asset.url);
   const [failed, setFailed] = useState(false);
 
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       {uri !== null && !failed ? (
         <HtmlRenderFrame uri={uri} nested={false} onLoadError={() => setFailed(true)} />
-      ) : failed || asset._tag === "Failure" ? (
+      ) : failed || Predicate.isTagged(asset, "Failure") ? (
         <View layout={{ flex: 1, alignItems: "center", justifyContent: "center" }}>
           <Text fontSize={14} color={theme.muted}>
             {m(msg("Page unavailable"))}

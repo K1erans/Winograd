@@ -290,12 +290,9 @@ export function applyWorkflowRunsUpdate(
       byText(left.name, right.name),
   );
 
-  return {
-    ...base,
-    runs,
-    questions,
-    ...(update.unlisted === undefined ? {} : { unlisted: update.unlisted }),
-  };
+  const next = { ...base, runs, questions };
+
+  return update.unlisted === undefined ? next : { ...next, unlisted: update.unlisted };
 }
 
 const byText = (left: string, right: string) => (left === right ? 0 : left < right ? -1 : 1);

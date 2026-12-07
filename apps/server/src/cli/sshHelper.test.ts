@@ -34,6 +34,7 @@ it("treats a response cut off mid-body as not ready", async () => {
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
 
   try {
+    // SAFETY: the server listened on a TCP host and port, so address() is an AddressInfo, not a pipe path string or null.
     const { port } = server.address() as NodeNet.AddressInfo;
     assert.strictEqual(await probe(port, 500), "not-ready");
   } finally {

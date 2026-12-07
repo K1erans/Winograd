@@ -321,6 +321,7 @@ export function ThreadRowsScreen() {
 
   const handleChipAction = (line: SidebarRowLine, token: SidebarRowToken, actionId: string) => {
     if (actionId.startsWith("form:")) {
+      // SAFETY: the only "form:" ids come from chipMenuItems, which builds them as `form:${form}` for each form in sidebarRowItemForms(token.id).
       const form = actionId.slice(5) as SidebarRowItemForm;
       edit((current) => setSidebarRowTokenForm(current, token.key, form));
 
@@ -341,6 +342,7 @@ export function ThreadRowsScreen() {
     }
 
     if (actionId.startsWith("line:")) {
+      // SAFETY: the only "line:" ids come from chipMenuItems, which builds them as `line:${targetLine}` for "top", "middle" and "bottom" or as "line:hidden", all SidebarRowLine members.
       const targetLine = actionId.slice(5) as SidebarRowLine;
       edit((current) =>
         moveSidebarRowToken(current, token.key, targetLine, current[targetLine].length),

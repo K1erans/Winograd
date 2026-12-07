@@ -1,5 +1,5 @@
 import type { ThreadFeedEntry } from "@t3tools/client-runtime/work-log/thread-feed";
-import { ThreadId, type WorktreeSetupSnapshot } from "@t3tools/contracts";
+import { MessageId, ThreadId, type WorktreeSetupSnapshot } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 
 import {
@@ -70,11 +70,23 @@ describe("resolveWorktreeSetupSnapshot", () => {
     const id = ThreadId.make("thread-1");
     const running = snapshot(id, 1, "running");
 
-    const row = (role: "user" | "assistant", createdAt: string) =>
-      ({
-        type: "message",
-        message: { role, createdAt },
-      }) as unknown as ThreadFeedEntry;
+    const row = (role: "user" | "assistant", createdAt: string): ThreadFeedEntry => ({
+      type: "message",
+      id: `message-${createdAt}`,
+      createdAt,
+      message: {
+        id: MessageId.make(`message-${createdAt}`),
+        role,
+        text: "",
+        attachments: [],
+        runId: null,
+        streaming: false,
+        visibility: "local",
+        sourceThreadId: id,
+        createdAt,
+        updatedAt: createdAt,
+      },
+    });
 
     const feed = [
       row("user", "2026-01-01T00:00:00.000Z"),

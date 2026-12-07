@@ -924,7 +924,7 @@ export function EnvironmentProviderSettings({
     }
 
     if (
-      result._tag === "Success" &&
+      Predicate.isTagged(result, "Success") &&
       providerInstanceFieldsDropped(next, result.value.providerInstances?.[instanceId])
     ) {
       toastManager.add({

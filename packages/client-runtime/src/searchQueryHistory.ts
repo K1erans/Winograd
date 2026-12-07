@@ -1,3 +1,5 @@
+import * as Predicate from "effect/Predicate";
+
 export function rememberSearchQuery(history: ReadonlyArray<string>, value: string) {
   const query = value.trim();
 
@@ -6,13 +8,14 @@ export function rememberSearchQuery(history: ReadonlyArray<string>, value: strin
     : [query, ...history.filter((previous) => previous !== query)].slice(0, 10);
 }
 
-export function readSearchQueryHistory(value: unknown): ReadonlyArray<string> {
+/** Reads saved queries from a persisted value of any shape; anything but an array reads as none. */
+export function readSearchQueryHistory<Value>(value: Value): ReadonlyArray<string> {
   if (!Array.isArray(value)) return [];
 
   return [
     ...new Set(
       value
-        .filter((query): query is string => typeof query === "string")
+        .filter(Predicate.isString)
         .map((query) => query.trim())
         .filter(Boolean),
     ),

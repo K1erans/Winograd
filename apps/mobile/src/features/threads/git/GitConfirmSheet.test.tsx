@@ -21,6 +21,7 @@ const state = vi.hoisted(() => ({
   actions: [] as ActionProps[],
   // SAFETY: an empty seed widened to the values tests assign later.
   ran: [] as object[],
+  // SAFETY: the list stays empty and is only returned from the mocked branch refresh; the assertion only gives the empty array its element type.
   refreshedBranches: [] as { name: string }[],
 }));
 

@@ -40,13 +40,13 @@ export function worktreeSetupStageLabel(id: WorktreeSetupStageId, resolve: M = m
 }
 
 // Other stop reasons are an agent's own words and show as written.
-const RUN_STOP_REASON_LABELS: Readonly<Record<string, string>> = {
-  [RUN_STOPPED_BY_USER_REASON]: msg("Stopped by user"),
-  [RUN_STOPPED_BY_PROVIDER_REASON]: msg("Stopped by the provider"),
-};
+const RUN_STOP_REASON_LABELS = new Map<string, string>([
+  [RUN_STOPPED_BY_USER_REASON, msg("Stopped by user")],
+  [RUN_STOPPED_BY_PROVIDER_REASON, msg("Stopped by the provider")],
+]);
 
 export function runStopReasonLabel(reason: string, resolve: M = mFallback): string {
-  const label = RUN_STOP_REASON_LABELS[reason];
+  const label = RUN_STOP_REASON_LABELS.get(reason);
 
   return label === undefined ? reason : resolve(label);
 }

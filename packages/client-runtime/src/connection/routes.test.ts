@@ -95,6 +95,8 @@ describe("connection routes", () => {
     const resolve: M = (encodedMsg, options) => {
       const english = mFallback(encodedMsg, options);
 
+      // SAFETY: the resolver is only called with message arguments, for which M's conditional
+      // return type resolves to string; it stays unevaluated only because T is generic here.
       return `[${english}]` as typeof english;
     };
 

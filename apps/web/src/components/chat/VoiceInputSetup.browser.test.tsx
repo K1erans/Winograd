@@ -61,6 +61,7 @@ it.each([
     await expect.element(unplugged).not.toBeInTheDocument();
 
     await act(async () => {
+      // SAFETY: the microphone picker reads only deviceId, label and kind from each device.
       pending.resolve([
         { deviceId: "", label: "", groupId: "", kind: "audioinput" } as MediaDeviceInfo,
       ]);
@@ -77,6 +78,7 @@ it.each([
     await expect.element(savedOption).not.toBeInTheDocument();
     await expect.element(picker).toHaveTextContent(pendingLabel);
 
+    // SAFETY: the microphone picker reads only deviceId, label and kind from each device.
     enumeration.mockResolvedValueOnce([
       {
         deviceId: "usb-mic-1",
@@ -91,6 +93,7 @@ it.each([
     await expect.element(picker).toHaveTextContent("USB Mic (Live)");
     await expect.element(unplugged).not.toBeInTheDocument();
 
+    // SAFETY: the microphone picker reads only deviceId, label and kind from each device.
     enumeration.mockResolvedValueOnce([
       {
         deviceId: "built-in",

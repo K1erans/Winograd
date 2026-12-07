@@ -7,6 +7,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
+import * as Predicate from "effect/Predicate";
 import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { useState } from "react";
@@ -37,6 +38,7 @@ export function ThreadHandoffSheet() {
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const focused = useIsFocused();
+  // SAFETY: this sheet is only registered as the ThreadHandoff detail route, so its params are that route's.
   const params = useRoute().params as DetailRoutes["ThreadHandoff"];
   const { environmentId, threadId } = params;
 
@@ -46,11 +48,10 @@ export function ThreadHandoffSheet() {
 
   const targetsData = AsyncResult.getOrElse(targets, () => null);
 
-  const targetsError =
-    targets._tag === "Failure"
-      ? (errorDisplayMessage(Cause.squash(targets.cause), m) ??
-        m(msg("Could not load linked machines.")))
-      : null;
+  const targetsError = Predicate.isTagged(targets, "Failure")
+    ? (errorDisplayMessage(Cause.squash(targets.cause), m) ??
+      m(msg("Could not load linked machines.")))
+    : null;
 
   const [picked, setPicked] = useState<EnvironmentId>();
   const [starting, setStarting] = useState<EnvironmentId | null>(null);
@@ -65,23 +66,24 @@ export function ThreadHandoffSheet() {
     setStarting(target);
     setError(null);
 
+    const startInput = {
+      threadId,
+      environmentId: target,
+    };
+
     const result = await runAtomCommand(
       appAtomRegistry,
       threadHandoffEnvironment.start,
       {
         environmentId,
-        input: {
-          threadId,
-          environmentId: target,
-          ...(projectId === undefined ? {} : { projectId }),
-        },
+        input: projectId === undefined ? startInput : { ...startInput, projectId },
       },
       { reportFailure: false },
     );
 
     setStarting(null);
 
-    if (result._tag === "Success") {
+    if (Predicate.isTagged(result, "Success")) {
       if (focused) navigation.goBack();
 
       return;

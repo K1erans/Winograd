@@ -266,17 +266,16 @@ export const extractAntigravityElicitationForm: NonNullable<
     questions,
     respond: (answers) => {
       // Typed text and attachment references (appended to the selection) go to `qN_other`.
-      const prepared: Record<string, unknown> = { ...answers };
+      const prepared: Mutable<ProviderUserInputAnswers> = { ...answers };
 
       for (const [id, values] of multiSelectValues) {
         const answer = answers[id];
 
-        const extra =
-          typeof answer === "string"
-            ? [answer]
-            : Array.isArray(answer)
-              ? answer.filter((item) => !values.has(item))
-              : [];
+        const extra = Predicate.isString(answer)
+          ? [answer]
+          : Array.isArray(answer)
+            ? answer.filter((item) => !values.has(item))
+            : [];
 
         if (extra.length === 0) continue;
         const selected = Array.isArray(answer) ? answer.filter((item) => values.has(item)) : [];

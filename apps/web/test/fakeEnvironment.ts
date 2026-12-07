@@ -14,6 +14,7 @@ import {
   ProviderInstanceId,
   RunId,
   ServerConfig,
+  ServerSettings,
   ThreadId,
   TurnItemId,
   WS_METHODS,
@@ -113,20 +114,21 @@ export const CLAUDE_PROVIDER = {
 
 const decodeServerConfig = Schema.decodeUnknownSync(ServerConfig);
 
+type FakeServerSettings = Partial<(typeof ServerSettings)["Encoded"]>;
+
 const makeServerConfig = (
   providers: ReadonlyArray<unknown>,
   supportsIssues = false,
-  settings: Record<string, unknown> = {},
+  settings: FakeServerSettings = {},
   scratchWorkspaceRoot?: string,
-): ServerConfig => ({
-  ...decodeServerConfig({
+): ServerConfig => {
+  const encoded = {
     environment: {
       ...descriptor,
       capabilities: { ...descriptor.capabilities, issues: supportsIssues },
     },
     auth,
     cwd: "/workspace/render",
-    ...(scratchWorkspaceRoot !== undefined ? { scratchWorkspaceRoot } : {}),
     keybindingsConfigPath: "/workspace/.t3/keybindings.json",
     keybindings: [],
     issues: [],
@@ -142,9 +144,15 @@ const makeServerConfig = (
     threadSnapshotPagination: true,
     threadResumeCompletionMarker: true,
     shellResumeCompletionMarker: true,
-  }),
-  keybindings: DEFAULT_RESOLVED_KEYBINDINGS,
-});
+  };
+
+  return {
+    ...decodeServerConfig(
+      scratchWorkspaceRoot === undefined ? encoded : { ...encoded, scratchWorkspaceRoot },
+    ),
+    keybindings: DEFAULT_RESOLVED_KEYBINDINGS,
+  };
+};
 
 let baseServerConfig = makeServerConfig([CODEX_PROVIDER]);
 
@@ -350,8 +358,12 @@ function shellOf(thread: FakeThread): OrchestrationV2ThreadShell {
     settledAt: thread.olderSettled ? AT : null,
     lastVisitedAt: AT,
     deletedAt: null,
-    ...(thread.woke ? { snoozedAt: AT, snoozedUntil: WOKE_AT } : {}),
   };
+
+  if (thread.woke) {
+    shell.snoozedAt = AT;
+    shell.snoozedUntil = WOKE_AT;
+  }
 
   if (thread.issues !== undefined) shell.issues = thread.issues;
 
@@ -664,7 +676,7 @@ export function installFakeEnvironment(
     /** Commands left unanswered even when accepting, until `rejectPendingCommand`. */
     readonly holdCommand?: (command: OrchestrationV2Command) => boolean;
     readonly providers?: ReadonlyArray<unknown>;
-    readonly settings?: Record<string, unknown>;
+    readonly settings?: FakeServerSettings;
     readonly scratchWorkspaceRoot?: string;
   },
 ): Disposable {

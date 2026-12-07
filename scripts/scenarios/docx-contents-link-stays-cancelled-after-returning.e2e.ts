@@ -53,7 +53,7 @@ test(
         worker?.addEventListener("message", done);
         const sync = { id: -1, method: "bookmark", input: { name: "appendix" } };
 
-        if (worker) Reflect.apply(postMessage, worker, [sync, []]);
+        if (worker) postMessage.call(worker, sync, { transfer: [] });
       });
       Worker.prototype.postMessage = function (
         this: Worker,
@@ -67,7 +67,12 @@ test(
           Worker.prototype.postMessage = postMessage;
           document.addEventListener(
             "resume-docx-layout",
-            () => Reflect.apply(postMessage, this, [request, options]),
+            () =>
+              postMessage.call(
+                this,
+                request,
+                Array.isArray(options) ? { transfer: options } : options,
+              ),
             { once: true },
           );
           document.documentElement.dataset.docxLayoutHeld = "true";
@@ -75,7 +80,7 @@ test(
           return;
         }
 
-        Reflect.apply(postMessage, this, [request, options]);
+        postMessage.call(this, request, Array.isArray(options) ? { transfer: options } : options);
       };
     });
     await t3.open();

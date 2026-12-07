@@ -1,4 +1,5 @@
 import { resolveMarkdownFileIcon } from "@t3tools/shared/markdownFileIcon";
+import * as Predicate from "effect/Predicate";
 import { SymbolIconView } from "app-t3uikit";
 import { memo } from "react";
 import { Platform } from "nitro-ui-core";
@@ -12,9 +13,9 @@ import {
 } from "nitro-ui-renderer";
 import type { ImageLoader } from "nitro-ui-renderer/hybrids";
 
-import { sourceControlMarks } from "../features/settings/sourceControlIcons/index.ts";
-import { androidSymbolIcons } from "./icons/androidSymbols.ts";
-import { fileIcons, glyphIcons } from "./icons/index.ts";
+import { sourceControlMark } from "../features/settings/sourceControlIcons/index.ts";
+import { androidSymbolIcon } from "./icons/androidSymbols.ts";
+import { fileIcon, fileIcons, glyphIcon } from "./icons/index.ts";
 
 interface NativeSymbolIconProps extends SharedViewProps {
   name?: string;
@@ -91,14 +92,12 @@ function tintedImageStyle(color: ColorValue, opacity?: number): ImageStyleProps 
 }
 
 function toCssColor(color: ColorValue): string {
-  if (typeof color === "string") return color;
+  if (Predicate.isString(color)) return color;
 
   return `#${(color >>> 0).toString(16).padStart(8, "0")}`;
 }
 
-const ALIASES: Record<string, string> = {
-  "pull-request": "arrow.triangle.pull",
-};
+const ALIASES = new Map([["pull-request", "arrow.triangle.pull"]]);
 
 const FILE_ICON_PREFIX = "filetype.";
 const MARK_PREFIX = "sourcecontrol.";
@@ -125,7 +124,7 @@ function IconView(props: {
   const alphaStyle = opacityStyle(props.opacity);
 
   if (props.name.startsWith(FILE_ICON_PREFIX)) {
-    const file = fileIcons[props.name.slice(FILE_ICON_PREFIX.length)] ?? fileIcons.default!;
+    const file = fileIcon(props.name.slice(FILE_ICON_PREFIX.length)) ?? fileIcons.default;
 
     return (
       <Image
@@ -138,7 +137,7 @@ function IconView(props: {
   }
 
   const mark = props.name.startsWith(MARK_PREFIX)
-    ? sourceControlMarks[props.name.slice(MARK_PREFIX.length)]
+    ? sourceControlMark(props.name.slice(MARK_PREFIX.length))
     : undefined;
 
   if (mark !== undefined && !mark.tinted) {
@@ -152,12 +151,12 @@ function IconView(props: {
     );
   }
 
-  const name = ALIASES[props.name] ?? props.name;
+  const name = ALIASES.get(props.name) ?? props.name;
 
   const customImage: ImageLoader | undefined =
     mark?.image ??
-    glyphIcons[name] ??
-    (Platform.OS === "android" ? androidSymbolIcons[name] : undefined);
+    glyphIcon(name) ??
+    (Platform.OS === "android" ? androidSymbolIcon(name) : undefined);
 
   if (customImage === undefined) {
     return (

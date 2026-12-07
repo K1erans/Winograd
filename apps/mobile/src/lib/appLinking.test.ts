@@ -29,6 +29,7 @@ describe("shouldHandleAppLink", () => {
 });
 
 describe("file deep links", () => {
+  // SAFETY: `@react-navigation/native` re-exports `getStateFromPath` from `@react-navigation/core` unchanged, so the core module has the same export and type.
   const { getStateFromPath } = NodeModule.createRequire(
     NodeModule.createRequire(import.meta.url).resolve("@react-navigation/native/package.json"),
   )("@react-navigation/core") as {

@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
+import { AssetResource } from "@t3tools/contracts";
 import { filePreviewDelimiter, parseDelimitedPreview } from "@t3tools/shared/delimitedPreview";
 import {
   decodeFilePreviewText,
@@ -35,16 +36,18 @@ import { SvgFilePreview } from "./SvgFilePreview.tsx";
 import { VideoFilePreview } from "./VideoFilePreview.tsx";
 import { isZipFile, ZipArchiveView } from "./ZipArchiveView.tsx";
 
+const AttachmentAssetResource = AssetResource.members[3];
+
 class AttachmentTextError extends Schema.TaggedError<AttachmentTextError>()("AttachmentTextError", {
   message: Schema.String,
   cause: Schema.Defect(),
 }) {}
 
 async function readAttachmentText(url: string, ranged: boolean, signal: AbortSignal) {
-  const response = await fetch(url, {
-    signal,
-    ...(ranged ? { headers: { Range: `bytes=0-${FILE_TEXT_PREVIEW_MAX_BYTES}` } } : {}),
-  });
+  const response = await fetch(
+    url,
+    ranged ? { signal, headers: { Range: `bytes=0-${FILE_TEXT_PREVIEW_MAX_BYTES}` } } : { signal },
+  );
 
   if (!response.ok)
     throw new Error(mNow(msg("The file could not be loaded. Reconnect and try again.")));
@@ -73,16 +76,22 @@ export function ThreadAttachmentScreen() {
   const theme = useTheme();
   const m = useMessages();
   const locale = useFormattingLocale();
+  // SAFETY: detailScreens registers this component as the ThreadAttachment screen, so its route params are that route's.
   const params = useRoute().params as DetailRoutes["ThreadAttachment"];
   const { attachment } = params;
 
-  const url = useAssetUrl(params.environmentId, {
-    _tag: "attachment",
-    attachmentId: attachment.id,
-    fileName: attachment.name,
-    mimeType: attachment.mimeType,
-    disposition: "inline",
-  });
+  const url = useAssetUrl(
+    params.environmentId,
+    AttachmentAssetResource.make(
+      {
+        attachmentId: attachment.id,
+        fileName: attachment.name,
+        mimeType: attachment.mimeType,
+        disposition: "inline",
+      },
+      { disableChecks: true },
+    ),
+  );
 
   const kind = filePreviewKind({ name: attachment.name, mimeType: attachment.mimeType });
   const isSvg = /\.svg$/i.test(attachment.name) || attachment.mimeType === "image/svg+xml";
@@ -236,7 +245,7 @@ function AttachmentText(props: {
         menu={{ title: m(msg("File actions")), items: menu }}
       />
       {content === null ? (
-        result._tag === "Failure" ? (
+        AsyncResult.isFailure(result) ? (
           <ExternalFilePreview
             url={props.url}
             icon="exclamationmark.triangle"

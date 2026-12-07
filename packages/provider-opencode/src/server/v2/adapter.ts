@@ -1296,7 +1296,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       if (session.startupPhase === phase) return;
       const updatedAt = yield* DateTime.now;
       const { startupPhase: _reported, ...current } = session;
-      session = { ...current, ...(phase === undefined ? {} : { startupPhase: phase }), updatedAt };
+      const reporting = phase === undefined ? current : { ...current, startupPhase: phase };
+      session = { ...reporting, updatedAt };
       yield* emit({ type: "provider_session.updated", driver, providerSession: session });
     });
 
@@ -4840,9 +4841,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         appThreadId === null ? null : yield* mcpServerNameFor(appThreadId),
         {
           mcpServers,
-          staleMcpServers: registered
-            .map((mcp) => mcp.name)
-            .filter((name) => !mcpServers.includes(name)),
+          staleMcpServers: registered.flatMap((mcp) =>
+            mcpServers.includes(mcp.name) ? [] : [mcp.name],
+          ),
           disabledSkills: tools?.disabledSkills ?? [],
         },
       );

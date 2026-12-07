@@ -7,6 +7,7 @@ import {
   type ServerConfig,
   sessionGrantsScope,
 } from "@t3tools/contracts";
+import * as Predicate from "effect/Predicate";
 import { AsyncResult, Atom } from "effect/reactivity";
 
 import { canShareWithGuest } from "@t3tools/client-runtime/state/guest-share";
@@ -38,7 +39,7 @@ function sessionHasOperateScope(result: AsyncResult.AsyncResult<AuthSessionState
   const session = AsyncResult.getOrElse(result, () => null);
 
   return (
-    result._tag !== "Failure" &&
+    !Predicate.isTagged(result, "Failure") &&
     session !== null &&
     sessionGrantsScope(session, AuthOrchestrationOperateScope)
   );

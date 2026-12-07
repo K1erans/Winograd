@@ -43,13 +43,15 @@ interface CheckoutOptions {
   readonly remote?: { readonly name: string; readonly url: string };
 }
 
+interface CheckoutInput {
+  cwd: string;
+  reference: string;
+  force?: boolean;
+  context?: SourceControlProviderContext;
+}
+
 function checkoutInput(options: CheckoutOptions) {
-  const input: {
-    cwd: string;
-    reference: string;
-    force?: boolean;
-    context?: SourceControlProviderContext;
-  } = { cwd: "/repo", reference: "42" };
+  const input: CheckoutInput = { cwd: "/repo", reference: "42" };
 
   if (options.force !== undefined) input.force = options.force;
 

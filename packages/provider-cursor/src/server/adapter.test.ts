@@ -3,7 +3,7 @@ import * as NodeHttp from "node:http";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import { Agent, type InteractionUpdate } from "@cursor/sdk";
+import { Agent, type InteractionUpdate, type SendOptions } from "@cursor/sdk";
 import { toolOutputImages } from "@t3tools/shared/toolOutput";
 import {
   CheckpointId,
@@ -991,7 +991,7 @@ describe("CursorAdapterV2", () => {
       let nextRunStatus: "finished" | "error" = "finished";
       let nextSummaryCompleted: { readonly failed?: boolean } | undefined;
       let createdAgents = 0;
-      const sentServers: Array<Record<string, unknown> | undefined> = [];
+      const sentServers: Array<SendOptions["mcpServers"]> = [];
       let teamBlocksT3 = false;
       let outage = false;
       const instanceId = ProviderInstanceId.make("cursor");
@@ -4023,10 +4023,9 @@ describe("CursorAdapterV2", () => {
                 : { operation: input.operation, agentId: input.agentId },
             );
 
-            return Effect.succeed({
+            const session: CursorAgentSdk.CursorAgentSdkSession = {
               agentId: "native-cursor-reopen",
               isAlive: () => (sessionNumber === 1 ? firstAlive : secondAlive),
-              ...(sessionNumber === 2 ? { ended: Deferred.await(secondEnded) } : {}),
               listMessages: Effect.succeed([]),
               close: Effect.sync(() => {
                 if (sessionNumber === 1) firstClosed += 1;
@@ -4048,7 +4047,11 @@ describe("CursorAdapterV2", () => {
                   cancel: Effect.void,
                 });
               },
-            });
+            };
+
+            return Effect.succeed(
+              sessionNumber === 2 ? { ...session, ended: Deferred.await(secondEnded) } : session,
+            );
           },
         }),
         Effect.provide(TestProviderHost.layer({ cwd: workspace })),

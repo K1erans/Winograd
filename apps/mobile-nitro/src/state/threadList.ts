@@ -155,6 +155,15 @@ function useDebouncedValue<A>(value: A, delayMs: number): A {
   return debounced;
 }
 
+interface ThreadSearchOutcome {
+  readonly matches: ReadonlyArray<EnvironmentThreadSearchMatch>;
+  readonly query: string;
+  readonly isPending: boolean;
+  /** False until the last answer (or the settle window) has rendered once, so every timely environment ranks first. */
+  readonly isSettled: boolean;
+  readonly failed: boolean;
+}
+
 /**
  * apps/mobile's useThreadSearch: message matches for `query` from the given environments, the
  * query they answer (which lags the typed one while a search runs), and whether it is pending or
@@ -164,14 +173,7 @@ export function useThreadSearch(
   environmentIds: ReadonlyArray<EnvironmentId>,
   query: string,
   scope: ThreadSearchScope = {},
-): {
-  readonly matches: ReadonlyArray<EnvironmentThreadSearchMatch>;
-  readonly query: string;
-  readonly isPending: boolean;
-  /** False until the last answer (or the settle window) has rendered once, so every timely environment ranks first. */
-  readonly isSettled: boolean;
-  readonly failed: boolean;
-} {
+): ThreadSearchOutcome {
   const normalizedQuery = query.trim().slice(0, THREAD_SEARCH_QUERY_MAX_LENGTH).trim();
   const projectIdsByEnvironment = scope.projectIdsByEnvironment;
 

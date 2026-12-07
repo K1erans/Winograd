@@ -118,7 +118,9 @@ export function usePullRequestAction(
         pullRequests.runAction,
         {
           ...target,
-          input: { ...target.input, action, ...(updateMethod ? { updateMethod } : {}) },
+          input: updateMethod
+            ? { ...target.input, action, updateMethod }
+            : { ...target.input, action },
         },
         { reportFailure: false },
       );

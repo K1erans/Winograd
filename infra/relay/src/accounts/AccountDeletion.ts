@@ -6,6 +6,7 @@ import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Mac from "effect/crypto/Mac";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as Result from "effect/Result";
@@ -383,7 +384,7 @@ const make = Effect.gen(function* () {
       if (notice.notifyEmail === null) continue;
       const sent = yield* Effect.exit(emails.sendDeletionNotice({ to: notice.notifyEmail }));
 
-      if (sent._tag === "Failure") {
+      if (Exit.isFailure(sent)) {
         yield* Effect.logWarning("Account deletion notice failed; retrying next sweep", {
           "relay.user_id": notice.userId,
           cause: sent.cause,

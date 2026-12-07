@@ -287,15 +287,15 @@ export function decodeScanCache(
         !Number.isFinite(modelCalls) ||
         modelCalls < 0 ||
         (rateModelIndex != null && rateModel === undefined) ||
-        typeof uncached !== "number" ||
+        !Predicate.isNumber(uncached) ||
         !Number.isFinite(uncached) ||
-        typeof cached !== "number" ||
+        !Predicate.isNumber(cached) ||
         !Number.isFinite(cached) ||
-        typeof cacheCreation !== "number" ||
+        !Predicate.isNumber(cacheCreation) ||
         !Number.isFinite(cacheCreation) ||
-        typeof output !== "number" ||
+        !Predicate.isNumber(output) ||
         !Number.isFinite(output) ||
-        typeof reasoning !== "number" ||
+        !Predicate.isNumber(reasoning) ||
         !Number.isFinite(reasoning) ||
         speed === undefined
       ) {
@@ -419,6 +419,13 @@ export function decodeScanCache(
 
     if (records === null || tailRecords === null) continue;
 
+    const resumedPosition = {
+      resumeOffset: entry.o,
+      guardLength: entry.gl,
+      guardHash: entry.gh,
+      state: entry.cs,
+    };
+
     cache.set(path, {
       size: legacy || undated ? -1 : entry.s,
       mtimeMs: entry.m,
@@ -427,13 +434,9 @@ export function decodeScanCache(
       tailRecords,
       malformedRecords: malformedRecords ?? [],
       position: resumable
-        ? {
-            ...(typeof entry.fi === "string" ? { fileId: entry.fi } : {}),
-            resumeOffset: entry.o,
-            guardLength: entry.gl,
-            guardHash: entry.gh,
-            state: entry.cs,
-          }
+        ? Predicate.isString(entry.fi)
+          ? { fileId: entry.fi, ...resumedPosition }
+          : resumedPosition
         : { resumeOffset: 0, guardLength: 0, guardHash: 0, state: null },
     });
   }

@@ -1,8 +1,22 @@
-import type { ChatAttachment, ScopedThreadRef } from "@t3tools/contracts";
+import { AssetResource, type ChatAttachment, type ScopedThreadRef } from "@t3tools/contracts";
 import type { StackNavigationProp } from "nitro-ui-navigation";
 
 import type { DetailRoutes } from "../../routes.ts";
 import type { ImageGalleryItem } from "./FilePreviews.tsx";
+
+const AttachmentAssetResource = AssetResource.members[3];
+
+function inlineAttachmentResource(attachment: ChatAttachment) {
+  return AttachmentAssetResource.make(
+    {
+      attachmentId: attachment.id,
+      fileName: attachment.name,
+      mimeType: attachment.mimeType,
+      disposition: "inline",
+    },
+    { disableChecks: true },
+  );
+}
 
 /**
  * Opens a message attachment like apps/mobile: images open in the full-screen pinch-zoom gallery
@@ -30,13 +44,7 @@ export function openAttachment(
     if (siblings.length > 1) {
       const items: ReadonlyArray<ImageGalleryItem> = siblings.map((item) => ({
         title: item.name,
-        resource: {
-          _tag: "attachment",
-          attachmentId: item.id,
-          fileName: item.name,
-          mimeType: item.mimeType,
-          disposition: "inline",
-        },
+        resource: inlineAttachmentResource(item),
       }));
 
       const initialIndex = Math.max(
@@ -57,13 +65,7 @@ export function openAttachment(
     navigation.push("ImagePreview", {
       environmentId: threadRef.environmentId,
       title: attachment.name,
-      resource: {
-        _tag: "attachment",
-        attachmentId: attachment.id,
-        fileName: attachment.name,
-        mimeType: attachment.mimeType,
-        disposition: "inline",
-      },
+      resource: inlineAttachmentResource(attachment),
     });
 
     return;

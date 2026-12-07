@@ -6,6 +6,8 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import * as Match from "effect/Match";
+import * as Predicate from "effect/Predicate";
 import { msg } from "gt-i18n";
 import { useEffect, useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
@@ -51,7 +53,7 @@ function AdoptMovedThread(props: {
 
     setAdopting(false);
 
-    if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
+    if (!Predicate.isTagged(result, "Failure") || isAtomCommandInterrupted(result)) return;
     const failure = squashAtomCommandFailure(result);
     alert(
       mNow(msg("Could not make it a normal thread")),
@@ -170,7 +172,7 @@ export function ThreadHandoffCard(props: { readonly thread: EnvironmentThreadShe
 
     setCancelling(false);
 
-    if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
+    if (!Predicate.isTagged(result, "Failure") || isAtomCommandInterrupted(result)) return;
     const failure = squashAtomCommandFailure(result);
     alert(
       mNow(msg("Could not cancel the move")),
@@ -201,25 +203,25 @@ export function ThreadHandoffCard(props: { readonly thread: EnvironmentThreadShe
     });
   };
 
-  const title =
-    handoff.state === "pending"
-      ? m(msg`Moving to ${{ machine }} when this turn ends`)
-      : handoff.state === "departing"
-        ? m(msg`Moving to ${{ machine }}…`)
-        : handoff.state === "departed"
-          ? connection.state.phase === "connecting"
-            ? m(msg`Connecting to ${{ machine }}…`)
-            : m(msg`This thread continues on ${{ machine }}`)
-          : m(msg`Could not move to ${{ machine }}`);
+  const title = Match.value(handoff.state).pipe(
+    Match.when("pending", () => m(msg`Moving to ${{ machine }} when this turn ends`)),
+    Match.when("departing", () => m(msg`Moving to ${{ machine }}…`)),
+    Match.when("departed", () =>
+      connection.state.phase === "connecting"
+        ? m(msg`Connecting to ${{ machine }}…`)
+        : m(msg`This thread continues on ${{ machine }}`),
+    ),
+    Match.orElse(() => m(msg`Could not move to ${{ machine }}`)),
+  );
 
-  const detail =
-    handoff.state === "pending"
-      ? m(msg("Sending a message keeps it here instead."))
-      : handoff.state === "departed"
-        ? m(msg("This copy is read-only."))
-        : handoff.state === "failed"
-          ? handoff.lastError
-          : null;
+  const detail = Match.value(handoff).pipe(
+    Match.discriminator("state")("pending", () =>
+      m(msg("Sending a message keeps it here instead.")),
+    ),
+    Match.discriminator("state")("departed", () => m(msg("This copy is read-only."))),
+    Match.discriminator("state")("failed", (failed) => failed.lastError),
+    Match.orElse(() => null),
+  );
 
   return (
     <View
@@ -238,42 +240,47 @@ export function ThreadHandoffCard(props: { readonly thread: EnvironmentThreadShe
           {detail}
         </Text>
       )}
-      {handoff.state === "pending" ? (
-        <Button
-          label={cancelling ? m(msg("Cancelling…")) : m(msg("Keep it here"))}
-          compact
-          disabled={cancelling || !canMove}
-          onPress={() => void keepHere()}
-        />
-      ) : handoff.state === "departed" ? (
-        <Button
-          label={m(msg`Open on ${{ machine }}`)}
-          icon="arrow.up.right"
-          compact
-          onPress={openThere}
-        />
-      ) : handoff.state === "failed" ? (
-        <View layout={{ flexDirection: "row", gap: 8 }}>
-          {canMove ? (
-            <Button
-              label={m(msg("Try again"))}
-              compact
-              onPress={() =>
-                navigation.push("ThreadHandoff", {
-                  environmentId: thread.environmentId,
-                  threadId: thread.id,
-                })
-              }
-            />
-          ) : null}
+      {Match.value(handoff).pipe(
+        Match.discriminator("state")("pending", () => (
           <Button
-            label={m(msg("Dismiss"))}
+            label={cancelling ? m(msg("Cancelling…")) : m(msg("Keep it here"))}
             compact
-            tone="text"
-            onPress={() => setDismissed(handoff.handoffId)}
+            disabled={cancelling || !canMove}
+            onPress={() => void keepHere()}
           />
-        </View>
-      ) : null}
+        )),
+        Match.discriminator("state")("departed", () => (
+          <Button
+            label={m(msg`Open on ${{ machine }}`)}
+            icon="arrow.up.right"
+            compact
+            onPress={openThere}
+          />
+        )),
+        Match.discriminator("state")("failed", (failed) => (
+          <View layout={{ flexDirection: "row", gap: 8 }}>
+            {canMove ? (
+              <Button
+                label={m(msg("Try again"))}
+                compact
+                onPress={() =>
+                  navigation.push("ThreadHandoff", {
+                    environmentId: thread.environmentId,
+                    threadId: thread.id,
+                  })
+                }
+              />
+            ) : null}
+            <Button
+              label={m(msg("Dismiss"))}
+              compact
+              tone="text"
+              onPress={() => setDismissed(failed.handoffId)}
+            />
+          </View>
+        )),
+        Match.orElse(() => null),
+      )}
     </View>
   );
 }

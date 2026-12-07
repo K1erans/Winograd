@@ -749,6 +749,7 @@ function restoreSharedPullRequestDetail(
 const emptyPullRequestSummaryAtom = Atom.make(null);
 
 const sharedPullRequestSummaries = Atom.family((key: string) => {
+  // SAFETY: The only caller, sharedPullRequestSummaryAtom, builds this key with JSON.stringify([environmentId, { projectId, host, repository, number }, restoreDetail]) from values of these types.
   const [environmentId, reference, restoreDetail] = JSON.parse(key) as [
     EnvironmentId,
     PullRequestRef,
@@ -832,6 +833,7 @@ export function linkedThreadPullRequestReference(
 }
 
 const linkedThreadPullRequestSummaries = Atom.family((key: string) => {
+  // SAFETY: The only caller, linkedThreadPullRequestSummaryAtom, builds this key with JSON.stringify([environmentId, projectId, { host, repository, number }]) from values of these types.
   const [environmentId, projectId, link] = JSON.parse(key) as [
     EnvironmentId,
     ProjectId | null,
@@ -878,6 +880,7 @@ export function useLinkedThreadPullRequestSummary(
 const emptyThreadPullRequestBadge = Atom.make(null);
 
 const threadPullRequestBadges = Atom.family((key: string) => {
+  // SAFETY: The only caller, useSharedThreadPullRequestBadge, builds this key with JSON.stringify([environmentId, projectId, links]) from values of these types, after excluding an undefined projectId.
   const [environmentId, projectId, links] = JSON.parse(key) as [
     EnvironmentId,
     ProjectId,

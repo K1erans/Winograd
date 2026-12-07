@@ -10,6 +10,7 @@ import {
   type Ref,
 } from "react";
 import { StyleSheet, View, type NativeSyntheticEvent, type ViewProps } from "react-native";
+import { Predicate } from "effect";
 import { requireNativeView } from "expo";
 import { msg, useMessages } from "gt-react-native";
 
@@ -477,7 +478,7 @@ function NativeReviewDiffContent(
         // Builds that predate the key in this event still need the loading state cleared.
         const decodedKey = event.nativeEvent.contentResetKey;
         setReadiness((current) =>
-          typeof decodedKey !== "string" || current.key === decodedKey
+          !Predicate.isString(decodedKey) || current.key === decodedKey
             ? { key: current.key, ready: true }
             : current,
         );

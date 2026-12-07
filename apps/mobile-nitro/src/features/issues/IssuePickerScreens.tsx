@@ -16,7 +16,7 @@ import { RemoteImage } from "../../ui/RemoteImage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { labelColor } from "../forge/ForgeUI.tsx";
 import { issueAssigneePicksFamily, issueLabelPicksFamily, issueParamsKey } from "./issueAccess.ts";
-import { IssueCandidatesScreen } from "./IssueCandidatesScreen.tsx";
+import { issueCandidate, IssueCandidatesScreen } from "./IssueCandidatesScreen.tsx";
 import { useIssuePicker } from "./useIssuePicker.ts";
 
 export function LabelDot(props: { readonly color: string | null }) {
@@ -33,6 +33,7 @@ export function LabelDot(props: { readonly color: string | null }) {
 /** apps/mobile's IssueLabelsScreen. */
 export function IssueLabelsScreen() {
   const m = useMessages();
+  // SAFETY: IssueLabelsScreen is only registered for the IssueLabels route, so its params are the DetailRoutes["IssueLabels"] payload.
   const params = useRoute().params as DetailRoutes["IssueLabels"];
   const [query, setQuery] = useState("");
 
@@ -62,13 +63,17 @@ export function IssueLabelsScreen() {
       noun="labels"
       query={query}
       onQueryChange={setQuery}
-      candidates={candidates.map((label) => ({
-        key: label.name,
-        title: label.name,
-        ...(label.description ? { subtitle: label.description } : {}),
-        leading: <LabelDot color={labelColor(label.color)} />,
-        selected: isSelected(draft, label.name, applied.has(label.name)),
-      }))}
+      candidates={candidates.map((label) =>
+        issueCandidate(
+          {
+            key: label.name,
+            title: label.name,
+            leading: <LabelDot color={labelColor(label.color)} />,
+            selected: isSelected(draft, label.name, applied.has(label.name)),
+          },
+          label.description,
+        ),
+      )}
       allowed={allowed}
       notice={
         detail && !allowed
@@ -92,6 +97,7 @@ export function IssueLabelsScreen() {
 export function IssueAssigneesScreen() {
   const m = useMessages();
   const theme = useTheme();
+  // SAFETY: IssueAssigneesScreen is only registered for the IssueAssignees route, so its params are the DetailRoutes["IssueAssignees"] payload.
   const params = useRoute().params as DetailRoutes["IssueAssignees"];
   const [query, setQuery] = useState("");
 
@@ -119,21 +125,25 @@ export function IssueAssigneesScreen() {
       noun="people"
       query={query}
       onQueryChange={setQuery}
-      candidates={candidates.map((candidate) => ({
-        key: candidate.id,
-        title: candidate.login,
-        ...(candidate.name ? { subtitle: candidate.name } : {}),
-        leading: candidate.avatarUrl ? (
-          <RemoteImage url={candidate.avatarUrl} size={24} />
-        ) : (
-          <Icon name="person.crop.circle" size={24} color={theme.iconMuted} />
+      candidates={candidates.map((candidate) =>
+        issueCandidate(
+          {
+            key: candidate.id,
+            title: candidate.login,
+            leading: candidate.avatarUrl ? (
+              <RemoteImage url={candidate.avatarUrl} size={24} />
+            ) : (
+              <Icon name="person.crop.circle" size={24} color={theme.iconMuted} />
+            ),
+            selected: isSelected(
+              draft,
+              candidate.id,
+              detail ? issueAssigneeHeld(detail, candidate) : false,
+            ),
+          },
+          candidate.name,
         ),
-        selected: isSelected(
-          draft,
-          candidate.id,
-          detail ? issueAssigneeHeld(detail, candidate) : false,
-        ),
-      }))}
+      )}
       allowed={allowed}
       notice={
         detail && !allowed

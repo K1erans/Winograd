@@ -350,7 +350,7 @@ it.effect.each([["the caller asked for SSH", "ssh", "authentication_failed"]] as
       yield* Effect.flip(
         cloneInTemporaryDirectory(rejectingSsh(urls, false, reason), {
           remoteUrl: CLONE_URLS.sshUrl,
-          ...(protocol === undefined ? {} : { protocol }),
+          protocol,
         }),
       );
 

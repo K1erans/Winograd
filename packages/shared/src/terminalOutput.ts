@@ -1420,6 +1420,12 @@ const SAVED_STRING_END = /\u001b(?:\0*\\)?|\u009c|[\u0018\u001a]/gu;
 const SAVED_OSC_END = /\u001b(?:\0*\\)?|\u009c|[\u0007\u0018\u001a]/gu;
 const SAVED_TAB_WIDTH = 8;
 
+const cellText = Match.type<number>().pipe(
+  Match.when(0, () => " "),
+  Match.when(1, () => ""),
+  Match.orElse((cell) => String.fromCodePoint(cell - 2)),
+);
+
 /** Replays saved horizontal edits in original columns, without a terminal scrollback limit.
  * Undefined when erases would revisit too many columns, so hostile input stays linear. */
 export function terminalOutputReplayLineEdits(line: string): string | undefined {
@@ -1555,14 +1561,12 @@ function replaySavedLine(line: string, mode: "edits" | "redraw"): string | undef
         else if (command === "u" && savedCol !== undefined) moveTo(savedCol);
         else if (command === "E" || command === "F") moveTo(0);
         else if ("CDGHf".includes(command!)) {
-          const next =
-            command === "C"
-              ? col + distance
-              : command === "D"
-                ? col - distance
-                : command === "G"
-                  ? distance - 1
-                  : (second || 1) - 1;
+          const next = Match.value(command).pipe(
+            Match.when("C", () => col + distance),
+            Match.when("D", () => col - distance),
+            Match.when("G", () => distance - 1),
+            Match.orElse(() => (second || 1) - 1),
+          );
 
           // Keep existing columns addressable without expanding short lines far beyond their input.
           moveTo(Math.max(0, Math.min(Math.max(length, col, columnLimit), next)));
@@ -1677,10 +1681,7 @@ function replaySavedLine(line: string, mode: "edits" | "redraw"): string | undef
 
   for (let at = 0; at < length; at += 1) {
     const cell = columns[at] ?? 0;
-    text +=
-      (prefixes.get(at) ?? "") +
-      (cell === 0 ? " " : cell === 1 ? "" : String.fromCodePoint(cell - 2)) +
-      (suffixes.get(at) ?? "");
+    text += (prefixes.get(at) ?? "") + cellText(cell) + (suffixes.get(at) ?? "");
 
     if (text.length >= 4096) {
       parts.push(text);

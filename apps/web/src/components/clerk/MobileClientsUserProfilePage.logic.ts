@@ -50,15 +50,10 @@ export function mobileClientUpdatedAtLabel(
 ): string {
   const date = new Date(updatedAt);
 
-  return Number.isNaN(date.getTime())
-    ? resolve(msg("Update time unavailable"))
-    : resolve(
-        msg`Updated ${{
-          date: new Intl.DateTimeFormat(locale, {
-            dateStyle: "medium",
-            timeStyle: "short",
-            ...(timestampFormat === "locale" ? {} : { hour12: timestampFormat === "12-hour" }),
-          }).format(date),
-        }}`,
-      );
+  if (Number.isNaN(date.getTime())) return resolve(msg("Update time unavailable"));
+  const options: Intl.DateTimeFormatOptions = { dateStyle: "medium", timeStyle: "short" };
+
+  if (timestampFormat !== "locale") options.hour12 = timestampFormat === "12-hour";
+
+  return resolve(msg`Updated ${{ date: new Intl.DateTimeFormat(locale, options).format(date) }}`);
 }

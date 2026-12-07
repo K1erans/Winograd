@@ -6,6 +6,7 @@ import {
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
+import * as Match from "effect/Match";
 
 import {
   fileReadExcerpt,
@@ -268,7 +269,12 @@ describe("tool image output parsing", () => {
 
       for (const structuredContent of [null, {}, [], "", undefined]) {
         expect(turnItemOutputText(toolItem({ structuredContent, content }))).toBe(
-          variant === "image-only" ? null : variant === "summary" ? "Sunny" : '{\n  "temp": 21\n}',
+          Match.value(variant).pipe(
+            Match.when("image-only", () => null),
+            Match.when("summary", () => "Sunny"),
+            Match.when("json", () => '{\n  "temp": 21\n}'),
+            Match.exhaustive,
+          ),
         );
         expect(
           turnItemOutputText(

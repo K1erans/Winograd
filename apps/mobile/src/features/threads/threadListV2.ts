@@ -28,6 +28,7 @@ import {
   searchThreadList,
   THREAD_LIST_SETTLED_INITIAL_COUNT,
   THREAD_LIST_SETTLED_PAGE_COUNT,
+  type ThreadListSearchOptions,
 } from "@t3tools/client-runtime/state/thread-list";
 import {
   hasUnseenCompletion,
@@ -778,25 +779,31 @@ export function buildThreadListV2Items(input: {
     // Searching lists every match by rank across shelves, as the palette and
     // the web sidebar do, then threads listed for their messages in the
     // server's order. Each row keeps its shelf's look.
+    const searchableThreads = filterSearchableThreads(partition.searchableThreads);
+    let searchOptions: ThreadListSearchOptions<(typeof searchableThreads)[number]> = {};
+
+    if (input.projectTitleByKey !== undefined) {
+      searchOptions = {
+        ...searchOptions,
+        projectTitleOf: (thread) =>
+          input.projectTitleByKey?.get(`${thread.environmentId}:${thread.projectId}`) ?? null,
+      };
+    }
+
+    if (input.environmentLabelById !== undefined) {
+      searchOptions = {
+        ...searchOptions,
+        environmentLabelOf: (thread) =>
+          input.environmentLabelById?.get(thread.environmentId) ?? null,
+      };
+    }
+
     const { titleMatches, contentMatches } = searchThreadList(
-      filterSearchableThreads(partition.searchableThreads),
+      searchableThreads,
       input.searchQuery,
       input.matchedThreadKeys,
       Date.parse(now),
-      {
-        ...(input.projectTitleByKey === undefined
-          ? {}
-          : {
-              projectTitleOf: (thread) =>
-                input.projectTitleByKey?.get(`${thread.environmentId}:${thread.projectId}`) ?? null,
-            }),
-        ...(input.environmentLabelById === undefined
-          ? {}
-          : {
-              environmentLabelOf: (thread) =>
-                input.environmentLabelById?.get(thread.environmentId) ?? null,
-            }),
-      },
+      searchOptions,
     );
 
     const contentOnlyThreadKeys = new Set(

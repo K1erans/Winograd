@@ -517,6 +517,7 @@ describe("device targeting across hosts", () => {
             const result = yield* call("device_open", { deviceId: "MAC-UDID" });
             expect(result.isError).toBe(false);
             expect(released).toEqual([idle, gone]);
+            // SAFETY: device_open reports the threads holding the device as a quickStart string in its structured content, and two other threads hold it here.
             const { quickStart } = result.structuredContent as { quickStart: string };
             expect(quickStart.split("\n")[0]).toBe(
               "Threads 'Fix login' (thread-running), 'Nightly check' (thread-waking) also have this device open and may be driving it. If a command fails with DEVICE_IN_USE, open another device from device_list or wait for those threads.",

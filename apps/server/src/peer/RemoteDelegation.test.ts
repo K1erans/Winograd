@@ -613,10 +613,12 @@ const boxToolkitLayer = (thread: BoxThread) => {
   const layerBoxThreads = Layer.mock(ThreadManagement.ThreadManagementService)({
     getThreadShell: (threadId) =>
       there(mocked.getThreadShell(threadId), (real) => real.getThreadShell(threadId)),
+    // SAFETY: the wrapper returns either the stubbed projection (no real service yet) or the real service's own result for the same arguments, so the value has the method's declared result for the requested fields. `never` only bridges that field-dependent generic result, which a rest-args wrapper cannot state.
     getProjectThreadRecords: ((...args: Parameters<Threads["getProjectThreadRecords"]>) =>
       there(mocked.getProjectThreadRecords(args[0]), (real) =>
         real.getProjectThreadRecords(...args),
       )) as never,
+    // SAFETY: same as getProjectThreadRecords above: the stub or the real service's own result for the same arguments, with `never` bridging the field-dependent generic result.
     getThreadRecords: ((...args: Parameters<Threads["getThreadRecords"]>) =>
       there(mocked.getThreadRecords(args[0]), (real) => real.getThreadRecords(...args))) as never,
     getRunCount: (threadId) =>

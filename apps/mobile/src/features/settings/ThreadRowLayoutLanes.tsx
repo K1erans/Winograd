@@ -330,12 +330,14 @@ export function ThreadRowLayoutLanes(props: {
                         return;
                       }
 
-                      if (LINES.some((other) => other === action)) {
+                      const targetLine = LINES.find((other) => other === action);
+
+                      if (targetLine !== undefined) {
                         edit((current) =>
                           moveSidebarRowToken(
                             current,
                             token.key,
-                            action as SidebarRowLine,
+                            targetLine,
                             Number.POSITIVE_INFINITY,
                           ),
                         );

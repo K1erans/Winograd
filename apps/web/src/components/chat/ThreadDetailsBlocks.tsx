@@ -80,9 +80,9 @@ export function ThreadDetailsBlocks(props: {
   const syncHiddenBlocks = () => {
     const blocks = listRef.current?.querySelectorAll<HTMLElement>("[data-thread-details-block-id]");
 
-    const hidden = [...(blocks ?? [])]
-      .filter((block) => block.getClientRects().length === 0)
-      .map((block) => block.dataset.threadDetailsBlockId!);
+    const hidden = [...(blocks ?? [])].flatMap((block) =>
+      block.getClientRects().length === 0 ? [block.dataset.threadDetailsBlockId!] : [],
+    );
 
     setHiddenWhileDragging((current) =>
       current.size === hidden.length && hidden.every((id) => current.has(id))
@@ -96,6 +96,8 @@ export function ThreadDetailsBlocks(props: {
     setDragged(null);
 
     if (event.over === null || event.active.id === event.over.id) return;
+    // SAFETY: the only draggable and droppable ids in this DndContext are the `block.id` values
+    // rendered through SortableContext, which are ThreadDetailsBlockId values.
     updateClientSettings({
       threadDetailsOrder: moveThreadDetailsBlock(
         props.order,

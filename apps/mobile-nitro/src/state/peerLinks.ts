@@ -113,7 +113,7 @@ export function useConnectLinkedEnvironment(target: LinkedThreadTarget) {
           quiet,
         );
 
-        return result._tag === "Success" ? result.value : null;
+        return AsyncResult.isSuccess(result) ? result.value : null;
       },
       reaches: async (host) => {
         const result = await runAtomCommand(
@@ -123,7 +123,7 @@ export function useConnectLinkedEnvironment(target: LinkedThreadTarget) {
           quiet,
         );
 
-        return result._tag === "Success" && result.value;
+        return AsyncResult.isSuccess(result) && result.value;
       },
       pair: async ({ host, pairingCode }) => {
         const result = await runAtomCommand(
@@ -136,7 +136,7 @@ export function useConnectLinkedEnvironment(target: LinkedThreadTarget) {
           quiet,
         );
 
-        return result._tag === "Success";
+        return AsyncResult.isSuccess(result);
       },
     });
 
@@ -167,7 +167,7 @@ export async function mintPairingCodeOn(
     { reportFailure: false },
   );
 
-  return result._tag === "Success"
+  return AsyncResult.isSuccess(result)
     ? Result.succeed(result.value)
     : Result.fail(squashAtomCommandFailure(result));
 }

@@ -26,6 +26,7 @@ import {
 import { T3UIKit } from "app-t3uikit";
 import { msg } from "gt-i18n";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import { Atom } from "effect/reactivity";
 import * as Result from "effect/Result";
 import { useRef, useState } from "react";
@@ -163,7 +164,7 @@ function PendingLinkRequest(props: {
       declineOptions,
     ).finally(() => setDeclining(false));
 
-    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+    if (Predicate.isTagged(result, "Failure") && !isAtomCommandInterrupted(result)) {
       setError(linkRequestFailureMessage(squashAtomCommandFailure(result), mNow));
     }
   };
@@ -401,7 +402,7 @@ function LinkRequestSheet(props: {
 
     if (result === null) return;
 
-    if (result._tag === "Success") {
+    if (Predicate.isTagged(result, "Success")) {
       pairingCode.current = "";
       props.onClose();
     } else if (!isAtomCommandInterrupted(result)) {

@@ -101,13 +101,11 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitCafeApi.GitCafeApi> 
       detail: string,
       cause?: unknown,
     ) =>
-      new IssueTrackerError({
-        tracker: KIND,
-        operation,
-        reason,
-        detail,
-        ...(cause === undefined ? {} : { cause }),
-      });
+      new IssueTrackerError(
+        cause === undefined
+          ? { tracker: KIND, operation, reason, detail }
+          : { tracker: KIND, operation, reason, detail, cause },
+      );
 
     const read = Effect.fn("GitCafeIssueTracker.read")(function* <
       S extends Schema.Codec<unknown, unknown, never, never>,
@@ -304,7 +302,7 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitCafeApi.GitCafeApi> 
           { concurrency: 2 },
         );
 
-        return {
+        const loaded = {
           ...toSummary(issue, input),
           commentCount: Option.match(comments, { onNone: () => 0, onSome: (all) => all.length }),
           body: issue.description ?? "",
@@ -319,10 +317,13 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitCafeApi.GitCafeApi> 
           states: [],
           comments: Option.getOrElse(comments, () => []),
           commentsCursor: null,
-          ...(Option.isNone(comments) ? { commentsUnavailable: true } : {}),
-          events: [],
-          linkedPullRequests: [],
         };
+
+        const linked = { events: [], linkedPullRequests: [] };
+
+        return Option.isNone(comments)
+          ? { ...loaded, commentsUnavailable: true, ...linked }
+          : { ...loaded, ...linked };
       }),
 
       // The detail reads every comment, so it hands out no cursor to page with.

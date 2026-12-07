@@ -1,11 +1,14 @@
 import type { PromptLinkRepository } from "@t3tools/shared/promptLinks";
+import * as Predicate from "effect/Predicate";
 import { msg } from "gt-i18n";
 
 import { m, type MessageResolver } from "../../i18n/messages.ts";
 
 export const PROMPT_LINK_PARAM_KEYS = ["prompt", "repo", "pr", "provider", "model"] as const;
 
-type RouteParams = Readonly<Record<string, unknown>> | undefined;
+type RouteParamValue = string | ReadonlyArray<string> | undefined;
+
+type RouteParams = Readonly<Record<string, RouteParamValue>> | undefined;
 
 export function promptLinkSearchFromParams(
   params: RouteParams,
@@ -17,7 +20,7 @@ export function promptLinkSearchFromParams(
     const raw = params?.[key];
     const value = Array.isArray(raw) ? raw[0] : raw;
 
-    if (typeof value === "string") search.set(key, value);
+    if (Predicate.isString(value)) search.set(key, value);
   }
 
   return search.size > 0 ? search.toString() : null;
@@ -38,10 +41,12 @@ export function promptLinkSearchFromQuery(
   return search.size > 0 ? search.toString() : null;
 }
 
-export function withoutPromptLinkParams(params: object | undefined): Record<string, unknown> {
+export function withoutPromptLinkParams<Value>(
+  params: Readonly<Record<string, Value>> | undefined,
+): Record<string, Value> {
   return Object.fromEntries(
-    Object.entries(params ?? {}).filter(
-      ([key]) => !(PROMPT_LINK_PARAM_KEYS as ReadonlyArray<string>).includes(key),
+    Object.entries<Value>(params ?? {}).filter(
+      ([key]) => !PROMPT_LINK_PARAM_KEYS.some((paramKey) => paramKey === key),
     ),
   );
 }
@@ -119,7 +124,7 @@ export const promptLinkRepositoryName = (repository: PromptLinkRepository) =>
 export function stepPendingPromptLink<Link>(
   link: Link,
   input: { readonly screenOnStack: boolean; readonly ready: boolean },
-): { readonly pending: Link | null; readonly resolve: Link | null } {
+) {
   if (!input.screenOnStack) return { pending: null, resolve: null };
 
   if (input.ready) return { pending: null, resolve: link };

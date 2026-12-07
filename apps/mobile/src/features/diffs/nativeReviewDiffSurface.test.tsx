@@ -398,11 +398,7 @@ function setup(integrated = false) {
       act(() => button!.click());
     },
     rowsDecoded(contentResetKey: string) {
-      act(() =>
-        mocks.onDebug?.({
-          nativeEvent: { message: "rows-decoded", contentResetKey },
-        } as unknown as Parameters<NonNullable<NativeReviewDiffViewProps["onDebug"]>>[0]),
-      );
+      act(() => mocks.onDebug?.(debugEvent({ message: "rows-decoded", contentResetKey })));
     },
     decodeFailure() {
       act(() =>
@@ -446,11 +442,7 @@ it("renders identical rows after switching sections when the reset key prop land
 it("clears the loading status for rows-decoded events without a reset key", async () => {
   using screen = setup(true);
   await screen.showSection("thread:git:changes", "Loading diff…");
-  act(() =>
-    mocks.onDebug?.({
-      nativeEvent: { message: "rows-decoded" },
-    } as unknown as Parameters<NonNullable<NativeReviewDiffViewProps["onDebug"]>>[0]),
-  );
+  act(() => mocks.onDebug?.(debugEvent({ message: "rows-decoded" })));
   expect(screen.container.textContent).not.toContain("Loading diff…");
 });
 

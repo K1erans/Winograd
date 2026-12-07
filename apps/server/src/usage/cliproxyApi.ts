@@ -32,7 +32,7 @@ import {
   makeUnavailableUsageLimits,
   makeUsageLimits,
 } from "@t3tools/provider-core/server/usageLimits";
-import { Predicate } from "effect";
+import { Match, Predicate } from "effect";
 
 /** A hub with its management key already read from wherever the setting keeps it. */
 export interface CliproxyHub {
@@ -182,8 +182,14 @@ function parsePeriodBoundary(value: string | undefined) {
 function grokUsageResponseToLimits(response: typeof GrokUsageResponse.Type, checkedAt: string) {
   const period = response.config?.currentPeriod;
   const periodType = period?.type?.replace(/^USAGE_PERIOD_TYPE_/, "");
-  const kind = periodType === "WEEKLY" ? "weekly" : periodType === "MONTHLY" ? "monthly" : "other";
-  const start = typeof period?.start === "string" ? parsePeriodBoundary(period.start) : NaN;
+
+  const kind = Match.value(periodType).pipe(
+    Match.when("WEEKLY", () => "weekly" as const),
+    Match.when("MONTHLY", () => "monthly" as const),
+    Match.orElse(() => "other" as const),
+  );
+
+  const start = Predicate.isString(period?.start) ? parsePeriodBoundary(period.start) : NaN;
   const end = parsePeriodBoundary(period?.end);
   const windowDurationMins = Math.round((end - start) / 60_000);
   let usedPercent = response.config?.creditUsagePercent;
@@ -199,14 +205,20 @@ function grokUsageResponseToLimits(response: typeof GrokUsageResponse.Type, chec
 
   const reset = period?.end ? DateTime.make(period.end) : Option.none();
 
-  const window: ServerProviderUsageWindow = {
+  const window: Types.Mutable<ServerProviderUsageWindow> = {
     id: "subscription",
     kind,
-    label: kind === "weekly" ? "Weekly" : kind === "monthly" ? "Monthly" : "Subscription",
+    label: Match.value(kind).pipe(
+      Match.when("weekly", () => "Weekly"),
+      Match.when("monthly", () => "Monthly"),
+      Match.orElse(() => "Subscription"),
+    ),
     usedPercent: clampPercent(usedPercent),
-    ...(Option.isSome(reset) ? { resetsAt: DateTime.formatIso(reset.value) } : {}),
-    ...(windowDurationMins > 0 ? { windowDurationMins } : {}),
   };
+
+  if (Option.isSome(reset)) window.resetsAt = DateTime.formatIso(reset.value);
+
+  if (windowDurationMins > 0) window.windowDurationMins = windowDurationMins;
 
   return makeUsageLimits({ checkedAt, windows: [window] });
 }

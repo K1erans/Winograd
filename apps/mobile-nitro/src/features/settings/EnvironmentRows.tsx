@@ -18,7 +18,9 @@ import {
   type EnvironmentMachineKind,
   resolveEnvironmentMachineKind,
 } from "@t3tools/contracts";
+import * as Match from "effect/Match";
 import * as Option from "effect/Option";
+import { AsyncResult } from "effect/reactivity";
 import { msg, type Msg } from "gt-i18n";
 import { useState } from "react";
 import { Text, TextInput, View } from "nitro-ui-renderer";
@@ -146,7 +148,7 @@ export async function removeEnvironment(environmentId: EnvironmentId): Promise<b
   if (choice !== removeIndex) return false;
   const result = await runAtomCommand(appAtomRegistry, environmentCatalog.remove, environmentId);
 
-  return result._tag === "Success";
+  return AsyncResult.isSuccess(result);
 }
 
 /** apps/mobile's ConnectionDiagnosisDetails: the hops, what to try, the facts and copy. */
@@ -168,11 +170,16 @@ export function ConnectionDiagnosisDetails(props: {
             fontSize={14}
             color={hop.result === "failed" ? theme.danger : theme.secondary}
           >
-            {hop.result === "failed"
-              ? m(msg`${{ mark: mark[hop.result] }}  ${{ hop: hop.label }} · Failed`)
-              : hop.result === "unchecked"
-                ? m(msg`${{ mark: mark[hop.result] }}  ${{ hop: hop.label }} · Not checked`)
-                : `${mark[hop.result]}  ${hop.label}`}
+            {Match.value(hop.result).pipe(
+              Match.when("failed", (result) =>
+                m(msg`${{ mark: mark[result] }}  ${{ hop: hop.label }} · Failed`),
+              ),
+              Match.when("unchecked", (result) =>
+                m(msg`${{ mark: mark[result] }}  ${{ hop: hop.label }} · Not checked`),
+              ),
+              Match.when("ok", (result) => `${mark[result]}  ${hop.label}`),
+              Match.exhaustive,
+            )}
           </Text>
         ))}
       </View>
@@ -363,7 +370,7 @@ export function ConnectionEnvironmentRow(props: {
       httpBaseUrl: urlInput.trim(),
     });
 
-    if (result._tag === "Success") {
+    if (AsyncResult.isSuccess(result)) {
       props.onToggle();
 
       return;
@@ -625,10 +632,7 @@ function ConnectedCloudRow(props: {
     : status.diagnosis !== null
       ? status.diagnosis.headline
       : environmentStatusText(
-          {
-            ...connection,
-            ...(awaitingApproval ? { awaitingApproval: true as const } : {}),
-          },
+          awaitingApproval ? { ...connection, awaitingApproval: true as const } : { ...connection },
           m,
         );
 
@@ -655,16 +659,18 @@ function ConnectedCloudRow(props: {
 
 type AvailableRelay = Discovery.RelayDiscoveredEnvironment;
 
-/** apps/mobile's availableCloudEnvironmentPresentation, for a linked machine not on this device. */
-function availablePresentation(
-  entry: AvailableRelay,
-  resolve: MessageResolver,
-): {
+interface AvailableRelayPresentation {
   readonly phase: EnvironmentConnectionPhase;
   readonly statusText: string;
   readonly error: string | null;
   readonly traceId: string | null;
-} {
+}
+
+/** apps/mobile's availableCloudEnvironmentPresentation, for a linked machine not on this device. */
+function availablePresentation(
+  entry: AvailableRelay,
+  resolve: MessageResolver,
+): AvailableRelayPresentation {
   const status = Option.getOrNull(entry.status);
 
   const compatibility =
@@ -739,7 +745,7 @@ function AvailableCloudRow(props: { readonly entry: AvailableRelay; readonly che
           entry.environment.environmentId,
           entry.environment.label,
         ).catch(
-          (error: unknown) =>
+          (error) =>
             void showAlert(
               mNow(msg("Could not connect")),
               error instanceof Error ? error.message : String(error),

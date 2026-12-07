@@ -42,6 +42,7 @@ const handlersWith = (
     ),
   );
 
+// SAFETY: the workflow handlers return a run read as it came without inspecting `run`, and these tests compare only its steps and references, so the absent run is never dereferenced.
 const emptyRun = { run: undefined, steps: [], references: [] } as never;
 
 const call = (input: ToolArguments) =>

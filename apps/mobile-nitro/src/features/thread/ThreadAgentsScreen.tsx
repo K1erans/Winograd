@@ -27,6 +27,7 @@ import type {
 import { deriveSubagentElapsedMs } from "@t3tools/shared/orchestrationTiming";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import * as DateTime from "effect/DateTime";
+import * as Predicate from "effect/Predicate";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { useEffect, useMemo, useState } from "react";
@@ -164,7 +165,7 @@ function StopButton(props: { readonly environmentId: EnvironmentId; readonly sub
 
     setStopping(false);
 
-    if (result._tag === "Failure") {
+    if (Predicate.isTagged(result, "Failure")) {
       void showAlert(
         workflow ? mNow(msg("Could not stop workflow")) : mNow(msg("Could not stop agent")),
         "",
@@ -282,6 +283,7 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
   const theme = useTheme();
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  // SAFETY: routeParams is read only when no inspector prop is given, which is when this screen is mounted as the ThreadAgents detail route, so its params are that route's.
   const routeParams = useRoute().params as DetailRoutes["ThreadAgents"];
   const inspector = props?.inspector;
   const openInspectorPreview = useThreadInspectorPreviewOpener();

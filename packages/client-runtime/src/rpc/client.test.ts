@@ -269,23 +269,23 @@ describe("environment RPC", () => {
       // an interrupt when the route attempt fails.
       const openingStream = yield* Queue.unbounded<never, Cause.NoSuchElementError>();
 
-      const openingClient = {
+      const openingClient = fakeClient({
         [WS_METHODS.subscribeTerminalMetadata]: () => {
           subscriptions.push("opening");
           Queue.offerUnsafe(subscriptionChanges, undefined);
 
           return Stream.fromQueue(openingStream);
         },
-      } as unknown as WsRpcProtocolClient;
+      });
 
-      const fallbackClient = {
+      const fallbackClient = fakeClient({
         [WS_METHODS.subscribeTerminalMetadata]: () => {
           subscriptions.push("fallback");
           Queue.offerUnsafe(subscriptionChanges, undefined);
 
           return Stream.never;
         },
-      } as unknown as WsRpcProtocolClient;
+      });
 
       const { activeSession, supervisor } = yield* makeHarness();
 

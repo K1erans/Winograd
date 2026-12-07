@@ -520,7 +520,7 @@ function LocationSection(props: {
           value={null}
           disabled={props.disabled}
           onValueChange={(value) => {
-            const preset = typeof value === "string" ? LOCATION_PRESETS[Number(value)] : undefined;
+            const preset = value === null ? undefined : LOCATION_PRESETS[Number(value)];
 
             if (!preset) return;
             setLatitude(String(preset.latitude));

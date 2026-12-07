@@ -116,12 +116,9 @@ export function combinePullRequestDiffPages(
 
         if (!stat) return file;
 
-        return {
-          ...file,
-          additions: stat.additions,
-          deletions: stat.deletions,
-          ...(file.rows.length === 0 ? { withheld: true } : {}),
-        };
+        const withStats = { ...file, additions: stat.additions, deletions: stat.deletions };
+
+        return file.rows.length === 0 ? { ...withStats, withheld: true } : withStats;
       });
 
       value = {

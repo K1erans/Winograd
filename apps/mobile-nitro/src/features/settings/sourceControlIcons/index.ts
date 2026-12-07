@@ -13,7 +13,7 @@ import trackerjira from "./tracker-jira.svg";
 import trackerlinear from "./tracker-linear.svg";
 
 /** Host kinds, and `tracker-<kind>` for issue trackers. A tinted mark is drawn as a mask. */
-export const sourceControlMarks: Record<string, { image: ImageLoader; tinted: boolean }> = {
+const sourceControlMarks = {
   "azure-devops": { image: azuredevops, tinted: false },
   bitbucket: { image: bitbucket, tinted: false },
   "cursor-origin": { image: cursororigin, tinted: true },
@@ -24,4 +24,11 @@ export const sourceControlMarks: Record<string, { image: ImageLoader; tinted: bo
   "tanstack-source": { image: tanstacksource, tinted: true },
   "tracker-jira": { image: trackerjira, tinted: true },
   "tracker-linear": { image: trackerlinear, tinted: true },
-};
+} satisfies Record<string, { image: ImageLoader; tinted: boolean }>;
+
+const isSourceControlMarkName = (name: string): name is keyof typeof sourceControlMarks =>
+  name in sourceControlMarks;
+
+/** The mark named `name`, if there is one. */
+export const sourceControlMark = (name: string) =>
+  isSourceControlMarkName(name) ? sourceControlMarks[name] : undefined;

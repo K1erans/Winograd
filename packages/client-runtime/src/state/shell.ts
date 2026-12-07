@@ -19,6 +19,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Semaphore from "effect/Semaphore";
@@ -581,16 +582,22 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
       if (item.kind === "synchronized") {
         if (Option.isSome(next.snapshot)) {
           waiting = false;
-          next = {
+
+          const caughtUp: EnvironmentShellState = {
             ...next,
             status: "live",
             error: Option.none(),
             // A cache resume that caught up is as current as a snapshot for generation readers.
             generation: next.generation === 0 ? ++lastShellGeneration : next.generation,
-            ...(session !== undefined && session !== next.commandHistory?.synchronizedSession
-              ? { commandHistory: { ...next.commandHistory, synchronizedSession: session } }
-              : {}),
           };
+
+          next =
+            session !== undefined && session !== next.commandHistory?.synchronizedSession
+              ? {
+                  ...caughtUp,
+                  commandHistory: { ...next.commandHistory, synchronizedSession: session },
+                }
+              : caughtUp;
         } else {
           // A completion marker with no snapshot would leave status stuck in synchronizing.
           snapshotRequired = true;
@@ -627,20 +634,8 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
         (nextSnapshot.snapshotSequence < previousSequence ||
           (bootstrap && nextSnapshot.snapshotSequence === previousSequence));
 
-      next = {
+      const replaced: EnvironmentShellState = {
         ...next,
-        ...(rewound
-          ? {
-              commandHistory: {
-                ...next.commandHistory,
-                rewind: {
-                  generation,
-                  session,
-                  bootstrap,
-                },
-              },
-            }
-          : {}),
         snapshot: Option.some(nextSnapshot),
         status:
           fromHttp && disconnected ? "cached" : waiting || fromHttp ? "synchronizing" : "live",
@@ -648,6 +643,20 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
         generation,
         removedAt: authoritative ? EMPTY_REMOVALS : next.removedAt,
       };
+
+      next = rewound
+        ? {
+            ...replaced,
+            commandHistory: {
+              ...next.commandHistory,
+              rewind: {
+                generation,
+                session,
+                bootstrap,
+              },
+            },
+          }
+        : replaced;
     }
 
     flushDeltas();
@@ -896,7 +905,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
   const canPipelineDirectSocket = (prepared: PreparedConnection | null) =>
     supervisor.openingSession !== undefined &&
     prepared !== null &&
-    prepared.target._tag !== "RelayConnectionTarget" &&
+    !Predicate.isTagged(prepared.target, "RelayConnectionTarget") &&
     descriptorShellIdentity(prepared.descriptor) !== null;
 
   const earlyLoad = yield* SynchronizedRef.make<EarlyShellLoad | null>(null);
@@ -1169,11 +1178,9 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
               : ({ kind: "failed" } satisfies HttpShellOutcome)
             : null;
 
-        yield* replaceActiveSubscription({
-          session,
-          identity,
-          ...(verification === undefined ? {} : { verification }),
-        });
+        yield* replaceActiveSubscription(
+          verification === undefined ? { session, identity } : { session, identity, verification },
+        );
 
         if (verification !== undefined) {
           const settled = yield* pollOpeningVerification(verification);

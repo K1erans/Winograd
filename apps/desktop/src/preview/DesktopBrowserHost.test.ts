@@ -410,7 +410,7 @@ describe("DesktopBrowserHost", () => {
 
       yield* Effect.yieldNow;
 
-      const screenshot = (id: number, params: Record<string, unknown>) =>
+      const screenshot = (id: number, params: { format?: string; quality?: number }) =>
         host.handleCommandLine(
           encodeJson({
             type: "cdp",
@@ -428,6 +428,7 @@ describe("DesktopBrowserHost", () => {
       yield* screenshot(2, {});
       yield* screenshot(3, { format: "jpeg", quality: 80 });
 
+      // SAFETY: the reader keeps only cdp events, which carry a message.
       const replies = (yield* Fiber.join(reader)).map((event) =>
         decodeScreenshotReply((event as { message: string }).message),
       );
@@ -924,17 +925,16 @@ describe("DesktopBrowserHost", () => {
           getFilename: () => "r.csv",
         });
 
+        // SAFETY: placeDownload only sets the save path, reads the save path and filename, and listens for "done"; the emitter and methods above provide exactly those.
+        const downloadItem = item as Electron.DownloadItem;
+
         debuggee.emit("Page.downloadWillBegin", { guid: "human" });
         expect(
-          host.placeDownload(
-            debuggee.tab.webContents,
-            item as unknown as Electron.DownloadItem,
-            (source, name) => {
-              expect([source, name]).toEqual(["/srv/downloads/human", "r.csv"]);
+          host.placeDownload(debuggee.tab.webContents, downloadItem, (source, name) => {
+            expect([source, name]).toEqual(["/srv/downloads/human", "r.csv"]);
 
-              return Deferred.await(copied);
-            },
-          ),
+            return Deferred.await(copied);
+          }),
         ).toBe(true);
 
         const completed = { guid: "human", state: "completed" };
@@ -949,9 +949,7 @@ describe("DesktopBrowserHost", () => {
         // Other downloads can complete even while this copy is waiting.
         const agent = { guid: "agent", state: "completed" };
         debuggee.emit("Page.downloadWillBegin", { guid: "agent" });
-        expect(
-          host.placeDownload(debuggee.tab.webContents, item as unknown as Electron.DownloadItem),
-        ).toBe(true);
+        expect(host.placeDownload(debuggee.tab.webContents, downloadItem)).toBe(true);
         debuggee.emit("Page.downloadProgress", agent);
 
         const progress = (params: typeof completed) =>

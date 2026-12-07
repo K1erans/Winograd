@@ -23,6 +23,7 @@ import {
 } from "@t3tools/client-runtime/providerSkills";
 import {
   AuthFilesystemReadScope,
+  ComposerContextId,
   type ComposerContextRecord,
   type EnvironmentId,
   type EnvironmentMachineKind,
@@ -59,6 +60,7 @@ import {
   scoreQueryMatch,
 } from "@t3tools/shared/searchRanking";
 import { USAGE_LIMITS_COMMAND } from "@t3tools/shared/usageLimits";
+import * as Match from "effect/Match";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { memo, useEffect, useState } from "react";
@@ -424,15 +426,14 @@ function modelItems(
   query: string,
 ): CommandItem[] {
   const ready = new Set(
-    providers
-      .filter(
-        (provider) =>
-          provider.installed &&
-          provider.status === "ready" &&
-          provider.auth.status !== "unauthenticated" &&
-          provider.availability !== "unavailable",
-      )
-      .map((provider) => provider.instanceId),
+    providers.flatMap((provider) =>
+      provider.installed &&
+      provider.status === "ready" &&
+      provider.auth.status !== "unauthenticated" &&
+      provider.availability !== "unavailable"
+        ? [provider.instanceId]
+        : [],
+    ),
   );
 
   return rankComposerModelMentions(
@@ -533,12 +534,15 @@ function usePullRequestSearch(input: {
     ready
       ? pullRequests.list({
           environmentId: input.environmentId,
-          input: {
-            projectId: input.projectId!,
-            state: "all",
-            limit: 200,
-            ...(!numeric && settled ? { query: settled.slice(0, 200) } : {}),
-          },
+          input:
+            !numeric && settled
+              ? {
+                  projectId: input.projectId!,
+                  state: "all",
+                  limit: 200,
+                  query: settled.slice(0, 200),
+                }
+              : { projectId: input.projectId!, state: "all", limit: 200 },
         })
       : NO_PULL_REQUESTS,
   );
@@ -624,14 +628,16 @@ function ItemIcon(props: { readonly item: CommandItem; readonly theme: Theme }) 
     return <Icon name={MACHINE_SYMBOLS[item.machine]} size={14} color={theme.iconSubtle} />;
   }
 
-  const name =
-    item.type === "path"
-      ? item.kind === "directory"
-        ? "folder"
-        : fileIconName(item.path)
-      : item.type === "skill"
-        ? SKILL_SOURCE_SYMBOL[resolveProviderSkillSourceKind(item.skill)]
-        : "terminal";
+  const name = Match.value(item).pipe(
+    Match.when({ type: "path" }, (pathItem) =>
+      pathItem.kind === "directory" ? "folder" : fileIconName(pathItem.path),
+    ),
+    Match.when(
+      { type: "skill" },
+      (skillItem) => SKILL_SOURCE_SYMBOL[resolveProviderSkillSourceKind(skillItem.skill)],
+    ),
+    Match.orElse(() => "terminal"),
+  );
 
   return <Icon name={name} size={item.type === "path" ? 16 : 14} color={theme.iconSubtle} />;
 }
@@ -788,73 +794,75 @@ function MenuPopover(props: {
     ]),
   );
 
-  const items: CommandItem[] =
-    trigger.kind === "slash-command"
-      ? slashItems({
-          trigger,
-          provider: props.provider,
-          cwd: props.cwd,
-          hasThread: props.hasThread,
-          local: props.local,
-          resolve: m,
-        })
-      : trigger.kind === "skill"
-        ? skillItems(trigger, props.provider, props.cwd)
-        : trigger.kind === "pull-request"
-          ? pullRequestSearch.entries.map((entry): CommandItem => ({
-              id: `pr:${entry.projectId}:${threadPullRequestKeyOf(entry)}`,
-              type: "pull-request",
-              pullRequest: {
-                number: entry.number,
-                title: entry.title,
-                url: entry.url,
-                headBranch: entry.headBranch,
-                baseBranch: entry.baseBranch,
-                state: entry.state,
-                isDraft: entry.isDraft,
-              },
-              label: `#${entry.number}`,
-              description: `${entry.isDraft ? m(msg({ context: "pull request state" })`Draft`) : m(PULL_REQUEST_STATE_LABELS[entry.state])} · ${
-                entry.repository.toLowerCase() === props.repository?.toLowerCase()
-                  ? ""
-                  : `${entry.repository} · `
-              }${entry.title}`,
-            }))
-          : [
-              ...matchComposerThreadItems(
-                {
-                  shells,
-                  environmentId,
-                  linkedEnvironments,
-                  excludeThreadId: props.hasThread ? props.threadRef.threadId : null,
-                  query: trigger.query,
-                  now,
-                },
-                m,
-              ),
-              ...matchComposerEnvironmentItems(
-                {
-                  environments,
-                  linkedEnvironments,
-                  environmentId,
-                  query: trigger.query,
-                },
-                m,
-              ),
-              ...modelItems(props.options, props.providers, trigger.query),
-              ...pathEntries.map((entry): CommandItem => {
-                const parts = entry.path.normalize("NFC").split("/");
+  const items: CommandItem[] = Match.value(trigger.kind).pipe(
+    Match.when("slash-command", () =>
+      slashItems({
+        trigger,
+        provider: props.provider,
+        cwd: props.cwd,
+        hasThread: props.hasThread,
+        local: props.local,
+        resolve: m,
+      }),
+    ),
+    Match.when("skill", () => skillItems(trigger, props.provider, props.cwd)),
+    Match.when("pull-request", () =>
+      pullRequestSearch.entries.map((entry): CommandItem => ({
+        id: `pr:${entry.projectId}:${threadPullRequestKeyOf(entry)}`,
+        type: "pull-request",
+        pullRequest: {
+          number: entry.number,
+          title: entry.title,
+          url: entry.url,
+          headBranch: entry.headBranch,
+          baseBranch: entry.baseBranch,
+          state: entry.state,
+          isDraft: entry.isDraft,
+        },
+        label: `#${entry.number}`,
+        description: `${entry.isDraft ? m(msg({ context: "pull request state" })`Draft`) : m(PULL_REQUEST_STATE_LABELS[entry.state])} · ${
+          entry.repository.toLowerCase() === props.repository?.toLowerCase()
+            ? ""
+            : `${entry.repository} · `
+        }${entry.title}`,
+      })),
+    ),
+    Match.orElse(() => [
+      ...matchComposerThreadItems(
+        {
+          shells,
+          environmentId,
+          linkedEnvironments,
+          excludeThreadId: props.hasThread ? props.threadRef.threadId : null,
+          query: trigger.query,
+          now,
+        },
+        m,
+      ),
+      ...matchComposerEnvironmentItems(
+        {
+          environments,
+          linkedEnvironments,
+          environmentId,
+          query: trigger.query,
+        },
+        m,
+      ),
+      ...modelItems(props.options, props.providers, trigger.query),
+      ...pathEntries.map((entry): CommandItem => {
+        const parts = entry.path.normalize("NFC").split("/");
 
-                return {
-                  id: `path:${entry.path}`,
-                  type: "path",
-                  path: entry.path,
-                  kind: entry.kind,
-                  label: parts[parts.length - 1] ?? entry.path,
-                  description: parts.length > 1 ? parts.slice(0, -1).join("/") : "",
-                };
-              }),
-            ];
+        return {
+          id: `path:${entry.path}`,
+          type: "path",
+          path: entry.path,
+          kind: entry.kind,
+          label: parts[parts.length - 1] ?? entry.path,
+          description: parts.length > 1 ? parts.slice(0, -1).join("/") : "",
+        };
+      }),
+    ]),
+  );
 
   const pullRequestNotice =
     trigger.kind !== "pull-request" || items.length > 0
@@ -900,7 +908,9 @@ function MenuPopover(props: {
         attach({
           version: 1,
           kind: "environment",
-          contextId: `environment_${item.environmentId}` as ComposerContextRecord["contextId"],
+          contextId: ComposerContextId.make(`environment_${item.environmentId}`, {
+            disableChecks: true,
+          }),
           label: sanitizeComposerContextLabel(item.label, "environment"),
           environmentId: item.environmentId,
         });
@@ -925,14 +935,17 @@ function MenuPopover(props: {
     if (item.type === "command" && item.command === "usage") openAppLink({ kind: "usage" });
   };
 
+  const androidStyle = {
+    background: theme.glassFallback,
+    borderWidth: 1,
+    borderColor: theme.border,
+  };
+
   return (
     <View
-      style={{
-        cornerRadius: 16,
-        ...(Platform.OS === "android"
-          ? { background: theme.glassFallback, borderWidth: 1, borderColor: theme.border }
-          : {}),
-      }}
+      style={
+        Platform.OS === "android" ? { cornerRadius: 16, ...androidStyle } : { cornerRadius: 16 }
+      }
       layout={{ overflow: "hidden" }}
     >
       {Platform.OS === "android" ? null : (

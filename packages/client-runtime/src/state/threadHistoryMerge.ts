@@ -6,6 +6,7 @@ import type {
   OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
 import { isOrchestrationV2TurnItemVisible } from "@t3tools/shared/orchestrationV2Timeline";
+import type * as Types from "effect/Types";
 
 export type ThreadHistoryGapSeam = {
   readonly seamItemId: string;
@@ -296,6 +297,29 @@ export function mergeOlderSubagentsIntoProjection(
   return { ...projection, subagents: [...added, ...projection.subagents] };
 }
 
+function expandedHistoryMeta(fields: {
+  readonly historyCursor: string | null;
+  readonly topSeam: ThreadHistoryGapSeam | undefined;
+  readonly hasMoreHistory: boolean;
+  readonly latestLocalTurnOrdinal: number | null;
+  readonly gaps: ReadonlyArray<ThreadHistoryGap> | undefined;
+}): ThreadHistoryMeta {
+  const meta: Types.Mutable<ThreadHistoryMeta> = {
+    historyCursor: fields.historyCursor,
+    hasMoreHistory: fields.hasMoreHistory,
+    loading: false,
+    error: null,
+    expanded: true,
+    latestLocalTurnOrdinal: fields.latestLocalTurnOrdinal,
+  };
+
+  if (fields.topSeam !== undefined) meta.topSeam = fields.topSeam;
+
+  if (fields.gaps !== undefined) meta.gaps = fields.gaps;
+
+  return meta;
+}
+
 export function applyHistoryPageMeta(
   current: ThreadHistoryMeta,
   page: {
@@ -307,16 +331,13 @@ export function applyHistoryPageMeta(
   const topSeam =
     page.nextCursor === null ? undefined : (oldestHistorySeam(page.items) ?? current.topSeam);
 
-  return {
+  return expandedHistoryMeta({
     historyCursor: page.nextCursor,
-    ...(topSeam === undefined ? {} : { topSeam }),
+    topSeam,
     hasMoreHistory: page.hasMoreHistory,
-    loading: false,
-    error: null,
-    expanded: true,
     latestLocalTurnOrdinal: current.latestLocalTurnOrdinal,
-    ...(current.gaps === undefined ? {} : { gaps: current.gaps }),
-  };
+    gaps: current.gaps,
+  });
 }
 
 /**
@@ -408,16 +429,13 @@ export function applyHistoryRangeMeta(
     }
   }
 
-  return {
+  return expandedHistoryMeta({
     historyCursor,
-    ...(topSeam === undefined ? {} : { topSeam }),
+    topSeam,
     hasMoreHistory,
-    loading: false,
-    error: null,
-    expanded: true,
     latestLocalTurnOrdinal: current.latestLocalTurnOrdinal,
-    ...(gaps.length === 0 ? {} : { gaps }),
-  };
+    gaps: gaps.length === 0 ? undefined : gaps,
+  });
 }
 
 /** A folded row can cover multiple seams. A seam past the last rendered item goes in the footer. */

@@ -73,12 +73,12 @@ export function waitForHandoffClone(environmentId: EnvironmentId, projectId: Pro
     appAtomRegistry.refresh(atom);
 
     const check = (result: ReturnType<typeof read>) => {
-      if (settled || result === cached || result.waiting || result._tag === "Initial") return;
+      if (settled || result === cached || result.waiting || Predicate.isTagged(result, "Initial"))
+        return;
 
-      const clone =
-        result._tag === "Success"
-          ? result.value.find((candidate) => candidate.projectId === projectId)
-          : undefined;
+      const clone = Predicate.isTagged(result, "Success")
+        ? result.value.find((candidate) => candidate.projectId === projectId)
+        : undefined;
 
       if (clone?.phase === "running") return;
       settled = true;

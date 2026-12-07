@@ -73,10 +73,11 @@ describe("unansweredUsageAccessRequests", () => {
 
   const summary = { accessRequests: [request(codex), request(custom)] };
 
+  // SAFETY: unansweredUsageAccessRequests reads only settings.providerInstances and the provider instance ids and enabled flags.
   const config = (
     providerInstances: Record<string, { driver: string; usageAccess?: "allowed" | "denied" }>,
     providers: ReadonlyArray<{ instanceId: ProviderInstanceId; enabled: boolean }>,
-  ) => ({ settings: { providerInstances }, providers }) as unknown as ServerConfig;
+  ): ServerConfig => ({ settings: { providerInstances }, providers }) as never;
 
   const live = [
     { instanceId: codex, enabled: true },

@@ -198,6 +198,9 @@ export function GroupStack(props: {
     stack.attachTo(parent);
 
     const subscription = stack.addOnPopListener((count) => {
+      // SAFETY: GroupStack's navigation prop types dispatch's action as never because the owning
+      // navigator's action union is not nameable here; the action is a StackActions pop aimed at
+      // this group's state key, which that navigator's dispatch accepts.
       navigation.dispatch({ ...StackActions.pop(count), target: stateKey } as never);
     });
 

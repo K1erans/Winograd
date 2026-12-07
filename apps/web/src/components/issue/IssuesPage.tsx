@@ -120,7 +120,7 @@ import { useEnvironments, useIssuesSupported } from "~/state/environments";
 import { issueEnvironment, useIssueList } from "~/state/issues";
 import { useDebouncedValue } from "~/state/queries";
 import { primaryServerKeybindingsAtom } from "~/state/server";
-import type { Types } from "effect";
+import { Predicate, type Types } from "effect";
 import { TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR } from "~/components/chat/composerFocusRedirect";
 
 export interface IssuesSearch extends IssueListPreferences {
@@ -313,7 +313,7 @@ export function IssuesPage() {
     if (!input) return { failure: m(msg("The next page failed.")) };
     const result = await loadPage({ environmentId, input: { ...input, cursors } });
 
-    if (result._tag !== "Failure") return result.value;
+    if (!Predicate.isTagged(result, "Failure")) return result.value;
     const failure = squashAtomCommandFailure(result);
 
     return {
@@ -1004,6 +1004,7 @@ export function IssuesPage() {
                     // SAFETY: issue surfaces are opened from typed rows, so the stored strings are a
                     // ProjectId and an IssueTrackerKind.
                     projectId: renderedSurface.projectId as ProjectId,
+                    // SAFETY: as above, the stored tracker string came from an IssueTrackerKind.
                     tracker: renderedSurface.tracker as IssueTrackerKind,
                     host: renderedSurface.host,
                     scope: renderedSurface.scope,

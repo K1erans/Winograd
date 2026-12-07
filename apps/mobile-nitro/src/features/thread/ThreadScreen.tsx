@@ -44,6 +44,7 @@ import {
 } from "@t3tools/contracts";
 import { formatModelSlugName } from "@t3tools/shared/model";
 import * as DateTime from "effect/DateTime";
+import * as Predicate from "effect/Predicate";
 import { msg, part, plural } from "gt-i18n";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Platform } from "nitro-ui-core";
@@ -234,6 +235,7 @@ const samePendingGuestRow = (
 ) => left.data.guestName === right.data.guestName && left.data.message === right.data.message;
 
 const renderers = {
+  // SAFETY: EntryCellType is the union of ENTRY_CELL_TYPES, and fromEntries maps every one of those keys to renderEntry, so the record has each key with that value.
   ...(Object.fromEntries(ENTRY_CELL_TYPES.map((type) => [type, renderEntry])) as Record<
     EntryCellType,
     typeof renderEntry
@@ -302,6 +304,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const insets = useSafeArea("bottom");
   const contentSides = useThreadContentInsets();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  // SAFETY: routeParams is read only when no inspectorPreview prop is given, which is when this screen is mounted as the Thread detail route, so its params are that route's.
   const routeParams = useRoute().params as DetailRoutes["Thread"];
   const inspectorPreview = props?.inspectorPreview;
   const params = inspectorPreview ?? routeParams;
@@ -345,6 +348,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const [rows] = useState(() =>
     createListDataSource<Rows>({
       isContentEqualByType: {
+        // SAFETY: EntryCellType is the union of ENTRY_CELL_TYPES, and fromEntries maps every one of those keys to sameEntryRow, so the record has each key with that value.
         ...(Object.fromEntries(ENTRY_CELL_TYPES.map((type) => [type, sameEntryRow])) as Record<
           EntryCellType,
           typeof sameEntryRow
@@ -552,30 +556,33 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     return false;
   });
 
-  const gitMenu = useThreadGitMenu({
-    threadRef,
-    projection,
-    navigation,
-    ...(canUseInspector
-      ? {
-          ...(canUseInspectorColumn ? { onOpenReview: () => openInspectorMode("review") } : {}),
-          onOpenGitOverview: () => openInspectorMode("git"),
-        }
-      : {}),
-  });
+  const gitMenuInput = { threadRef, projection, navigation };
 
-  const terminalMenuItems = useThreadTerminalMenu({
-    threadRef,
-    navigation,
-    ...(canUseInspectorColumn
+  const gitMenu = useThreadGitMenu(
+    !canUseInspector
+      ? gitMenuInput
+      : canUseInspectorColumn
+        ? {
+            ...gitMenuInput,
+            onOpenReview: () => openInspectorMode("review"),
+            onOpenGitOverview: () => openInspectorMode("git"),
+          }
+        : { ...gitMenuInput, onOpenGitOverview: () => openInspectorMode("git") },
+  );
+
+  const terminalMenuInput = { threadRef, navigation };
+
+  const terminalMenuItems = useThreadTerminalMenu(
+    canUseInspectorColumn
       ? {
+          ...terminalMenuInput,
           onOpenTerminal: (terminalId?: string) => {
             setInspectorTerminalId(terminalId);
             openInspectorMode("terminal");
           },
         }
-      : {}),
-  });
+      : terminalMenuInput,
+  );
 
   const canShareWithGuest = useCanShareWithGuest(environmentId);
   const linkedPullRequests = shell?.pullRequests?.length ?? 0;
@@ -611,7 +618,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       { reportFailure: false },
     );
 
-    if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
+    if (!Predicate.isTagged(result, "Failure") || isAtomCommandInterrupted(result)) return;
     const error = squashAtomCommandFailure(result);
     void showAlert(
       m(msg`Open in ${{ editor: "Devin" }}`),
@@ -630,19 +637,25 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     shell.handoff?.state !== "departing";
 
   // apps/mobile reaches these from its command palette and the thread row; Nitro has no palette.
+  const devinMenuItem = () => {
+    const head = {
+      id: "thread-open-in-devin",
+      title: m(msg`Open in ${{ editor: "Devin" }}`),
+      icon: "desktopcomputer",
+    };
+
+    const tail = {
+      disabled: !canOperate,
+      onPress: () => void openInDevin(),
+    };
+
+    return environmentLabel === undefined
+      ? { ...head, ...tail }
+      : { ...head, subtitle: environmentLabel, ...tail };
+  };
+
   const threadMenuItems = [
-    ...(hasDevin && editorCwd !== null
-      ? [
-          {
-            id: "thread-open-in-devin",
-            title: m(msg`Open in ${{ editor: "Devin" }}`),
-            icon: "desktopcomputer",
-            ...(environmentLabel === undefined ? {} : { subtitle: environmentLabel }),
-            disabled: !canOperate,
-            onPress: () => void openInDevin(),
-          },
-        ]
-      : []),
+    ...(hasDevin && editorCwd !== null ? [devinMenuItem()] : []),
     ...(linkedPullRequests > 0
       ? [
           {
@@ -819,11 +832,12 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
                   threadId,
                   onClose: () => split?.hideInspector(),
                   onMaximize: (tabId) => {
-                    navigation.push("ThreadBrowserPreview", {
-                      environmentId,
-                      threadId,
-                      ...(tabId === null ? {} : { tabId }),
-                    });
+                    const params = { environmentId, threadId };
+
+                    navigation.push(
+                      "ThreadBrowserPreview",
+                      tabId === null ? params : { ...params, tabId },
+                    );
                   },
                 }}
               />
@@ -840,11 +854,12 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
                   threadId,
                   onClose: () => split?.hideInspector(),
                   onMaximize: (deviceKey) => {
-                    navigation.push("ThreadDevicePreview", {
-                      environmentId,
-                      threadId,
-                      ...(deviceKey === null ? {} : { deviceKey }),
-                    });
+                    const params = { environmentId, threadId };
+
+                    navigation.push(
+                      "ThreadDevicePreview",
+                      deviceKey === null ? params : { ...params, deviceKey },
+                    );
                   },
                 }}
               />
@@ -881,27 +896,25 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
                     }
 
                     if (previewTarget.type === "linkedThread") {
+                      const linked = {
+                        viaEnvironmentId: previewTarget.viaEnvironmentId,
+                        environmentId: previewTarget.environmentId,
+                        threadId: previewTarget.threadId,
+                        label: previewTarget.label,
+                      };
+
+                      const linkedTarget =
+                        previewTarget.title === undefined
+                          ? linked
+                          : { ...linked, title: previewTarget.title };
+
                       return (
                         <LinkedThreadScreen
                           key={`${previewTarget.viaEnvironmentId}:${previewTarget.environmentId}:${previewTarget.threadId}`}
                           inspector={{
-                            viaEnvironmentId: previewTarget.viaEnvironmentId,
-                            environmentId: previewTarget.environmentId,
-                            threadId: previewTarget.threadId,
-                            label: previewTarget.label,
-                            ...(previewTarget.title === undefined
-                              ? {}
-                              : { title: previewTarget.title }),
+                            ...linkedTarget,
                             onMaximize: () => {
-                              navigation.push("LinkedThread", {
-                                viaEnvironmentId: previewTarget.viaEnvironmentId,
-                                environmentId: previewTarget.environmentId,
-                                threadId: previewTarget.threadId,
-                                label: previewTarget.label,
-                                ...(previewTarget.title === undefined
-                                  ? {}
-                                  : { title: previewTarget.title }),
-                              });
+                              navigation.push("LinkedThread", linkedTarget);
                             },
                           }}
                         />
@@ -1086,12 +1099,14 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
 
   // The native List owns its rows outside React; the feed builder reuses its unchanged prefix.
   useEffect(() => {
-    const feed = buildThreadFeed(items, {
-      ...(projection ? { attempts: projection.attempts, nodes: projection.nodes } : {}),
-      cache: feedCache,
-      resolve: m,
-      locale,
-    });
+    const feedOptions = { cache: feedCache, resolve: m, locale };
+
+    const feed = buildThreadFeed(
+      items,
+      projection
+        ? { attempts: projection.attempts, nodes: projection.nodes, ...feedOptions }
+        : feedOptions,
+    );
 
     const presented = deriveThreadFeedPresentation(
       feed,
@@ -1151,16 +1166,18 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
         entry.runId === unsettledRunId &&
         entry.activities[0]?.projectedItem.item.status === "running";
 
+      const data = {
+        entry,
+        expandedRowIds: expandedIdsForEntry(entry, expandedRows),
+        showAssistantMeta,
+        compactionActive,
+      };
+
       return {
         type: entryCellType(entry),
         key: entry.id,
-        data: {
-          entry,
-          expandedRowIds: expandedIdsForEntry(entry, expandedRows),
-          showAssistantMeta,
-          compactionActive,
-          ...(entry.id === setupFoldRowId ? { worktreeSetupFold: worktreeSetupProps } : {}),
-        },
+        data:
+          entry.id === setupFoldRowId ? { ...data, worktreeSetupFold: worktreeSetupProps } : data,
       };
     };
 

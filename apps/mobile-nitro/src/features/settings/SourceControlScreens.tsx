@@ -25,13 +25,17 @@ import {
 import {
   AuthSettingsWriteScope,
   type EnvironmentId,
+  type IssueTrackerConnectInput,
   type IssueTrackerConnection,
   type IssueTrackerConnectionList,
   type ProjectId,
+  type ServerSettings,
   type SourceControlSignInPrompt,
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import { AsyncResult, type Atom } from "effect/reactivity";
+import type * as Types from "effect/Types";
 import { msg } from "gt-i18n";
 import { type ReactNode, useRef, useState } from "react";
 import { useNavigation, useRoute } from "nitro-ui-navigation";
@@ -53,7 +57,7 @@ import { useTheme } from "../../ui/theme.ts";
 import { chooseOption, promptSecret, showAlert } from "../../ui/uikit.ts";
 import { Note, SettingsPage, Switch, TextBlock } from "./controls.tsx";
 import { type SettingsTarget, settingsTargetsAtom } from "./EnvironmentPicker.tsx";
-import { sourceControlMarks } from "./sourceControlIcons/index.ts";
+import { sourceControlMark } from "./sourceControlIcons/index.ts";
 
 type Navigation = StackNavigationProp<SettingsRoutes>;
 
@@ -63,7 +67,7 @@ function useQuery<A, E>(atom: Atom.Atom<AsyncResult.AsyncResult<A, E>>) {
 
   return {
     data: AsyncResult.getOrElse(result, () => null),
-    error: result._tag === "Failure" ? formatQueryError(result.cause) : null,
+    error: Predicate.isTagged(result, "Failure") ? formatQueryError(result.cause) : null,
     isPending: result.waiting,
     refresh,
   };
@@ -75,15 +79,17 @@ const saveFailure = (result: Parameters<typeof squashAtomCommandFailure>[0]) => 
   return error instanceof Error ? error.message : mNow(msg("The settings could not be saved."));
 };
 
-const hasSecret = (value: unknown) =>
-  typeof value === "string" ? value.length > 0 : value !== undefined;
+type SavedHostSettings = ServerSettings["sourceControlHosts"][string];
+
+const hasSecret = (value: SavedHostSettings[string]) =>
+  Predicate.isString(value) ? value.length > 0 : value !== undefined;
 
 const MARK_SIZE = 18;
 
 /** A host's or tracker's mark from scripts/source-control-icons.ts, else `fallback`. */
 function Mark(props: { readonly mark: string; readonly fallback: string }) {
   const theme = useTheme();
-  const mark = sourceControlMarks[props.mark];
+  const mark = sourceControlMark(props.mark);
 
   if (mark === undefined) return <Icon name={props.fallback} size={MARK_SIZE} color={theme.icon} />;
 
@@ -318,7 +324,7 @@ function EnvironmentProviders(props: {
       },
       { label: "save source control providers" },
     ).then((result) => {
-      if (result._tag !== "Success") setFailure(saveFailure(result));
+      if (!Predicate.isTagged(result, "Success")) setFailure(saveFailure(result));
     });
   };
 
@@ -388,13 +394,15 @@ function EnvironmentTrackers(props: { readonly target: SettingsTarget }) {
           }
           description={issueTrackerSummary(tracker, issueTrackerBindings(query.data), m)}
           ready={tracker.connected && tracker.account !== null}
-          onPress={() =>
-            navigation.push("IssueTracker", {
+          onPress={() => {
+            const params: Types.Mutable<SettingsRoutes["IssueTracker"]> = {
               environmentId,
               tracker: tracker.tracker,
-              ...(tracker.accountId === undefined ? {} : { accountId: tracker.accountId }),
-            })
-          }
+            };
+
+            if (tracker.accountId !== undefined) params.accountId = tracker.accountId;
+            navigation.push("IssueTracker", params);
+          }}
         />
       ))}
     </GroupedSection>
@@ -422,6 +430,7 @@ function Unavailable() {
 }
 
 export function SourceControlProviderScreen() {
+  // SAFETY: SourceControlProviderScreen is mounted only as the "SourceControlProvider" route in SettingsTab, and every push to it supplies { environmentId, kind }.
   const { environmentId, kind } = useRoute().params as SettingsRoutes["SourceControlProvider"];
   const m = useMessages();
   const { environment, canWrite } = useDetailEnvironment(environmentId);
@@ -550,7 +559,7 @@ function AppSignInRow(props: {
       { reportFailure: false },
     );
 
-    if (started._tag !== "Success") {
+    if (!Predicate.isTagged(started, "Success")) {
       setPending(null);
       void showAlert(mNow(msg("Could not start the sign-in")), commandError(started) ?? "");
 
@@ -573,7 +582,7 @@ function AppSignInRow(props: {
     attempt.current = null;
     setPending(null);
 
-    if (finished._tag !== "Success") {
+    if (!Predicate.isTagged(finished, "Success")) {
       void showAlert(mNow(msg("Sign-in did not finish")), commandError(finished) ?? "");
     }
   };
@@ -692,7 +701,7 @@ function SourceControlTokenForm(props: {
 
     setSaving(false);
 
-    if (result._tag !== "Success") {
+    if (!Predicate.isTagged(result, "Success")) {
       setFailure(saveFailure(result));
 
       return;
@@ -770,7 +779,7 @@ function SourceControlHostFieldsForm(props: {
   const { definition } = props;
   const { environmentId } = props.environment;
 
-  const saved: Readonly<Record<string, unknown>> =
+  const saved: Readonly<SavedHostSettings> =
     props.environment.serverConfig.settings.sourceControlHosts[definition.kind] ?? {};
 
   const [drafts, setDrafts] = useState<Readonly<Record<string, string>>>({});
@@ -797,7 +806,7 @@ function SourceControlHostFieldsForm(props: {
 
     setSaving(false);
 
-    if (result._tag !== "Success") {
+    if (!Predicate.isTagged(result, "Success")) {
       setFailure(saveFailure(result));
 
       return;
@@ -835,7 +844,7 @@ function SourceControlHostFieldsForm(props: {
               key={`${field.key}-${generation}`}
               label={field.label}
               placeholder={
-                typeof saved[field.key] === "string" && saved[field.key] !== ""
+                Predicate.isString(saved[field.key]) && saved[field.key] !== ""
                   ? String(saved[field.key])
                   : (field.placeholder ?? "")
               }
@@ -867,6 +876,7 @@ function SourceControlHostFieldsForm(props: {
 }
 
 export function IssueTrackerScreen() {
+  // SAFETY: IssueTrackerScreen is mounted only as the "IssueTracker" route in SettingsTab, and every push to it supplies { environmentId, tracker }.
   const params = useRoute().params as SettingsRoutes["IssueTracker"];
   const m = useMessages();
   const { environmentId } = params;
@@ -955,24 +965,22 @@ function IssueTrackerCredentialForm(props: {
     setBusy(true);
     setFailure(null);
 
+    const input: Types.Mutable<IssueTrackerConnectInput> = {
+      tracker: tracker.tracker,
+      token,
+      ...(props.addAccount ? { addAccount: true } : { accountId: tracker.accountId }),
+    };
+
+    if (token !== null && fields.length > 0) {
+      input.fields = Object.fromEntries(
+        fields.map((field) => [field.key, drafts[field.key]!.trim()]),
+      );
+    }
+
     const result = await runAtomCommand(
       appAtomRegistry,
       issueTrackerEnvironment.connect,
-      {
-        environmentId,
-        input: {
-          tracker: tracker.tracker,
-          token,
-          ...(props.addAccount ? { addAccount: true } : { accountId: tracker.accountId }),
-          ...(token === null || fields.length === 0
-            ? {}
-            : {
-                fields: Object.fromEntries(
-                  fields.map((field) => [field.key, drafts[field.key]!.trim()]),
-                ),
-              }),
-        },
-      },
+      { environmentId, input },
       { reportFailure: false },
     );
 
@@ -1096,7 +1104,8 @@ function IssueTrackerProjectsSection(props: {
       { label: `bind project to ${tracker.displayName}` },
     );
 
-    if (result._tag !== "Success") setPicks((current) => ({ ...current, [projectId]: before }));
+    if (!Predicate.isTagged(result, "Success"))
+      setPicks((current) => ({ ...current, [projectId]: before }));
     setSaving(false);
   };
 

@@ -1,4 +1,5 @@
 import type { AgentMcpServer, EnvironmentId, McpServerConfig } from "@t3tools/contracts";
+import { Match, Predicate } from "effect";
 import { T, useGT, useMessages } from "gt-react";
 import { PlusIcon, XIcon } from "lucide-react";
 import { useId, useRef, useState } from "react";
@@ -156,7 +157,7 @@ function McpServerForm({
 
     setSaving(false);
 
-    if (result._tag === "Failure") {
+    if (Predicate.isTagged(result, "Failure")) {
       setFailure(formatEnvironmentQueryError(result.cause, m));
 
       return;
@@ -177,11 +178,15 @@ function McpServerForm({
     <>
       <DialogHeader>
         <DialogTitle>
-          {mode.kind === "add"
-            ? gt`Add an MCP server`
-            : mode.kind === "edit"
-              ? gt`Edit ${{ server: mode.name }}`
-              : gt`Add ${{ server: mode.name }} to Winograd`}
+          {Match.value(mode).pipe(
+            Match.discriminator("kind")("add", () => gt`Add an MCP server`),
+            Match.discriminator("kind")("edit", (edit) => gt`Edit ${{ server: edit.name }}`),
+            Match.discriminator("kind")(
+              "import",
+              (imported) => gt`Add ${{ server: imported.name }} to Winograd`,
+            ),
+            Match.exhaustive,
+          )}
         </DialogTitle>
         <DialogDescription>
           {mode.kind === "import" ? (
@@ -473,12 +478,11 @@ function ProblemText({ problem }: { readonly problem: McpServerDraftProblem }) {
       case "tokenEndpoint":
         return <T>Enter an http:// or https:// URL.</T>;
       case "variable":
-        return problem.reason === "name" ? (
-          <T>Give it a name without spaces.</T>
-        ) : problem.reason === "duplicate" ? (
-          <T>This name is already used above.</T>
-        ) : (
-          <T>Enter a value, or remove it.</T>
+        return Match.value(problem.reason).pipe(
+          Match.when("name", () => <T>Give it a name without spaces.</T>),
+          Match.when("duplicate", () => <T>This name is already used above.</T>),
+          Match.when("value", () => <T>Enter a value, or remove it.</T>),
+          Match.exhaustive,
         );
     }
   })();

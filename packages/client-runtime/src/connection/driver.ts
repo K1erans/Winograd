@@ -142,7 +142,7 @@ export const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")
   if (routes.length === 1) {
     const result = yield* attempt(routes[0]!);
 
-    if (result._tag === "Failure") return yield* result.failure;
+    if (Predicate.isTagged(result, "Failure")) return yield* result.failure;
 
     return { ...result.success, refusedRouteIds };
   }
@@ -195,7 +195,7 @@ export const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")
 
     const result = yield* attempt(candidate.route);
 
-    if (result._tag === "Success") return { ...result.success, refusedRouteIds };
+    if (Predicate.isTagged(result, "Success")) return { ...result.success, refusedRouteIds };
 
     if (result.failure.reason === "unsupported") return yield* result.failure;
   }

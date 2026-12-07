@@ -1,11 +1,18 @@
 import { CommandId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 import { expect } from "e2e";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 
 import { T3_HOME } from "../e2e.config.ts";
 import { ScenarioError } from "./shell.ts";
 import { createState, rpcClient, runPromise, test, WEB } from "./t3.ts";
+
+interface McpMessage {
+  readonly id?: number;
+  readonly method: string;
+  readonly params?: Schema.Json;
+}
 
 const readOverMcp = Effect.fn("scenario.readOverMcp")(function* (
   baseUrl: string,
@@ -27,16 +34,19 @@ const readOverMcp = Effect.fn("scenario.readOverMcp")(function* (
   const client = yield* HttpClient.HttpClient;
   let sessionId: string | null = null;
 
-  const send = Effect.fnUntraced(function* (message: object) {
+  const send = Effect.fnUntraced(function* (message: McpMessage) {
+    const request = HttpClientRequest.post(`${baseUrl}/mcp`).pipe(
+      HttpClientRequest.setHeaders({
+        accept: "application/json, text/event-stream",
+        authorization: `Bearer ${stdout.trim()}`,
+      }),
+      HttpClientRequest.bodyJsonUnsafe({ jsonrpc: "2.0", ...message }),
+    );
+
     const response = yield* client.execute(
-      HttpClientRequest.post(`${baseUrl}/mcp`).pipe(
-        HttpClientRequest.setHeaders({
-          accept: "application/json, text/event-stream",
-          authorization: `Bearer ${stdout.trim()}`,
-          ...(sessionId === null ? {} : { "mcp-session-id": sessionId }),
-        }),
-        HttpClientRequest.bodyJsonUnsafe({ jsonrpc: "2.0", ...message }),
-      ),
+      sessionId === null
+        ? request
+        : request.pipe(HttpClientRequest.setHeader("mcp-session-id", sessionId)),
     );
 
     sessionId = response.headers["mcp-session-id"] ?? sessionId;

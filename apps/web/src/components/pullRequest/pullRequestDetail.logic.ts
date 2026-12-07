@@ -1840,6 +1840,11 @@ export function resolvePullRequestReferenceHost(
   return host === null ? reference : { ...reference, host };
 }
 
+interface PullRequestReferenceHostTarget {
+  readonly provider: SourceControlProviderKind | undefined;
+  readonly url: string | null;
+}
+
 /**
  * The provider that serves a reference and its page there. A reference naming another host than
  * the project's (a TanStack Source PR in a GitHub checkout) belongs to that host, not the project.
@@ -1847,7 +1852,7 @@ export function resolvePullRequestReferenceHost(
 export function pullRequestReferenceHostTarget(
   reference: PullRequestRef,
   identity: RepositoryIdentity | null | undefined,
-): { readonly provider: SourceControlProviderKind | undefined; readonly url: string | null } {
+): PullRequestReferenceHostTarget {
   // Only another forge's own public host is foreign: a self-hosted project host has no public
   // definition, and stays the project's.
   const definition =

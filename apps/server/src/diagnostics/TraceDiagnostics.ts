@@ -60,7 +60,8 @@ const TOP_LIMIT = 10;
 const RECENT_LIMIT = 20;
 
 const STREAMING_RPC_METHODS: ReadonlySet<string> = new Set(
-  [...WsRpcGroup.requests.values()]
+  WsRpcGroup.requests
+    .values()
     .filter((rpc) => RpcSchema.isStreamSchema(rpc.successSchema))
     .map((rpc) => rpc._tag),
 );

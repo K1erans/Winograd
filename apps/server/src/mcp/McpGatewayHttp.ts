@@ -7,6 +7,7 @@ import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import * as Stream from "effect/Stream";
 import {
   FetchHttpClient,
@@ -326,29 +327,25 @@ const makeHandler = Effect.gen(function* () {
       route.dropSession(sessionId);
     }
 
-    const headers: Record<string, string> = {
-      // Event streams must reach the agent as they arrive, not after compression buffers them.
-      "cache-control": "no-store, no-transform",
-    };
+    const headers: Record<string, string> = {};
+    // Event streams must reach the agent as they arrive, not after compression buffers them.
+    headers["cache-control"] = "no-store, no-transform";
 
     for (const [header, value] of Object.entries(response.headers)) {
       if (value !== undefined && isForwardedResponseHeader(header)) headers[header] = value;
     }
 
-    return HttpServerResponse.stream(
-      // Revoking the credential or changing settings ends a stream already open.
-      response.stream.pipe(Stream.interruptWhen(route.ended)),
-      {
-        status: response.status,
-        headers,
-        ...(headers["content-type"] ? { contentType: headers["content-type"] } : {}),
-      },
-    );
+    // Revoking the credential or changing settings ends a stream already open.
+    const relayed = response.stream.pipe(Stream.interruptWhen(route.ended));
+    const contentType = headers["content-type"];
+
+    return contentType
+      ? HttpServerResponse.stream(relayed, { status: response.status, headers, contentType })
+      : HttpServerResponse.stream(relayed, { status: response.status, headers });
   }).pipe(
     Effect.catch((cause) =>
       Effect.logWarning("mcp-gateway.upstream-failed", {
-        cause:
-          typeof cause === "object" && cause !== null && "_tag" in cause ? cause._tag : "unknown",
+        cause: Predicate.isObjectOrArray(cause) && "_tag" in cause ? cause._tag : "unknown",
       }).pipe(
         Effect.as(refuse(502, "mcp_upstream_unreachable", "The MCP server couldn't be reached.")),
       ),

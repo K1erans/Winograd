@@ -46,6 +46,7 @@ const limitsAutoRefreshAtom = Atom.family((environmentId: EnvironmentId) =>
 );
 
 function splitEnvironmentIds(key: string): EnvironmentId[] {
+  // SAFETY: every non-empty key comes from `environmentIdsKey`, which is the JSON encoding of a string array of environment ids.
   return key === "" ? [] : (JSON.parse(key) as string[]).map((id) => EnvironmentId.make(id));
 }
 

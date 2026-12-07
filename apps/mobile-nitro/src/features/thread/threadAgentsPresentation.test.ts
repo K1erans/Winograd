@@ -8,6 +8,7 @@ import {
 const item = (key: string, tone: WorkflowRailItem["tone"]): WorkflowRailItem => ({
   key,
   title: `Phase ${key}`,
+  // SAFETY: these items only reach nextWorkflowSelection, which reads each item's key, tone and members.length and never a member's own fields, so a member stub with just an id is enough.
   members: [{ id: `m-${key}` } as WorkflowRailItem["members"][number]],
   completedCount: tone === "completed" ? 1 : 0,
   tone,

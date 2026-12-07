@@ -16,7 +16,7 @@ import { AuthOrchestrationOperateScope, type EnvironmentId } from "@t3tools/cont
 import { projectSearchPathTerm } from "@t3tools/shared/paletteSearch";
 import * as Arr from "effect/Array";
 import * as Order from "effect/Order";
-import { Atom } from "effect/reactivity";
+import { AsyncResult, Atom } from "effect/reactivity";
 import { useEffect, useState } from "react";
 import { msg } from "gt-i18n";
 import { Text, View } from "nitro-ui-renderer";
@@ -154,7 +154,7 @@ async function runThreadAction(
     input: { threadId: thread.id },
   });
 
-  if (result._tag === "Success") {
+  if (AsyncResult.isSuccess(result)) {
     appAtomRegistry.refresh(archivedSnapshotAtom(thread.environmentId));
 
     return true;
@@ -276,6 +276,7 @@ export function ArchiveScreen() {
         ...environments.map((entry) => ({ value: entry.environmentId, label: entry.label })),
       ],
       environmentId ?? "all",
+      // SAFETY: the menu offers only "all" (handled here) and the entry.environmentId values built above, so any other value is one of those EnvironmentIds.
       (value) => setEnvironmentId(value === "all" ? null : (value as EnvironmentId)),
     ),
     filterGroup(

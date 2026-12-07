@@ -13,6 +13,7 @@ import {
   type ProviderAuthResponse,
   type ServerProvider,
 } from "@t3tools/contracts";
+import * as Predicate from "effect/Predicate";
 import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { useState } from "react";
@@ -129,8 +130,9 @@ function ProviderAccount(props: {
   const authResult = useAtomValue(serverEnvironment.providerAuthState(target));
   const state = AsyncResult.getOrElse(authResult, () => null);
 
-  const authError =
-    authResult._tag === "Failure" ? m(msg("Could not read the sign-in state.")) : null;
+  const authError = Predicate.isTagged(authResult, "Failure")
+    ? m(msg("Could not read the sign-in state."))
+    : null;
 
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -194,7 +196,7 @@ function ProviderAccount(props: {
     const result = await command();
     setPending(false);
 
-    if (result._tag === "Success") return true;
+    if (Predicate.isTagged(result, "Success")) return true;
 
     if (!isAtomCommandInterrupted(result)) {
       const failure = squashAtomCommandFailure(result);

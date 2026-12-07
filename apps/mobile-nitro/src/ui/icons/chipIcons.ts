@@ -25,7 +25,7 @@ import chip_skill from "../../../../mobile/assets/context-chip-icons/skill.png";
 import chip_terminal from "../../../../mobile/assets/context-chip-icons/terminal.png";
 
 /** apps/mobile's chip glyphs and provider logos, with the asset name native chips load. */
-export const chipIcons: Record<string, { readonly image: ImageLoader; readonly asset: string }> = {
+const chipIcons = {
   bot: {
     image: chip_bot,
     asset: "nitro_image_ec32130674ac3e144c75d5aa85165d24dc12b5b402110527c54eb18da2b4be90",
@@ -114,10 +114,10 @@ export const chipIcons: Record<string, { readonly image: ImageLoader; readonly a
     image: chip_terminal,
     asset: "nitro_image_aae01d745f6500a978cef4910de1ffde3c1d22f47eea9d5f6d4beac12a567b27",
   },
-};
+} satisfies Record<string, { readonly image: ImageLoader; readonly asset: string }>;
 
 /** `fileIcons`' asset names, for native views that draw file icons themselves. */
-export const fileIconAssets: Record<string, string> = {
+const fileIconAssets = {
   agents: "nitro_image_26254ec60a21756701337dd6f3e4f82d4c44c184415c72551003e2af3db64f6c",
   astro: "nitro_image_5e7b94690d91420b9ff1d30decd6e6135a7ff1fe61c12491ddc2827598dceffe",
   babel: "nitro_image_73eeb966505e398fa59d2ca12e7be76819763fceee38837995ad90f576e5a3c6",
@@ -182,4 +182,16 @@ export const fileIconAssets: Record<string, string> = {
   yml: "nitro_image_782ae68ac22ba1454bf31ac1f0491f87e9055fb5f0e5ee8367fa7ea05aef5b3a",
   zig: "nitro_image_b8e4a62706bd30e78e2c38db4715dc229c9605c8e475eac1b7725e96e854c0e4",
   zip: "nitro_image_c7ab24898a44e9c949fd3d3cdf5258d0baf51dd941b6b72bbb7b6491284de9f2",
-};
+} satisfies Record<string, string>;
+
+const isChipIconName = (name: string): name is keyof typeof chipIcons => name in chipIcons;
+
+/** The chip icon named `name`, if there is one. */
+export const chipIcon = (name: string) => (isChipIconName(name) ? chipIcons[name] : undefined);
+
+const isFileIconAssetName = (name: string): name is keyof typeof fileIconAssets =>
+  name in fileIconAssets;
+
+/** The asset name of the file icon for the token `name`, if there is one. */
+export const fileIconAsset = (name: string) =>
+  isFileIconAssetName(name) ? fileIconAssets[name] : undefined;

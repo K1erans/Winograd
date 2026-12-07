@@ -8,6 +8,7 @@ import {
   type PreviewAnnotationPayload,
 } from "@t3tools/contracts";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
+import { Predicate } from "effect";
 
 const ELEMENT_CONTEXT_HTML_PREVIEW_LIMIT = 4000;
 const ELEMENT_CONTEXT_STYLES_LIMIT = 4000;
@@ -47,7 +48,7 @@ export function clampOptionalShortString(value: string | null | undefined): stri
 }
 
 function normalizeNonNegativeInt(value: number | null | undefined): number | null {
-  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null;
+  return Predicate.isNumber(value) && Number.isSafeInteger(value) && value >= 0 ? value : null;
 }
 
 function normalizeText(value: string): string {

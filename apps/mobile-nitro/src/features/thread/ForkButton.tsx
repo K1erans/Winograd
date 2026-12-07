@@ -7,6 +7,7 @@ import {
   type ScopedThreadRef,
   ThreadId,
 } from "@t3tools/contracts";
+import * as Predicate from "effect/Predicate";
 import { msg } from "gt-i18n";
 import { memo, useMemo, useState } from "react";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
@@ -120,7 +121,7 @@ export const ForkButton = memo(function ForkButton(props: {
       return;
     }
 
-    if (result._tag !== "Success") {
+    if (!Predicate.isTagged(result, "Success")) {
       setBusy(false);
       void showAlert(
         mNow(msg("Could not confirm fork")),

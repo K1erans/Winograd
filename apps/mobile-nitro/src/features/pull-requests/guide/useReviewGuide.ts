@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { reviewGuideState } from "@t3tools/client-runtime/review-guide-tour";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { PullRequestReviewGuideResult } from "@t3tools/contracts";
+import * as Predicate from "effect/Predicate";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -38,7 +39,7 @@ export function useReviewGuide(params: PullRequestParams, visible = true) {
 
   const result = useAtomValue(guideAtom);
   const data = AsyncResult.getOrElse(result, () => null);
-  const error = result._tag === "Failure" ? formatQueryError(result.cause) : null;
+  const error = Predicate.isTagged(result, "Failure") ? formatQueryError(result.cause) : null;
   const connected = usePullRequestConnected(params.environmentId);
 
   const permitted = useAtomValue(

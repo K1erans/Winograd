@@ -170,9 +170,10 @@ describe("pickFolder", () => {
     pickFolder.handler({ targetEnvironmentId }).pipe(
       Effect.provide(
         Layer.mergeAll(
+          // SAFETY: every pick here targets a wsl: environment, whose default-path resolution never reads the environment service beyond the stubbed platform.
           Layer.succeed(DesktopEnvironment.DesktopEnvironment, {
             platform: "win32",
-          } as unknown as DesktopEnvironment.DesktopEnvironment["Service"]),
+          } as DesktopEnvironment.DesktopEnvironment["Service"]),
           Layer.mock(ElectronDialog.ElectronDialog)({
             pickFolder: () => Effect.succeedSome(selectedFolder),
           }),

@@ -70,12 +70,13 @@ export function savedPullRequestStack(
             Date.parse(a.snapshot?.syncedAt ?? a.linkedAt),
         )[0]?.snapshot;
 
-      return {
+      const summary = {
         number: layer.number,
         headBranch: layer.headBranch,
         state: layer.state,
-        ...(snapshot ? { title: snapshot.title, isDraft: snapshot.isDraft } : {}),
       };
+
+      return snapshot ? { ...summary, title: snapshot.title, isDraft: snapshot.isDraft } : summary;
     }),
   };
 }

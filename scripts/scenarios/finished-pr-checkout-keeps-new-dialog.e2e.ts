@@ -5,6 +5,7 @@ import type {
 } from "@t3tools/contracts";
 import { expect } from "e2e";
 
+import { rpcExitFrame, rpcSuccessExit } from "./rpc-wire.ts";
 import { run } from "./shell.ts";
 import { runPromise, test, WEB } from "./t3.ts";
 
@@ -36,7 +37,7 @@ test(
     );
 
     await browser.addInitScript(
-      ({ source, checkout }) => {
+      ({ source, checkout, exitFrame, successExit }) => {
         const send = WebSocket.prototype.send;
         WebSocket.prototype.send = function (data) {
           const request: {
@@ -64,9 +65,9 @@ test(
             this.dispatchEvent(
               new MessageEvent("message", {
                 data: JSON.stringify({
-                  _tag: "Exit",
+                  ...exitFrame,
                   requestId: request.id,
-                  exit: { _tag: "Success", value },
+                  exit: { ...successExit, value },
                 }),
               }),
             );
@@ -97,7 +98,7 @@ test(
           return send.call(this, data);
         };
       },
-      { source, checkout },
+      { source, checkout, exitFrame: rpcExitFrame(), successExit: rpcSuccessExit() },
     );
 
     await t3.open(previous);

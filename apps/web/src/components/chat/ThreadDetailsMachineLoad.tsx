@@ -4,6 +4,8 @@ import {
   type HostPressureLevel,
   worstHostPressureLevel,
 } from "@t3tools/contracts";
+import { Match } from "effect";
+import { AsyncResult } from "effect/reactivity";
 import { useGT, plural, part } from "gt-react";
 import { useState } from "react";
 
@@ -14,7 +16,11 @@ import { ThreadDetailsSection } from "./ThreadDetailsSection";
 import { UsageRow, type UsageTone } from "./ThreadDetailsUsage";
 
 const toneOf = (level: HostPressureLevel | undefined): UsageTone =>
-  level === "severe" ? "error" : level === "elevated" ? "warning" : null;
+  Match.value(level).pipe(
+    Match.when("severe", () => "error" as const),
+    Match.when("elevated", () => "warning" as const),
+    Match.orElse(() => null),
+  );
 
 const percent = (fraction: number) => Math.round(Math.max(0, Math.min(1, fraction)) * 100);
 
@@ -38,7 +44,7 @@ export function ThreadDetailsMachineLoad({
 
   // A reconnecting query keeps its last sample, also briefly after it reconnects. Live gauges
   // stay hidden until a sample newer than the one held when the connection dropped arrives.
-  const sample = result._tag === "Success" ? result.value : null;
+  const sample = AsyncResult.isSuccess(result) ? result.value : null;
   const [staleSample, setStaleSample] = useState<typeof sample>(null);
 
   if (!connected && sample !== null && sample !== staleSample) setStaleSample(sample);

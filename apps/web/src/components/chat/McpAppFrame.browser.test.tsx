@@ -39,7 +39,12 @@ ask(2, "tools/call", { name: "list", arguments: {} });
 ask(3, "ui/update-model-context", { content: [{ type: "text", text: "note" }] });
 ${sizeChanged(777)}`;
 
-const asset = vi.hoisted((): { html: string; proof: string | undefined } => ({
+interface FakeAsset {
+  html: string;
+  proof: string | undefined;
+}
+
+const asset = vi.hoisted((): FakeAsset => ({
   html: "",
   proof: undefined,
 }));
@@ -106,7 +111,7 @@ describe("McpAppFrame", () => {
     );
 
     await using screen = await render(element());
-    // SAFETY: "Demo app" is the title of the MCP app iframe.
+    // SAFETY: McpAppFrame gives only its `<iframe>` the title "<server> app", so the "Demo app" element is an HTMLIFrameElement.
     const frame = screen.getByTitle("Demo app").element() as HTMLIFrameElement;
     const row = frame.parentElement!.parentElement!;
     // The app resizes only after the host's answer reached it, so the bridge works both ways.
@@ -174,6 +179,7 @@ describe("McpAppFrame", () => {
     );
 
     await using screen = await render(renderFrame(true));
+    // SAFETY: McpAppFrame gives only its `<iframe>` the title "<server> app", so the "Demo app" element is an HTMLIFrameElement.
     const frame = screen.getByTitle("Demo app").element() as HTMLIFrameElement;
     const row = frame.parentElement!.parentElement!;
     await expect.element(row).toHaveStyle({ height: "321px", borderTopWidth: "1px" });
@@ -203,7 +209,7 @@ describe("McpAppFrame", () => {
       />,
     );
 
-    // SAFETY: "Demo app" is the title of the MCP app iframe.
+    // SAFETY: McpAppFrame gives only its `<iframe>` the title "<server> app", so the "Demo app" element is an HTMLIFrameElement.
     const frame = screen.getByTitle("Demo app").element() as HTMLIFrameElement;
     await expect.element(frame.parentElement!.parentElement!).toHaveStyle({ height: "777px" });
     await vi.waitFor(() =>

@@ -37,6 +37,7 @@ import { useAtomValue } from "@effect/atom-react";
 import * as Cause from "effect/Cause";
 import { turnItemDetailRevision } from "@t3tools/client-runtime/work-log/item-detail";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { useEffect, useMemo, useState } from "react";
 
@@ -481,7 +482,7 @@ export function usePaginatedBranches(
           totalCount: Math.max(...values.map((value) => value.totalCount)),
         };
 
-  const failed = results.find((result) => result._tag === "Failure");
+  const failed = results.find((result) => Predicate.isTagged(result, "Failure"));
   const isPending = results.some((result) => result.waiting);
   // A new search keeps showing the last refs from the same checkout until its first page arrives.
   const sourceKey = targetKey === null ? null : JSON.stringify([target.environmentId, target.cwd]);

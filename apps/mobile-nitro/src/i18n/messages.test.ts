@@ -21,6 +21,8 @@ describe("mobile-nitro i18n (GT v12)", () => {
         msg`${plural({ count: 3 }, { one: part`${{ count: 3 }} item`, other: part`${{ count: 3 }} items` })}`,
       ),
     ).toBe("3 items");
+    // SAFETY: "mr" is a member of the "mr" | "cr" | "pr" union it is widened to, so the widening
+    // only keeps select() from narrowing the term to the one literal that the test passes.
     expect(
       m(
         msg`Open ${select({ term: "mr" as "mr" | "cr" | "pr" }, { mr: "merge request", cr: "change request", other: "pull request" })}`,

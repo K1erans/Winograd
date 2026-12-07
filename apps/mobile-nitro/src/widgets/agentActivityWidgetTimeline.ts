@@ -1,4 +1,5 @@
 import type { RelayAgentActivityAggregateState } from "@t3tools/contracts/relay";
+import * as Match from "effect/Match";
 import { msg, part, plural } from "gt-i18n";
 
 import { m, type MessageResolver } from "../i18n/messages.ts";
@@ -125,11 +126,16 @@ export function agentActivityText(
   };
 }
 
+interface AgentActivityWidgetPayload {
+  readonly props: AgentActivityProps;
+  readonly expiries: number[];
+}
+
 export function buildAgentActivityWidgetPayload(
   source: AgentActivityWidgetSource,
   now: number,
   resolve: MessageResolver = m,
-): { readonly props: AgentActivityProps; readonly expiries: number[] } {
+): AgentActivityWidgetPayload {
   const updatedAt = new Date(now).toISOString();
 
   if (source.kind !== "snapshot" || !source.aggregate) {
@@ -137,14 +143,16 @@ export function buildAgentActivityWidgetPayload(
       props: {
         text: agentActivityText(0, resolve),
         title: "T3 Code",
-        subtitle:
-          source.kind === "signed-out"
-            ? resolve(msg`Sign in to ${{ product: "T3 Connect" }} to see agents`)
-            : source.kind === "unavailable"
-              ? resolve(msg`Couldn't reach ${{ product: "T3 Connect" }}`)
-              : source.kind === "loading"
-                ? resolve(msg("Loading agents…"))
-                : resolve(msg("No active agents")),
+        subtitle: Match.value(source.kind).pipe(
+          Match.when("signed-out", () =>
+            resolve(msg`Sign in to ${{ product: "T3 Connect" }} to see agents`),
+          ),
+          Match.when("unavailable", () =>
+            resolve(msg`Couldn't reach ${{ product: "T3 Connect" }}`),
+          ),
+          Match.when("loading", () => resolve(msg("Loading agents…"))),
+          Match.orElse(() => resolve(msg("No active agents"))),
+        ),
         activeCount: 0,
         updatedAt,
         activities: [],

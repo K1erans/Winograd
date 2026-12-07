@@ -13,6 +13,7 @@ import {
 } from "@t3tools/contracts";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { T3UIKit } from "app-t3uikit";
+import * as Match from "effect/Match";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg, type Msg } from "gt-i18n";
 import { useState } from "react";
@@ -332,12 +333,11 @@ function WorktreeSetupSummaryRow(props: WorktreeSetupCardProps) {
   const m = useMessages();
   const now = useSecondClock(false);
 
-  const label =
-    snapshot.phase === "failed"
-      ? m(msg("Worktree setup failed"))
-      : snapshot.phase === "cancelled"
-        ? m(msg("Worktree setup cancelled"))
-        : m(msg("Worktree ready, setup script failed"));
+  const label = Match.value(snapshot.phase).pipe(
+    Match.when("failed", () => m(msg("Worktree setup failed"))),
+    Match.when("cancelled", () => m(msg("Worktree setup cancelled"))),
+    Match.orElse(() => m(msg("Worktree ready, setup script failed"))),
+  );
 
   const duration = elapsed(snapshot.startedAt, snapshot.endedAt, now, m);
 
@@ -520,25 +520,21 @@ function StageRow(props: {
           <Icon
             name={stageIcons[stage.status]}
             size={14}
-            color={
-              stage.status === "failed"
-                ? theme.danger
-                : stage.status === "warning"
-                  ? theme.warningForeground
-                  : theme.iconMuted
-            }
+            color={Match.value(stage.status).pipe(
+              Match.when("failed", () => theme.danger),
+              Match.when("warning", () => theme.warningForeground),
+              Match.orElse(() => theme.iconMuted),
+            )}
           />
         )}
       </View>
       <Text
         fontSize={14}
-        color={
-          stage.status === "failed"
-            ? theme.danger
-            : stage.status === "running"
-              ? theme.working
-              : theme.secondary
-        }
+        color={Match.value(stage.status).pipe(
+          Match.when("failed", () => theme.danger),
+          Match.when("running", () => theme.working),
+          Match.orElse(() => theme.secondary),
+        )}
         numberOfLines={1}
         layout={{ flex: 1 }}
       >

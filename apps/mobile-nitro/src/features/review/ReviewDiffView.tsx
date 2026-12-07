@@ -144,19 +144,16 @@ export function ReviewDiffView(
     [theme, dark],
   );
 
-  const styleJson = useMemo(
-    () =>
-      JSON.stringify({
-        ...createNativeReviewDiffStyle(props.wordWrap, {
-          codeFontSize: typography.appearance.codeFontSize,
-          codeFontFamily: typography.nativeMonoFont,
-          uiFontFamily: typography.nativeUiFonts.regular,
-          uiBoldFontFamily: typography.nativeUiFonts.bold,
-        }),
-        ...(props.source === true ? { changeBarWidth: 0 } : {}),
-      }),
-    [props.wordWrap, props.source, typography],
-  );
+  const styleJson = useMemo(() => {
+    const style = createNativeReviewDiffStyle(props.wordWrap, {
+      codeFontSize: typography.appearance.codeFontSize,
+      codeFontFamily: typography.nativeMonoFont,
+      uiFontFamily: typography.nativeUiFonts.regular,
+      uiBoldFontFamily: typography.nativeUiFonts.bold,
+    });
+
+    return JSON.stringify(props.source === true ? { ...style, changeBarWidth: 0 } : style);
+  }, [props.wordWrap, props.source, typography]);
 
   const refreshable = props.onPullToRefresh !== undefined;
   const scheme = dark ? "dark" : "light";

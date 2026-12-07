@@ -12,6 +12,7 @@ import {
 } from "@t3tools/client-runtime/work-log/thread-feed";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
+import * as Predicate from "effect/Predicate";
 import { msg } from "gt-i18n";
 import { useState } from "react";
 import { useRoute } from "nitro-ui-navigation";
@@ -122,6 +123,7 @@ export function LinkedThreadScreen(props?: { readonly inspector?: LinkedThreadIn
   const theme = useTheme();
   const m = useMessages();
   const insets = useSafeArea("bottom", "left", "right");
+  // SAFETY: detailScreens registers this component as the LinkedThread screen, so its route params are that route's; when rendered as an inspector the params are never read because `inspector` takes precedence.
   const routeParams = useRoute().params as DetailRoutes["LinkedThread"];
   const inspector = props?.inspector;
   const params = inspector ?? routeParams;
@@ -149,7 +151,9 @@ export function LinkedThreadScreen(props?: { readonly inspector?: LinkedThreadIn
   const live = useAtomValue(peerLinkEnvironment.threadView(viewTarget));
   const retry = useAtomRefresh(peerLinkEnvironment.threadView(viewTarget));
   const view = useAtomValue(peerLinkEnvironment.lastThreadView(viewTarget));
-  const error = (live._tag === "Failure" ? Cause.squash(live.cause) : null) ?? view?.error ?? null;
+
+  const error =
+    (Predicate.isTagged(live, "Failure") ? Cause.squash(live.cause) : null) ?? view?.error ?? null;
 
   const failure =
     error === null ? null : linkedThreadFailure(error, { via, label: target.label }, m);

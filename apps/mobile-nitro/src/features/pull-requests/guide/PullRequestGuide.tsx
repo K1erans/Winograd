@@ -1,5 +1,6 @@
 import type { DiffRow } from "@t3tools/client-runtime/review-guide-tour";
 import type { PullRequestReviewGuideStop } from "@t3tools/contracts";
+import * as Match from "effect/Match";
 import { msg, plural, part } from "gt-i18n";
 import { Text, View } from "nitro-ui-renderer";
 
@@ -266,13 +267,11 @@ export function CodeExcerpt(props: {
             <View
               key={`${row.hunk}:${row.kind}:${row.oldAt}:${row.newAt}`}
               layout={{ flexDirection: "row", gap: 8, paddingLeft: 8, paddingRight: 8 }}
-              style={
-                row.kind === "addition"
-                  ? { background: diffTheme.addBackground }
-                  : row.kind === "deletion"
-                    ? { background: diffTheme.deleteBackground }
-                    : {}
-              }
+              style={Match.value(row.kind).pipe(
+                Match.when("addition", () => ({ background: diffTheme.addBackground })),
+                Match.when("deletion", () => ({ background: diffTheme.deleteBackground })),
+                Match.orElse(() => ({})),
+              )}
             >
               <Text
                 fontSize={12}
@@ -283,7 +282,11 @@ export function CodeExcerpt(props: {
                 {String((row.kind === "deletion" ? row.oldLine : row.newLine) ?? "")}
               </Text>
               <Text fontSize={12} color={diffTheme.text} numberOfLines={1} layout={{ flex: 1 }}>
-                {`${row.kind === "addition" ? "+" : row.kind === "deletion" ? "-" : " "} ${row.text}`}
+                {`${Match.value(row.kind).pipe(
+                  Match.when("addition", () => "+"),
+                  Match.when("deletion", () => "-"),
+                  Match.orElse(() => " "),
+                )} ${row.text}`}
               </Text>
             </View>
           ))}

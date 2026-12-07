@@ -41,7 +41,7 @@ import {
   type UsagePriceTarget,
   type UsagePriceWriteResult,
 } from "./usagePriceTargets";
-import { Predicate } from "effect";
+import { Match, Predicate } from "effect";
 
 const priceTargetsAtom = Atom.make((get): readonly UsagePriceTarget[] =>
   [...get(environmentPresentations.presentationsAtom)].map(([environmentId, environment]) => {
@@ -660,11 +660,14 @@ export function UsagePriceOverrides({
                           : "text-muted-foreground"
                       }
                     >
-                      {result?.status === "failed"
-                        ? gt`Not saved · ${{ error: result.error }}`
-                        : result?.status === "saved"
-                          ? gt`Saved`
-                          : gt`Saving…`}
+                      {Match.value(result).pipe(
+                        Match.when(
+                          { status: "failed" },
+                          (failed) => gt`Not saved · ${{ error: failed.error }}`,
+                        ),
+                        Match.when({ status: "saved" }, () => gt`Saved`),
+                        Match.orElse(() => gt`Saving…`),
+                      )}
                     </span>
                   </div>
                 );

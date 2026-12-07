@@ -186,12 +186,15 @@ export const layer = Layer.sync(Persistence.EnvironmentCacheStore, () => {
     saveShell: Effect.fn("NitroCache.saveShell")(function* (environmentId, snapshot, origin) {
       yield* waitUntilScrollIdle;
 
-      const encoded = yield* encodeShell({
+      const record = {
         schemaVersion: ORCHESTRATION_CACHE_SCHEMA_VERSION,
         environmentId,
         snapshot,
-        ...(origin === undefined ? {} : { origin }),
-      }).pipe(Effect.mapError(persistenceError("save-shell")));
+      };
+
+      const encoded = yield* encodeShell(
+        origin === undefined ? record : { ...record, origin },
+      ).pipe(Effect.mapError(persistenceError("save-shell")));
 
       yield* write(paths.shell(environmentId), encoded, "save-shell");
     }),

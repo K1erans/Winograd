@@ -4,8 +4,13 @@ import type { ReviewHighlightedToken } from "./reviewHighlightedToken.types.ts";
 
 interface ReviewDiffOperation {
   readonly value: string;
-  readonly added?: true;
-  readonly removed?: true;
+  readonly added?: boolean;
+  readonly removed?: boolean;
+}
+
+interface WordAltDiffRanges {
+  readonly deletion: ReadonlyArray<ReviewDiffHighlightRange>;
+  readonly addition: ReadonlyArray<ReviewDiffHighlightRange>;
 }
 
 interface ReviewDiffHighlightRange {
@@ -126,10 +131,7 @@ function appendTokenSegment(
 export function computeWordAltDiffRanges(input: {
   readonly deletionLine: string;
   readonly additionLine: string;
-}): {
-  readonly deletion: ReadonlyArray<ReviewDiffHighlightRange>;
-  readonly addition: ReadonlyArray<ReviewDiffHighlightRange>;
-} {
+}): WordAltDiffRanges {
   const deletionLine = cleanLineEnding(input.deletionLine);
   const additionLine = cleanLineEnding(input.additionLine);
 
@@ -144,10 +146,10 @@ export function computeWordAltDiffRanges(input: {
     return { deletion: [], addition: [] };
   }
 
-  const operations = diffWordsWithSpace(
+  const operations: ReadonlyArray<ReviewDiffOperation> = diffWordsWithSpace(
     deletionLine,
     additionLine,
-  ) as ReadonlyArray<ReviewDiffOperation>;
+  );
 
   const deletionSpans: Array<[0 | 1, string]> = [];
   const additionSpans: Array<[0 | 1, string]> = [];

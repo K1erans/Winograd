@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 import { diffWordsWithSpace } from "diff";
+import { Match } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { EnvironmentId, ProjectId, type PullRequestDiffResult } from "@t3tools/contracts";
@@ -198,11 +199,11 @@ describe("getCachedNativeReviewDiffData", () => {
         parsedDiff: buildReviewParsedDiff(addedLinesPatch(lines), "git:working-tree"),
         comments: [comment],
       }).rows.flatMap((row) =>
-        row.kind === "line"
-          ? [`line ${row.newLineNumber}: ${row.content}`]
-          : row.kind === "comment"
-            ? [`comment: ${row.commentText}`]
-            : [],
+        Match.value(row.kind).pipe(
+          Match.when("line", () => [`line ${row.newLineNumber}: ${row.content}`]),
+          Match.when("comment", () => [`comment: ${row.commentText}`]),
+          Match.orElse(() => []),
+        ),
       );
 
     expect(rowsAfter(["one", "two", "THREE"])).toEqual([

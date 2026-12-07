@@ -177,6 +177,8 @@ function setIfChanged<A>(
   );
 }
 
+// SAFETY: states are built only from object literals of the interface's declared fields, so
+// Object.keys(next) yields only declared keys; a key missing from `current` would read undefined.
 const sameConnectionState = (current: SupervisorConnectionState, next: SupervisorConnectionState) =>
   (Object.keys(next) as Array<keyof SupervisorConnectionState>).every((key) =>
     Object.is(current[key], next[key]),
@@ -634,9 +636,9 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     candidates: ReadonlyArray<ConnectionRoute>,
     results: ReadonlyArray<ConnectionDriver.RoutePreflight>,
   ) {
-    const refused = candidates
-      .filter((_route, position) => results[position] === "refused")
-      .map((route) => connectionRouteId(route.target));
+    const refused = candidates.flatMap((route, position) =>
+      results[position] === "refused" ? [connectionRouteId(route.target)] : [],
+    );
 
     if (refused.length === 0) return;
 
@@ -724,7 +726,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     // A renamed host can keep an open socket alive after its old DNS name stops resolving.
     if (
       lease.applyReportedEndpoints !== undefined &&
-      typeof lease.session.client[WS_METHODS.serverGetConfig] === "function"
+      Predicate.isFunction(lease.session.client[WS_METHODS.serverGetConfig])
     ) {
       const refreshed = yield* lease.session.client[WS_METHODS.serverGetConfig]({}).pipe(
         Effect.map((config) => config.directEndpoints),

@@ -18,7 +18,12 @@ const skill = (name: string, enabled = true) => ({ name, path: `/skills/${name}`
 const provider = (
   instanceId: ProviderInstanceId,
   skills: ReturnType<typeof skill>[],
-): ServerProvider => ({ instanceId, skills }) as unknown as ServerProvider;
+): ServerProvider => {
+  const members: Partial<ServerProvider> = { instanceId, skills };
+
+  // SAFETY: resolveAgentTools reads only `instanceId`, `skills` and the optional `workspaceSnapshots` from a provider, and the fixture supplies the first two and leaves the optional one absent.
+  return members as ServerProvider;
+};
 
 const settings = {
   ...DEFAULT_SERVER_SETTINGS,

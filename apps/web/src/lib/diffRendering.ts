@@ -63,12 +63,15 @@ export function resolveDiffThemeName(theme: "light" | "dark"): DiffThemeName {
         if (!base.zed) throw new Error(`${DIFF_THEME_NAMES[theme]} has no Highlights palette`);
         const foreground = syntax.foreground?.color;
 
+        const baseStyle = foreground
+          ? { ...base.zed.style, "editor.foreground": foreground }
+          : base.zed.style;
+
         return {
           ...base.zed,
           name,
           style: {
-            ...base.zed.style,
-            ...(foreground ? { "editor.foreground": foreground } : {}),
+            ...baseStyle,
             syntax,
           },
         };

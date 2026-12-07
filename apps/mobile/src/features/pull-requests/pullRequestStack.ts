@@ -4,6 +4,7 @@ import {
 } from "@t3tools/client-runtime/pull-request-stack";
 import type { ChangeRequestTerminology } from "@t3tools/client-runtime/source-control-clients";
 import type { PullRequestStack } from "@t3tools/contracts";
+import { Match } from "effect";
 import { msg, select } from "gt-react-native";
 
 import { m, type MessageResolver } from "../../i18n/messages";
@@ -24,22 +25,28 @@ export function pullRequestStackMerge(
   const term = changeRequestTermKind(terminology);
   const { blocker, ...scope } = pullRequestStackMergeScope(stack, number);
 
-  const reason =
-    blocker === "not-in-stack"
-      ? resolve(
-          msg`This ${select({ term }, { mr: "merge request", cr: "change request", other: "pull request" })} is no longer in the stack. Refresh it.`,
-        )
-      : blocker === "no-open-layers"
-        ? resolve(
-            msg`There are no open layers to merge through this ${select({ term }, { mr: "merge request", cr: "change request", other: "pull request" })}.`,
-          )
-        : blocker === "closed-layers"
-          ? resolve(msg("Reopen the closed layers before merging this stack."))
-          : blocker === "draft-layers"
-            ? resolve(msg("Mark every layer being merged ready for review."))
-            : blocker === "missing-revisions"
-              ? resolve(msg("Refresh the stack to load its latest revisions before merging."))
-              : null;
+  const reason = Match.value(blocker).pipe(
+    Match.when("not-in-stack", () =>
+      resolve(
+        msg`This ${select({ term }, { mr: "merge request", cr: "change request", other: "pull request" })} is no longer in the stack. Refresh it.`,
+      ),
+    ),
+    Match.when("no-open-layers", () =>
+      resolve(
+        msg`There are no open layers to merge through this ${select({ term }, { mr: "merge request", cr: "change request", other: "pull request" })}.`,
+      ),
+    ),
+    Match.when("closed-layers", () =>
+      resolve(msg("Reopen the closed layers before merging this stack.")),
+    ),
+    Match.when("draft-layers", () =>
+      resolve(msg("Mark every layer being merged ready for review.")),
+    ),
+    Match.when("missing-revisions", () =>
+      resolve(msg("Refresh the stack to load its latest revisions before merging.")),
+    ),
+    Match.orElse(() => null),
+  );
 
   return { ...scope, reason };
 }

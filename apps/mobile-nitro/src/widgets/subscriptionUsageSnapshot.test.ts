@@ -14,6 +14,12 @@ function presentation(overrides: {
   email?: string;
   displayName?: string;
 }) {
+  const window = {
+    kind: "session",
+    label: "Session",
+    usedPercent: overrides.remainingUsedPercent,
+  };
+
   return {
     entry: { target: { label: "MacBook" } },
     serverConfig: {
@@ -27,14 +33,7 @@ function presentation(overrides: {
           auth: { email: overrides.email },
           usageLimits: {
             checkedAt: overrides.checkedAt,
-            windows: [
-              {
-                kind: "session",
-                label: "Session",
-                usedPercent: overrides.remainingUsedPercent,
-                ...(overrides.resetsAt ? { resetsAt: overrides.resetsAt } : {}),
-              },
-            ],
+            windows: [overrides.resetsAt ? { ...window, resetsAt: overrides.resetsAt } : window],
           },
         },
       ],
@@ -47,6 +46,7 @@ describe("subscriptionUsageSnapshot", () => {
     const checkedAt = "2026-12-01T10:00:00.000Z";
     const resetsAt = "2026-12-01T15:00:00.000Z";
 
+    // SAFETY: a test stub; the limit collectors read only each presentation's entry.target.label and serverConfig, and the stub provides both.
     const snapshot = buildSubscriptionUsageSnapshot(
       new Map([
         [

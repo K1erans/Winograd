@@ -8503,7 +8503,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     // worktree add leaves submodules empty, potentially omitting project skills, tools or source.
     const probe = yield* hasGitmodules(worktreePath).pipe(Effect.option);
 
-    if (probe._tag === "None") return;
+    if (Option.isNone(probe)) return;
     const hasSubmodules = probe.value;
 
     const submoduleMode = !hasSubmodules
@@ -8611,14 +8611,18 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         if (listed.exitCode !== 0 && listed.exitCode !== 1) {
           const reason = classifyGitFailure(listed.stderr);
 
-          return yield* new GitCommandError({
-            ...gitCommandContext(listInput),
-            ...(reason === null ? {} : { reason }),
+          const context = gitCommandContext(listInput);
+
+          const outcome = {
             detail: gitFailureDetail(reason),
             exitCode: listed.exitCode,
             stdoutLength: listed.stdout.length,
             stderrLength: listed.stderr.length,
-          });
+          };
+
+          return yield* new GitCommandError(
+            reason === null ? { ...context, ...outcome } : { ...context, reason, ...outcome },
+          );
         }
 
         // Records are "submodule.<name>.path\n<path>".

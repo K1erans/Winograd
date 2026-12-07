@@ -1,6 +1,7 @@
 /** Shared ranking keeps command palettes and MCP thread search consistent across surfaces. */
 
 import type { OrchestrationV2ThreadOpens } from "@t3tools/contracts";
+import * as Predicate from "effect/Predicate";
 import type * as Types from "effect/Types";
 
 import { WORKTREE_BRANCH_PREFIX } from "./git.ts";
@@ -50,14 +51,14 @@ const fieldCache = new Map<string, SearchField>();
 const FIELD_CACHE_LIMIT = 100_000;
 
 // Letters with a stroke or no dot do not decompose, so NFKD leaves them; each has one plain look-alike.
-const STROKE_LETTERS: Readonly<Record<string, string>> = {
-  ł: "l",
-  ø: "o",
-  đ: "d",
-  ð: "d",
-  ħ: "h",
-  ı: "i",
-};
+const STROKE_LETTERS = new Map([
+  ["ł", "l"],
+  ["ø", "o"],
+  ["đ", "d"],
+  ["ð", "d"],
+  ["ħ", "h"],
+  ["ı", "i"],
+]);
 
 function foldCharacter(character: string): string {
   // A typed straight apostrophe finds a curly one: iOS keyboards type "’".
@@ -67,7 +68,7 @@ function foldCharacter(character: string): string {
     .toLowerCase()
     .replace("ς", "σ")
     .replace(/[‘’]/, "'")
-    .replace(/[łøđðħı]/, (letter) => STROKE_LETTERS[letter]!);
+    .replace(/[łøđðħı]/, (letter) => STROKE_LETTERS.get(letter)!);
 }
 
 /**
@@ -962,7 +963,7 @@ function makeInteriorHexHitCheck(text: string) {
 // Every place `token` starts in `searched`, as `indexOf` finds them; a pattern also
 // finds a token with decomposed accents inside it.
 function* tokenHits(searched: string, token: string | RegExp): Generator<SearchRange> {
-  if (typeof token === "string") {
+  if (Predicate.isString(token)) {
     for (let index = searched.indexOf(token); index !== -1;) {
       yield { start: index, end: index + token.length };
       index = searched.indexOf(token, index + 1);
@@ -1352,18 +1353,15 @@ export function recordThreadOpen(
   const lastScoredAt = previous === null ? null : (previous.scoredAt ?? previous.openedAt);
 
   if (previous !== null && lastScoredAt !== null && at - lastScoredAt < THREAD_OPEN_DEDUPE_MS) {
-    return {
-      ...previous,
-      openedAt,
-      ...(lastScoredAt !== openedAt ? { scoredAt: lastScoredAt } : {}),
-      picks,
-    };
+    return lastScoredAt !== openedAt
+      ? { ...previous, openedAt, scoredAt: lastScoredAt, picks }
+      : { ...previous, openedAt, picks };
   }
 
   const score =
     previous === null || lastScoredAt === null ? 1 : previous.score * decay(at - lastScoredAt) + 1;
 
-  return { openedAt, ...(at !== openedAt ? { scoredAt: at } : {}), score, picks };
+  return at !== openedAt ? { openedAt, scoredAt: at, score, picks } : { openedAt, score, picks };
 }
 
 export interface ThreadSearchSubject {

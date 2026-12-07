@@ -97,7 +97,7 @@ function projectWorkspaceConnectionState(input: {
       environment.connectionState === "reconnecting",
   );
 
-  return {
+  const connectionState: WorkspaceConnectionState = {
     isLoadingConnections: !input.isReady,
     hasConnections: input.environments.length > 0,
     hasReadyEnvironment:
@@ -107,11 +107,14 @@ function projectWorkspaceConnectionState(input: {
     connectingEnvironments,
     connectionState: overallConnectionState(activeEnvironments, input.networkStatus),
     connectionError: failedEnvironment?.connectionError ?? null,
-    ...(failedEnvironment?.i18nConnectionError !== undefined
-      ? { i18nConnectionError: failedEnvironment.i18nConnectionError }
-      : {}),
     networkStatus: input.networkStatus,
   };
+
+  const i18nConnectionError = failedEnvironment?.i18nConnectionError;
+
+  return i18nConnectionError === undefined
+    ? connectionState
+    : { ...connectionState, i18nConnectionError };
 }
 
 export function projectWorkspaceState(input: {
@@ -212,10 +215,9 @@ function workspaceConnectionStatusLabel(state: WorkspaceState, resolve: M): stri
   }
 
   const connectionError = connectionErrorText(
-    {
-      error: state.connectionError,
-      ...(state.i18nConnectionError === undefined ? {} : { i18nError: state.i18nConnectionError }),
-    },
+    state.i18nConnectionError === undefined
+      ? { error: state.connectionError }
+      : { error: state.connectionError, i18nError: state.i18nConnectionError },
     resolve,
   );
 

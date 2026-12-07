@@ -152,7 +152,7 @@ import sym_circle_x from "./android/circle-x.svg";
 import sym_circle_xfilled from "./android/circle-xfilled.svg";
 
 /** Android Tabler vector fallbacks for SF Symbol names used across mobile-nitro. */
-export const androidSymbolIcons: Record<string, ImageLoader> = {
+export const androidSymbolIcons = {
   alarm: sym_alarm,
   archivebox: sym_archive,
   "archivebox.fill": sym_archive,
@@ -319,4 +319,11 @@ export const androidSymbolIcons: Record<string, ImageLoader> = {
   xmark: sym_x,
   "xmark.circle": sym_circle_x,
   "xmark.circle.fill": sym_circle_xfilled,
-};
+} satisfies Record<string, ImageLoader>;
+
+const isAndroidSymbolIconName = (name: string): name is keyof typeof androidSymbolIcons =>
+  name in androidSymbolIcons;
+
+/** The Android fallback for the SF Symbol `name`, if there is one. */
+export const androidSymbolIcon = (name: string) =>
+  isAndroidSymbolIconName(name) ? androidSymbolIcons[name] : undefined;

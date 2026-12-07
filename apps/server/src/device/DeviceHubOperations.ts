@@ -469,7 +469,7 @@ export const createDeviceHubOperations = (options: {
           Effect.result,
         );
 
-      if (attempt._tag === "Failure") {
+      if (Predicate.isTagged(attempt, "Failure")) {
         if (yield* confirmEmulatorExited(serial, deadlineMs)) {
           return yield* emulatorExitedDuringBoot(
             device,

@@ -85,7 +85,7 @@ import {
   AntigravityProbeIncompatibility,
   createAntigravityProvider,
 } from "../AntigravityProvider.ts";
-import { makeAntigravityUsageProbe } from "../antigravityUsageLimits.ts";
+import * as AntigravityUsageLimits from "../antigravityUsageLimits.ts";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import * as ModelCatalog from "@t3tools/provider-core/server/ModelCatalog";
 import {
@@ -843,7 +843,7 @@ export const AntigravityDriver: ProviderDriver<
           };
     });
 
-    const usage = yield* makeAntigravityUsageProbe({
+    const usage = yield* AntigravityUsageLimits.makeAntigravityUsageProbe({
       profileDirectory,
       authMethod: auth.authMethod,
       environment: processEnvironment,

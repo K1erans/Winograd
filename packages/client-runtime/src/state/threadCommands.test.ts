@@ -466,7 +466,11 @@ describe("remote thread lifecycle commands", () => {
         h.registry.set(h.statusAtom(ENVIRONMENT_ID), "synchronizing");
 
         if (when !== "resume") h.registry.set(source, SNAPSHOT);
-        else h.registry.set(h.history(ENVIRONMENT_ID), { synchronizedSession: {} as RpcSession });
+        else {
+          // SAFETY: the shell only compares synchronizedSession by identity against the dispatching session and never calls it, so an empty object stands in for a replacement session.
+          h.registry.set(h.history(ENVIRONMENT_ID), { synchronizedSession: {} as RpcSession });
+        }
+
         h.registry.set(h.statusAtom(ENVIRONMENT_ID), "live");
 
         expect(h.registry.get(h.visibleAtom)?.threads[0]?.settledOverride).toBeNull();

@@ -23,6 +23,7 @@ export function EnvironmentScreen() {
   const theme = useTheme();
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
+  // SAFETY: EnvironmentScreen is mounted only as the "Environment" route in SettingsTab, and every push to it supplies { environmentId }.
   const { environmentId } = useRoute().params as SettingsRoutes["Environment"];
   const presentation = useAtomValue(environmentPresentations.presentationAtom(environmentId));
   const sessionResult = useAtomValue(environmentSession.sessionStateAtom(environmentId));

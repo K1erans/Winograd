@@ -26,6 +26,7 @@ import {
   type ScopedThreadRef,
   type ThreadPullRequestLink,
 } from "@t3tools/contracts";
+import * as Predicate from "effect/Predicate";
 import { msg, select } from "gt-i18n";
 import { useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
@@ -63,7 +64,7 @@ const isOpenLink = (link: ThreadPullRequestLink) =>
 async function report(title: string, pending: Promise<AtomCommandResult<unknown, unknown>>) {
   const result = await pending;
 
-  if (result._tag === "Success" || isAtomCommandInterrupted(result)) return;
+  if (Predicate.isTagged(result, "Success") || isAtomCommandInterrupted(result)) return;
   const error = squashAtomCommandFailure(result);
   void showAlert(title, errorDisplayMessage(error, mNow) ?? mNow(msg("Try again.")));
 }
@@ -138,6 +139,7 @@ export function ThreadPullRequestsScreen() {
   const theme = useTheme();
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  // SAFETY: this screen is only registered as the ThreadPullRequests detail route, so its params are that route's.
   const params = useRoute().params as DetailRoutes["ThreadPullRequests"];
 
   const [threadRef] = useState<ScopedThreadRef>(() => ({

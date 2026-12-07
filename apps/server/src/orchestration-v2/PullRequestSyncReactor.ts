@@ -30,6 +30,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Match from "effect/Match";
 import * as Schema from "effect/Schema";
 import * as Schedule from "effect/Schedule";
 import type * as Scope from "effect/Scope";
@@ -270,7 +271,12 @@ function replaceCarriedText(
 /** The commands a script runs, without the text it carries. */
 const shellCode = (script: string) =>
   replaceCarriedText(script, ({ start, end, kind }) =>
-    kind === "escape" ? script.slice(start, end) : kind === "heredoc" ? "" : "''",
+    Match.value(kind).pipe(
+      Match.when("escape", () => script.slice(start, end)),
+      Match.when("heredoc", () => ""),
+      Match.when("text", () => "''"),
+      Match.exhaustive,
+    ),
   );
 
 /**

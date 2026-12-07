@@ -35,13 +35,10 @@ function compareNodes(
 }
 
 function freezeNode(node: MutableFileTreeNode): FileTreeNode {
-  return {
-    path: node.path,
-    name: node.name,
-    kind: node.kind,
-    ...(node.ignored ? { ignored: true } : {}),
-    children: [...node.children.values()].sort(compareNodes).map(freezeNode),
-  };
+  const identity = { path: node.path, name: node.name, kind: node.kind };
+  const children = [...node.children.values()].sort(compareNodes).map(freezeNode);
+
+  return node.ignored ? { ...identity, ignored: true, children } : { ...identity, children };
 }
 
 /** Builds a sorted hierarchical tree from flat workspace entries (matching apps/mobile's fileTree). */

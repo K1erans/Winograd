@@ -452,7 +452,7 @@ function issueSurface(target: IssueSurfaceTarget): IssueSurface {
 export function withPullRequestUrlHost<
   T extends { readonly host?: string | undefined; readonly url?: string; readonly number: number },
 >(target: T): T {
-  if (typeof target.host === "string" || typeof target.url !== "string") return target;
+  if (Predicate.isString(target.host) || !Predicate.isString(target.url)) return target;
   const link = sourceControlClients.parseChangeRequestUrl(target.url)?.link;
 
   return link === undefined || link.number !== target.number
@@ -1663,13 +1663,19 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
         const { [threadKey]: _previous, ...otherObservations } =
           state.terminalObservationsByThreadKey;
 
-        set({
-          ...(next === current ? {} : automaticUpdate(state, threadKey, () => next)),
-          terminalObservationsByThreadKey:
-            observedIds.length === 0
-              ? otherObservations
-              : { ...otherObservations, [threadKey]: { ids: observedIds, snapshotId } },
-        });
+        const terminalObservationsByThreadKey =
+          observedIds.length === 0
+            ? otherObservations
+            : { ...otherObservations, [threadKey]: { ids: observedIds, snapshotId } };
+
+        set(
+          next === current
+            ? { terminalObservationsByThreadKey }
+            : {
+                ...automaticUpdate(state, threadKey, () => next),
+                terminalObservationsByThreadKey,
+              },
+        );
       },
       show: (ref) =>
         set((state) =>
@@ -1816,8 +1822,8 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
           ),
         ),
         terminalObservationsByThreadKey: Object.fromEntries(
-          Object.entries(state.terminalObservationsByThreadKey).filter(
-            ([, observation]) => typeof observation.snapshotId === "string",
+          Object.entries(state.terminalObservationsByThreadKey).filter(([, observation]) =>
+            Predicate.isString(observation.snapshotId),
           ),
         ),
       }),

@@ -7,9 +7,11 @@ import {
   PREVIEW_ZOOM_LEVELS,
   type PreviewAdjustInput,
   type PreviewSessionSnapshot,
-  type PreviewViewportSetting,
+  PreviewViewportSetting,
 } from "@t3tools/contracts";
 import { PREVIEW_VIEWPORT_PRESETS } from "@t3tools/shared/previewViewport";
+import * as Match from "effect/Match";
+import * as Predicate from "effect/Predicate";
 import { msg } from "gt-i18n";
 
 import { m as resolveNow, useMessages } from "../../i18n/messages.ts";
@@ -29,6 +31,8 @@ const APPEARANCES = [
   { id: "dark", title: msg({ context: "appearance option" })`Dark` },
 ] as const;
 
+const PresetPreviewViewportSetting = PreviewViewportSetting.members[2];
+
 const VIEWPORTS = [
   { id: "fill", title: msg("Fit to screen"), setting: FILL_PREVIEW_VIEWPORT },
   ...(["Phone", "Tablet", "Desktop"] as const).flatMap((category) => {
@@ -36,19 +40,16 @@ const VIEWPORTS = [
 
     if (!preset) return [];
 
-    const setting: PreviewViewportSetting = {
-      _tag: "preset",
-      presetId: preset.id,
-      width: preset.width,
-      height: preset.height,
-    };
+    const setting: PreviewViewportSetting = PresetPreviewViewportSetting.make(
+      { presetId: preset.id, width: preset.width, height: preset.height },
+      { disableChecks: true },
+    );
 
-    const title =
-      category === "Phone"
-        ? msg`Phone (${{ device: preset.label }})`
-        : category === "Tablet"
-          ? msg`Tablet (${{ device: preset.label }})`
-          : msg`Desktop (${{ device: preset.label }})`;
+    const title = Match.value(category).pipe(
+      Match.when("Phone", () => msg`Phone (${{ device: preset.label }})`),
+      Match.when("Tablet", () => msg`Tablet (${{ device: preset.label }})`),
+      Match.orElse(() => msg`Desktop (${{ device: preset.label }})`),
+    );
 
     return [{ id: `preset:${preset.id}`, title, setting }];
   }),
@@ -72,6 +73,7 @@ export function BrowserTabMenu(props: {
   const m = useMessages();
   const tunnelOff = useEnvironmentPreviewTunnelOff(environmentId);
   const canClose = useAtomValue(previewEnvironment.close.permissionAtom(environmentId));
+  // SAFETY: a snapshot's threadId is the ThreadId its session was opened with (PreviewOpenInput); the schema only types it as a trimmed non-empty string, without the ThreadId brand.
   const target = { threadId: tab.threadId as PreviewAdjustInput["threadId"], tabId: tab.tabId };
   const colorScheme = tab.colorScheme ?? "system";
   const zoomFactor = tab.zoomFactor ?? DEFAULT_PREVIEW_ZOOM_FACTOR;
@@ -83,9 +85,9 @@ export function BrowserTabMenu(props: {
     ]!;
 
   const viewportId =
-    tab.viewport === undefined || tab.viewport._tag === "fill"
+    tab.viewport === undefined || Predicate.isTagged(tab.viewport, "fill")
       ? "fill"
-      : tab.viewport._tag === "preset"
+      : Predicate.isTagged(tab.viewport, "preset")
         ? `preset:${tab.viewport.presetId}`
         : "custom";
 
@@ -153,7 +155,8 @@ export function BrowserTabMenu(props: {
       input: { ...target, ...change },
     });
 
-    if (result._tag === "Failure") alert(resolveNow(msg("Could not change this browser tab")), "");
+    if (Predicate.isTagged(result, "Failure"))
+      alert(resolveNow(msg("Could not change this browser tab")), "");
   };
 
   const onSelect = (id: string) => {
@@ -162,7 +165,7 @@ export function BrowserTabMenu(props: {
         environmentId,
         input: target,
       }).then((result) => {
-        if (result._tag === "Failure")
+        if (Predicate.isTagged(result, "Failure"))
           alert(resolveNow(msg("Could not close this browser tab")), "");
       });
 
@@ -203,7 +206,8 @@ export function BrowserTabMenu(props: {
         environmentId,
         input: { ...target, viewport: option.setting },
       }).then((result) => {
-        if (result._tag === "Failure") alert(resolveNow(msg("Could not change the viewport")), "");
+        if (Predicate.isTagged(result, "Failure"))
+          alert(resolveNow(msg("Could not change the viewport")), "");
       });
     }
   };

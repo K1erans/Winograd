@@ -30,6 +30,7 @@ export interface EnvironmentUsageStatus {
 
 const usageByWindowAtom = Atom.family((windowKey: string) =>
   Atom.make((get): readonly EnvironmentUsageStatus[] => {
+    // SAFETY: windowKey is only produced by useUsage, as JSON.stringify of fields of a UsageSummaryInput, so parsing it restores those fields.
     const input = JSON.parse(windowKey) as UsageSummaryInput;
     const statuses: EnvironmentUsageStatus[] = [];
 
@@ -41,7 +42,7 @@ const usageByWindowAtom = Atom.family((windowKey: string) =>
       const access = resolveUsageAccess({
         connectionPhase: presentation.connection.phase,
         session: AsyncResult.getOrElse(sessionResult, () => null),
-        hasSessionError: sessionResult._tag === "Failure",
+        hasSessionError: AsyncResult.isFailure(sessionResult),
       });
 
       if (!access.canReadDiagnostics) {
@@ -65,8 +66,9 @@ const usageByWindowAtom = Atom.family((windowKey: string) =>
         isPending: result.waiting,
         isConnected,
         canReadDiagnostics: true,
-        error:
-          result._tag === "Failure" ? mNow(msg("This environment could not report usage.")) : null,
+        error: AsyncResult.isFailure(result)
+          ? mNow(msg("This environment could not report usage."))
+          : null,
         summary: AsyncResult.getOrElse(result, () => null),
       });
     }
@@ -123,6 +125,7 @@ export function useUsage(
     return mergeUsage(answered, USAGE_CONTRACT_VERSION);
   }, [selectedEnvironments]);
 
+  // SAFETY: windowKey is only produced above, as JSON.stringify of fields of a UsageSummaryInput, so parsing it restores those fields.
   const refresh = (nextInput?: UsageSummaryInput) =>
     refreshUsage({
       registry: appAtomRegistry,

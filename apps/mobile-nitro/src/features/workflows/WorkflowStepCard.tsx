@@ -29,6 +29,8 @@ import {
 } from "@t3tools/contracts";
 import { themeColorWithAlpha } from "@t3tools/shared/mobileTheme";
 import * as Cause from "effect/Cause";
+import * as Match from "effect/Match";
+import * as Predicate from "effect/Predicate";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import type { ReactNode } from "react";
@@ -44,7 +46,7 @@ import { showAlert } from "../../ui/uikit.ts";
 
 /** apps/mobile's reportFailure: a failed command's error in an alert; interruptions stay quiet. */
 export function reportFailure(title: string, result: AtomCommandResult<unknown, unknown>) {
-  if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
+  if (!Predicate.isTagged(result, "Failure") || isAtomCommandInterrupted(result)) return;
   void showAlert(title, String(squashAtomCommandFailure(result)));
 }
 
@@ -113,15 +115,17 @@ export function timeAgo(timestamp: string, resolve: MessageResolver): string {
 export function Card(props: { readonly tone?: "input" | "failed"; readonly children: ReactNode }) {
   const theme = useTheme();
 
-  const colors =
-    props.tone === "input"
-      ? { background: theme.warningBackground, border: theme.warningBorder }
-      : props.tone === "failed"
-        ? {
-            background: themeColorWithAlpha(theme.dangerBackground, 0.05),
-            border: theme.dangerBorder,
-          }
-        : { background: theme.card, border: theme.border };
+  const colors = Match.value(props.tone).pipe(
+    Match.when("input", () => ({
+      background: theme.warningBackground,
+      border: theme.warningBorder,
+    })),
+    Match.when("failed", () => ({
+      background: themeColorWithAlpha(theme.dangerBackground, 0.05),
+      border: theme.dangerBorder,
+    })),
+    Match.orElse(() => ({ background: theme.card, border: theme.border })),
+  );
 
   return (
     <View

@@ -368,7 +368,7 @@ describe("RemoteEnvironmentAuthorization", () => {
           }),
           ...(directWebSocketHeaders ? [] : [websocketTicket("cold-ticket")]),
         ],
-        ...(directWebSocketHeaders ? { directWebSocketHeaders: true } : {}),
+        directWebSocketHeaders,
       });
 
       const [prepared] = yield* prepareDirectBearer(harness, 1);

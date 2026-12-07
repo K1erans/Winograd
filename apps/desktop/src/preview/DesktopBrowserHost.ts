@@ -925,7 +925,9 @@ export const make = Effect.gen(function* () {
         }
 
         if (method === "Page.downloadProgress" || method === "Browser.downloadProgress") {
-          const { guid, state } = (params ?? {}) as { guid?: string; state?: string };
+          const rawGuid = params?.["guid"];
+          const guid = Predicate.isString(rawGuid) ? rawGuid : undefined;
+          const state = params?.["state"];
           const relay = tab.relay;
 
           // Playwright can delete the shared file as soon as it sees completion.

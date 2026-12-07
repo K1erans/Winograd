@@ -18,6 +18,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
@@ -450,7 +451,7 @@ const make = Effect.fn("makeHostResources")(function* () {
       // A hung network mount must not hold the sample.
       Effect.timeoutOption("1 second"),
       Effect.map((stats) =>
-        stats._tag === "Some" && stats.value !== null
+        Option.isSome(stats) && stats.value !== null
           ? {
               free: stats.value.bavail * stats.value.bsize,
               total: stats.value.blocks * stats.value.bsize,
@@ -778,7 +779,7 @@ const make = Effect.fn("makeHostResources")(function* () {
   );
 
   const readPressure = Stream.runHead(pressure).pipe(
-    Effect.map((latest) => (latest._tag === "Some" ? latest.value : CALM_HOST_PRESSURE)),
+    Effect.map((latest) => Option.getOrElse(latest, () => CALM_HOST_PRESSURE)),
   );
 
   return HostResources.of({ read: Cache.get(cache, "host"), pressure, readPressure });

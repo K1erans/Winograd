@@ -13,6 +13,7 @@ import {
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
+import type * as Types from "effect/Types";
 
 import * as Environment from "../../../environment/ServerEnvironment.ts";
 import * as HostResources from "../../../resourceTelemetry/HostResources.ts";
@@ -38,8 +39,20 @@ const layerEnvironment = (overrides: {
   readonly updateProjectMcpServer?: Settings.ServerSettingsService["Service"]["updateProjectMcpServer"];
   readonly consumeSecret?: SecretRequests.SecretRequests["Service"]["consume"];
   readonly settings?: typeof DEFAULT_SERVER_SETTINGS;
-}) =>
-  Layer.mergeAll(
+}) => {
+  const settingsService: Types.Mutable<Partial<Settings.ServerSettingsService["Service"]>> = {
+    getSettings: Effect.succeed(overrides.settings ?? DEFAULT_SERVER_SETTINGS),
+  };
+
+  if (overrides.updateSettings !== undefined) {
+    settingsService.updateSettings = overrides.updateSettings;
+  }
+
+  if (overrides.updateProjectMcpServer !== undefined) {
+    settingsService.updateProjectMcpServer = overrides.updateProjectMcpServer;
+  }
+
+  return Layer.mergeAll(
     ThreadCommandExecutor.layer,
     Layer.mock(McpSignIn.McpSignIn)({
       // Saves as settings would; sign-in cleanup is McpSignIn's own concern, tested there.
@@ -72,19 +85,12 @@ const layerEnvironment = (overrides: {
         capabilities: { repositoryIdentity: false },
       }),
     }),
-    Layer.mock(Settings.ServerSettingsService)({
-      getSettings: Effect.succeed(overrides.settings ?? DEFAULT_SERVER_SETTINGS),
-      ...(overrides.updateSettings === undefined
-        ? {}
-        : { updateSettings: overrides.updateSettings }),
-      ...(overrides.updateProjectMcpServer === undefined
-        ? {}
-        : { updateProjectMcpServer: overrides.updateProjectMcpServer }),
-    }),
+    Layer.mock(Settings.ServerSettingsService)(settingsService),
     Layer.mock(Projects.ProjectService)({
       getById: (id) =>
         id === projectId
-          ? Effect.succeedSome({ id: projectId } as unknown as Project)
+          ? // SAFETY: the environment handlers only check that getById finds a project and never read its fields.
+            Effect.succeedSome({ id: projectId } as Project)
           : Effect.succeedNone,
     }),
     Layer.mock(SecretRequests.SecretRequests)(
@@ -103,6 +109,7 @@ const layerEnvironment = (overrides: {
       readPressure: Effect.succeed({ ...CALM_HOST_PRESSURE, memory: "severe", cpu: "elevated" }),
     }),
   );
+};
 
 it.effect("t3_mcp_server_update saves a secretRef as a secret and never shows it back", () => {
   const ref = SecretRef.make("secret-ref:linear");
@@ -224,7 +231,9 @@ it.effect("t3_mcp_server_update with projectId switches the environment's server
     },
   };
 
-  let saved: unknown;
+  let saved:
+    | Parameters<Settings.ServerSettingsService["Service"]["updateProjectMcpServer"]>
+    | undefined;
 
   return Effect.gen(function* () {
     const toolkit = yield* EnvironmentToolkit;

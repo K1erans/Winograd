@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Predicate from "effect/Predicate";
 
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -89,7 +90,7 @@ describe("assertCheckoutIdle", () => {
       Layer.mock(GitWorkflowService.GitWorkflowService)({
         repositoryRoot: (cwd) =>
           Effect.succeed(
-            typeof input.repositoryRoot === "function"
+            Predicate.isFunction(input.repositoryRoot)
               ? input.repositoryRoot(cwd)
               : cwd === "/repo/missing"
                 ? null
@@ -125,6 +126,7 @@ describe("assertCheckoutIdle", () => {
         } as never),
       }),
       Layer.mock(TaskFolders.TaskFolders)({
+        // SAFETY: the guard reads only projectPath from a found task folder, and input.taskFolder carries it.
         find: (target) =>
           Effect.succeed(
             (input.taskFolder && target.startsWith(input.taskFolder.root)

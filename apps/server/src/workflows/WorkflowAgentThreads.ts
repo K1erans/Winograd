@@ -22,6 +22,7 @@ import * as Effect from "effect/Effect";
 import * as Hex from "effect/encoding/Hex";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 
 import { OrchestratorCommandRejectedError } from "../orchestration-v2/Orchestrator.ts";
@@ -53,7 +54,7 @@ const isLaunchError = Schema.is(ThreadLaunch.ThreadLaunchError);
 
 const refusalOf = (cause: unknown): string | undefined =>
   isRejected(cause)
-    ? typeof cause.cause === "string"
+    ? Predicate.isString(cause.cause)
       ? cause.cause
       : undefined
     : isLaunchError(cause)

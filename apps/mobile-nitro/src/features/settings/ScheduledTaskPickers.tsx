@@ -6,11 +6,14 @@ import {
   trimAsciiWhitespace,
   type EnvironmentId,
   type ThreadId,
+  type VcsListRefsInput,
   type VcsListRefsResult,
   type VcsRef,
 } from "@t3tools/contracts";
 import { foldRefSearchText, sanitizeNewRefName } from "@t3tools/shared/git";
+import * as Predicate from "effect/Predicate";
 import { AsyncResult, Atom } from "effect/reactivity";
+import type * as Types from "effect/Types";
 import { msg } from "gt-i18n";
 import { useEffect, useMemo, useState } from "react";
 import { useNavigation } from "nitro-ui-navigation";
@@ -108,19 +111,15 @@ export function useScheduledTaskBranches(
       environmentId === null || cwd === null || cwd === ""
         ? NO_PAGES
         : Atom.make((get) =>
-            cursors.map((cursor) =>
-              get(
-                vcsEnvironment.listRefs({
-                  environmentId,
-                  input: {
-                    cwd,
-                    limit: PAGE_SIZE,
-                    ...(query.length > 0 ? { query } : {}),
-                    ...(cursor === undefined ? {} : { cursor }),
-                  },
-                }),
-              ),
-            ),
+            cursors.map((cursor) => {
+              const input: Types.Mutable<VcsListRefsInput> = { cwd, limit: PAGE_SIZE };
+
+              if (query.length > 0) input.query = query;
+
+              if (cursor !== undefined) input.cursor = cursor;
+
+              return get(vcsEnvironment.listRefs({ environmentId, input }));
+            }),
           ),
     [cursors, cwd, environmentId, query],
   );
@@ -136,7 +135,7 @@ export function useScheduledTaskBranches(
   const refs = new Map<string, VcsRef>();
 
   for (const page of pages) for (const ref of page.refs) refs.set(ref.name, ref);
-  const failed = results.find((result) => result._tag === "Failure");
+  const failed = results.find((result) => Predicate.isTagged(result, "Failure"));
   const nextCursor = pages.length === results.length ? (pages.at(-1)?.nextCursor ?? null) : null;
 
   return {

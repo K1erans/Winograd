@@ -9,6 +9,7 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
+import * as Predicate from "effect/Predicate";
 
 import { isTransportConnectionErrorMessage } from "../errors/transport.ts";
 import { presentThreadShell, type EnvironmentThreadShell } from "./models.ts";
@@ -53,39 +54,44 @@ export function resolveThreadOutboxDeliveryAction(input: {
   return input.environmentConnected ? "send" : "wait";
 }
 
-function errorMessage(error: unknown): string | null {
-  if (error instanceof Error) {
-    return error.message;
+function errorMessage(cause: unknown): string | null {
+  if (cause instanceof Error) {
+    return cause.message;
   }
 
-  if (typeof error === "object" && error !== null && "message" in error) {
-    return typeof error.message === "string" ? error.message : null;
+  if (Predicate.isObjectOrArray(cause) && Predicate.hasProperty(cause, "message")) {
+    return Predicate.isString(cause.message) ? cause.message : null;
   }
 
-  return typeof error === "string" ? error : null;
+  return Predicate.isString(cause) ? cause : null;
 }
 
 /** Dispatch/auth rejections invalidate payloads; other typed failures may be disconnected transports and must retry. */
-export function shouldRetryThreadOutboxDelivery(error: unknown): boolean {
-  if (typeof error === "object" && error !== null && "_tag" in error) {
-    switch (error._tag) {
-      case "OrchestrationDispatchCommandError":
-      case "EnvironmentAuthorizationError":
-        return false;
-      case "ConnectionTransientError":
-      case "RpcClientError":
-      case "EnvironmentRpcUnavailableError":
-      case "EnvironmentNotRegisteredError":
-        return true;
-      // A shared upload's failure decides by what made the upload fail.
-      case "AttachmentUploadError":
-        return "cause" in error && shouldRetryThreadOutboxDelivery(error.cause);
-      default:
-        break;
+export function shouldRetryThreadOutboxDelivery(cause: unknown): boolean {
+  if (Predicate.isObjectOrArray(cause)) {
+    if (
+      Predicate.isTagged(cause, "OrchestrationDispatchCommandError") ||
+      Predicate.isTagged(cause, "EnvironmentAuthorizationError")
+    ) {
+      return false;
+    }
+
+    if (
+      Predicate.isTagged(cause, "ConnectionTransientError") ||
+      Predicate.isTagged(cause, "RpcClientError") ||
+      Predicate.isTagged(cause, "EnvironmentRpcUnavailableError") ||
+      Predicate.isTagged(cause, "EnvironmentNotRegisteredError")
+    ) {
+      return true;
+    }
+
+    // A shared upload's failure decides by what made the upload fail.
+    if (Predicate.isTagged(cause, "AttachmentUploadError")) {
+      return "cause" in cause && shouldRetryThreadOutboxDelivery(cause.cause);
     }
   }
 
-  return isTransportConnectionErrorMessage(errorMessage(error));
+  return isTransportConnectionErrorMessage(errorMessage(cause));
 }
 
 /** A queued thread creation, as much of it as the list needs to show it before the server has it. */

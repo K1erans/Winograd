@@ -1,7 +1,6 @@
 import {
   type DisabledSkills,
   type DisabledSkillsProjectOverride,
-  type McpServerConfig,
   type McpServerProjectOverrides,
   type McpServers,
   type ModelSelection,
@@ -269,7 +268,7 @@ function mergeProjectMcpServers(
   project: McpServerProjectOverrides | undefined,
 ): McpServers {
   if (project === undefined) return environment;
-  const merged: Record<string, McpServerConfig> = { ...environment };
+  const merged = { ...environment };
 
   for (const [name, entry] of Object.entries(project)) {
     if (entry.transport !== undefined) {
@@ -282,7 +281,7 @@ function mergeProjectMcpServers(
     if (inherited !== undefined) merged[name] = { ...inherited, enabled: entry.enabled };
   }
 
-  return merged as McpServers;
+  return merged;
 }
 
 /**

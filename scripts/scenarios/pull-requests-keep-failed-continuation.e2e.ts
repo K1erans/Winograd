@@ -1,9 +1,26 @@
 /// <reference lib="dom" />
-import type { PullRequestListInput, PullRequestListResult, ProjectId } from "@t3tools/contracts";
+import {
+  ProjectId,
+  PullRequestOperationError,
+  SourceControlProviderKind,
+  type PullRequestListInput,
+  type PullRequestListResult,
+} from "@t3tools/contracts";
 import { expect } from "e2e";
+import * as Schema from "effect/Schema";
 
+import { rpcExitFrame, rpcFailExit, rpcSuccessExit } from "./rpc-wire.ts";
 import { SECOND_HOME, startSecondServer } from "./second-server.ts";
 import { createState, test, WEB } from "./t3.ts";
+
+const olderPagesFailure = rpcFailExit(
+  Schema.encodeSync(Schema.toCodecJson(PullRequestOperationError))(
+    new PullRequestOperationError({
+      operation: "list",
+      detail: "The linked environment could not load older pull requests.",
+    }),
+  ),
+);
 
 test(
   "Loading more pull requests keeps a failed environment available for retry",
@@ -15,120 +32,130 @@ test(
     try {
       const { host, token } = await server.ready;
       await createState(SECOND_HOME).state.project("remote-demo");
-      await browser.addInitScript((remoteHost) => {
-        let remoteAvailable = false;
-        document.addEventListener("restore-pull-request-listing", () => {
-          remoteAvailable = true;
-        });
-        const date = "2026-10-01T00:00:00.000Z";
-        const provider = "github" as PullRequestListResult["providers"][number]["kind"];
+      await browser.addInitScript(
+        ({
+          remoteHost,
+          provider,
+          remoteProjectId,
+          localProjectId,
+          exitFrame,
+          successExit,
+          failureExit,
+        }) => {
+          let remoteAvailable = false;
+          document.addEventListener("restore-pull-request-listing", () => {
+            remoteAvailable = true;
+          });
+          const date = "2026-10-01T00:00:00.000Z";
 
-        const list = (remote: boolean, page: number, partition: boolean): PullRequestListResult => {
-          const repository = remote ? "example/remote-demo" : "example/demo";
-          const projectTitle = remote ? "remote-demo" : "demo";
-          const projectId = projectTitle as ProjectId;
-          const number = (remote ? 200 : 100) - page;
+          const list = (
+            remote: boolean,
+            page: number,
+            partition: boolean,
+          ): PullRequestListResult => {
+            const repository = remote ? "example/remote-demo" : "example/demo";
+            const projectTitle = remote ? "remote-demo" : "demo";
+            const projectId = remote ? remoteProjectId : localProjectId;
+            const number = (remote ? 200 : 100) - page;
 
-          const title = remote
-            ? ["Linked pull request", "Older linked pull request"][page]!
-            : ["Local pull request", "Older local pull request", "Oldest local pull request"][
-                page
-              ]!;
+            const title = remote
+              ? ["Linked pull request", "Older linked pull request"][page]!
+              : ["Local pull request", "Older local pull request", "Oldest local pull request"][
+                  page
+                ]!;
 
-          const hasMore = !partition && page < (remote ? 1 : 2);
+            const hasMore = !partition && page < (remote ? 1 : 2);
 
-          return {
-            entries: partition
-              ? []
-              : [
-                  {
-                    provider,
-                    host: "github.com",
-                    repository,
-                    projectId,
-                    projectTitle,
-                    number,
-                    title,
-                    url: "https://github.com/" + repository + "/pull/" + number,
-                    author: null,
-                    headBranch: "review-" + number,
-                    baseBranch: "main",
-                    state: "open",
-                    isDraft: false,
-                    mergeability: "unknown",
-                    additions: 0,
-                    deletions: 0,
-                    createdAt: date,
-                    updatedAt: date,
-                    viewerReviewRequested: false,
-                    labels: [],
-                  },
-                ],
-            errors: [],
-            nextCursors: hasMore ? { ["github.com " + repository]: String(page + 1) } : {},
-            viewers: {},
-            providers: [
-              {
-                host: "github.com",
-                kind: provider,
-                searchesOnHost: true,
-                projectCount: 1,
-                configured: true,
-                detail: null,
-              },
-            ],
-            truncated: hasMore,
-          };
-        };
-
-        const send = WebSocket.prototype.send;
-        WebSocket.prototype.send = function (data) {
-          const request: {
-            _tag: string;
-            id: string;
-            tag: string;
-            payload: PullRequestListInput;
-          } | null = typeof data === "string" ? JSON.parse(data) : null;
-
-          if (request?._tag !== "Request" || request.tag !== "pullRequests.list")
-            return send.call(this, data);
-          const remote = new URL(this.url).host === remoteHost;
-          const page = Number(Object.values(request.payload.cursors ?? {})[0] ?? 0);
-
-          const exit =
-            remote && page > 0 && !remoteAvailable
-              ? {
-                  _tag: "Failure",
-                  cause: [
+            return {
+              entries: partition
+                ? []
+                : [
                     {
-                      _tag: "Fail",
-                      error: {
-                        _tag: "PullRequestOperationError",
-                        operation: "list",
-                        detail: "The linked environment could not load older pull requests.",
-                      },
+                      provider,
+                      host: "github.com",
+                      repository,
+                      projectId,
+                      projectTitle,
+                      number,
+                      title,
+                      url: "https://github.com/" + repository + "/pull/" + number,
+                      author: null,
+                      headBranch: "review-" + number,
+                      baseBranch: "main",
+                      state: "open",
+                      isDraft: false,
+                      mergeability: "unknown",
+                      additions: 0,
+                      deletions: 0,
+                      createdAt: date,
+                      updatedAt: date,
+                      viewerReviewRequested: false,
+                      labels: [],
                     },
                   ],
-                }
-              : {
-                  _tag: "Success",
-                  value: list(
-                    remote,
-                    page,
-                    request.payload.involvement !== undefined &&
-                      request.payload.involvement !== "all",
-                  ),
-                };
+              errors: [],
+              nextCursors: hasMore ? { ["github.com " + repository]: String(page + 1) } : {},
+              viewers: {},
+              providers: [
+                {
+                  host: "github.com",
+                  kind: provider,
+                  searchesOnHost: true,
+                  projectCount: 1,
+                  configured: true,
+                  detail: null,
+                },
+              ],
+              truncated: hasMore,
+            };
+          };
 
-          queueMicrotask(() =>
-            this.dispatchEvent(
-              new MessageEvent("message", {
-                data: JSON.stringify({ _tag: "Exit", requestId: request.id, exit }),
-              }),
-            ),
-          );
-        };
-      }, new URL(host).host);
+          const send = WebSocket.prototype.send;
+          WebSocket.prototype.send = function (data) {
+            const request: {
+              _tag: string;
+              id: string;
+              tag: string;
+              payload: PullRequestListInput;
+            } | null = typeof data === "string" ? JSON.parse(data) : null;
+
+            if (request?._tag !== "Request" || request.tag !== "pullRequests.list")
+              return send.call(this, data);
+            const remote = new URL(this.url).host === remoteHost;
+            const page = Number(Object.values(request.payload.cursors ?? {})[0] ?? 0);
+
+            const exit =
+              remote && page > 0 && !remoteAvailable
+                ? failureExit
+                : {
+                    ...successExit,
+                    value: list(
+                      remote,
+                      page,
+                      request.payload.involvement !== undefined &&
+                        request.payload.involvement !== "all",
+                    ),
+                  };
+
+            queueMicrotask(() =>
+              this.dispatchEvent(
+                new MessageEvent("message", {
+                  data: JSON.stringify({ ...exitFrame, requestId: request.id, exit }),
+                }),
+              ),
+            );
+          };
+        },
+        {
+          remoteHost: new URL(host).host,
+          provider: SourceControlProviderKind.make("github"),
+          remoteProjectId: ProjectId.make("remote-demo"),
+          localProjectId: ProjectId.make("demo"),
+          exitFrame: rpcExitFrame(),
+          successExit: rpcSuccessExit(),
+          failureExit: olderPagesFailure,
+        },
+      );
 
       await t3.open("/settings/connections");
       await screen.getByRole("button", "Add environment").tap();

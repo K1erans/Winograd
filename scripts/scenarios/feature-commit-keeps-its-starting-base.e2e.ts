@@ -21,7 +21,7 @@ test(
 
     const input = { project, title: "Commit work", messages: ["Start"] };
 
-    const thread = await t3.thread({ ...input, model: "default" }).catch((error: unknown) => {
+    const thread = await t3.thread({ ...input, model: "default" }).catch((error) => {
       if (!String(error).includes("Model default is not advertised by provider devReplay.")) {
         throw error;
       }

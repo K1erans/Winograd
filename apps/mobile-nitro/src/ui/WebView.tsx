@@ -52,7 +52,7 @@ const NativeWebViewHost = registerView("WebView", () => new NativeWebView(), {
 });
 
 /** Sends a JSON value to the page's top frame as a `message` event. */
-export type PostToPage = (message: unknown) => void;
+export type PostToPage = <Message>(message: Message) => void;
 
 /** Runs app-written script in the top frame within the call, keeping a tap's activation. */
 export type RunScript = (source: string) => void;

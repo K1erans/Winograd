@@ -697,10 +697,9 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
 
       const instanceId = ProviderInstanceId.make("claude_reset");
 
-      const entry: ProviderInstanceConfig = {
-        driver: ProviderDriverKind.make("claudeAgent"),
-        enabled: true,
-        ...(usageAccess === undefined ? {} : { usageAccess }),
+      const driver = ProviderDriverKind.make("claudeAgent");
+
+      const instanceSettings = {
         environment: [
           { name: "T3_CLAUDE_RESET_MARKER", value: marker, sensitive: false },
           ...(claim.usageFailsAfterClaim
@@ -713,6 +712,11 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
           homePath: fixtures.claudeHomePath,
         }),
       };
+
+      const entry: ProviderInstanceConfig =
+        usageAccess === undefined
+          ? { driver, enabled: true, ...instanceSettings }
+          : { driver, enabled: true, usageAccess, ...instanceSettings };
 
       const { registry, mutator } = yield* makeProviderInstanceRegistry({
         drivers: [ClaudeDriver],

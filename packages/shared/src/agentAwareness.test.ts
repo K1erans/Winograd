@@ -94,7 +94,8 @@ describe("projectThreadAwarenessV2", () => {
       projectThreadAwarenessV2({
         environmentId: EnvironmentId.make("env-1"),
         project,
-        // MCP-launched threads store `delegatedFrom: null` at runtime.
+        // SAFETY: MCP-launched threads store `delegatedFrom: null` at runtime, and the projector
+        // only reads it through a `!= null` check, so null behaves as an absent link.
         thread: { ...v2Thread({ status: "completed" }), delegatedFrom: null as never },
       })?.phase,
     ).toBe("completed");

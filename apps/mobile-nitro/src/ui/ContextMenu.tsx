@@ -1,3 +1,4 @@
+import * as Predicate from "effect/Predicate";
 import { ContextMenuView, type MenuItem } from "app-t3uikit";
 import { type ReactNode, useCallback, useLayoutEffect, useRef } from "react";
 import { registerView, type SharedViewProps, viewPropsSetters } from "nitro-ui-renderer";
@@ -75,7 +76,7 @@ export function ContextMenu(
   const { items, title, onSelect, ...viewProps } = props;
   const handler = useRef(onSelect);
   const provider = useRef(items);
-  const lazy = typeof items === "function";
+  const lazy = Predicate.isFunction(items);
   useLayoutEffect(() => {
     handler.current = onSelect;
     provider.current = items;
@@ -90,7 +91,7 @@ export function ContextMenu(
         view.setItemProvider(() => {
           const current = provider.current;
 
-          return flattenMenu(typeof current === "function" ? current() : current);
+          return flattenMenu(Predicate.isFunction(current) ? current() : current);
         });
       }
 

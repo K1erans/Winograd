@@ -35,14 +35,17 @@ function toolItem(
   toolName = "Read",
   viewedImagePath?: string,
 ): OrchestrationV2TurnItem {
-  return {
+  const item = {
     ...itemBase,
     type: "dynamic_tool",
     toolName,
     input: { file_path: "/tmp/shot.png" },
     output,
-    ...(viewedImagePath === undefined ? {} : { viewedImagePath }),
-  };
+  } satisfies OrchestrationV2TurnItem;
+
+  if (viewedImagePath === undefined) return item;
+
+  return { ...item, viewedImagePath };
 }
 
 function outputOf(item: OrchestrationV2TurnItem): DynamicToolOutput {

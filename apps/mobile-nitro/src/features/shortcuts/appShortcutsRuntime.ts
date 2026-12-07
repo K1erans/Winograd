@@ -1,5 +1,6 @@
 // @effect-diagnostics globalTimers:off - Initial shortcut sync defers past cold launch.
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { Atom } from "effect/reactivity";
 
@@ -39,7 +40,7 @@ async function loadRecentThreadShortcuts(): Promise<ReadonlyArray<RecentThreadSh
   if (raw === undefined) return [];
   const parsed = decodeFile(raw);
 
-  return parsed._tag === "Some" ? parsed.value.recents : [];
+  return Option.isSome(parsed) ? parsed.value.recents : [];
 }
 
 async function saveRecentThreadShortcuts(

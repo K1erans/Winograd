@@ -248,6 +248,7 @@ function tokenize(html: string, offsetOf: (byte: number) => number): Tokenized {
         if (outer > 0) {
           stack.length = outer;
           anchor.parent.children.splice(anchor.parent.children.indexOf(anchor.element), 1);
+          // SAFETY: Words never emits a doctype, so a root's children are all ElementContent.
           (stack.at(-1)!.children as ElementContent[]).push(anchor.element);
         }
       }
@@ -357,6 +358,7 @@ function tokenize(html: string, offsetOf: (byte: number) => number): Tokenized {
       node.children = [];
     }
 
+    // SAFETY: Words never emits a doctype, so a root's children are all ElementContent.
     const siblings = parent.children as ElementContent[];
     const at = siblings.indexOf(element);
 
@@ -1912,7 +1914,7 @@ export function markdownFootnoteCitations(markdown: string, labels: readonly str
   const visit = (node: Root | Element) => {
     for (const child of node.children) {
       if (child.type !== "element") continue;
-      const id = typeof child.properties.id === "string" ? child.properties.id : "";
+      const id = Predicate.isString(child.properties.id) ? child.properties.id : "";
 
       if (child.tagName === "a" && child.properties.dataFootnoteRef !== undefined) {
         numbers.push(String(child.properties.href).replace(/^#fn-/, ""));

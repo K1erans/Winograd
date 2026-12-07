@@ -181,12 +181,15 @@ describe("threadHistoryMerge", () => {
       return projection.visibleTurnItems.map((entry) => entry.item.ordinal - 1);
     };
 
-    const page = (first: number, last: number, detached?: true) => ({
-      items: rows(first, last),
-      nextCursor: first === 0 ? null : `before-${first}`,
-      hasMoreHistory: first > 0,
-      ...(detached ? { detached } : {}),
-    });
+    const page = (first: number, last: number, detached?: true) => {
+      const loaded = {
+        items: rows(first, last),
+        nextCursor: first === 0 ? null : `before-${first}`,
+        hasMoreHistory: first > 0,
+      };
+
+      return detached ? { ...loaded, detached } : loaded;
+    };
 
     // A jump far back: the page around the target, and a gap down to the rows held.
     expect(land(page(10, 19, true), "before-90")).toEqual([

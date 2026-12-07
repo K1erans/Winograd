@@ -64,18 +64,17 @@ export function WorkflowRunTrack({
   );
 }
 
+interface WorkflowRunPhase {
+  readonly text: string;
+  readonly tone: WorkflowRunTone;
+  readonly since: string;
+}
+
 /**
  * What a run is doing, in a few words, and since when: the step it is on while it works, else its
  * state. The time is when that began, so a row says each age once.
  */
-export function useWorkflowRunPhase(
-  node: WorkflowRunNode,
-  nowMs: number,
-): {
-  readonly text: string;
-  readonly tone: WorkflowRunTone;
-  readonly since: string;
-} {
+export function useWorkflowRunPhase(node: WorkflowRunNode, nowMs: number): WorkflowRunPhase {
   const gt = useGT();
   const m = useMessages();
   const { run } = node;

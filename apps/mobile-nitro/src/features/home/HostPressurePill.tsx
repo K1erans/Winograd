@@ -18,6 +18,7 @@ import {
   hostPressureRanking,
 } from "@t3tools/contracts";
 import { formatBytes } from "@t3tools/shared/formatBytes";
+import * as Predicate from "effect/Predicate";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { useEffect, useState, useSyncExternalStore } from "react";
@@ -469,7 +470,7 @@ function HostPressureAgentRow(props: {
 
     setStopping(false);
 
-    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+    if (Predicate.isTagged(result, "Failure") && !isAtomCommandInterrupted(result)) {
       alert(mNow(msg("Could not force stop the agent")), "");
     }
   };

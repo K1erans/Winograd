@@ -34,9 +34,9 @@ import {
 
 const PERSIST_DEBOUNCE_MS = 2_000;
 
-const decodeCacheFile = Schema.decodeUnknownEffect(
-  Schema.fromJsonString(Schema.Unknown as unknown as Schema.Codec<unknown>),
-);
+// Any parsed JSON is let through, so a value the reader rejects costs one entry, not the file.
+const CacheFileJson = Schema.fromJsonString(Schema.Unknown);
+const decodeCacheFile = Schema.decodeUnknownEffect(CacheFileJson);
 
 export class AntigravityUsage extends Context.Service<
   AntigravityUsage,

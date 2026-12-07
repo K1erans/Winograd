@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import * as Predicate from "effect/Predicate";
 import { msg, type Msg } from "gt-i18n";
 import { useState } from "react";
 import { Platform } from "nitro-ui-core";
@@ -57,6 +58,7 @@ interface SettingsListSection {
   readonly rows: ReadonlyArray<SettingsListRow>;
 }
 
+// SAFETY: `params` is [] exactly when `undefined extends SettingsRoutes[RouteName]` and [params] otherwise, so [screen, ...params] already has the shape of the conditional arm selectSplitDetail expects for RouteName; TypeScript cannot resolve the deferred conditional inside this generic.
 const openPage =
   <RouteName extends keyof SettingsRoutes & string>(
     screen: RouteName,
@@ -68,7 +70,7 @@ const openPage =
     selectSplitDetail<SettingsRoutes, RouteName>(
       navigation,
       role,
-      ...([screen, ...params] as unknown as undefined extends SettingsRoutes[RouteName]
+      ...([screen, ...params] as undefined extends SettingsRoutes[RouteName]
         ? [screen: RouteName, params?: SettingsRoutes[RouteName]]
         : [screen: RouteName, params: SettingsRoutes[RouteName]]),
     );
@@ -106,7 +108,7 @@ function selectedSettingsRowId(detail: SelectedSplitDetail | null): string | nul
     case "Providers":
       return "providers";
     case "ServerSettings":
-      return typeof detail.params.page === "string" ? detail.params.page : null;
+      return Predicate.isString(detail.params.page) ? detail.params.page : null;
     case "ScheduledTasks":
     case "ScheduledTask":
       return "scheduled-tasks";

@@ -13,6 +13,7 @@ import {
 } from "@t3tools/client-runtime/workflows";
 import type { EnvironmentId, WorkflowRunsSnapshot } from "@t3tools/contracts";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import { AsyncResult } from "effect/reactivity";
 import { msg, type Msg } from "gt-i18n";
 import { useState } from "react";
@@ -180,8 +181,8 @@ function EnvironmentRuns(props: {
   const selectedRunKey =
     splitRole === "sidebar" &&
     selectedSplitDetail?.name === "WorkflowRun" &&
-    typeof selectedSplitDetail.params.environmentId === "string" &&
-    typeof selectedSplitDetail.params.runId === "string"
+    Predicate.isString(selectedSplitDetail.params.environmentId) &&
+    Predicate.isString(selectedSplitDetail.params.runId)
       ? `${selectedSplitDetail.params.environmentId}:${selectedSplitDetail.params.runId}`
       : null;
 

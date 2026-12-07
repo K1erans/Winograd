@@ -1392,12 +1392,13 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
             Effect.map(Clock.currentTimeMillis, (observedAt) => {
               if (held === undefined) {
                 hostReads += 1;
+                // SAFETY: the manager reads only state, headBranch, headSha and observedAt from a detail and returns the rest untouched.
                 held = {
                   state: "open",
                   headBranch: "feature",
                   headSha: hostHead,
                   observedAt,
-                } as unknown as PullRequestDetail;
+                } as never;
               }
 
               return held;
@@ -5611,17 +5612,21 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         yield* runGit(repoDir, ["checkout", "main"]);
         const heads = { stale: staleHead, updated: updatedHead, missing: "f".repeat(40) };
 
+        const unrecordedPullRequest = {
+          number: 84,
+          title: "Reused stale PR",
+          url: "https://github.com/pingdotgg/codething-mvp/pull/84",
+          baseRefName: "main",
+          headRefName: "feature/pr-reused-stale",
+          state,
+        };
+
         const { manager } = yield* makeManager({
           providerScenario: {
-            pullRequest: {
-              number: 84,
-              title: "Reused stale PR",
-              url: "https://github.com/pingdotgg/codething-mvp/pull/84",
-              baseRefName: "main",
-              headRefName: "feature/pr-reused-stale",
-              state,
-              ...(recordedHead === "none" ? {} : { headSha: heads[recordedHead] }),
-            },
+            pullRequest:
+              recordedHead === "none"
+                ? unrecordedPullRequest
+                : { ...unrecordedPullRequest, headSha: heads[recordedHead] },
           },
         });
 

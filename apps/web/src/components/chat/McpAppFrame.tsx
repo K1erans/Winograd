@@ -557,7 +557,9 @@ export function McpAppFrame(props: {
   // Only a server that binds the app to its document gets a bridge; without one the app cannot run.
   if (
     bridgeMissing ||
-    (appDocument === null && asset._tag === "Success" && asset.mcpAppDocumentProof === undefined)
+    (appDocument === null &&
+      Predicate.isTagged(asset, "Success") &&
+      asset.mcpAppDocumentProof === undefined)
   ) {
     return (
       <p className="rounded-lg border border-border px-3 py-2 text-muted-foreground text-xs">

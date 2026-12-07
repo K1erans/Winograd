@@ -128,15 +128,16 @@ function historyMetaFromSnapshot(snapshot: OrchestrationV2ThreadDetailSnapshot):
   const topSeam =
     historyCursor === null ? undefined : oldestHistorySeam(snapshot.projection.visibleTurnItems);
 
-  return {
+  const meta: ThreadHistoryMeta = {
     historyCursor,
-    ...(topSeam === undefined ? {} : { topSeam }),
     hasMoreHistory,
     loading: false,
     error: null,
     expanded: false,
     latestLocalTurnOrdinal: snapshot.latestLocalTurnOrdinal ?? null,
   };
+
+  return topSeam === undefined ? meta : { ...meta, topSeam };
 }
 
 function snapshotToPersist(

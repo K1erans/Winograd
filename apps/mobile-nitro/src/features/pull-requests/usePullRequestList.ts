@@ -115,7 +115,7 @@ async function loadNextPages(
 
       if (signal.aborted) return;
 
-      if (response._tag === "Failure") throw squashAtomCommandFailure(response);
+      if (AsyncResult.isFailure(response)) throw squashAtomCommandFailure(response);
       const pagesAtom = pullRequestListPagesFamily(pullRequestListPagesKey(target));
 
       const next = appendPullRequestListPage(
@@ -179,7 +179,7 @@ async function refreshHeads(
 
       if (signal.aborted) return;
 
-      if (response._tag === "Failure") throw squashAtomCommandFailure(response);
+      if (AsyncResult.isFailure(response)) throw squashAtomCommandFailure(response);
       registry.set(
         pullRequestListPagesFamily(pullRequestListPagesKey(target)),
         pullRequestListHead(null, response.value),
@@ -208,6 +208,7 @@ const refreshLoadFamily = Atom.family((scopeKey: string) => {
 
 const sessionsFamily = Atom.family((scopeKey: string) =>
   Atom.make((get) =>
+    // SAFETY: scopeKey is only ever `JSON.stringify(targets)` of a ReadonlyArray<PullRequestListTarget> (see usePullRequestList), so it parses back to that array.
     (JSON.parse(scopeKey) as ReadonlyArray<PullRequestListTarget>)
       .map(({ environmentId }) => get(environmentCatalog.sessionGenerationAtom(environmentId)))
       .join(),
@@ -340,7 +341,7 @@ export function usePullRequestList(
   const failures = useMemo(
     () =>
       sources.flatMap(({ target, result }) => {
-        if (result._tag !== "Failure") return [];
+        if (!AsyncResult.isFailure(result)) return [];
 
         return [
           m(
@@ -364,7 +365,7 @@ export function usePullRequestList(
     ({ pages, target }) => pages !== null && nextPullRequestListInput(pages, target.input) !== null,
   );
 
-  const waiting = sources.some(({ result }) => result.waiting || result._tag === "Initial");
+  const waiting = sources.some(({ result }) => result.waiting || AsyncResult.isInitial(result));
 
   return {
     listing,

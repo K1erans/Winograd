@@ -650,10 +650,10 @@ describe("authenticated environment HTTP requests", () => {
           `${origin}/api/auth/websocket-ticket`,
         ]);
         expect(harness.calls.map((call) => new Headers(call.init.headers).get("dpop"))).toEqual(
-          authorization._tag === "Dpop" ? ["proof-1", "proof-2"] : [null, null],
+          Predicate.isTagged(authorization, "Dpop") ? ["proof-1", "proof-2"] : [null, null],
         );
         expect(harness.proofs.map((proof) => proof.url)).toEqual(
-          authorization._tag === "Dpop" ? harness.calls.map((call) => call.url) : [],
+          Predicate.isTagged(authorization, "Dpop") ? harness.calls.map((call) => call.url) : [],
         );
       }),
   );

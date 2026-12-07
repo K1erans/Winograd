@@ -186,6 +186,7 @@ describe("thread workflows", () => {
     ["a message before Stop", "Follow up", false, false],
     ["a message once Stop reaches the run", "Follow up", true, true],
   ] as const)("gates promoting %s", (_, text, stopped, blocked) => {
+    // SAFETY: the queue workflow reads only the thread, run, message, provider and turn-item fields set here.
     const state = deriveThreadQueueWorkflowState({
       thread: { id: "thread", activeProviderThreadId: "provider-thread" },
       runs: [

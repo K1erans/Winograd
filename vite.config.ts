@@ -552,6 +552,7 @@ export default defineConfig({
         files: [
           "apps/mobile/src/components/ui/AppSymbol.android.tsx",
           "apps/mobile/src/features/threads/CustomSnoozeSheet.android.tsx",
+          "apps/mobile-nitro/src/ui/icons/androidSymbols.ts",
         ],
         rules: { "anti-slop/no-shape-in-symbol-names": "off" },
       },

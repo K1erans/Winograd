@@ -352,9 +352,9 @@ function normalizeSchemaKeywords(value: Schema.Json): Schema.Json {
 }
 
 function jsonTypesOf(schema: Schema.Json | undefined): ReadonlySet<string> | undefined {
-  if (schema === null || typeof schema !== "object" || isJsonArray(schema)) return undefined;
+  if (!isJsonObject(schema)) return undefined;
 
-  if (typeof schema.type === "string") return new Set([schema.type]);
+  if (Predicate.isString(schema.type)) return new Set([schema.type]);
 
   if (!isJsonArray(schema.anyOf)) return undefined;
   const types = new Set<string>();

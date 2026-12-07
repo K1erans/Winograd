@@ -4,6 +4,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import { Predicate } from "effect";
 import * as Haptics from "expo-haptics";
 import { msg, T, useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
@@ -55,14 +56,16 @@ export function ThreadHandoffSheet({ route }: StaticScreenProps<HandoffTarget>) 
     setStarting(target);
     setError(null);
 
+    const input = { threadId, environmentId: target };
+
     const result = await start({
       environmentId,
-      input: { threadId, environmentId: target, ...(projectId === undefined ? {} : { projectId }) },
+      input: projectId === undefined ? input : { ...input, projectId },
     });
 
     setStarting(null);
 
-    if (result._tag === "Success") {
+    if (Predicate.isTagged(result, "Success")) {
       // Dismissed meanwhile, a plain goBack would pop the screen underneath instead.
       if (navigation.isFocused()) close();
 

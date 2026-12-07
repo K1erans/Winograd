@@ -18,7 +18,7 @@ import {
 } from "../../ui/TunnelWebView.tsx";
 import { alert } from "../../ui/uikit.ts";
 import { settingsTargetsAtom } from "../settings/EnvironmentPicker.tsx";
-import { BrowserChrome, browserInk, RoundButton } from "./BrowserChrome.tsx";
+import { type BrowserBarProps, BrowserChrome, browserInk, RoundButton } from "./BrowserChrome.tsx";
 import { localPreviewUrlForDevice } from "./browserTabs.ts";
 
 export interface LocalPreviewInspectorProps {
@@ -34,6 +34,7 @@ export interface LocalPreviewInspectorProps {
  */
 export function LocalPreviewScreen(props?: { readonly inspector?: LocalPreviewInspectorProps }) {
   const navigation = useNavigation();
+  // SAFETY: detailScreens registers this component as the ThreadLocalPreview screen, so its route params are that route's; when rendered as an inspector the params are never read because every access is guarded by `inspector`.
   const routeParams = useRoute().params as DetailRoutes["ThreadLocalPreview"];
   const inspector = props?.inspector;
   const environmentId = inspector?.environmentId ?? routeParams.environmentId;
@@ -124,20 +125,24 @@ export function LocalPreviewScreen(props?: { readonly inspector?: LocalPreviewIn
 
   const { ink, scheme } = browserInk(pageColor || theme.sheet);
 
+  const bar: BrowserBarProps = {
+    url: current,
+    editable: true,
+    canGoBack: page?.canGoBack ?? false,
+    onClose: () => (inspector !== undefined ? inspector.onClose() : navigation.goBack()),
+    onBack: () => webView.current?.goBack(),
+    onReload: retry,
+    onSubmit: open,
+    pageColor,
+  };
+
   return (
     <BrowserChrome
-      bar={{
-        url: current,
-        editable: true,
-        canGoBack: page?.canGoBack ?? false,
-        onClose: () => (inspector !== undefined ? inspector.onClose() : navigation.goBack()),
-        onBack: () => webView.current?.goBack(),
-        onReload: retry,
-        onSubmit: open,
-        pageColor,
-        ...(inspector === undefined
-          ? {}
+      bar={
+        inspector === undefined
+          ? bar
           : {
+              ...bar,
               trailing: (
                 <RoundButton
                   icon="arrow.up.left.and.arrow.down.right"
@@ -146,8 +151,8 @@ export function LocalPreviewScreen(props?: { readonly inspector?: LocalPreviewIn
                   onPress={() => inspector.onMaximize(current)}
                 />
               ),
-            }),
-      }}
+            }
+      }
     >
       <TunnelWebView
         key={environmentId}

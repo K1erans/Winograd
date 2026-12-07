@@ -15,6 +15,7 @@ import {
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { useSyncLayout } from "@legendapp/list/react";
 import { Link } from "@tanstack/react-router";
+import { Predicate } from "effect";
 import { notificationChildThreadId } from "@t3tools/client-runtime/state/thread-execution";
 import {
   resolveViewedImageAsset,
@@ -130,7 +131,7 @@ export function useThreadReadTarget(
 
   const title =
     shell?.title.trim() ||
-    (typeof lookedUpTitle === "string" ? lookedUpTitle.trim() : "") ||
+    (Predicate.isString(lookedUpTitle) ? lookedUpTitle.trim() : "") ||
     target.title;
 
   if (!title) return null;

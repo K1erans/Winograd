@@ -1,4 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
+import * as Match from "effect/Match";
+import * as Predicate from "effect/Predicate";
 import type {
   EnvironmentProject,
   EnvironmentThreadShell,
@@ -360,8 +362,8 @@ function ChatsContent() {
   const selectedThreadKey =
     splitRole === "sidebar" &&
     selectedSplitDetail?.name === "Thread" &&
-    typeof selectedSplitDetail.params.environmentId === "string" &&
-    typeof selectedSplitDetail.params.threadId === "string"
+    Predicate.isString(selectedSplitDetail.params.environmentId) &&
+    Predicate.isString(selectedSplitDetail.params.threadId)
       ? `${selectedSplitDetail.params.environmentId}:${selectedSplitDetail.params.threadId}`
       : null;
 
@@ -662,52 +664,53 @@ function ChatsContent() {
     threadListSettledShelfExpanded: settledShelfExpanded,
   } = preferences;
 
-  const layout = useMemo(
-    () =>
-      buildThreadListV2Items({
-        pendingOrder,
-        threads,
-        environmentId: environmentFilter === "all" ? null : environmentFilter,
-        projectRefs,
-        searchQuery: query,
-        matchedThreadKeys: new Set(searchMatches.keys()),
-        projectTitleByKey: searchProjectTitleByKey,
-        ...(searchEnvironmentLabelById === undefined
-          ? {}
-          : { environmentLabelById: searchEnvironmentLabelById }),
-        settlementEnvironmentIds,
-        snoozeEnvironmentIds,
-        settledLimit: settledVisibleCount,
-        now: layoutTime,
-        workingShelfEnabled,
-        workingShelfExpanded,
-        inboxReturnAt: inbox.returnedAt,
-        isWorking: inbox.isWorking,
-        snoozedShelfExpanded,
-        settledShelfExpanded,
-        selectedThreadKey,
-      }),
-    [
+  const layout = useMemo(() => {
+    const input = {
       pendingOrder,
       threads,
-      environmentFilter,
+      environmentId: environmentFilter === "all" ? null : environmentFilter,
       projectRefs,
-      query,
-      searchMatches,
-      searchProjectTitleByKey,
-      searchEnvironmentLabelById,
-      selectedThreadKey,
+      searchQuery: query,
+      matchedThreadKeys: new Set(searchMatches.keys()),
+      projectTitleByKey: searchProjectTitleByKey,
       settlementEnvironmentIds,
       snoozeEnvironmentIds,
-      settledVisibleCount,
-      layoutTime,
+      settledLimit: settledVisibleCount,
+      now: layoutTime,
       workingShelfEnabled,
       workingShelfExpanded,
-      inbox,
+      inboxReturnAt: inbox.returnedAt,
+      isWorking: inbox.isWorking,
       snoozedShelfExpanded,
       settledShelfExpanded,
-    ],
-  );
+      selectedThreadKey,
+    };
+
+    return buildThreadListV2Items(
+      searchEnvironmentLabelById === undefined
+        ? input
+        : { ...input, environmentLabelById: searchEnvironmentLabelById },
+    );
+  }, [
+    pendingOrder,
+    threads,
+    environmentFilter,
+    projectRefs,
+    query,
+    searchMatches,
+    searchProjectTitleByKey,
+    searchEnvironmentLabelById,
+    selectedThreadKey,
+    settlementEnvironmentIds,
+    snoozeEnvironmentIds,
+    settledVisibleCount,
+    layoutTime,
+    workingShelfEnabled,
+    workingShelfExpanded,
+    inbox,
+    snoozedShelfExpanded,
+    settledShelfExpanded,
+  ]);
 
   const pendingTasks = useMemo(() => {
     const scopedProjectKeys =
@@ -977,12 +980,11 @@ function ChatsContent() {
           },
         });
       } else {
-        const kind: ShelfKind =
-          entry.type === "v2-working-shelf"
-            ? "working"
-            : entry.type === "v2-snoozed-shelf"
-              ? "snoozed"
-              : "settled";
+        const kind: ShelfKind = Match.value(entry.type).pipe(
+          Match.when("v2-working-shelf", () => "working" as const),
+          Match.when("v2-snoozed-shelf", () => "snoozed" as const),
+          Match.orElse(() => "settled" as const),
+        );
 
         listRows.push({
           type: "shelf",
@@ -1127,19 +1129,19 @@ function ChatsContent() {
   return (
     <View layout={{ flex: 1 }} style={{ background: inSidebar ? theme.drawer : theme.screen }}>
       <NavigationBar
-        title={{
-          text: "T3 Code",
-          brand: true,
-          ...(connectionStatus === null
-            ? {}
+        title={
+          connectionStatus === null
+            ? { text: "T3 Code", brand: true }
             : {
+                text: "T3 Code",
+                brand: true,
                 status: {
                   label: connectionStatus.label,
                   progress: connectionStatus.showsProgress,
                   onPress: openEnvironments,
                 },
-              }),
-        }}
+              }
+        }
         search={{
           placeholder: m(msg("Search threads")),
           onChange: handleSearchChange,

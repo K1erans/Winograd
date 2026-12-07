@@ -5,16 +5,19 @@ import { render } from "../../../test/render";
 import { ProposedPlanCard } from "./ProposedPlanCard";
 
 const writeFile = vi.hoisted(() =>
-  vi.fn<(request: unknown) => Promise<{ _tag: "Success"; value: { relativePath: string } }>>(),
+  vi.fn<() => Promise<{ _tag: "Success"; value: { relativePath: string } }>>(),
 );
 
 vi.mock(import("~/state/session"), async (original) => ({
   ...(await original()),
+  // SAFETY: the card only reads these scope checks as booleans, and `true` is a valid answer from both.
   readEnvironmentScope: (() => true) as never,
+  // SAFETY: the card only reads these scope checks as booleans, and `true` is a valid answer from both.
   useEnvironmentScope: (() => true) as never,
 }));
 
 vi.mock(import("~/state/use-atom-command"), () => ({
+  // SAFETY: the card calls the returned command like the real writer and the stub resolves a `Success` result, which is all it reads.
   useAtomCommand: (() => writeFile) as never,
 }));
 

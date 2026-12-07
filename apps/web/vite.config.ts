@@ -9,6 +9,7 @@ import { defineProject, type TestProjectInlineConfiguration } from "vite-plus/te
 import "vite-plus/test/config";
 import { defineConfig, type Connect, type Plugin, type UserConfig } from "vite-plus";
 import * as Hash from "effect/Hash";
+import * as Predicate from "effect/Predicate";
 import pkg from "./package.json" with { type: "json" };
 import pdfjsPkg from "pdfjs-dist/package.json" with { type: "json" };
 
@@ -331,12 +332,12 @@ function dropUnreferencedAssetsPlugin(): Plugin {
         const content = file.type === "chunk" ? file.code : file.source;
 
         if (
-          typeof content !== "string" &&
+          !Predicate.isString(content) &&
           !/\.(?:m?js|css|html|json|webmanifest)$/.test(file.fileName)
         )
           continue;
 
-        const source = typeof content === "string" ? content : decoder.decode(content);
+        const source = Predicate.isString(content) ? content : decoder.decode(content);
 
         for (const match of source.matchAll(/\.(?:wasm|m?js)/g)) {
           const end = match.index + match[0].length;

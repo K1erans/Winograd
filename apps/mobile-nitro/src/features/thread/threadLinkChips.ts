@@ -7,6 +7,7 @@ import {
   themeAccentWithContrast,
 } from "@t3tools/shared/mobileTheme";
 import { threadLinkRefs } from "@t3tools/shared/threadLinks";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { useMemo } from "react";
@@ -52,9 +53,11 @@ export function messageChipColor(theme: Theme, accent: string): string {
         ["--color-thread-canvas", "--color-md-body"],
         ["--color-composer-surface", "--color-foreground"],
       ] as const
-    )
-      .filter(([, text]) => isDarkThemeColor(v[text]) === darkText)
-      .map(([surface]) => flattenThemeColor(v[surface], v["--color-screen"]));
+    ).flatMap(([surface, text]) =>
+      isDarkThemeColor(v[text]) === darkText
+        ? [flattenThemeColor(v[surface], v["--color-screen"])]
+        : [],
+    );
 
     color = themeAccentWithContrast(accent, surfaces, 5);
     colors.set(accent, color);
@@ -104,7 +107,7 @@ const threadLinkTitlesAtom = Atom.family((key: string) => {
     for (const ref of refs) {
       const title = get(threadTitleAtom(ref.refKey));
 
-      if (typeof title !== "string" && ref.environmentId !== environmentId) {
+      if (!Predicate.isString(title) && ref.environmentId !== environmentId) {
         // Read only for a thread on another machine that has no title here: the machines the
         // message's environment links to, whose threads it can still open.
         const machine = offersLinkedEnvironments(

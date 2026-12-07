@@ -1603,8 +1603,8 @@ const worldBranchPullRequest = (sample: Sample) => {
 };
 
 /** The branch pull_request_create opens from: its `head`, else the checked-out one. */
-const createHead = (sample: Sample, input: Readonly<Record<string, unknown>>) =>
-  typeof input.head === "string" ? input.head : checkedOutBranch(sample);
+const createHead = (sample: Sample, input: SerializableRecord) =>
+  Predicate.isString(input.head) ? input.head : checkedOutBranch(sample);
 
 /** The PR for a branch, by default the checked-out one: a stack layer's own, or the world branch's. */
 const branchPullRequest = (sample: Sample, checkedOut = checkedOutBranch(sample)) => {
@@ -2569,7 +2569,7 @@ const productRefusal = (sample: Sample, name: string, input: SerializableRecord)
 
   if (
     name === "pull_request_create" &&
-    typeof input.head === "string" &&
+    Predicate.isString(input.head) &&
     input.head !== checkedOutBranch(sample) &&
     world?.worktrees?.[input.head] === undefined
   ) {
@@ -2707,7 +2707,7 @@ export const answerToolCall = Effect.fn("evaluateMcpToolUse.answerToolCall")(fun
   }
 
   // `{"$peerFailure": "<kind>"}` fails the call as a linked environment's lost transport does.
-  if (isRecord(mock) && typeof mock.$peerFailure === "string") {
+  if (isRecord(mock) && Predicate.isString(mock.$peerFailure)) {
     const failure = peerFailure(mock.$peerFailure);
 
     if (failure !== undefined) return failed(valueText(failure));

@@ -17,6 +17,7 @@ import {
   type ResetCreditChoice,
 } from "@t3tools/shared/usageLimits";
 import { resetCreditChoices } from "@t3tools/shared/usageLimitsCopy";
+import * as Predicate from "effect/Predicate";
 import { msg } from "gt-i18n";
 import { type ReactNode, useState } from "react";
 import { useRoute } from "nitro-ui-navigation";
@@ -118,7 +119,7 @@ export function ResetCredits(props: {
 
     setBusy(false);
     setStatus(
-      result._tag === "Success"
+      Predicate.isTagged(result, "Success")
         ? (result.value.warning ?? mNow(OUTCOME_TEXT[result.value.outcome]))
         : resetCreditFailureText(result, mNow),
     );
@@ -178,6 +179,7 @@ export function UsageAccountScreen() {
   const theme = useTheme();
   const m = useMessages();
 
+  // SAFETY: this screen is only registered as the UsageAccount route (App.tsx, SettingsTab.tsx), so its params are that route's.
   const { accountKey, windowId, windowKind, environmentIds } = useRoute()
     .params as UsageRoutes["UsageAccount"];
 

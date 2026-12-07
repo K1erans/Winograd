@@ -122,9 +122,9 @@ const isClosedViewEntry = (entry: unknown): entry is ClosedViewEntry => {
       );
     case "workflow-run":
       return (
-        typeof surface.environmentId === "string" &&
-        typeof surface.runId === "string" &&
-        typeof surface.title === "string"
+        Predicate.isString(surface.environmentId) &&
+        Predicate.isString(surface.runId) &&
+        Predicate.isString(surface.title)
       );
     default:
       return false;

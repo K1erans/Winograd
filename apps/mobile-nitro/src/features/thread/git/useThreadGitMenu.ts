@@ -7,6 +7,7 @@ import { resolveLatestMergeBackRun } from "@t3tools/client-runtime/state/thread-
 import { resolveQuickAction } from "@t3tools/client-runtime/state/vcs";
 import type { ScopedThreadRef, VcsStatusResult } from "@t3tools/contracts";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
+import type * as Types from "effect/Types";
 import { msg, plural, part, select } from "gt-i18n";
 import { useRef } from "react";
 import type { StackNavigationProp } from "nitro-ui-navigation";
@@ -183,11 +184,7 @@ export function useThreadGitMenu(input: {
   readonly navigation: StackNavigationProp<DetailRoutes>;
   readonly onOpenReview?: () => void;
   readonly onOpenGitOverview?: () => void;
-}): {
-  readonly title: string;
-  readonly items: ReadonlyArray<MenuItem>;
-  readonly busy: string | null;
-} {
+}) {
   const { threadRef, projection, navigation } = input;
   const m = useMessages();
   const git = useThreadGit(threadRef);
@@ -284,6 +281,18 @@ export function useThreadGitMenu(input: {
 
   const branchLabel = status?.refName ?? shell?.branch ?? m(msg("Detached HEAD"));
 
+  const quickActionItem: Types.Mutable<MenuItem> = {
+    id: "git-quick-action",
+    title: quickAction.label,
+    icon: quickActionIcon(quickAction.kind, quickAction.action),
+    disabled: quickAction.disabled,
+    onPress: runQuickAction,
+  };
+
+  if (quickAction.disabled) {
+    quickActionItem.subtitle = quickAction.hint ?? m(msg("This action is unavailable."));
+  }
+
   const items: MenuItem[] = [
     ...(repositoriesOnly
       ? // A worktree thread of such a folder still has a branch: its repositories are on it.
@@ -308,16 +317,7 @@ export function useThreadGitMenu(input: {
             subtitle: compactStatus(status, m),
             onPress: () => {},
           },
-          {
-            id: "git-quick-action",
-            title: quickAction.label,
-            icon: quickActionIcon(quickAction.kind, quickAction.action),
-            disabled: quickAction.disabled,
-            ...(quickAction.disabled
-              ? { subtitle: quickAction.hint ?? m(msg("This action is unavailable.")) }
-              : {}),
-            onPress: runQuickAction,
-          },
+          quickActionItem,
         ]),
     {
       id: "git-review",

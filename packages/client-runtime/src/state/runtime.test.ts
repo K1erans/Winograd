@@ -69,7 +69,7 @@ const QUERY_ENVIRONMENT = new PrimaryConnectionTarget({
   wsBaseUrl: "wss://query.example.test",
 });
 
-const QUERY_RPC_SESSION = {} as RpcSession.RpcSession;
+const QUERY_RPC_SESSION = fixture<RpcSession.RpcSession>({});
 
 const OFFLINE_QUERY_FAILURE = new ConnectionTransientError({
   reason: "transport",

@@ -7,6 +7,7 @@ import type {
 } from "./nativeReviewDiffTypes.ts";
 import * as Arr from "effect/Array";
 import { pipe } from "effect/Function";
+import * as Match from "effect/Match";
 import type { Theme } from "../../ui/theme.ts";
 import { computeWordAltDiffRanges } from "./reviewWordDiffs.ts";
 import {
@@ -76,7 +77,11 @@ export function buildNativeReviewSnippetRows(
     kind: "line",
     id: `${comment.id}:snippet:${index}`,
     content: line.slice(1),
-    change: line[0] === "+" ? "add" : line[0] === "-" ? "delete" : "context",
+    change: Match.value(line[0]).pipe(
+      Match.when("+", () => "add" as const),
+      Match.when("-", () => "delete" as const),
+      Match.orElse(() => "context" as const),
+    ),
     oldLineNumber: null,
     newLineNumber: null,
   }));
@@ -314,13 +319,10 @@ function createNoticeRow(fileId: string, suffix: string, text: string): NativeRe
 
 function noticeRowsForFile(file: ReviewRenderableFile): ReadonlyArray<NativeReviewDiffRow> {
   if (file.notice) {
-    return [
-      {
-        ...createNoticeRow(file.id, "loading", file.notice),
-        ...(file.noticeTone === undefined ? {} : { tone: file.noticeTone }),
-        ...(file.noticeActionable ? { actionable: true } : {}),
-      },
-    ];
+    const notice = createNoticeRow(file.id, "loading", file.notice);
+    const toned = file.noticeTone === undefined ? notice : { ...notice, tone: file.noticeTone };
+
+    return [file.noticeActionable ? { ...toned, actionable: true } : toned];
   }
 
   if (file.rows.length > 0) {
@@ -459,7 +461,7 @@ function mapLineRow(
 ): NativeReviewDiffRow {
   const noteStart = cutLineNoteStart(row.content);
 
-  return {
+  const mapped: NativeReviewDiffRow = {
     kind: "line",
     id: `${file.id}:line:${rowIndex}:${row.id}`,
     fileId: file.id,
@@ -467,8 +469,9 @@ function mapLineRow(
     change: row.change,
     oldLineNumber: row.oldLineNumber,
     newLineNumber: row.newLineNumber,
-    ...(noteStart === null ? {} : { noteStart }),
   };
+
+  return noteStart === null ? mapped : { ...mapped, noteStart };
 }
 
 function prepareFileRows(file: ReviewRenderableFile): PreparedNativeReviewFileRows {

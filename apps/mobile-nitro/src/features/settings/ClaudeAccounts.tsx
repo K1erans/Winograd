@@ -10,6 +10,7 @@ import {
   type ProviderInstanceMutation,
   type ServerProvider,
 } from "@t3tools/contracts";
+import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { useRef, useState } from "react";
 import { Text, TextInput, View } from "nitro-ui-renderer";
@@ -53,7 +54,7 @@ function useProviderInstanceMutation(environment: SettingsTarget) {
     pendingRef.current = false;
     setPending(false);
 
-    if (result._tag === "Success") return true;
+    if (AsyncResult.isSuccess(result)) return true;
 
     if (!isAtomCommandInterrupted(result)) {
       const failure = squashAtomCommandFailure(result);

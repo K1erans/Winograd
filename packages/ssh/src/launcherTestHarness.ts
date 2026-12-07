@@ -13,6 +13,9 @@ import * as Stream from "effect/Stream";
 import { ChildProcessSpawner } from "effect/process";
 import { launchOrReuseRemoteServer, type RemoteT3RunnerOptions } from "./tunnel.ts";
 import { Predicate } from "effect";
+import * as Data from "effect/Data";
+
+const { Exited } = Data.taggedEnum<ChildProcessSpawner.ExitStatus>();
 
 // Capture exactly the script sent over SSH, then run it with fake remote commands.
 export const captureLauncherFor = Effect.fn("test.captureLauncher")(function* (
@@ -42,7 +45,7 @@ export const captureLauncherFor = Effect.fn("test.captureLauncher")(function* (
         stderr: Stream.empty,
         all: Stream.empty,
         exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
-        exitStatus: Effect.succeed({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(0) }),
+        exitStatus: Effect.succeed(Exited({ code: ChildProcessSpawner.ExitCode(0) })),
         isRunning: Effect.succeed(false),
         kill: () => Effect.void,
         stdin: Sink.drain,

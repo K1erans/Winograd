@@ -1682,7 +1682,7 @@ describe("ClaudeAdapterV2 user tools", () => {
           docs: { type: "stdio", command: "npx", args: ["docs-mcp"], env: {} },
         });
         const settings = openedOptions?.settings;
-        assert.deepEqual(typeof settings === "object" ? settings.skillOverrides : undefined, {
+        assert.deepEqual(Predicate.isObject(settings) ? settings.skillOverrides : undefined, {
           "grill-me": "off",
         });
       }).pipe(
@@ -8408,7 +8408,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
 
       const partialText = "The audit covers the `integ";
 
-      const thinkingFrame = (event: unknown) =>
+      const thinkingFrame = (event: Schema.JsonObject) =>
         claudeSdkFrame({
           type: "stream_event",
           event,
@@ -11705,7 +11705,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
             now: yield* DateTime.now,
             attemptId: RunAttemptId.make(`attempt-claude-task-tools-${turn}`),
             providerTurnOrdinal: turn,
-            ...(resumed === undefined ? {} : { nativeThreadHasTurns: resumed }),
+            nativeThreadHasTurns: resumed,
             text: "Update the task list.",
             attachments: [],
           }),
@@ -13381,9 +13381,8 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         attachments: [],
         providerTurnOrdinal: ordinal,
         modelSelection: { instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID, model },
-        ...(ordinal === 2
-          ? { messageCreatedBy: "agent" as const, messageCreationSource: "provider" as const }
-          : {}),
+        messageCreatedBy: ordinal === 2 ? "agent" : undefined,
+        messageCreationSource: ordinal === 2 ? "provider" : undefined,
       }),
     );
 
@@ -14123,7 +14122,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         text: "Continue with the plan.",
         attachments: [],
         providerTurnOrdinal,
-        ...(nativeThreadHasTurns === undefined ? {} : { nativeThreadHasTurns }),
+        nativeThreadHasTurns,
       });
 
     return { runtime, turnInput, continuationOffers, openedResumes };

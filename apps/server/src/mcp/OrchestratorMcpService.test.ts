@@ -3159,19 +3159,23 @@ describe("OrchestratorMcpService provider resolution", () => {
               delegate: (_scope, input) =>
                 Effect.gen(function* () {
                   const run = (yield* orchestrator.getThreadProjection(parentThreadId)).runs[0]!;
-                  yield* orchestrator.dispatch({
+
+                  const request = {
                     type: "delegated_task.remote.request",
                     commandId: CommandId.make("command:remote-delegate:wait-cancelled"),
                     parentThreadId,
                     parentRunId: run.id,
                     parentNodeId: run.rootNodeId!,
                     task: input.task,
-                    ...(input.title === undefined ? {} : { title: input.title }),
                     driver: ProviderDriverKind.make("remote"),
                     modelSelection: run.modelSelection,
                     remoteChild: { ...remoteChild, title: input.title ?? "MCP parent" },
                     completionWake: "settled_only",
-                  });
+                  } satisfies OrchestrationV2ServerCommand;
+
+                  yield* orchestrator.dispatch(
+                    input.title === undefined ? request : { ...request, title: input.title },
+                  );
                   const parent = yield* orchestrator.getThreadProjection(parentThreadId);
 
                   return { taskId: parent.subagents[0]!.id };

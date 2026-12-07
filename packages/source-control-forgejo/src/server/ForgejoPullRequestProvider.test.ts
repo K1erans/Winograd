@@ -205,11 +205,15 @@ it.effect("reads auto-merge state from the latest timeline schedule event", () =
 );
 
 // An empty `link` header marks the last page.
-const labelPage = (value: unknown) =>
+const labelPage = (value: Schema.Json) =>
   Effect.succeed({
     ...TestSourceControlHost.processOutput(JSON.stringify(value)),
     stderr: "link: \n",
   });
+
+const decodeLabelsBody = Schema.decodeUnknownSync(
+  Schema.Struct({ labels: Schema.Array(Schema.Number) }),
+);
 
 it.effect("lists organization labels after repository labels, tolerating a personal owner", () =>
   Effect.gen(function* () {
@@ -229,13 +233,16 @@ it.effect("lists organization labels after repository labels, tolerating a perso
       orgLabels: ReturnType<typeof labelPage> | Effect.Effect<never, ForgejoCli.ForgejoCliError>,
     ) => {
       const [route] = input.path.split("?");
-      const body = input.body as { labels: Array<number> } | undefined;
 
       if (route === "repos/forgejo/acme/web/issues/3/labels") {
-        if (input.method === "POST")
-          applied = [...applied, ...body!.labels.filter((id) => !applied.includes(id))];
+        if (input.method === "POST") {
+          applied = [
+            ...applied,
+            ...decodeLabelsBody(input.body).labels.filter((id) => !applied.includes(id)),
+          ];
+        }
 
-        if (input.method === "PUT") applied = [...body!.labels];
+        if (input.method === "PUT") applied = [...decodeLabelsBody(input.body).labels];
 
         return labelPage("");
       }

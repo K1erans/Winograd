@@ -1,5 +1,6 @@
 import type { DeviceStreamStatus } from "@t3tools/client-runtime/device/stream";
 import { isMarked, type Marked } from "@t3tools/client-runtime/errors";
+import * as Predicate from "effect/Predicate";
 import { msg } from "gt-i18n";
 import { useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from "react";
 import { Platform } from "nitro-ui-core";
@@ -20,14 +21,14 @@ import {
 
 /** Resolves a status detail the WebView left marked, including marked values inside it. */
 function streamDetailText(detail: Marked, resolve: MessageResolver): string {
-  if (typeof detail === "string") return detail;
+  if (Predicate.isString(detail)) return detail;
 
   return resolve({
     ...detail,
     values: Object.fromEntries(
       Object.entries(detail.values).map(([name, value]) => [
         name,
-        typeof value === "object" && isMarked(value) ? streamDetailText(value, resolve) : value,
+        isMarked(value) ? streamDetailText(value, resolve) : value,
       ]),
     ),
   });
@@ -60,11 +61,9 @@ export function DeviceStreamWebView({
   const [attempt, setAttempt] = useState(0);
   const processRetried = useRef(false);
 
-  const configuration = JSON.stringify({
-    access,
-    platform,
-    deviceId,
-    ...(serveSimOnly ? { serveSimOnly: true } : {}),
+  const target = { access, platform, deviceId };
+
+  const appearance = {
     colors,
     labels: {
       screen:
@@ -73,7 +72,13 @@ export function DeviceStreamWebView({
           : resolve(msg("Android Emulator screen")),
       reconnectingControls: resolve(msg("Reconnecting device controls...")),
     },
-  } satisfies DeviceStreamConfiguration);
+  };
+
+  const configuration = JSON.stringify(
+    (serveSimOnly
+      ? { ...target, serveSimOnly: true, ...appearance }
+      : { ...target, ...appearance }) satisfies DeviceStreamConfiguration,
+  );
 
   return (
     <DeviceStreamDocumentView

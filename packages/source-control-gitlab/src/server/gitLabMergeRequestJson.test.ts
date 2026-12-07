@@ -170,18 +170,16 @@ describe("decodePipelineStageChecksJson", () => {
     hasNextPage = false,
     projectId?: string,
   ): string {
+    const path = "/fork/web/-/pipelines/9";
+    const pipelineStages = { stages: { nodes: stages, pageInfo: { hasNextPage } } };
+    const withProject = { path, project: { id: projectId }, ...pipelineStages };
+    const headPipeline = projectId === undefined ? { path, ...pipelineStages } : withProject;
+
     return JSON.stringify({
       data: {
         project: {
           mergeRequest: {
-            headPipeline:
-              stages === null
-                ? null
-                : {
-                    path: "/fork/web/-/pipelines/9",
-                    ...(projectId === undefined ? {} : { project: { id: projectId } }),
-                    stages: { nodes: stages, pageInfo: { hasNextPage } },
-                  },
+            headPipeline: stages === null ? null : headPipeline,
           },
         },
       },

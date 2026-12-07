@@ -58,6 +58,8 @@ vi.mock(import("../../state/query"), async (original) => ({
 vi.mock(import("../../state/orchestration"), async (original) => {
   const actual = await original();
 
+  // SAFETY: the stubbed family query is only an opaque key; the mocked useEnvironmentQuery above
+  // compares it by identity with state.familyQuery and never reads its shape.
   return {
     ...actual,
     orchestrationEnvironment: {

@@ -93,6 +93,7 @@ vi.mock(import("~/state/presentation"), async (original) => {
     ...actual,
     environmentPresentations: {
       ...actual.environmentPresentations,
+      // SAFETY: the paired machine's atom carries only the connection phase the timeline reads, and every other environment delegates to the real presentation atom.
       presentationAtom: ((environmentId) =>
         String(environmentId) === "paired-machine"
           ? paired
@@ -200,11 +201,9 @@ function baseProps(): Omit<TimelineProps, "timelineEntries"> {
   };
 }
 
-function message(
-  text: string,
-  overrides: Partial<Extract<Entry, { kind: "message" }>["message"]> = {},
-  id = "message-1",
-): Entry {
+type MessageOverrides = Partial<Extract<Entry, { kind: "message" }>["message"]>;
+
+function message(text: string, overrides: MessageOverrides = {}, id = "message-1"): Entry {
   return {
     id: `entry-${id}`,
     kind: "message",
@@ -534,6 +533,7 @@ describe("MessagesTimeline work rows", () => {
       updatedAt: DateTime.makeUnsafe(CREATED_AT),
     };
 
+    // SAFETY: `v2Item` returns a projected item wrapper with an `item` field, which is all this test reads from it.
     const fetched = v2Item("dynamic_tool", {
       ...fields,
       output: [
@@ -621,6 +621,7 @@ describe("MessagesTimeline work rows", () => {
       updatedAt: DateTime.makeUnsafe(CREATED_AT),
     };
 
+    // SAFETY: `v2Item` returns a projected item wrapper with an `item` field, which is all this test reads from it.
     const fetched = v2Item("dynamic_tool", {
       ...fields,
       output: [{ type: "text", text: `File not found: ${relativePath}` }],
@@ -1411,25 +1412,28 @@ describe("MessagesTimeline attachments", () => {
       ? { ...annotation, screenshotContextId: ComposerContextId.make(screenshotContextId) }
       : annotation;
 
+    const withAttachment: MessageOverrides = {
+      attachments: [
+        {
+          type: "image",
+          id: "shot",
+          name,
+          mimeType: "image/png",
+          sizeBytes: 70,
+          previewUrl:
+            "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==",
+        },
+      ],
+    };
+
     await using screen = await renderTimeline([
       message(
         legacy
           ? legacyAnnotationText
           : `Review this sidebar\n\n${formatComposerContextReference(annotation)}`,
-        {
-          attachments: [
-            {
-              type: "image",
-              id: "shot",
-              name,
-              mimeType: "image/png",
-              sizeBytes: 70,
-              previewUrl:
-                "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==",
-            },
-          ],
-          ...(legacy ? {} : { context: { version: 1, records: [record, image] } }),
-        },
+        legacy
+          ? withAttachment
+          : { ...withAttachment, context: { version: 1, records: [record, image] } },
       ),
     ]);
 
@@ -1663,7 +1667,7 @@ describe("MessagesTimeline thread find", () => {
       }),
     );
 
-    const onLoadGap = vi.fn(async () => {});
+    const onLoadGap = vi.fn(async () => AsyncResult.success(undefined));
 
     await using screen = await renderElement(
       <MessagesTimeline
