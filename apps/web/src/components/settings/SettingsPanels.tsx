@@ -43,7 +43,7 @@ import { AboutVersionTitle } from "./AboutVersionTitle";
 import { CliCommandSettingsRow } from "./CliCommandSettingsRow";
 import { CustomOpenProfilesSettings } from "./LocalMirrorsSettings";
 import { MobileAppSettingsRow } from "./MobileAppSettingsRow";
-import { ProjectRoutingSettings } from "./ProjectRoutingSettings";
+import { DaysInput, ProjectRoutingSettings } from "./ProjectRoutingSettings";
 import {
   canCheckForUpdate,
   getDesktopUpdateActionError,
@@ -101,18 +101,12 @@ import {
 import { EMPTY_SERVER_PROVIDERS } from "../../state/server";
 import { Button } from "../ui/button";
 import { DraftInput } from "../ui/draft-input";
-import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
 import { ScopedSwitch } from "./ScopedSwitch";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import {
-  autoSettleDaysField,
-  cancelAutoSettleDaysField,
-  commitAutoSettleDaysField,
-  editAutoSettleDaysField,
-  failAutoSettleDaysField,
   getChangedBrowserSettingLabels,
   getChangedTypographySettingLabels,
   hasChangedBackgroundActivitySettings,
@@ -120,7 +114,6 @@ import {
   projectGroupingModeFromToggle,
   readLastEnabledProjectGroupingMode,
   rememberEnabledProjectGroupingMode,
-  syncAutoSettleDaysField,
 } from "./SettingsPanels.logic";
 import {
   SETTINGS_PICKER_TRIGGER_CLASSNAME,
@@ -861,56 +854,10 @@ export function useSettingsRestore(onRestored?: () => void) {
 
 const AUTO_SETTLE_DEFAULT_DAYS = DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleAfterDays ?? 7;
 
-function AutoSettleDaysInput({
-  value,
-  onCommit,
-}: {
-  value: number;
-  onCommit: (days: number, options: { onFailed: () => void }) => void;
-}) {
-  const gt = useGT();
-  const [stored, setField] = useState(() => autoSettleDaysField(value));
-  const field = syncAutoSettleDaysField(stored, value);
-
-  if (field !== stored) setField(field);
-
-  const commit = () => {
-    const next = commitAutoSettleDaysField(field);
-    setField(next.field);
-
-    if (next.submit === null) return;
-    const { revision } = next.field;
-    onCommit(next.submit, {
-      onFailed: () => setField((current) => failAutoSettleDaysField(current, revision)),
-    });
-  };
-
-  return (
-    <Input
-      size="sm"
-      type="number"
-      min={MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS}
-      max={MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS}
-      className="w-full sm:w-24"
-      value={field.draft}
-      onChange={(event) => setField(editAutoSettleDaysField(field, event.target.value))}
-      onBlur={commit}
-      onKeyDown={(event) => {
-        if (event.nativeEvent.isComposing) return;
-
-        if (event.key === "Enter") commit();
-
-        if (event.key === "Escape" && field.dirty) {
-          // An unhandled Escape closes the settings page, and the blur that follows would save.
-          event.preventDefault();
-          event.stopPropagation();
-          setField(cancelAutoSettleDaysField(field));
-        }
-      }}
-      aria-label={gt`Days of inactivity before auto-settle`}
-    />
-  );
-}
+const AUTO_SETTLE_RANGE = {
+  min: MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
+  max: MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
+};
 
 export function GeneralSettingsPanel() {
   const gt = useGT();
@@ -2205,8 +2152,10 @@ export function ThreadsSettingsPanel() {
               title={setting("days-before-auto-settle").title}
               description={gt`Any new activity un-settles a thread automatically.`}
               control={
-                <AutoSettleDaysInput
+                <DaysInput
                   value={settings.sidebarAutoSettleAfterDays}
+                  range={AUTO_SETTLE_RANGE}
+                  ariaLabel={gt`Days of inactivity before auto-settle`}
                   onCommit={(days, options) =>
                     updateSettings({ sidebarAutoSettleAfterDays: days }, options)
                   }

@@ -13691,6 +13691,156 @@
     " hinzu."
   ],
   "f5d986fad54b4670": "Zu PATH hinzufügen",
+  "42c5a8dc5a255fbf": "Unbenannter Chat",
+  "b20aa43079ace353": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Chat verschoben."],
+        "other": [["count"], " Chats verschoben."]
+      }
+    ]
+  ],
+  "c19754ef8b3d3f34": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Chat zurück in Chats gelegt."],
+        "other": [["count"], " Chats zurück in Chats gelegt."]
+      }
+    ]
+  ],
+  "52915eb425dfe343": [["title"], ": ", ["reason"]],
+  "980e076b0bd7db94": "Kein übergeordnetes Projekt",
+  "ac9432760aec3a13": "Verschoben",
+  "516d93109d9925d4": "Verschieben gerade nicht möglich",
+  "dbde18c6980afc12": [["title"], " verschieben in…"],
+  "0b35e5e9c31b84be": [["label"], " (mit ", ["title"], ")"],
+  "653c3748d0e9e047": "In Chats lassen",
+  "a5b3f2bded960737": "Verwerfen",
+  "9f1253add9482cd2": "Annahme abschließen",
+  "b476957ad14ae9b1": "Annehmen",
+  "22908c2631d297ff": "Organisieren wurde beim Verschieben dieser Chats unterbrochen.",
+  "73469105a37a4260": "Nicht verschoben",
+  "a070d1e5901b64b2": "Zurück in Chats",
+  "e831ee765d2a1b4d": "Ziehe einen Chat hierher, um ihn in Chats zu lassen.",
+  "f78789b721fa221f": "Organisieren fragt Jev, und die Chat-Zuordnung ist ausgeschaltet. Schalte sie ein, um deine Chats zu organisieren.",
+  "6f7f9e4c59dd430c": "Organisieren braucht einen TypeSafe-API-Schlüssel. Füge einen hinzu, um deine Chats zu organisieren.",
+  "bc4ba90590cb82f0": "TypeSafe hat den API-Schlüssel abgelehnt. Prüfe ihn und versuche es dann erneut.",
+  "f2dbdbfc714a46fd": "Jev war nicht erreichbar. Versuche es später erneut.",
+  "f8e56b5754db9a4e": [
+    "Jev hat ",
+    ["checked"],
+    " von ",
+    [
+      "total",
+      "plural",
+      {
+        "one": [["total"], " Chat"],
+        "other": [["total"], " Chats"]
+      }
+    ],
+    " angesehen, bevor es angehalten wurde."
+  ],
+  "1ea175dcec6004ce": "Jev hat die Gruppen behalten, die es vor dem Anhalten gefunden hat.",
+  "1657646d72ba5b23": "Starte Organisieren erneut, um den Rest anzusehen.",
+  "98681635557f3c14": [
+    [
+      "leftOut",
+      "plural",
+      {
+        "one": ["Jev hat ", ["leftOut"], " älteren Chat ausgelassen."],
+        "other": ["Jev hat ", ["leftOut"], " ältere Chats ausgelassen."]
+      }
+    ],
+    " Pro Durchlauf sieht es höchstens ",
+    ["cap"],
+    " Chats an."
+  ],
+  "b64f5bd4b5944112": "Organisieren konnte nicht von diesem Server geladen werden.",
+  "a949a580c966440e": "Prüfe die Verbindung und öffne die Seite dann erneut.",
+  "a6bc628f9ea80d00": "Gerade gibt es nichts zu prüfen.",
+  "82b2f17c04fdbe3d": [
+    [
+      "days",
+      "plural",
+      {
+        "one": ["In Chats gibt es keine Chats aus dem letzten Tag."],
+        "other": ["In Chats gibt es keine Chats aus den letzten ", ["days"], " Tagen."]
+      }
+    ]
+  ],
+  "5696e9a1e381566c": [
+    "Jev sieht sich ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Chat"],
+        "other": [["count"], " Chats"]
+      }
+    ],
+    " aus ",
+    [
+      "days",
+      "plural",
+      {
+        "one": ["dem letzten Tag"],
+        "other": ["den letzten ", ["days"], " Tagen"]
+      }
+    ],
+    " an. Es sieht deren Titel und ersten Nachrichten."
+  ],
+  "254045366b922728": [
+    [
+      "leftOut",
+      "plural",
+      {
+        "one": [["leftOut"], " älterer Chat wird ausgelassen."],
+        "other": [["leftOut"], " ältere Chats werden ausgelassen."]
+      }
+    ]
+  ],
+  "8e72fce30535e8b8": "Starten",
+  "651f00a4fc78fdf3": [
+    ["checked"],
+    " von ",
+    [
+      "total",
+      "plural",
+      {
+        "one": [["total"], " Chat"],
+        "other": [["total"], " Chats"]
+      }
+    ],
+    " angesehen"
+  ],
+  "851b67fa646cfd66": "Einstellungen zur Chat-Zuordnung",
+  "f54270d7de4b9eca": "Jev schlägt vor, deine Chats in passende Projekte zu verschieben, und gruppiert den Rest nach Thema. Nichts wird verschoben, bevor du es annimmst.",
+  "df6d8d08a42b3362": "Organisieren ist hier nicht verfügbar",
+  "265fc75c98320be6": "Dieser Server unterstützt Organisieren nicht. Aktualisiere ihn, um seine Chats zu organisieren.",
+  "4ea8b74a5e9f7a08": "Kein Server verbunden",
+  "a12f83753a782c83": "Verbinde dich mit einem Server, um seine Chats zu organisieren.",
+  "2ee94f11b4197731": "Organisieren",
+  "e13121c85b52f04a": "Unbekanntes Projekt",
+  "b803ffc96db82e8c": "Um einen Chat per Tastatur zu verschieben, nutze sein Menü „Verschieben in…“.",
+  "20bb038f71fec530": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Gruppe zu prüfen"],
+        "other": [["count"], " Gruppen zu prüfen"]
+      }
+    ]
+  ],
+  "88a187c9423e36f9": "Fertig",
+  "c162b81c86eb14de": "Organisieren erneut ausführen?",
+  "3f04e0c68b98b095": "Ein neuer Durchlauf ersetzt die offenen Vorschläge und deine Änderungen daran. Verworfene Gruppen und Chats bleiben draußen.",
+  "2b81a1785a811cc2": "Erneut ausführen",
+  "04e9d7343f6bf3ff": "Alle annehmen",
   "7f5a37821edc1814": "Erlaubt",
   "86a2917f997a6e61": "Erlauben",
   "7293917d0331ceb3": "Berechtigungen konnten nicht geprüft werden. Wir versuchen es automatisch erneut.",
@@ -18572,6 +18722,9 @@
   "753bdd0a597d3a6c": "Chats Projekten zuordnen",
   "16a05555ef7cb170": "Wird verwendet, um Jev anzufragen. Auf diesem Server gespeichert und nie wieder angezeigt.",
   "af6d587cdb815c94": "Füge einen Schlüssel hinzu, um die Zuordnung zu starten. Bis dahin werden neue Chats als normale Chats gesendet.",
+  "3ba0368ae0ae97d9": "Organisieren berücksichtigt Chats mit Aktivität in dieser Anzahl von Tagen, wenn es nach Projekten sucht, in die sie passen.",
+  "1a938befc7c57129": "Rückblick von Organisieren auf Standard zurücksetzen",
+  "3f2728c786be036e": "Tage, die Organisieren zurückblickt",
   "0aed6e958d5fffcd": "Gruppierungsregel konnte nicht gespeichert werden",
   "15acc9e2fc4d0919": ["Gruppierungsregel für ", ["path"], " auf ", ["environment"]],
   "078a838cc1bfe7d2": ["Standard (", ["mode"], ")"],
@@ -19672,7 +19825,6 @@
   "3536e53c8aeccfaa": "Standardeinstellungen wiederherstellen?",
   "921adb918d97c345": ["Dadurch wird zurückgesetzt: ", ["settings"], "."],
   "ca14743711c0ef6a": "Design-Einstellungen konnten nicht wiederhergestellt werden",
-  "6fe6f36c8f891637": "Tage der Inaktivität bis zum automatischen Erledigen",
   "6274c9c302ffafc6": "Seitenleiste",
   "d3fcfd3978110b84": "Projektgruppierung auf Standard zurücksetzen",
   "dc07aa37cbf0c321": "Projektgruppierung",
@@ -19774,6 +19926,7 @@
   "b15891e39aabdcdc": "Threads in der Seitenleiste ohne Aktivität für diese Dauer werden automatisch erledigt.",
   "f04a742044ab187f": "Automatisch erledigen auf Standard zurücksetzen",
   "35529621835469c0": "Jede neue Aktivität hebt den Erledigt-Status eines Threads automatisch auf.",
+  "6fe6f36c8f891637": "Tage der Inaktivität bis zum automatischen Erledigen",
   "a615ef88ebb1a9d0": "Inaktivität erledigt keine Threads mit Pull Request. Mergen und Schließen schon.",
   "2817cd8f9d90912d": "Textgenerierung",
   "2853fd05d87932f7": "Für Thread-Titel und andere generierte Texte. Die Versionskontrolle hat eine eigene Einstellung. Textgeneratoren aus „Anbieter“ erscheinen ebenfalls hier.",
@@ -21751,6 +21904,8 @@
   "638e14382e89a758": "subagent nebenchat verknüpfter thread klick rechte leiste seitenleiste hauptansicht befehl strg mittelklick",
   "39fcbd8f02d8a996": "jev typesafe zuordnen routing chat projekt neuer chat entscheidung modell senden nachricht",
   "e5533cbf7fde47ae": "jev typesafe zuordnen routing chat projekt api schlüssel geheimnis token",
+  "8ab86b25594780b4": "Organisieren blickt zurück",
+  "d8b864785ce171fc": "organisieren chats tage rückblick wie weit zurück lose chats projekte jev vorschläge durchlauf",
   "dc537c6650e2c7b3": "installierte cli versionen neuer verfügbar codex claude cursor grok fx kiro opencode",
   "e53f6cbec5550e10": "fortsetzen laufende aktive unterbrochene arbeit neustart rechner absturz desktop update automatisch",
   "613eaeb9848690c9": "caffeinate ruhezustand verhindern wach bleiben energie laptop deckel inhibit",
@@ -22041,6 +22196,27 @@
   "fcea3d9d0430035d": "Neu",
   "fe87db6a1b2adc1f": "Projekte",
   "9cf572db29757296": "Geplant",
+  "3a80ca3fd3e152fa": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Chat könnte ein Projekt werden"],
+        "other": [["count"], " Chats könnten ein Projekt werden"]
+      }
+    ]
+  ],
+  "2dbce28baf5b8970": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Chat-Gruppe könnte zu Projekten werden"],
+        "other": [["count"], " Chat-Gruppen könnten zu Projekten werden"]
+      }
+    ]
+  ],
+  "265d7c6d50686efc": "Chats organisieren",
   "7737f15cc36390b8": ", braucht dich",
   "47b0ec14afc8d78e": ", fehlgeschlagen",
   "d65c42826207b5ea": ", fertig",

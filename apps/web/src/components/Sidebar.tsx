@@ -4316,6 +4316,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     onReset={resetViewFilters}
                     groupBy={groupBy}
                     onGroupByChange={setGroupBy}
+                    onOrganize={(environment) =>
+                      void (environment === undefined
+                        ? router.navigate({ to: "/organize" })
+                        : router.navigate({ to: "/organize", search: { environment } }))
+                    }
                   />
                 ) : null
               }

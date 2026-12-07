@@ -946,6 +946,15 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("jev typesafe route chat project api key secret token")],
   },
   {
+    id: "organize-lookback",
+    title: msg("Organize looks back"),
+    to: "/settings/chat",
+    scope: "environment",
+    searchTerms: [
+      msg("organize chats days lookback how far back loose chats projects jev proposals sweep"),
+    ],
+  },
+  {
     id: "provider-update-checks",
     title: msg("Provider update checks"),
     to: "/settings/maintenance",

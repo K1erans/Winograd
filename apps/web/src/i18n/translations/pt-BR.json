@@ -13597,6 +13597,156 @@
     "."
   ],
   "f5d986fad54b4670": "Adicionar ao PATH",
+  "42c5a8dc5a255fbf": "Chat sem título",
+  "b20aa43079ace353": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " chat movido."],
+        "other": [["count"], " chats movidos."]
+      }
+    ]
+  ],
+  "c19754ef8b3d3f34": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " chat devolvido para Chats."],
+        "other": [["count"], " chats devolvidos para Chats."]
+      }
+    ]
+  ],
+  "52915eb425dfe343": [["title"], ": ", ["reason"]],
+  "980e076b0bd7db94": "Sem projeto pai",
+  "ac9432760aec3a13": "Movido",
+  "516d93109d9925d4": "Não é possível mover agora",
+  "dbde18c6980afc12": ["Mover ", ["title"], " para dentro de…"],
+  "0b35e5e9c31b84be": [["label"], " (com ", ["title"], ")"],
+  "653c3748d0e9e047": "Deixar em Chats",
+  "a5b3f2bded960737": "Descartar",
+  "9f1253add9482cd2": "Concluir aceitação",
+  "b476957ad14ae9b1": "Aceitar",
+  "22908c2631d297ff": "O Organizar foi interrompido durante a movimentação destes chats.",
+  "73469105a37a4260": "Não movido",
+  "a070d1e5901b64b2": "De volta em Chats",
+  "e831ee765d2a1b4d": "Solte um chat aqui para deixá-lo em Chats.",
+  "f78789b721fa221f": "O Organizar consulta o Jev, e o roteamento de chats está desativado. Ative-o para organizar seus chats.",
+  "6f7f9e4c59dd430c": "O Organizar precisa de uma chave de API da TypeSafe. Adicione uma para organizar seus chats.",
+  "bc4ba90590cb82f0": "A TypeSafe rejeitou a chave de API. Confira-a e tente novamente.",
+  "f2dbdbfc714a46fd": "Não foi possível acessar o Jev. Tente novamente mais tarde.",
+  "f8e56b5754db9a4e": [
+    "O Jev analisou ",
+    ["checked"],
+    " de ",
+    [
+      "total",
+      "plural",
+      {
+        "one": [["total"], " chat"],
+        "other": [["total"], " chats"]
+      }
+    ],
+    " antes de parar."
+  ],
+  "1ea175dcec6004ce": "O Jev manteve os grupos que encontrou antes de parar.",
+  "1657646d72ba5b23": "Execute o Organizar novamente para analisar o restante.",
+  "98681635557f3c14": [
+    [
+      "leftOut",
+      "plural",
+      {
+        "one": ["O Jev deixou de fora ", ["leftOut"], " chat mais antigo."],
+        "other": ["O Jev deixou de fora ", ["leftOut"], " chats mais antigos."]
+      }
+    ],
+    " Ele analisa no máximo ",
+    ["cap"],
+    " chats por varredura."
+  ],
+  "b64f5bd4b5944112": "Não foi possível carregar o Organizar deste servidor.",
+  "a949a580c966440e": "Verifique a conexão e abra a página novamente.",
+  "a6bc628f9ea80d00": "Nada para revisar agora.",
+  "82b2f17c04fdbe3d": [
+    [
+      "days",
+      "plural",
+      {
+        "one": ["Não há chats em Chats do último dia."],
+        "other": ["Não há chats em Chats dos últimos ", ["days"], " dias."]
+      }
+    ]
+  ],
+  "5696e9a1e381566c": [
+    "O Jev vai analisar ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " chat"],
+        "other": [["count"], " chats"]
+      }
+    ],
+    " ",
+    [
+      "days",
+      "plural",
+      {
+        "one": ["do último dia"],
+        "other": ["dos últimos ", ["days"], " dias"]
+      }
+    ],
+    ". Ele vê os títulos e as primeiras mensagens deles."
+  ],
+  "254045366b922728": [
+    [
+      "leftOut",
+      "plural",
+      {
+        "one": [["leftOut"], " chat mais antigo ficou de fora."],
+        "other": [["leftOut"], " chats mais antigos ficaram de fora."]
+      }
+    ]
+  ],
+  "8e72fce30535e8b8": "Iniciar",
+  "651f00a4fc78fdf3": [
+    "Analisados ",
+    ["checked"],
+    " de ",
+    [
+      "total",
+      "plural",
+      {
+        "one": [["total"], " chat"],
+        "other": [["total"], " chats"]
+      }
+    ]
+  ],
+  "851b67fa646cfd66": "Configurações de roteamento de chats",
+  "f54270d7de4b9eca": "O Jev propõe mover seus chats para os projetos correspondentes e agrupa o restante por assunto. Nada é movido até você aceitar.",
+  "df6d8d08a42b3362": "O Organizar não está disponível aqui",
+  "265fc75c98320be6": "Este servidor não é compatível com o Organizar. Atualize-o para organizar os chats dele.",
+  "4ea8b74a5e9f7a08": "Nenhum servidor conectado",
+  "a12f83753a782c83": "Conecte-se a um servidor para organizar os chats dele.",
+  "2ee94f11b4197731": "Organizar",
+  "e13121c85b52f04a": "Projeto desconhecido",
+  "b803ffc96db82e8c": "Para mover um chat pelo teclado, use o menu “Mover para dentro de…” dele.",
+  "20bb038f71fec530": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " grupo para revisar"],
+        "other": [["count"], " grupos para revisar"]
+      }
+    ]
+  ],
+  "88a187c9423e36f9": "Concluído",
+  "c162b81c86eb14de": "Executar o Organizar novamente?",
+  "3f04e0c68b98b095": "Uma nova varredura substitui as propostas em aberto e as suas edições nelas. Grupos e chats que você descartou continuam de fora.",
+  "2b81a1785a811cc2": "Executar novamente",
+  "04e9d7343f6bf3ff": "Aceitar tudo",
   "7f5a37821edc1814": "Permitido",
   "86a2917f997a6e61": "Permitir",
   "7293917d0331ceb3": "Não foi possível verificar as permissões. Vamos tentar novamente automaticamente.",
@@ -18537,6 +18687,9 @@
   "753bdd0a597d3a6c": "Rotear chats para projetos",
   "16a05555ef7cb170": "Usada para consultar o Jev. Armazenada neste servidor e nunca mais exibida.",
   "af6d587cdb815c94": "Adicione uma chave para começar a rotear. Até lá, novos chats são enviados como chats simples.",
+  "3ba0368ae0ae97d9": "O Organizar lê chats com atividade nesta quantidade de dias ao procurar projetos para onde eles possam ser movidos.",
+  "1a938befc7c57129": "Redefinir o período do Organizar para o padrão",
+  "3f2728c786be036e": "Dias que o Organizar considera",
   "0aed6e958d5fffcd": "Não foi possível salvar a regra de agrupamento",
   "15acc9e2fc4d0919": ["Regra de agrupamento de ", ["path"], " em ", ["environment"]],
   "078a838cc1bfe7d2": ["Padrão (", ["mode"], ")"],
@@ -19647,7 +19800,6 @@
   "3536e53c8aeccfaa": "Restaurar as configurações padrão?",
   "921adb918d97c345": ["Isto vai redefinir: ", ["settings"], "."],
   "ca14743711c0ef6a": "Não foi possível restaurar as configurações de tema",
-  "6fe6f36c8f891637": "Dias de inatividade antes de concluir automaticamente",
   "6274c9c302ffafc6": "Barra lateral",
   "d3fcfd3978110b84": "Redefinir o agrupamento de projetos para o padrão",
   "dc07aa37cbf0c321": "Agrupamento de projetos",
@@ -19749,6 +19901,7 @@
   "b15891e39aabdcdc": "Threads da barra lateral sem atividade por esse tempo são concluídas automaticamente.",
   "f04a742044ab187f": "Redefinir a conclusão automática para o padrão",
   "35529621835469c0": "Qualquer nova atividade reabre automaticamente uma thread concluída.",
+  "6fe6f36c8f891637": "Dias de inatividade antes de concluir automaticamente",
   "a615ef88ebb1a9d0": "A inatividade não conclui threads com pull request. Merge e fechamento continuam concluindo.",
   "2817cd8f9d90912d": "Geração de texto",
   "2853fd05d87932f7": "Para títulos de threads e outros textos gerados. O controle de versão tem uma configuração própria. Os geradores de texto de Provedores também aparecem aqui.",
@@ -21712,6 +21865,8 @@
   "638e14382e89a758": "subagente chat paralelo thread vinculada clique painel direito painel lateral visualização principal comando ctrl clique do meio",
   "39fcbd8f02d8a996": "jev typesafe rotear roteamento chat projeto novo chat decisão modelo enviar mensagem",
   "e5533cbf7fde47ae": "jev typesafe rotear roteamento chat projeto chave api segredo token",
+  "8ab86b25594780b4": "Período do Organizar",
+  "d8b864785ce171fc": "organizar chats dias período quanto tempo atrás chats soltos projetos jev propostas varredura",
   "dc537c6650e2c7b3": "cli instaladas versões mais novas disponíveis codex claude cursor grok fx kiro opencode",
   "e53f6cbec5550e10": "retomar em execução ativo interrompido trabalho reiniciar reboot máquina falha atualização do desktop automaticamente",
   "613eaeb9848690c9": "caffeinate repouso impedir manter acordado energia notebook tampa inibir",
@@ -21992,6 +22147,27 @@
   "fcea3d9d0430035d": "Novo",
   "fe87db6a1b2adc1f": "Projetos",
   "9cf572db29757296": "Agendado",
+  "3a80ca3fd3e152fa": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " chat poderia virar um projeto"],
+        "other": [["count"], " chats poderiam virar um projeto"]
+      }
+    ]
+  ],
+  "2dbce28baf5b8970": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " grupo de chats poderia virar projetos"],
+        "other": [["count"], " grupos de chats poderiam virar projetos"]
+      }
+    ]
+  ],
+  "265d7c6d50686efc": "Organizar chats",
   "7737f15cc36390b8": ", precisa de você",
   "47b0ec14afc8d78e": ", falhou",
   "d65c42826207b5ea": ", pronto",

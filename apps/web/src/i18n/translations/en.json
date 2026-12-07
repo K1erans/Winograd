@@ -13325,6 +13325,156 @@
     "."
   ],
   "f5d986fad54b4670": "Add to PATH",
+  "42c5a8dc5a255fbf": "Untitled chat",
+  "b20aa43079ace353": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Moved ", ["count"], " chat."],
+        "other": ["Moved ", ["count"], " chats."]
+      }
+    ]
+  ],
+  "c19754ef8b3d3f34": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Returned ", ["count"], " chat to Chats."],
+        "other": ["Returned ", ["count"], " chats to Chats."]
+      }
+    ]
+  ],
+  "52915eb425dfe343": [["title"], ": ", ["reason"]],
+  "980e076b0bd7db94": "No parent",
+  "ac9432760aec3a13": "Moved",
+  "516d93109d9925d4": "Can't move now",
+  "dbde18c6980afc12": ["Move ", ["title"], " to…"],
+  "0b35e5e9c31b84be": [["label"], " (with ", ["title"], ")"],
+  "653c3748d0e9e047": "Leave in Chats",
+  "a5b3f2bded960737": "Drop",
+  "9f1253add9482cd2": "Finish accepting",
+  "b476957ad14ae9b1": "Accept",
+  "22908c2631d297ff": "Organize was interrupted while moving these chats.",
+  "73469105a37a4260": "Not moved",
+  "a070d1e5901b64b2": "Back in Chats",
+  "e831ee765d2a1b4d": "Drop a chat here to leave it in Chats.",
+  "f78789b721fa221f": "Organize asks Jev, and chat routing is off. Turn it on to organize your chats.",
+  "6f7f9e4c59dd430c": "Organize needs a TypeSafe API key. Add one to organize your chats.",
+  "bc4ba90590cb82f0": "TypeSafe rejected the API key. Check it, then try again.",
+  "f2dbdbfc714a46fd": "Jev couldn't be reached. Try again later.",
+  "f8e56b5754db9a4e": [
+    "Jev looked at ",
+    ["checked"],
+    " of ",
+    [
+      "total",
+      "plural",
+      {
+        "one": [["total"], " chat"],
+        "other": [["total"], " chats"]
+      }
+    ],
+    " before it stopped."
+  ],
+  "1ea175dcec6004ce": "Jev kept the groups it found before it stopped.",
+  "1657646d72ba5b23": "Run Organize again to look at the rest.",
+  "98681635557f3c14": [
+    [
+      "leftOut",
+      "plural",
+      {
+        "one": ["Jev left out ", ["leftOut"], " older chat."],
+        "other": ["Jev left out ", ["leftOut"], " older chats."]
+      }
+    ],
+    " It looks at ",
+    ["cap"],
+    " chats at most per sweep."
+  ],
+  "b64f5bd4b5944112": "Couldn't load Organize from this server.",
+  "a949a580c966440e": "Check the connection, then open the page again.",
+  "a6bc628f9ea80d00": "Nothing to review right now.",
+  "82b2f17c04fdbe3d": [
+    [
+      "days",
+      "plural",
+      {
+        "one": ["There are no chats in Chats from the last ", ["days"], " day."],
+        "other": ["There are no chats in Chats from the last ", ["days"], " days."]
+      }
+    ]
+  ],
+  "5696e9a1e381566c": [
+    "Jev will look at ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " chat"],
+        "other": [["count"], " chats"]
+      }
+    ],
+    " from the last ",
+    [
+      "days",
+      "plural",
+      {
+        "one": [["days"], " day"],
+        "other": [["days"], " days"]
+      }
+    ],
+    ". It sees their titles and first messages."
+  ],
+  "254045366b922728": [
+    [
+      "leftOut",
+      "plural",
+      {
+        "one": [["leftOut"], " older chat is left out."],
+        "other": [["leftOut"], " older chats are left out."]
+      }
+    ]
+  ],
+  "8e72fce30535e8b8": "Start",
+  "651f00a4fc78fdf3": [
+    "Looked at ",
+    ["checked"],
+    " of ",
+    [
+      "total",
+      "plural",
+      {
+        "one": [["total"], " chat"],
+        "other": [["total"], " chats"]
+      }
+    ]
+  ],
+  "851b67fa646cfd66": "Chat routing settings",
+  "f54270d7de4b9eca": "Jev proposes moving your chats into projects they match, and groups the rest by topic. Nothing moves until you accept.",
+  "df6d8d08a42b3362": "Organize isn't available here",
+  "265fc75c98320be6": "This server doesn't support Organize. Update it to organize its chats.",
+  "4ea8b74a5e9f7a08": "No server connected",
+  "a12f83753a782c83": "Connect to a server to organize its chats.",
+  "2ee94f11b4197731": "Organize",
+  "e13121c85b52f04a": "Unknown project",
+  "b803ffc96db82e8c": "To move a chat with the keyboard, use its Move to menu.",
+  "20bb038f71fec530": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " group to review"],
+        "other": [["count"], " groups to review"]
+      }
+    ]
+  ],
+  "88a187c9423e36f9": "Done",
+  "c162b81c86eb14de": "Run Organize again?",
+  "3f04e0c68b98b095": "A new sweep replaces the open proposals and your edits to them. Groups and chats you dropped stay out.",
+  "2b81a1785a811cc2": "Run again",
+  "04e9d7343f6bf3ff": "Accept all",
   "7f5a37821edc1814": "Allowed",
   "86a2917f997a6e61": "Allow",
   "7293917d0331ceb3": "Could not check permissions. We'll try again automatically.",
@@ -18262,6 +18412,9 @@
   "753bdd0a597d3a6c": "Route chats to projects",
   "16a05555ef7cb170": "Used to ask Jev. Stored on this server; it is never shown again.",
   "af6d587cdb815c94": "Add a key to start routing. Until then New chats are sent as plain chats.",
+  "3ba0368ae0ae97d9": "Organize reads chats with activity in this many days when it looks for projects they could move to.",
+  "1a938befc7c57129": "Reset Organize lookback to default",
+  "3f2728c786be036e": "Days Organize looks back",
   "0aed6e958d5fffcd": "Could not save grouping rule",
   "15acc9e2fc4d0919": ["Grouping rule for ", ["path"], " on ", ["environment"]],
   "078a838cc1bfe7d2": ["Default (", ["mode"], ")"],
@@ -19368,7 +19521,6 @@
   "3536e53c8aeccfaa": "Restore default settings?",
   "921adb918d97c345": ["This will reset: ", ["settings"], "."],
   "ca14743711c0ef6a": "Couldn’t restore theme settings",
-  "6fe6f36c8f891637": "Days of inactivity before auto-settle",
   "6274c9c302ffafc6": "Sidebar",
   "d3fcfd3978110b84": "Reset project grouping to default",
   "dc07aa37cbf0c321": "Project grouping",
@@ -19470,6 +19622,7 @@
   "b15891e39aabdcdc": "Sidebar threads with no activity for this long settle automatically.",
   "f04a742044ab187f": "Reset auto-settle to default",
   "35529621835469c0": "Any new activity un-settles a thread automatically.",
+  "6fe6f36c8f891637": "Days of inactivity before auto-settle",
   "a615ef88ebb1a9d0": "Inactivity does not settle threads with a pull request. Merge and close still do.",
   "2817cd8f9d90912d": "Text generation",
   "2853fd05d87932f7": "For thread titles and other generated text. Source control has its own setting. Text generators from Providers also appear here.",
@@ -21399,6 +21552,8 @@
   "638e14382e89a758": "subagent side chat linked thread click right panel side panel main view command ctrl middle click",
   "39fcbd8f02d8a996": "jev typesafe route chat project new chat scratch decision model send message",
   "e5533cbf7fde47ae": "jev typesafe route chat project api key secret token",
+  "8ab86b25594780b4": "Organize looks back",
+  "d8b864785ce171fc": "organize chats days lookback how far back loose chats projects jev proposals sweep",
   "dc537c6650e2c7b3": "installed cli versions newer available codex claude cursor grok fx kiro opencode",
   "e53f6cbec5550e10": "resume running active interrupted work restart reboot machine crash desktop update automatically",
   "613eaeb9848690c9": "caffeinate sleep prevent stay awake power laptop lid inhibit",
@@ -21674,6 +21829,27 @@
   "fcea3d9d0430035d": "New",
   "fe87db6a1b2adc1f": "Projects",
   "9cf572db29757296": "Scheduled",
+  "3a80ca3fd3e152fa": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " chat could become a project"],
+        "other": [["count"], " chats could become a project"]
+      }
+    ]
+  ],
+  "2dbce28baf5b8970": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " group of chats could become projects"],
+        "other": [["count"], " groups of chats could become projects"]
+      }
+    ]
+  ],
+  "265d7c6d50686efc": "Organize chats",
   "7737f15cc36390b8": ", needs you",
   "47b0ec14afc8d78e": ", failed",
   "d65c42826207b5ea": ", done",

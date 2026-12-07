@@ -13631,6 +13631,156 @@
     "."
   ],
   "f5d986fad54b4670": "Ajouter au PATH",
+  "42c5a8dc5a255fbf": "Discussion sans titre",
+  "b20aa43079ace353": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " discussion déplacée."],
+        "other": [["count"], " discussions déplacées."]
+      }
+    ]
+  ],
+  "c19754ef8b3d3f34": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " discussion remise dans Discussions."],
+        "other": [["count"], " discussions remises dans Discussions."]
+      }
+    ]
+  ],
+  "52915eb425dfe343": [["title"], " : ", ["reason"]],
+  "980e076b0bd7db94": "Aucun parent",
+  "ac9432760aec3a13": "Déplacée",
+  "516d93109d9925d4": "Déplacement impossible pour le moment",
+  "dbde18c6980afc12": ["Déplacer ", ["title"], " dans…"],
+  "0b35e5e9c31b84be": [["label"], " (avec ", ["title"], ")"],
+  "653c3748d0e9e047": "Laisser dans Discussions",
+  "a5b3f2bded960737": "Écarter",
+  "9f1253add9482cd2": "Terminer l’acceptation",
+  "b476957ad14ae9b1": "Accepter",
+  "22908c2631d297ff": "Organiser a été interrompu pendant le déplacement de ces discussions.",
+  "73469105a37a4260": "Non déplacée",
+  "a070d1e5901b64b2": "De retour dans Discussions",
+  "e831ee765d2a1b4d": "Déposez une discussion ici pour la laisser dans Discussions.",
+  "f78789b721fa221f": "Organiser interroge Jev, et le routage des discussions est désactivé. Activez-le pour organiser vos discussions.",
+  "6f7f9e4c59dd430c": "Organiser a besoin d’une clé d’API TypeSafe. Ajoutez-en une pour organiser vos discussions.",
+  "bc4ba90590cb82f0": "TypeSafe a rejeté la clé d’API. Vérifiez-la, puis réessayez.",
+  "f2dbdbfc714a46fd": "Jev est injoignable. Réessayez plus tard.",
+  "f8e56b5754db9a4e": [
+    "Jev a examiné ",
+    ["checked"],
+    " sur ",
+    [
+      "total",
+      "plural",
+      {
+        "one": [["total"], " discussion"],
+        "other": [["total"], " discussions"]
+      }
+    ],
+    " avant de s’arrêter."
+  ],
+  "1ea175dcec6004ce": "Jev a conservé les groupes trouvés avant de s’arrêter.",
+  "1657646d72ba5b23": "Relancez Organiser pour examiner le reste.",
+  "98681635557f3c14": [
+    [
+      "leftOut",
+      "plural",
+      {
+        "one": ["Jev a laissé de côté ", ["leftOut"], " discussion plus ancienne."],
+        "other": ["Jev a laissé de côté ", ["leftOut"], " discussions plus anciennes."]
+      }
+    ],
+    " Il en examine ",
+    ["cap"],
+    " au maximum par passage."
+  ],
+  "b64f5bd4b5944112": "Impossible de charger Organiser depuis ce serveur.",
+  "a949a580c966440e": "Vérifiez la connexion, puis rouvrez la page.",
+  "a6bc628f9ea80d00": "Rien à examiner pour le moment.",
+  "82b2f17c04fdbe3d": [
+    [
+      "days",
+      "plural",
+      {
+        "one": ["Aucune discussion dans Discussions au cours du dernier jour."],
+        "other": ["Aucune discussion dans Discussions au cours des ", ["days"], " derniers jours."]
+      }
+    ]
+  ],
+  "5696e9a1e381566c": [
+    "Jev examinera ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " discussion"],
+        "other": [["count"], " discussions"]
+      }
+    ],
+    " ",
+    [
+      "days",
+      "plural",
+      {
+        "one": ["du dernier jour"],
+        "other": ["des ", ["days"], " derniers jours"]
+      }
+    ],
+    ". Il voit leurs titres et leurs premiers messages."
+  ],
+  "254045366b922728": [
+    [
+      "leftOut",
+      "plural",
+      {
+        "one": [["leftOut"], " discussion plus ancienne est laissée de côté."],
+        "other": [["leftOut"], " discussions plus anciennes sont laissées de côté."]
+      }
+    ]
+  ],
+  "8e72fce30535e8b8": "Démarrer",
+  "651f00a4fc78fdf3": [
+    "Examiné ",
+    ["checked"],
+    " sur ",
+    [
+      "total",
+      "plural",
+      {
+        "one": [["total"], " discussion"],
+        "other": [["total"], " discussions"]
+      }
+    ]
+  ],
+  "851b67fa646cfd66": "Paramètres du routage des discussions",
+  "f54270d7de4b9eca": "Jev propose de déplacer vos discussions vers les projets qui leur correspondent et regroupe le reste par sujet. Rien ne bouge tant que vous n’avez pas accepté.",
+  "df6d8d08a42b3362": "Organiser n’est pas disponible ici",
+  "265fc75c98320be6": "Ce serveur ne prend pas en charge Organiser. Mettez-le à jour pour organiser ses discussions.",
+  "4ea8b74a5e9f7a08": "Aucun serveur connecté",
+  "a12f83753a782c83": "Connectez-vous à un serveur pour organiser ses discussions.",
+  "2ee94f11b4197731": "Organiser",
+  "e13121c85b52f04a": "Projet inconnu",
+  "b803ffc96db82e8c": "Pour déplacer une discussion au clavier, utilisez son menu « Déplacer dans… ».",
+  "20bb038f71fec530": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " groupe à examiner"],
+        "other": [["count"], " groupes à examiner"]
+      }
+    ]
+  ],
+  "88a187c9423e36f9": "Terminé",
+  "c162b81c86eb14de": "Relancer Organiser ?",
+  "3f04e0c68b98b095": "Un nouveau passage remplace les propositions ouvertes et vos modifications. Les groupes et discussions que vous avez écartés restent exclus.",
+  "2b81a1785a811cc2": "Relancer",
+  "04e9d7343f6bf3ff": "Tout accepter",
   "7f5a37821edc1814": "Autorisé",
   "86a2917f997a6e61": "Autoriser",
   "7293917d0331ceb3": "Impossible de vérifier les autorisations. Nous réessaierons automatiquement.",
@@ -18585,6 +18735,9 @@
   "753bdd0a597d3a6c": "Router les discussions vers les projets",
   "16a05555ef7cb170": "Sert à interroger Jev. Stockée sur ce serveur, elle n’est jamais réaffichée.",
   "af6d587cdb815c94": "Ajoutez une clé pour activer le routage. D’ici là, les nouvelles discussions sont envoyées comme de simples discussions.",
+  "3ba0368ae0ae97d9": "Organiser lit les discussions actives durant ce nombre de jours lorsqu’il cherche des projets où les déplacer.",
+  "1a938befc7c57129": "Rétablir la période d’Organiser par défaut",
+  "3f2728c786be036e": "Jours couverts par Organiser",
   "0aed6e958d5fffcd": "Impossible d’enregistrer la règle de regroupement",
   "15acc9e2fc4d0919": ["Règle de regroupement de ", ["path"], " sur ", ["environment"]],
   "078a838cc1bfe7d2": ["Par défaut (", ["mode"], ")"],
@@ -19709,7 +19862,6 @@
   "3536e53c8aeccfaa": "Restaurer les paramètres par défaut ?",
   "921adb918d97c345": ["Seront réinitialisés : ", ["settings"], "."],
   "ca14743711c0ef6a": "Impossible de restaurer les paramètres du thème",
-  "6fe6f36c8f891637": "Jours d’inactivité avant la clôture automatique",
   "6274c9c302ffafc6": "Barre latérale",
   "d3fcfd3978110b84": "Réinitialiser le regroupement des projets à la valeur par défaut",
   "dc07aa37cbf0c321": "Regroupement des projets",
@@ -19811,6 +19963,7 @@
   "b15891e39aabdcdc": "Les fils de la barre latérale sans activité pendant cette durée sont clos automatiquement.",
   "f04a742044ab187f": "Réinitialiser la clôture automatique à la valeur par défaut",
   "35529621835469c0": "Toute nouvelle activité rouvre automatiquement un fil clos.",
+  "6fe6f36c8f891637": "Jours d’inactivité avant la clôture automatique",
   "a615ef88ebb1a9d0": "L’inactivité ne clôt pas les fils qui ont une pull request. La fusion et la fermeture le font toujours.",
   "2817cd8f9d90912d": "Génération de texte",
   "2853fd05d87932f7": "Pour les titres des fils et les autres textes générés. La gestion de versions a son propre paramètre. Les générateurs de texte des Fournisseurs apparaissent aussi ici.",
@@ -21800,6 +21953,8 @@
   "638e14382e89a758": "sous-agent discussion annexe fil associé clic panneau droit panneau latéral vue principale commande ctrl clic du milieu",
   "39fcbd8f02d8a996": "jev typesafe router routage discussion projet nouvelle discussion décision modèle envoyer message",
   "e5533cbf7fde47ae": "jev typesafe router routage discussion projet clé api secret jeton",
+  "8ab86b25594780b4": "Période d’Organiser",
+  "d8b864785ce171fc": "organiser discussions jours période combien de temps discussions en vrac projets jev propositions passage",
   "dc537c6650e2c7b3": "installé cli versions plus récentes disponibles codex claude cursor grok fx kiro opencode",
   "e53f6cbec5550e10": "reprendre en cours actif interrompu travail redémarrer redémarrage machine plantage mise à jour bureau automatiquement",
   "613eaeb9848690c9": "caffeinate veille empêcher rester éveillé alimentation portable capot inhiber",
@@ -22084,6 +22239,27 @@
   "fcea3d9d0430035d": "Nouveau",
   "fe87db6a1b2adc1f": "Projets",
   "9cf572db29757296": "Planifié",
+  "3a80ca3fd3e152fa": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " discussion pourrait devenir un projet"],
+        "other": [["count"], " discussions pourraient devenir un projet"]
+      }
+    ]
+  ],
+  "2dbce28baf5b8970": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " groupe de discussions pourrait devenir des projets"],
+        "other": [["count"], " groupes de discussions pourraient devenir des projets"]
+      }
+    ]
+  ],
+  "265d7c6d50686efc": "Organiser les discussions",
   "7737f15cc36390b8": ", a besoin de vous",
   "47b0ec14afc8d78e": ", en échec",
   "d65c42826207b5ea": ", terminé",

@@ -153,6 +153,15 @@ describe("searchSettings", () => {
     expect(available.map((item) => item.id).filter((id) => gatedIds.has(id))).toEqual([]);
   });
 
+  it("finds the Organize lookback setting next to chat routing", () => {
+    expect(searchSettings("organize looks back")[0]).toMatchObject({
+      id: "organize-lookback",
+      to: "/settings/chat",
+      scope: "environment",
+    });
+    expect(searchSettings("organize days").map((item) => item.id)).toContain("organize-lookback");
+  });
+
   it("finds keybinding commands by label, command id, and default key", () => {
     expect(searchSettings("toggle sidebar")[0]?.id).toBe("keybinding-sidebar.toggle");
     expect(searchSettings("sidebar.toggle")[0]?.id).toBe("keybinding-sidebar.toggle");

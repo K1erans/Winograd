@@ -13478,6 +13478,156 @@
     "."
   ],
   "f5d986fad54b4670": "Lägg till i PATH",
+  "42c5a8dc5a255fbf": "Namnlös chatt",
+  "b20aa43079ace353": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " chatt flyttades."],
+        "other": [["count"], " chattar flyttades."]
+      }
+    ]
+  ],
+  "c19754ef8b3d3f34": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " chatt lades tillbaka i Chattar."],
+        "other": [["count"], " chattar lades tillbaka i Chattar."]
+      }
+    ]
+  ],
+  "52915eb425dfe343": [["title"], ": ", ["reason"]],
+  "980e076b0bd7db94": "Inget överordnat projekt",
+  "ac9432760aec3a13": "Flyttad",
+  "516d93109d9925d4": "Kan inte flyttas nu",
+  "dbde18c6980afc12": ["Flytta ", ["title"], " in i…"],
+  "0b35e5e9c31b84be": [["label"], " (med ", ["title"], ")"],
+  "653c3748d0e9e047": "Lämna kvar i Chattar",
+  "a5b3f2bded960737": "Avvisa",
+  "9f1253add9482cd2": "Slutför accepterandet",
+  "b476957ad14ae9b1": "Acceptera",
+  "22908c2631d297ff": "Organisera avbröts medan de här chattarna flyttades.",
+  "73469105a37a4260": "Inte flyttad",
+  "a070d1e5901b64b2": "Tillbaka i Chattar",
+  "e831ee765d2a1b4d": "Släpp en chatt här för att lämna den kvar i Chattar.",
+  "f78789b721fa221f": "Organisera frågar Jev, och chattdirigeringen är avstängd. Slå på den för att organisera dina chattar.",
+  "6f7f9e4c59dd430c": "Organisera behöver en API-nyckel från TypeSafe. Lägg till en för att organisera dina chattar.",
+  "bc4ba90590cb82f0": "TypeSafe avvisade API-nyckeln. Kontrollera den och försök igen.",
+  "f2dbdbfc714a46fd": "Det gick inte att nå Jev. Försök igen senare.",
+  "f8e56b5754db9a4e": [
+    "Jev tittade på ",
+    ["checked"],
+    " av ",
+    [
+      "total",
+      "plural",
+      {
+        "one": [["total"], " chatt"],
+        "other": [["total"], " chattar"]
+      }
+    ],
+    " innan det stannade."
+  ],
+  "1ea175dcec6004ce": "Jev behöll de grupper det hade hittat innan det stannade.",
+  "1657646d72ba5b23": "Kör Organisera igen för att titta på resten.",
+  "98681635557f3c14": [
+    [
+      "leftOut",
+      "plural",
+      {
+        "one": ["Jev utelämnade ", ["leftOut"], " äldre chatt."],
+        "other": ["Jev utelämnade ", ["leftOut"], " äldre chattar."]
+      }
+    ],
+    " Det tittar på högst ",
+    ["cap"],
+    " chattar per genomgång."
+  ],
+  "b64f5bd4b5944112": "Det gick inte att läsa in Organisera från den här servern.",
+  "a949a580c966440e": "Kontrollera anslutningen och öppna sedan sidan igen.",
+  "a6bc628f9ea80d00": "Inget att granska just nu.",
+  "82b2f17c04fdbe3d": [
+    [
+      "days",
+      "plural",
+      {
+        "one": ["Det finns inga chattar i Chattar från den senaste dagen."],
+        "other": ["Det finns inga chattar i Chattar från de senaste ", ["days"], " dagarna."]
+      }
+    ]
+  ],
+  "5696e9a1e381566c": [
+    "Jev tittar på ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " chatt"],
+        "other": [["count"], " chattar"]
+      }
+    ],
+    " från ",
+    [
+      "days",
+      "plural",
+      {
+        "one": ["den senaste dagen"],
+        "other": ["de senaste ", ["days"], " dagarna"]
+      }
+    ],
+    ". Det ser deras titlar och första meddelanden."
+  ],
+  "254045366b922728": [
+    [
+      "leftOut",
+      "plural",
+      {
+        "one": [["leftOut"], " äldre chatt är utelämnad."],
+        "other": [["leftOut"], " äldre chattar är utelämnade."]
+      }
+    ]
+  ],
+  "8e72fce30535e8b8": "Starta",
+  "651f00a4fc78fdf3": [
+    "Tittade på ",
+    ["checked"],
+    " av ",
+    [
+      "total",
+      "plural",
+      {
+        "one": [["total"], " chatt"],
+        "other": [["total"], " chattar"]
+      }
+    ]
+  ],
+  "851b67fa646cfd66": "Inställningar för chattdirigering",
+  "f54270d7de4b9eca": "Jev föreslår att dina chattar flyttas till projekt de passar i och grupperar resten efter ämne. Inget flyttas förrän du accepterar.",
+  "df6d8d08a42b3362": "Organisera är inte tillgängligt här",
+  "265fc75c98320be6": "Den här servern stöder inte Organisera. Uppdatera den för att organisera dess chattar.",
+  "4ea8b74a5e9f7a08": "Ingen server ansluten",
+  "a12f83753a782c83": "Anslut till en server för att organisera dess chattar.",
+  "2ee94f11b4197731": "Organisera",
+  "e13121c85b52f04a": "Okänt projekt",
+  "b803ffc96db82e8c": "Om du vill flytta en chatt med tangentbordet använder du dess meny ”Flytta in i…”.",
+  "20bb038f71fec530": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " grupp att granska"],
+        "other": [["count"], " grupper att granska"]
+      }
+    ]
+  ],
+  "88a187c9423e36f9": "Klar",
+  "c162b81c86eb14de": "Köra Organisera igen?",
+  "3f04e0c68b98b095": "En ny genomgång ersätter de öppna förslagen och dina ändringar i dem. Grupper och chattar du avvisade lämnas utanför.",
+  "2b81a1785a811cc2": "Kör igen",
+  "04e9d7343f6bf3ff": "Acceptera alla",
   "7f5a37821edc1814": "Tillåten",
   "86a2917f997a6e61": "Tillåt",
   "7293917d0331ceb3": "Kunde inte kontrollera behörigheter. Vi försöker igen automatiskt.",
@@ -18382,6 +18532,9 @@
   "753bdd0a597d3a6c": "Dirigera chattar till projekt",
   "16a05555ef7cb170": "Används för att fråga Jev. Lagras på den här servern och visas aldrig igen.",
   "af6d587cdb815c94": "Lägg till en nyckel för att börja dirigera. Tills dess skickas nya chattar som vanliga chattar.",
+  "3ba0368ae0ae97d9": "Organisera läser chattar med aktivitet inom så här många dagar när det letar efter projekt de kan flyttas till.",
+  "1a938befc7c57129": "Återställ Organiseras tillbakablick till standard",
+  "3f2728c786be036e": "Dagar som Organisera blickar tillbaka",
   "0aed6e958d5fffcd": "Kunde inte spara grupperingsregeln",
   "15acc9e2fc4d0919": ["Grupperingsregel för ", ["path"], " på ", ["environment"]],
   "078a838cc1bfe7d2": ["Standard (", ["mode"], ")"],
@@ -19491,7 +19644,6 @@
   "3536e53c8aeccfaa": "Återställa standardinställningarna?",
   "921adb918d97c345": ["Följande återställs: ", ["settings"], "."],
   "ca14743711c0ef6a": "Kunde inte återställa temainställningarna",
-  "6fe6f36c8f891637": "Dagar av inaktivitet innan automatisk markering som klar",
   "6274c9c302ffafc6": "Sidofält",
   "d3fcfd3978110b84": "Återställ projektgruppering till standard",
   "dc07aa37cbf0c321": "Projektgruppering",
@@ -19593,6 +19745,7 @@
   "b15891e39aabdcdc": "Trådar i sidofältet utan aktivitet så här länge markeras automatiskt som klara.",
   "f04a742044ab187f": "Återställ markera som klar automatiskt till standard",
   "35529621835469c0": "All ny aktivitet markerar automatiskt en tråd som ej klar.",
+  "6fe6f36c8f891637": "Dagar av inaktivitet innan automatisk markering som klar",
   "a615ef88ebb1a9d0": "Inaktivitet markerar inte trådar med en pull request som klara. Merge och stängning gör det fortfarande.",
   "2817cd8f9d90912d": "Textgenerering",
   "2853fd05d87932f7": "För trådtitlar och annan genererad text. Versionshantering har en egen inställning. Textgeneratorer från Leverantörer visas också här.",
@@ -21558,6 +21711,8 @@
   "638e14382e89a758": "subagent sidochatt länkad tråd klick högerpanel sidopanel huvudvy kommando ctrl mittenklick",
   "39fcbd8f02d8a996": "jev typesafe dirigera chatt projekt ny chatt beslut modell skicka meddelande",
   "e5533cbf7fde47ae": "jev typesafe dirigera chatt projekt api nyckel hemlighet token",
+  "8ab86b25594780b4": "Organisera blickar tillbaka",
+  "d8b864785ce171fc": "organisera chattar dagar tillbakablick hur långt tillbaka lösa chattar projekt jev förslag genomgång",
   "dc537c6650e2c7b3": "installerade cli versioner nyare tillgänglig codex claude cursor grok fx kiro opencode",
   "e53f6cbec5550e10": "återuppta pågående aktiv avbrutet arbete omstart starta om dator krasch skrivbord uppdatering automatiskt",
   "613eaeb9848690c9": "caffeinate viloläge förhindra håll vaken ström laptop lock förhindra",
@@ -21839,6 +21994,27 @@
   "fcea3d9d0430035d": "Ny",
   "fe87db6a1b2adc1f": "Projekt",
   "9cf572db29757296": "Schemalagt",
+  "3a80ca3fd3e152fa": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " chatt kan bli ett projekt"],
+        "other": [["count"], " chattar kan bli ett projekt"]
+      }
+    ]
+  ],
+  "2dbce28baf5b8970": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " grupp med chattar kan bli projekt"],
+        "other": [["count"], " grupper med chattar kan bli projekt"]
+      }
+    ]
+  ],
+  "265d7c6d50686efc": "Organisera chattar",
   "7737f15cc36390b8": ", behöver dig",
   "47b0ec14afc8d78e": ", misslyckades",
   "d65c42826207b5ea": ", klar",
