@@ -22,7 +22,7 @@ When Jev doesn't run or can't answer, the message is sent as a chat. A toast tit
 
 When Jev ran and found no matching project, the chat shows a **No project matched** card.
 
-- **Create project** asks for a name, prefilled with the chat's title. Choose **Create** to turn the chat's folder into a project and move the chat into it. Choose **Cancel** to go back. If the chat is still running a turn, the button is unavailable until the turn finishes.
+- **Create project** asks for a name, prefilled with the chat's title, and a **Parent project**. The parent is **Top level** unless you pick a project to put the new one inside. Choose **Create** to turn the chat's folder into a project and move the chat into it. Choose **Cancel** to go back. If the chat is still running a turn, the button is unavailable until the turn finishes.
 - **Keep as chat** hides the card for that chat on this device. Another device can show the card again.
 
 The card also goes away when the chat leaves **Chats**.
@@ -64,9 +64,9 @@ It's asked once for each project. You can type a follow-up while a thread waits;
 When Jev routes the first message of a New draft, the server sends TypeSafe:
 
 - Your message, up to its first 4,000 characters.
-- For each project: its name, folder, recent thread titles, and the start of its README.
+- For each project: its name, folder, recent thread titles, and the start of its README. A [sub-project](./project-settings.md#nest-projects) also sends its path, such as "College / CO510", so Jev can tell it from a project with the same name.
 
-Nothing else leaves the server for routing. Your code and attachments are not sent. Only your 24 most recently active projects are considered, so a project you haven't used in a while won't be picked.
+Nothing else leaves the server for routing. Your code and attachments are not sent. Only your 24 most recently active projects are considered, so a project you haven't used in a while won't be picked. A project counts as active when a thread in it or in one of its sub-projects was.
 
 ## Limitations
 

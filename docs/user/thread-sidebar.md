@@ -58,7 +58,7 @@ By default the sidebar groups active threads by topic. To list them under their 
 
 A topic holds whatever the **Show** filter lets in. With **Show → Everything**, one topic can hold both chats and project threads. With **Chats** or **Projects**, it holds only that kind, and a topic with one remaining thread shows as a plain row.
 
-**Group by Project.** Active threads are listed under their project, newest first. Chats are listed together under a **Chats** heading. Projects stay open. To hide one, deselect it in the **Projects** picker at the top of the sidebar. Threads on a Git branch nest under that branch's line, which you can fold.
+**Group by Project.** Active threads are listed under their project, newest first. Chats are listed together under a **Chats** heading. Projects stay open, except a project that has [sub-projects](./project-settings.md#nest-projects). Its header folds the sub-projects and their threads away, and folded projects are remembered on this device. To hide a project, deselect it in the **Projects** picker at the top of the sidebar. Threads on a Git branch nest under that branch's line, which you can fold.
 
 In both groupings, Pinned threads stay above the list, and Working, Snoozed, and Settled sections sit below it. Drag-reordering is off here (dragging a thread onto the composer still works).
 

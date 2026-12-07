@@ -8,12 +8,28 @@ Where a conversation with an agent starts, and how T3 Code decides. This context
 A folder the user adds on an environment, with its own threads and settings.
 _Avoid_: Workspace, repo
 
+**Sub-project**:
+A **Project** that sits inside another **Project**, to any depth. It keeps its own threads, folder, instructions and context.
+_Avoid_: Child project, subfolder, folder, group
+
+**Parent**:
+A **Project** that has **Sub-projects**. It is still a full project, with its own threads, folder, instructions and context. Its instructions and context apply to everything inside it.
+_Avoid_: Folder, container, group
+
+**Path**:
+The titles of a **Project**'s **Parents** from the top down, then its own title, joined with " / ", as in "College / CO510". It tells apart projects that share a title.
+_Avoid_: Breadcrumb, full name, location
+
+**Top-level project**:
+A **Project** with no **Parent**.
+_Avoid_: Root project, orphan project
+
 **Chat**:
 A thread outside every user **Project**. It lives in **Chats**, in a folder of its own, and has no coding controls.
 _Avoid_: No-project thread, scratch thread, loose thread
 
 **Chats**:
-The **System project** that holds every **Chat**. It appears in the sidebar, the composer chip, and the command palette under this name.
+The **System project** that holds every **Chat**. It appears in the sidebar, the composer chip, and the command palette under this name. **Chats** is never a **Parent** or a **Sub-project**.
 _Avoid_: No project, Scratch, Unassigned
 
 **System project**:

@@ -15,9 +15,44 @@ Use the **"Applying settings for …"** selector at the top of Settings (web/des
 
 ## Pin and archive projects
 
-- **Pin**: Pinned projects sort first in project pickers, the command palette, the sidebar filter, and mobile (`mod+shift+p` on a highlighted row, or **Settings → Projects**).
+- **Pin**: Pinned projects sort first in project pickers, the command palette, the sidebar filter, and mobile (`mod+shift+p` on a highlighted row, or **Settings → Projects**). A pinned sub-project shows in **Pinned** on its own, with its path, and not under its parent.
 - **Archive**: Archive finished projects in **Settings → Projects** (mobile: **Settings → Projects → Organize**). Archived projects leave pickers while keeping their threads, settings, and files; unarchive anytime from Settings.
 - Pinning or archiving a project that exists on multiple machines requires all of those machines to be connected.
+
+## Nest projects
+
+A project can sit inside another project, to any depth. "College" can hold "CO510" and "CO520", and "CO510" can hold "Assignment 2". A project with sub-projects is still a full project: you can start threads in it. The sidebar shows nested projects as a tree. Click a parent's header to fold or unfold it, and T3 Code remembers that on this device. Nesting needs an up-to-date server.
+
+To nest a project, use any of these:
+
+- **Drag** a project in the sidebar onto another project.
+- Choose **Move into…** from a project's menu and pick the project to move it into.
+- Choose **New sub-project** from a parent's menu, name it, and T3 Code creates it inside.
+
+To lift a sub-project out, drag it onto **Move to top level** at the top of the project list, or choose **Move out of** the parent from its menu. T3 Code refuses a move into the project itself, into one of its own sub-projects, or into an archived project. [Chats](./thread-sidebar.md#start-a-chat) can't be nested, and nothing can be nested inside it.
+
+Pickers and the composer chip show a nested project with its path, such as "College / CO510".
+
+### A parent's page
+
+A parent's page has a **Sub-projects** section with a card for each sub-project, and a **New sub-project** button. A sub-project's page shows its path above the title, and each project in the path links to its own page.
+
+The thread list on a parent's page includes its sub-projects' threads, each tagged with its sub-project's path. Turn off **Include sub-projects** to list only the parent's own threads. The switch is remembered on this device.
+
+### What a parent passes down
+
+- **Instructions**: Instructions set on a parent apply to every project inside it. A sub-project's own instructions are added on top and win where they disagree.
+- **Context**: A thread can read the context of its own project and of every project above it. Context added to a sub-project stays in that sub-project and the projects inside it. A parent's threads can't read it.
+
+### Archive and delete
+
+- **Archive**: Archiving a parent archives everything inside it. Unarchiving the parent brings back only what that archive took. Sub-projects you archived earlier stay archived.
+- **Unarchive a sub-project**: If its parent is archived, T3 Code asks you to unarchive the parent first, or move the sub-project out.
+- **Delete**: You can't delete a project that has sub-projects, archived ones included. Move or delete the sub-projects first.
+
+### Folders on disk
+
+Nesting never moves a folder. A project you nest keeps its folder, so open editors, worktrees, and remotes keep working, and the sidebar tree can differ from the folder tree on disk. A project you create with **New sub-project** gets a new folder inside its parent's folder. If the parent is a Git repository, T3 Code adds that folder to the repository's local exclude list, so the parent's status stays clean. It does not change any committed ignore file.
 
 ## Ask before New starts a coding task
 
