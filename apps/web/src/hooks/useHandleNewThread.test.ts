@@ -202,6 +202,7 @@ vi.mock("../rpc/atomRegistry", () => ({
 
 vi.mock("../components/chat/chatViewSend", () => ({
   draftProjectChoiceAtom: (routeKey: string) => `choice:${routeKey}`,
+  draftSendOnOpenAtom: (draftId: string) => `send:${draftId}`,
 }));
 
 vi.mock("@effect/atom-react", () => ({
@@ -420,14 +421,14 @@ describe("useNewThreadHandler", () => {
     expect(testState.projectChoices.get(`choice:environment-ssh:${id}`)).toEqual({ kind: "chat" });
   });
 
-  it("seeds the prompt into the empty draft that is already open", async () => {
+  it("seeds the prompt into the empty draft that is already open, and asks it to send", async () => {
     testState.reset(null);
     testState.openEmptyDraft("draft-open");
 
     // SAFETY: contracts is mocked here, so refs keep plain string ids; the handler only reads them.
     const opened = await useNewThreadHandler()(
       { environmentId: "environment-ssh", projectId: "project-remote" } as never,
-      { prompt: "Read the playbook. " },
+      { prompt: "Read the playbook. ", sendPrompt: true },
     );
 
     expect(opened?.draftId).toBe("draft-open");
@@ -435,6 +436,7 @@ describe("useNewThreadHandler", () => {
       "draft-open",
       "Read the playbook. ",
     );
+    expect(testState.projectChoices.get("send:draft-open")).toBe("Read the playbook. ");
   });
 });
 

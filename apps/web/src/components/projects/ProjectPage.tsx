@@ -119,7 +119,7 @@ function ProjectPageContent(props: {
   const startThread = () =>
     void handleNewThread(
       scopeProjectRef(environmentId, projectId),
-      prompt.trim() ? { prompt } : undefined,
+      prompt.trim() ? { prompt, sendPrompt: true } : undefined,
     );
 
   return (

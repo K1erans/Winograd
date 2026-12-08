@@ -46,7 +46,7 @@ import {
   threadHasStarted,
 } from "../lib/chatThreadActions";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import { draftProjectChoiceAtom } from "../components/chat/chatViewSend";
+import { draftProjectChoiceAtom, draftSendOnOpenAtom } from "../components/chat/chatViewSend";
 import { trackPendingWorkspaceDefault } from "../lib/draftWorkspaceDefaults";
 import { peekT3ProjectFile, readT3ProjectFile } from "../lib/t3ProjectFileDefaults";
 import { appAtomRegistry } from "../rpc/atomRegistry";
@@ -144,6 +144,8 @@ export function createNewThreadHandler(router: AnyRouter) {
       replace?: boolean;
       /** Composer text for the draft, set before it shows. A draft with user text keeps it. */
       prompt?: string;
+      /** Sends `prompt` once the draft opens; skipped when the draft kept its own text. */
+      sendPrompt?: boolean;
     },
   ): Promise<{ draftId: DraftId; threadId: ThreadId } | null> => {
     const projects = readProjects();
@@ -172,6 +174,8 @@ export function createNewThreadHandler(router: AnyRouter) {
 
       if (composerDraftHasUserContent(getComposerDraft(draftId))) return;
       setPrompt(draftId, options.prompt);
+
+      if (options.sendPrompt) appAtomRegistry.set(draftSendOnOpenAtom(draftId), options.prompt);
     };
 
     // An opened or reused draft never keeps an earlier New's Auto; New writes its choice afterwards.

@@ -457,6 +457,7 @@ import { useLocalDispatchState } from "./chat/useLocalDispatchState";
 import {
   draftFanoutSelectionsAtom,
   draftSendInFlightAtom,
+  draftSendOnOpenAtom,
   draftSendState,
 } from "./chat/chatViewSend";
 import {
@@ -999,6 +1000,7 @@ export default function ChatView(props: ChatViewProps) {
   const fanoutSelectionsAtom = draftFanoutSelectionsAtom(routeThreadKey);
   const { sendInFlight: sendInFlightRef } = draftSendState(routeThreadKey);
   const sendInFlight = useAtomValue(draftSendInFlightAtom(routeThreadKey));
+  const sendOnOpenRequested = useAtomValue(draftSendOnOpenAtom(draftId)) !== null;
   const multipleModelSelections = useAtomValue(fanoutSelectionsAtom);
 
   const setMultipleModelSelections = (
@@ -4155,6 +4157,32 @@ export default function ChatView(props: ChatViewProps) {
     setDraftThreadContext,
     workLocallyResendReady,
   ]);
+
+  // Not gated on a connection: a send to an unreachable machine shows why and keeps the text.
+  const sendOnOpenReady =
+    sendOnOpenRequested &&
+    isLocalDraftThread &&
+    !isSendBusy &&
+    !sendInFlight &&
+    !isRevertingCheckpoint &&
+    !threadDetailLoading &&
+    clientSettingsHydrated &&
+    !needsLoadBalancing &&
+    !isEnvironmentChanging &&
+    !feedbackUploading;
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- sends the project page's prompt once, when this draft's composer can first send
+  useEffect(() => {
+    if (!sendOnOpenReady) return;
+    // Re-read: StrictMode re-runs this with the same render values after the first send.
+    const requested = appAtomRegistry.get(draftSendOnOpenAtom(draftId));
+
+    if (requested === null) return;
+    appAtomRegistry.set(draftSendOnOpenAtom(draftId), null);
+
+    // Text edited while the draft waited to send is the user's to send.
+    if (requested === promptRef.current) void onComposerSendStable();
+  }, [draftId, onComposerSendStable, sendOnOpenReady]);
 
   const shownThreadSyncPhase = activeEnvironmentUnavailable ? null : delayedThreadSyncPhase;
   const hasThreadNow = attentionNow !== null || workNow !== null || goalNow !== null;

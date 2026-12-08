@@ -78,6 +78,12 @@ export const draftSendInFlightAtom = Atom.family((_routeKey: string) =>
   Atom.make(false).pipe(Atom.keepAlive),
 );
 
+// The project page's Enter: the prompt to send once its draft can send. Memory only and
+// cleared when taken, so reopening or reloading the draft never sends it again.
+export const draftSendOnOpenAtom = Atom.family((_draftId: DraftId | null) =>
+  Atom.make<string | null>(null).pipe(Atom.keepAlive),
+);
+
 const draftSendStateByRouteKey = new Map<
   string,
   {
