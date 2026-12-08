@@ -43,12 +43,16 @@ export function ProjectsPage() {
 
   const stats = projectTreeStats(projects, threads);
 
+  const searching = query.trim() !== "";
+
+  // Sub-projects live on their parent's page; a search still reaches them.
   const cards = visibleProjectCards(projects, {
     query,
     sort,
     activity: stats.activity,
     isHidden: (project) =>
-      isScratchProject(project, scratchWorkspaceRootFor(project.environmentId)),
+      isScratchProject(project, scratchWorkspaceRootFor(project.environmentId)) ||
+      (!searching && stats.pathLabels.has(projectCountKey(project))),
   });
 
   // The same project can be open on several machines; the machine name tells those cards apart.

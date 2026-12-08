@@ -35,7 +35,7 @@ Pickers and the composer chip show a nested project with its path, such as "Coll
 
 ### A parent's page
 
-A parent's page has a **Sub-projects** section with a card for each sub-project, and a **New sub-project** button. A sub-project's page shows its path above the title, and each project in the path links to its own page.
+A parent's page has a **Sub-projects** section with a card for each sub-project, and a **New sub-project** button. The **Projects** page lists only top-level projects, but searching it finds sub-projects too. A sub-project's page shows its path above the title, and each project in the path links to its own page.
 
 The thread list on a parent's page includes its sub-projects' threads, each tagged with its sub-project's path. Turn off **Include sub-projects** to list only the parent's own threads. The switch is remembered on this device.
 
