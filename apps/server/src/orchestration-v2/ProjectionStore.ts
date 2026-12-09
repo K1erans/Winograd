@@ -95,7 +95,8 @@ import { createOrchestrationV2TurnItemVisibility } from "@t3tools/shared/orchest
 import {
   deriveBlockedOnThreadWait,
   derivePendingBackgroundWork,
-  deriveRunningSubagentCount,
+  deriveRunningSubagents,
+  type RunningSubagents,
 } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -2205,7 +2206,7 @@ export function threadShellFromProjection(
     pullRequests: projection.thread.pullRequests,
   });
 
-  const runningSubagentCount = deriveRunningSubagentCount({
+  const runningSubagents = deriveRunningSubagents({
     latestRun,
     providerThreads: projection.providerThreads,
     turnItems: projection.turnItems,
@@ -2266,9 +2267,9 @@ export function threadShellFromProjection(
     ),
     ...changedFilesField(projectionHasChangedFiles(projection)),
     pendingBackgroundTasks: [...pendingBackgroundTasks],
-    ...runningSubagentCountField(
-      runningSubagentCount,
-      runningSubagentCount > 0 || pendingBackgroundTasks.some((task) => task.kind === "subagent"),
+    ...runningSubagentFields(
+      runningSubagents,
+      runningSubagents.count > 0 || pendingBackgroundTasks.some((task) => task.kind === "subagent"),
     ),
     providerInstanceHistory: providerInstanceHistoryForShell({
       threadId: projection.thread.id,
@@ -2403,7 +2404,7 @@ type ShellThreadState = {
   readonly hasActionableProposedPlan: boolean;
   readonly hasChangedFiles: boolean;
   readonly pendingBackgroundTasks: OrchestrationV2ThreadShell["pendingBackgroundTasks"];
-  readonly runningSubagentCount: number;
+  readonly runningSubagents: RunningSubagents;
   readonly providerInstanceHistory: OrchestrationV2ThreadShell["providerInstanceHistory"];
   readonly goal: OrchestrationV2ThreadShell["goal"];
   readonly itemCount: number;
@@ -2540,11 +2541,13 @@ function changedFilesField(
   return hasChangedFiles ? { hasChangedFiles: true } : {};
 }
 
-function runningSubagentCountField(
-  runningSubagentCount: number,
+function runningSubagentFields(
+  running: RunningSubagents,
   present: boolean,
-): Pick<OrchestrationV2ThreadShell, "runningSubagentCount"> {
-  return present ? { runningSubagentCount } : {};
+): Pick<OrchestrationV2ThreadShell, "runningSubagentCount" | "runningSubagentThreadIds"> {
+  return present
+    ? { runningSubagentCount: running.count, runningSubagentThreadIds: [...running.childThreadIds] }
+    : {};
 }
 
 // Mirrors has_changed_files in selectShellThreadRows.
@@ -2616,9 +2619,9 @@ function shellFromState(input: {
     hasActionableProposedPlan: input.state.hasActionableProposedPlan,
     ...changedFilesField(input.state.hasChangedFiles),
     pendingBackgroundTasks: input.state.pendingBackgroundTasks,
-    ...runningSubagentCountField(
-      input.state.runningSubagentCount,
-      input.state.runningSubagentCount > 0 ||
+    ...runningSubagentFields(
+      input.state.runningSubagents,
+      input.state.runningSubagents.count > 0 ||
         (input.state.pendingBackgroundTasks?.some((task) => task.kind === "subagent") ?? false),
     ),
     providerInstanceHistory: input.state.providerInstanceHistory,
@@ -10829,7 +10832,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           }),
         ];
 
-        const runningSubagentCount = deriveRunningSubagentCount({
+        const runningSubagents = deriveRunningSubagents({
           latestRun: latestRunForBackground,
           providerThreads,
           turnItems: pendingTurnItems.filter((item) => item.owedDelivery !== true),
@@ -10877,7 +10880,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           hasActionableProposedPlan: row.has_actionable_proposed_plan === 1,
           hasChangedFiles: row.has_changed_files === 1,
           pendingBackgroundTasks,
-          runningSubagentCount,
+          runningSubagents,
           providerInstanceHistory: providerInstanceHistoryForShell({
             threadId: thread.id,
             providerThreads: providerThreadsByThreadId.get(thread.id) ?? [],

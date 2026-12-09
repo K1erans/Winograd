@@ -19,6 +19,12 @@ import { sameData } from "./sameData.ts";
 import type { EnvironmentThreadShell, PendingSubagentRequest } from "./models.ts";
 import { delegatedChildIsWorking, presentThreadShell, threadRuntimeIsActive } from "./models.ts";
 import { hiddenThreadKeys, NO_HIDDEN_THREADS } from "./threadTagFilter.ts";
+import {
+  buildSubagentTree,
+  EMPTY_SUBAGENT_TREE,
+  isChildRunLive,
+  type SubagentTree,
+} from "./subagentTree.ts";
 import { type EnvironmentCatalogState, enabledEnvironmentIds } from "./connections.ts";
 import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
 import {
@@ -46,18 +52,6 @@ const EMPTY_THREAD_REFS_BY_PROJECT: ReadonlyMap<
   ProjectId,
   ReadonlyArray<ScopedThreadRef>
 > = new Map();
-
-// An async question outlives the subagent's run, but once that run ends the
-// parent is no longer waiting on the answer, so it stops counting as input.
-// The activity run stays set when a follow-up is queued behind a blocked run;
-// older servers omit it, so fall back to the latest run's status.
-const isChildRunLive = (thread: Pick<OrchestrationV2ThreadShell, "activityRunStatus" | "status">) =>
-  thread.activityRunStatus !== undefined
-    ? thread.activityRunStatus !== null
-    : thread.status === "preparing" ||
-      thread.status === "starting" ||
-      thread.status === "running" ||
-      thread.status === "waiting";
 
 /**
  * Whether a thread shows under its parent rather than in thread lists: a
@@ -371,6 +365,23 @@ function sameQuietThreadShell(
       after,
     )
   );
+}
+
+// Everything a sidebar reader sees, so streaming ticks keep the same tree.
+function subagentTreeSignature(tree: SubagentTree): string {
+  const parts: string[] = [];
+
+  for (const [parent, children] of tree.childrenByParent) {
+    parts.push(parent);
+
+    for (const child of children) parts.push(child.key, child.activity, child.lastActivityAt);
+  }
+
+  for (const [ancestor, tokens] of tree.activeTokensByParent) parts.push(ancestor, ...tokens);
+
+  for (const [thread, anchor] of tree.anchorByThread) parts.push(thread, anchor);
+
+  return parts.join("\u0001");
 }
 
 export function createEnvironmentThreadShellAtoms(input: {
@@ -1075,6 +1086,43 @@ export function createEnvironmentThreadShellAtoms(input: {
     return next;
   }).pipe(Atom.withLabel("environment-delegated-under-parent"));
 
+  let previousSubagentTree: SubagentTree = EMPTY_SUBAGENT_TREE;
+  let previousSubagentTreeSignature = "";
+
+  const subagentTreeAtom = Atom.make((get) => {
+    const delegated = get(delegatedUnderParentAtom);
+
+    const threads: Array<{
+      readonly environmentId: EnvironmentId;
+      readonly thread: OrchestrationV2ThreadShell;
+      readonly stale: boolean;
+    }> = [];
+
+    for (const environmentId of enabledEnvironmentIds(get(input.catalogValueAtom))) {
+      const connected = get(input.connectionPhaseAtom(environmentId)) === "connected";
+
+      for (const thread of get(environmentThreadsAtom(environmentId))) {
+        // Like remoteWorkAtom: a task another environment runs is live only while it is connected.
+        const stale =
+          !connected &&
+          thread.delegatedFrom !== undefined &&
+          thread.delegatedFrom.environmentId !== environmentId;
+
+        threads.push({ environmentId, thread, stale });
+      }
+    }
+
+    const next = buildSubagentTree(threads, delegated);
+    const signature = subagentTreeSignature(next);
+
+    if (signature === previousSubagentTreeSignature) return previousSubagentTree;
+
+    previousSubagentTree = next;
+    previousSubagentTreeSignature = signature;
+
+    return next;
+  }).pipe(Atom.withLabel("environment-subagent-tree"));
+
   // Lists that arrange threads read navigationThreadShellsAtom; search paths read
   // liveNavigationThreadShellsAtom so open recency stays current while searching.
   let previousLiveNavigationShells: ReadonlyArray<EnvironmentThreadShell> = [];
@@ -1165,6 +1213,7 @@ export function createEnvironmentThreadShellAtoms(input: {
     liveNavigationThreadShellsAtom,
     navigationThreadShellsAtom,
     delegatedUnderParentAtom,
+    subagentTreeAtom,
     pendingSubagentRequestsAtom,
     threadShellsForProjectRefsAtom: (refs: ReadonlyArray<ScopedProjectRef>) =>
       threadShellsForProjectRefsAtomFamily(projectRefCollectionKey(refs)),

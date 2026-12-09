@@ -30,6 +30,7 @@ import type {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
+import type { SubagentTree } from "@t3tools/client-runtime/state/subagent-tree";
 import type { ThreadCheckpointSummary } from "@t3tools/client-runtime/state/thread-checkpoints";
 import { Atom } from "effect/reactivity";
 import { appAtomRegistry } from "../rpc/atomRegistry";
@@ -159,6 +160,11 @@ export function useAllEnvironmentProjectSnapshotsReady(): boolean {
 /** Tasks linked environments run for a listed thread, by thread key; lists show them under it. */
 export function useDelegatedUnderParent(): ReadonlySet<string> {
   return useAtomValue(environmentThreadShells.delegatedUnderParentAtom);
+}
+
+/** Subagents nested under their parent thread, by parent key. */
+export function useSubagentTree(): SubagentTree {
+  return useAtomValue(environmentThreadShells.subagentTreeAtom);
 }
 
 export function useThreadShellsForProjectRefs(

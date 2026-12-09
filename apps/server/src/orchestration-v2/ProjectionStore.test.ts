@@ -2008,7 +2008,10 @@ it.effect(
       yield* emitSubagentItem("b", "pending", ThreadId.make("thread:running-subagent-count:b"));
       yield* emitSubagentItem("idle", "idle", ThreadId.make("thread:running-subagent-count:idle"));
 
-      const assertCount = Effect.fnUntraced(function* (expected: number | undefined) {
+      const assertCount = Effect.fnUntraced(function* (
+        expected: number | undefined,
+        childIds?: ReadonlyArray<string>,
+      ) {
         const fromGet = yield* store.getThreadShell(threadId);
 
         const fromSnapshot = (yield* store.getShellSnapshot()).threads.find(
@@ -2023,12 +2026,16 @@ it.effect(
           assert.equal(shell?.status, "running");
           assert.deepEqual(shell?.pendingBackgroundTasks, []);
           assert.equal(shell?.runningSubagentCount, expected);
+          assert.deepEqual(
+            shell?.runningSubagentThreadIds?.toSorted(),
+            childIds?.map((id) => ThreadId.make(`thread:running-subagent-count:${id}`)),
+          );
         }
       });
 
-      yield* assertCount(2);
+      yield* assertCount(2, ["a", "b"]);
       yield* emitSubagentItem("a", "completed", ThreadId.make("thread:running-subagent-count:a"));
-      yield* assertCount(1);
+      yield* assertCount(1, ["b"]);
       yield* emitSubagentItem("b", "completed", ThreadId.make("thread:running-subagent-count:b"));
       yield* assertCount(undefined);
     }).pipe(Effect.provide(layerTest)),
