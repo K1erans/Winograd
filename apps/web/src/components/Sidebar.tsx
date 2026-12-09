@@ -206,7 +206,11 @@ import { appAtomRegistry } from "../rpc/atomRegistry";
 import { canShareWithGuestAtom } from "./chat/guestShareAvailability";
 import { openGuestShareDialog } from "./chat/guestShareDialogState";
 import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
-import { openThreadWorkspaceDialog, readCanMoveThreadWorkspace } from "../state/threadWorkspace";
+import {
+  openThreadWorkspaceDialog,
+  openTurnIntoProjectDialog,
+  readCanMoveThreadWorkspace,
+} from "../state/threadWorkspace";
 import { openThreadHandoffDialog, readCanMoveThreads } from "../state/threadHandoff";
 import {
   buildThreadRouteParams,
@@ -1334,7 +1338,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     unpinThread,
     confirmAndUnpinThread,
     setThreadAutoSettle,
-    turnThreadIntoProject,
     reorderPinnedThread,
     reorderActiveThread,
     markThreadUnread,
@@ -3906,28 +3909,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             attemptUnpin(threadRef);
 
             return;
-          case "turn-into-project": {
-            const result = await turnThreadIntoProject(threadRef);
-
-            if (Predicate.isTagged(result, "Success")) {
-              toastManager.add({
-                type: "success",
-                title: gt`Project created`,
-                description: thread.title,
-              });
-            } else if (!isAtomCommandInterrupted(result)) {
-              const error = squashAtomCommandFailure(result);
-              toastManager.add(
-                stackedThreadToast({
-                  type: "error",
-                  title: gt`Could not turn thread into a project`,
-                  description: thrownErrorMessage(error, m) ?? gt`An error occurred.`,
-                }),
-              );
-            }
+          case "turn-into-project":
+            openTurnIntoProjectDialog(threadRef);
 
             return;
-          }
 
           case "auto-settle:enabled":
           case "auto-settle:disabled": {

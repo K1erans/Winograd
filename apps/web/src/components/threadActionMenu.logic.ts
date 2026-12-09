@@ -302,7 +302,7 @@ export function buildThreadActionMenuItems(
       ? [
           {
             id: "turn-into-project" as const,
-            label: resolve(msg("Turn into project")),
+            label: resolve(msg("Turn into project…")),
             icon: "folder-plus",
             disabled: state.isRunning,
           },

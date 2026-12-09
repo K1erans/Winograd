@@ -33,7 +33,11 @@ import { copyThreadReference } from "../lib/copyThreadReference";
 import { m } from "../i18n/messages";
 import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
-import { openThreadWorkspaceDialog, readCanMoveThreadWorkspace } from "../state/threadWorkspace";
+import {
+  openThreadWorkspaceDialog,
+  openTurnIntoProjectDialog,
+  readCanMoveThreadWorkspace,
+} from "../state/threadWorkspace";
 import { openThreadHandoffDialog, readCanMoveThreads } from "../state/threadHandoff";
 import { threadEnvironment } from "../state/threads";
 import { threadTriagePermitted, useOrchestrationCommand } from "../state/use-orchestration-command";
@@ -101,7 +105,6 @@ export function useThreadActionMenu(input: {
     archiveThread,
     deleteThread,
     markThreadUnread,
-    turnThreadIntoProject,
   } = useThreadActions();
 
   const regenerateThreadTitle = useOrchestrationCommand(threadEnvironment.regenerateTitle, {
@@ -348,25 +351,10 @@ export function useThreadActionMenu(input: {
           openGuestShareDialog(threadRef);
 
           return;
-        case "turn-into-project": {
-          const result = await turnThreadIntoProject(threadRef);
-
-          if (Predicate.isTagged(result, "Success")) {
-            toastManager.add({
-              type: "success",
-              title: m(msg("Project created")),
-              description: thread.title,
-            });
-          } else if (!isAtomCommandInterrupted(result)) {
-            failureToast(
-              m(msg("Could not turn thread into a project")),
-              squashAtomCommandFailure(result),
-            );
-          }
+        case "turn-into-project":
+          openTurnIntoProjectDialog(threadRef);
 
           return;
-        }
-
         case "copy-path": {
           const workspacePath = thread.worktreePath ?? projectCwd;
 

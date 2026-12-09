@@ -80,3 +80,18 @@ export function closeThreadWorkspaceDialog(request: ThreadWorkspaceDialogRequest
 export function readCanMoveThreadWorkspace(environmentId: EnvironmentId) {
   return appAtomRegistry.get(canMoveThreadWorkspaceAtom(environmentId));
 }
+
+export const turnIntoProjectDialogAtom = Atom.make<ScopedThreadRef | null>(null).pipe(
+  Atom.keepAlive,
+);
+
+export function openTurnIntoProjectDialog(thread: ScopedThreadRef) {
+  appAtomRegistry.set(turnIntoProjectDialogAtom, thread);
+}
+
+/** Closes the dialog only while it still shows `thread`, so a late result spares a newer one. */
+export function closeTurnIntoProjectDialog(thread: ScopedThreadRef) {
+  if (appAtomRegistry.get(turnIntoProjectDialogAtom) === thread) {
+    appAtomRegistry.set(turnIntoProjectDialogAtom, null);
+  }
+}

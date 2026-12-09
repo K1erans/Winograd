@@ -5,22 +5,16 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import type { ProjectId, ScopedThreadRef } from "@t3tools/contracts";
-import { buildProjectTree } from "@t3tools/shared/projectTree";
 import { Predicate } from "effect";
 import { useGT, useMessages } from "gt-react";
 import { memo, useId, useState } from "react";
 
-import { useProjectNestingSupported } from "../../projectNesting";
-import { useProjects } from "../../state/entities";
 import { projectEnvironment } from "../../state/projects";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useUiStateStore } from "../../uiStateStore";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
-import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
-import { isRoutableProject } from "./useProjectRouteSend";
-
-const TOP_LEVEL = "top-level";
+import { ParentProjectSelect } from "./ParentProjectSelect";
 
 /** Offers to turn a chat into a project after Jev found no project for its first message. */
 export const NoMatchProjectCard = memo(function NoMatchProjectCard(props: {
@@ -46,21 +40,6 @@ export const NoMatchProjectCard = memo(function NoMatchProjectCard(props: {
   const [parentId, setParentId] = useState<ProjectId | null>(null);
 
   const environmentId = props.threadRef.environmentId;
-  const nestingSupported = useProjectNestingSupported(environmentId);
-
-  const environmentProjects = useProjects().filter(
-    (project) => project.environmentId === environmentId,
-  );
-
-  // The tree sees every project, so a parent that cannot be picked still names its children's path.
-  const tree = buildProjectTree(environmentProjects);
-
-  const parents = environmentProjects
-    .filter((project) => isRoutableProject(project, environmentId))
-    .map((project) => ({ id: project.id, label: tree.pathLabel(project.id) }))
-    .toSorted((left, right) => left.label.localeCompare(right.label));
-
-  const parent = parents.find((candidate) => candidate.id === parentId);
 
   const trimmedName = name?.trim() ?? "";
   const canCreate = trimmedName !== "" && !props.busy && !creating;
@@ -75,7 +54,7 @@ export const NoMatchProjectCard = memo(function NoMatchProjectCard(props: {
 
     const result = await createFromThread({
       environmentId,
-      input: parent ? { ...input, parentProjectId: parent.id } : input,
+      input: parentId === null ? input : { ...input, parentProjectId: parentId },
     });
 
     // On success the thread leaves Chats and ChatView drops this card.
@@ -159,34 +138,12 @@ export const NoMatchProjectCard = memo(function NoMatchProjectCard(props: {
                 </Button>
               </div>
             </div>
-            {nestingSupported && parents.length > 0 ? (
-              <div className="flex items-center gap-2">
-                <span className="shrink-0 text-xs text-muted-foreground">{gt`Parent project`}</span>
-                <Select
-                  value={parent?.id ?? TOP_LEVEL}
-                  disabled={creating}
-                  onValueChange={(next) =>
-                    setParentId(parents.find((candidate) => candidate.id === next)?.id ?? null)
-                  }
-                >
-                  <SelectTrigger
-                    size="sm"
-                    aria-label={gt`Parent project`}
-                    className="min-w-0 sm:w-64"
-                  >
-                    <SelectValue>{parent?.label ?? gt`Top level`}</SelectValue>
-                  </SelectTrigger>
-                  <SelectPopup alignItemWithTrigger={false}>
-                    <SelectItem value={TOP_LEVEL}>{gt`Top level`}</SelectItem>
-                    {parents.map((candidate) => (
-                      <SelectItem key={candidate.id} value={candidate.id}>
-                        {candidate.label}
-                      </SelectItem>
-                    ))}
-                  </SelectPopup>
-                </Select>
-              </div>
-            ) : null}
+            <ParentProjectSelect
+              environmentId={environmentId}
+              value={parentId}
+              onChange={setParentId}
+              disabled={creating}
+            />
             {busyReason}
           </form>
         )}
