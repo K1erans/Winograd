@@ -2754,6 +2754,8 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   runningSubagentCount: Schema.optional(NonNegativeInt),
   /** Child threads of the running subagents the server could link. Sent with runningSubagentCount; absent from older servers. */
   runningSubagentThreadIds: Schema.optional(Schema.Array(ThreadId)),
+  /** Non-archived direct subagent children, loaded in the shell or not. Absent when 0; absent from older servers means unknown. */
+  subagentCount: Schema.optional(NonNegativeInt),
   providerInstanceHistory: Schema.optional(Schema.Array(ProviderInstanceId)).pipe(
     Schema.withDecodingDefault(Effect.succeed([])),
   ),
