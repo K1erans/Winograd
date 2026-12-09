@@ -2405,6 +2405,7 @@ type ShellThreadState = {
   readonly hasChangedFiles: boolean;
   readonly pendingBackgroundTasks: OrchestrationV2ThreadShell["pendingBackgroundTasks"];
   readonly runningSubagents: RunningSubagents;
+  readonly subagentCount: number;
   readonly providerInstanceHistory: OrchestrationV2ThreadShell["providerInstanceHistory"];
   readonly goal: OrchestrationV2ThreadShell["goal"];
   readonly itemCount: number;
@@ -2541,6 +2542,10 @@ function changedFilesField(
   return hasChangedFiles ? { hasChangedFiles: true } : {};
 }
 
+function subagentCountField(count: number): Pick<OrchestrationV2ThreadShell, "subagentCount"> {
+  return count > 0 ? { subagentCount: count } : {};
+}
+
 function runningSubagentFields(
   running: RunningSubagents,
   present: boolean,
@@ -2624,6 +2629,7 @@ function shellFromState(input: {
       input.state.runningSubagents.count > 0 ||
         (input.state.pendingBackgroundTasks?.some((task) => task.kind === "subagent") ?? false),
     ),
+    ...subagentCountField(input.state.subagentCount),
     providerInstanceHistory: input.state.providerInstanceHistory,
     goal: input.state.goal,
     itemCount: input.state.itemCount,
@@ -10297,6 +10303,17 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         ),
       );
 
+    const subagentCountMap = (rows: ReadonlyArray<{ readonly parent_thread_id: string }>) => {
+      const counts = new Map<ThreadId, number>();
+
+      for (const row of rows) {
+        const parentId = ThreadId.make(row.parent_thread_id);
+        counts.set(parentId, (counts.get(parentId) ?? 0) + 1);
+      }
+
+      return counts;
+    };
+
     const pendingBackgroundDataByThreadId = Effect.fn(
       "ProjectionStore.pendingBackgroundDataByThreadId",
     )(function* (input: {
@@ -10692,12 +10709,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           ThreadId,
           ReadonlyArray<ShellPendingTurnItem>
         >;
+        readonly subagentCountsByThreadId: ReadonlyMap<ThreadId, number>;
       }) {
         const {
           row,
           runsByThreadId,
           itemCountsByThreadId,
           shellItemCountsByThreadId,
+          subagentCountsByThreadId,
           providerThreadsByThreadId,
           pendingTurnItemsByThreadId,
         } = input;
@@ -10881,6 +10900,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           hasChangedFiles: row.has_changed_files === 1,
           pendingBackgroundTasks,
           runningSubagents,
+          subagentCount: subagentCountsByThreadId.get(thread.id) ?? 0,
           providerInstanceHistory: providerInstanceHistoryForShell({
             threadId: thread.id,
             providerThreads: providerThreadsByThreadId.get(thread.id) ?? [],
@@ -10958,6 +10978,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         sequenceRows,
         providerThreadRows,
         pendingTurnItemRows,
+        subagentParentRows,
       ] = yield* Effect.all([
         readForThreadIds(selectShellRunRows, forkSourceIds),
         readForThreadIds(selectShellRunItemCounts, forkSourceIds),
@@ -10979,6 +11000,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             ),
           ),
         ),
+        selectSubagentParentIds(),
       ]);
 
       return {
@@ -10990,6 +11012,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         sequenceRows,
         providerThreadRows,
         pendingTurnItemRows,
+        subagentParentRows,
       };
     });
 
@@ -11002,6 +11025,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       sequenceRows,
       providerThreadRows,
       pendingTurnItemRows,
+      subagentParentRows,
     }: Effect.Success<ReturnType<typeof readShellSnapshotRows>>) {
       const { runsByThreadId, itemCountsByThreadId } = runMapsByThreadId({
         runRows,
@@ -11013,6 +11037,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       const { providerThreadsByThreadId, pendingTurnItemsByThreadId } =
         yield* pendingBackgroundDataByThreadId({ providerThreadRows, pendingTurnItemRows });
 
+      const subagentCountsByThreadId = subagentCountMap(subagentParentRows);
+
       const states = yield* Effect.forEach(threadRows, (row) =>
         shellThreadStateFromRow({
           row,
@@ -11021,6 +11047,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           shellItemCountsByThreadId,
           providerThreadsByThreadId,
           pendingTurnItemsByThreadId,
+          subagentCountsByThreadId,
         }),
       );
 
@@ -11137,6 +11164,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             shellItemCountsByThreadId: new Map(),
             providerThreadsByThreadId,
             pendingTurnItemsByThreadId,
+            subagentCountsByThreadId: new Map(),
           }).pipe(
             Effect.map((state): AgentAwarenessThread => {
               const awareness: AgentAwarenessThread = {
@@ -11220,6 +11248,22 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       sql.literal(
         `CASE WHEN json_valid(t.payload_json) THEN ${read}(t.payload_json, '${path}') END`,
       );
+
+    // Same lineage rule as the client's subagent nesting. Counted in memory: SQLite's GROUP BY
+    // reads each matching row's payload, while this plain read stays inside the active shell index.
+    const selectSubagentParentIds = (parentThreadId?: ThreadId) =>
+      sql<{ readonly parent_thread_id: string }>`
+        SELECT ${indexedField("$.lineage.parentThreadId")} AS parent_thread_id
+        FROM orchestration_v2_projection_threads t
+        WHERE t.deleted_at IS NULL
+          AND t.archived_at IS NULL
+          AND ${indexedField("$.lineage.relationshipToParent")} = 'subagent'
+          AND ${indexedField("$.lineage.sideChat")} IS NOT 1${
+            parentThreadId === undefined
+              ? sql``
+              : sql` AND ${indexedField("$.lineage.parentThreadId")} = ${parentThreadId}`
+          }
+      `;
 
     // The planner otherwise scans the whole (thread_id, type, status) index for this list.
     const PENDING_ITEMS_INDEX = sql.literal(
@@ -11577,6 +11621,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               shellItemCountRows,
               providerThreadRows,
               pendingTurnItemRows,
+              subagentParentRows,
             ] = yield* Effect.all([
               forkSourceIds.length === 0
                 ? Effect.succeed<ReadonlyArray<ShellRunRow>>([])
@@ -11594,6 +11639,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     : [],
                 ),
               ),
+              selectSubagentParentIds(threadId),
             ]);
 
             const { runsByThreadId, itemCountsByThreadId } = runMapsByThreadId({
@@ -11614,6 +11660,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 shellItemCountsByThreadId,
                 providerThreadsByThreadId,
                 pendingTurnItemsByThreadId,
+                subagentCountsByThreadId: subagentCountMap(subagentParentRows),
               }),
             );
 

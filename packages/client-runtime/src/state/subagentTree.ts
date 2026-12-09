@@ -7,6 +7,7 @@ import * as DateTime from "effect/DateTime";
 
 import { scopedThreadKey } from "../environment/scoped.ts";
 import { threadKey } from "./entities.ts";
+import type { ThreadFamilyRead } from "./threadFamilies.ts";
 
 // An async question outlives the subagent's run, but once that run ends the
 // parent is no longer waiting on the answer, so it stops counting as input.
@@ -42,6 +43,8 @@ export interface SubagentTree {
   readonly activeTokensByParent: ReadonlyMap<string, ReadonlyArray<string>>;
   /** The nested child a side chat or workflow step under it stands in for, when that child is open. */
   readonly anchorByThread: ReadonlyMap<string, string>;
+  /** Every non-archived thread the server counts subagents for, loaded or not. */
+  readonly countedParents: ReadonlyMap<string, ScopedThreadRef>;
 }
 
 export const EMPTY_SUBAGENT_TREE: SubagentTree = {
@@ -49,6 +52,7 @@ export const EMPTY_SUBAGENT_TREE: SubagentTree = {
   parentByChild: new Map(),
   activeTokensByParent: new Map(),
   anchorByThread: new Map(),
+  countedParents: new Map(),
 };
 
 const SUBAGENT_LIST_CAP = 5;
@@ -147,6 +151,7 @@ export function buildSubagentTree(
 
   const archived = new Set<string>();
   const lineageParentByThread = new Map<string, string>();
+  const countedParents = new Map<string, ScopedThreadRef>();
 
   for (const { environmentId, thread, stale } of entries) {
     const ref = { environmentId, threadId: thread.id };
@@ -156,6 +161,8 @@ export function buildSubagentTree(
       archived.add(key);
       continue;
     }
+
+    if ((thread.subagentCount ?? 0) > 0) countedParents.set(key, ref);
 
     const parent = nestingParentKey(ref, thread, delegatedUnderParent);
 
@@ -228,7 +235,7 @@ export function buildSubagentTree(
     else siblings.push(node);
   }
 
-  if (parentByChild.size === 0) return EMPTY_SUBAGENT_TREE;
+  if (parentByChild.size === 0 && countedParents.size === 0) return EMPTY_SUBAGENT_TREE;
 
   for (const siblings of childrenByParent.values()) {
     siblings.sort(
@@ -286,7 +293,25 @@ export function buildSubagentTree(
     if (parent !== undefined && parentByChild.has(parent)) anchorByThread.set(key, parent);
   }
 
-  return { childrenByParent, parentByChild, activeTokensByParent, anchorByThread };
+  return { childrenByParent, parentByChild, activeTokensByParent, anchorByThread, countedParents };
+}
+
+export type SubagentParentState = "has" | "empty" | "none";
+
+/**
+ * Whether a parent row gets a chevron. A counted parent keeps it until a settled family read
+ * finds no children, which means the count went stale (a subagent archived elsewhere).
+ */
+export function subagentParentState(
+  tree: SubagentTree,
+  key: string,
+  familyRead: ThreadFamilyRead | undefined,
+): SubagentParentState {
+  if (tree.childrenByParent.has(key)) return "has";
+
+  if (!tree.countedParents.has(key)) return "none";
+
+  return familyRead === "settled" ? "empty" : "has";
 }
 
 /** The tree row the open route stands under: itself when nested, else the nested child it hangs off. */

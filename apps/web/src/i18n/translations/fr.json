@@ -22287,6 +22287,8 @@
   "d6bfde8400d08134": ["Réduire ", ["project"]],
   "e2d530b6975f1016": "Ignorer l’avis de mise à jour du fournisseur",
   "3cef7762c22f5fb1": "Ignorer jusqu’au prochain changement de statut du fournisseur",
+  "d9f7f95628c07f17": "Chargement des sous-agents…",
+  "6909f2a11763b45a": "Impossible de charger les sous-agents",
   "ec7b0cdfbad3781b": "Recherches récentes",
   "864ca44018ff0359": "Effacer l'historique de recherche",
   "7396d44bd1e6a2d7": "Effacer la recherche",
@@ -22310,6 +22312,7 @@
       }
     ]
   ],
+  "976bbf06747024db": "Aucun sous-agent",
   "2037ef971c4b7232": "Masquer les sous-agents",
   "1157f537c401b4c1": "Afficher les sous-agents",
   "5b43574dce682f85": "Une erreur s’est produite",

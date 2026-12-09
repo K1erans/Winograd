@@ -21877,6 +21877,8 @@
   "d6bfde8400d08134": ["Collapse ", ["project"]],
   "e2d530b6975f1016": "Dismiss provider update notice",
   "3cef7762c22f5fb1": "Dismiss until provider status changes",
+  "d9f7f95628c07f17": "Loading subagents…",
+  "6909f2a11763b45a": "Couldn't load subagents",
   "ec7b0cdfbad3781b": "Recent searches",
   "864ca44018ff0359": "Clear search history",
   "7396d44bd1e6a2d7": "Clear search",
@@ -21900,6 +21902,7 @@
       }
     ]
   ],
+  "976bbf06747024db": "No subagents",
   "2037ef971c4b7232": "Hide subagents",
   "1157f537c401b4c1": "Show subagents",
   "5b43574dce682f85": "Error occurred",

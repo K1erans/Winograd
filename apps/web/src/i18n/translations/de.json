@@ -22244,6 +22244,8 @@
   "d6bfde8400d08134": [["project"], " einklappen"],
   "e2d530b6975f1016": "Hinweis zum Anbieter-Update schließen",
   "3cef7762c22f5fb1": "Ausblenden, bis sich der Anbieterstatus ändert",
+  "d9f7f95628c07f17": "Subagenten werden geladen…",
+  "6909f2a11763b45a": "Subagenten konnten nicht geladen werden",
   "ec7b0cdfbad3781b": "Letzte Suchanfragen",
   "864ca44018ff0359": "Suchverlauf löschen",
   "7396d44bd1e6a2d7": "Suche leeren",
@@ -22267,6 +22269,7 @@
       }
     ]
   ],
+  "976bbf06747024db": "Keine Subagenten",
   "2037ef971c4b7232": "Subagenten ausblenden",
   "1157f537c401b4c1": "Subagenten anzeigen",
   "5b43574dce682f85": "Fehler aufgetreten",

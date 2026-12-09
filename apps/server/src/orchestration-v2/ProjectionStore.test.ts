@@ -64,6 +64,7 @@ import {
   THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
   THREAD_HISTORY_TURN_SNAPSHOT_ROW_LIMIT,
 } from "./threadHistoryPaging.ts";
+import { omitIdleSubagentShells } from "./ShellStream.ts";
 import { buildBoundedThreadStreamSnapshot } from "./ThreadStream.ts";
 
 import { layerReaderDatabase, traceSqlRouting } from "../persistence/testkit/SqliteRouting.ts";
@@ -3330,6 +3331,142 @@ it.effect("SQL shells read a subagent family and a worktree's threads", () =>
       payload: { ...payloadOf({ name: "root", worktreePath }), deletedAt: now },
     });
     assert.sameMembers([...(yield* family(id("root")))], [id("child"), id("grandchild")]);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("SQL shells count each thread's active subagent children, loaded or not", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
+    const now = yield* DateTime.now;
+    const id = (name: string) => ThreadId.make(`thread:subagent-count:${name}`);
+
+    type ThreadInput = {
+      readonly name: string;
+      readonly parent?: string;
+      readonly relationship?: "subagent" | "fork";
+      readonly sideChat?: boolean;
+      readonly archived?: boolean;
+    };
+
+    const lineageOf = (input: ThreadInput) => {
+      if (input.parent === undefined) {
+        return { parentThreadId: null, relationshipToParent: null, rootThreadId: id(input.name) };
+      }
+
+      const lineage = {
+        parentThreadId: id(input.parent),
+        relationshipToParent: input.relationship ?? "subagent",
+        rootThreadId: id("root"),
+      } as const;
+
+      return input.sideChat === true ? { ...lineage, sideChat: true } : lineage;
+    };
+
+    const payloadOf = (input: ThreadInput) =>
+      ({
+        createdBy: "user",
+        creationSource: input.parent === undefined ? "web" : "mcp",
+        id: id(input.name),
+        projectId: ProjectId.make("project:subagent-count"),
+        title: input.name,
+        providerInstanceId,
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        activeProviderThreadId: null,
+        lineage: lineageOf(input),
+        forkedFrom: null,
+        createdAt: now,
+        updatedAt: now,
+        archivedAt: input.archived === true ? now : null,
+        settledOverride: null,
+        settledAt: null,
+        lastVisitedAt: null,
+        deletedAt: null,
+      }) as const;
+
+    let seq = 0;
+
+    const emit = (
+      type: "thread.created" | "thread.archived" | "thread.unarchived" | "thread.deleted",
+      input: ThreadInput,
+    ) =>
+      store.apply({
+        id: EventId.make(`event:subagent-count:${seq++}`),
+        type,
+        threadId: id(input.name),
+        occurredAt: now,
+        payload: { ...payloadOf(input), deletedAt: type === "thread.deleted" ? now : null },
+      });
+
+    yield* emit("thread.created", { name: "root" });
+    yield* emit("thread.created", { name: "a", parent: "root" });
+    yield* emit("thread.created", { name: "b", parent: "root" });
+    yield* emit("thread.created", { name: "c", parent: "root" });
+    yield* emit("thread.created", { name: "archived", parent: "root", archived: true });
+    yield* emit("thread.created", { name: "fork", parent: "root", relationship: "fork" });
+    yield* emit("thread.created", {
+      name: "side-chat",
+      parent: "root",
+      relationship: "fork",
+      sideChat: true,
+    });
+    yield* emit("thread.created", { name: "grandchild", parent: "a" });
+    yield* emit("thread.created", { name: "lonely" });
+
+    const { statements, tracer } = traceSqlStatements();
+
+    const counts = Effect.fnUntraced(function* () {
+      const snapshot = yield* store.getShellSnapshot().pipe(Effect.withTracer(tracer));
+      // The idle children a trimmed snapshot drops still count toward their parent.
+      const trimmed = omitIdleSubagentShells(snapshot.threads);
+      const result: Record<string, number | undefined> = {};
+
+      for (const name of ["root", "a", "b", "lonely"]) {
+        const fromGet = yield* store.getThreadShell(id(name)).pipe(Effect.withTracer(tracer));
+        const fromSnapshot = trimmed.find((shell) => shell.id === id(name));
+        assert.equal(fromSnapshot?.subagentCount, fromGet?.subagentCount, name);
+        assert.equal("subagentCount" in fromGet!, fromGet?.subagentCount !== undefined, name);
+        result[name] = fromGet?.subagentCount;
+      }
+
+      return { result, trimmedIds: trimmed.map((shell) => shell.id) };
+    });
+
+    const initial = yield* counts();
+    assert.deepEqual(initial.result, { root: 3, a: 1, b: undefined, lonely: undefined });
+    assert.notInclude(initial.trimmedIds, id("b"));
+
+    yield* emit("thread.archived", { name: "b", parent: "root", archived: true });
+    assert.equal((yield* counts()).result.root, 2);
+    yield* emit("thread.unarchived", { name: "b", parent: "root" });
+    assert.equal((yield* counts()).result.root, 3);
+    yield* emit("thread.deleted", { name: "c", parent: "root" });
+    assert.equal((yield* counts()).result.root, 2);
+
+    // Reads the counts from the active shell index, not from every thread's payload.
+    const countQueries = statements.filter(
+      (statement) =>
+        statement.includes("AS parent_thread_id") && statement.includes("= 'subagent'"),
+    );
+
+    assert.isNotEmpty(countQueries);
+
+    for (const query of new Set(countQueries)) {
+      const plan = (yield* sql.unsafe<{ readonly detail: string }>(
+        `EXPLAIN QUERY PLAN ${query}`,
+        query.includes("?") ? [id("root")] : [],
+      )).map((row) => row.detail);
+
+      assert.deepEqual(
+        plan.filter((detail) => detail.startsWith("SCAN") || detail.startsWith("SEARCH")),
+        ["SCAN t USING INDEX orchestration_v2_projection_threads_active_shell_idx"],
+        plan.join("\n"),
+      );
+    }
   }).pipe(Effect.provide(layerTest)),
 );
 

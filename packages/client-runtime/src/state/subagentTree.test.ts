@@ -18,6 +18,7 @@ import {
   routeActiveTokens,
   shownSubagentChildren,
   subagentAncestorKeys,
+  subagentParentState,
   subagentRouteKey,
   toggleSubagentParent,
   type SubagentTree,
@@ -365,5 +366,71 @@ describe("route", () => {
     expect(resolveNestedRouteRowKey(route === null ? null : key(route), key(listed), tree)).toBe(
       key(row),
     );
+  });
+});
+
+describe("subagentParentState", () => {
+  const counted = (count: number) => ({ subagentCount: count });
+
+  it("lists every non-archived counted thread, even with no loaded children", () => {
+    const tree = build([
+      shell("root", counted(2)),
+      shell("gone", { ...counted(1), archivedAt: at(5) }),
+      shell("plain"),
+    ]);
+
+    expect([...tree.countedParents.keys()]).toEqual([key("root")]);
+    expect(tree.countedParents.get(key("root"))).toEqual({
+      environmentId: local,
+      threadId: ThreadId.make("root"),
+    });
+  });
+
+  it.each([
+    {
+      name: "loaded children",
+      threads: [shell("root"), shell("child", { parent: "root" })],
+      read: undefined,
+      state: "has",
+    },
+    {
+      name: "counted, read pending",
+      threads: [shell("root", counted(1))],
+      read: "pending",
+      state: "has",
+    },
+    {
+      name: "counted, read failed",
+      threads: [shell("root", counted(1))],
+      read: "failed",
+      state: "has",
+    },
+    {
+      name: "counted, folded",
+      threads: [shell("root", counted(1))],
+      read: undefined,
+      state: "has",
+    },
+    {
+      name: "counted, settled empty",
+      threads: [shell("root", counted(1))],
+      read: "settled",
+      state: "empty",
+    },
+    {
+      name: "counted, settled with children",
+      threads: [shell("root", counted(1)), shell("child", { parent: "root" })],
+      read: "settled",
+      state: "has",
+    },
+    {
+      name: "archived counted parent",
+      threads: [shell("root", { ...counted(1), archivedAt: at(5) })],
+      read: "settled",
+      state: "none",
+    },
+    { name: "older server, no count", threads: [shell("root")], read: undefined, state: "none" },
+  ] as const)("$name → $state", ({ threads, read, state }) => {
+    expect(subagentParentState(build(threads), key("root"), read)).toBe(state);
   });
 });

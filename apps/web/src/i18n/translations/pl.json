@@ -23727,6 +23727,8 @@
   "d6bfde8400d08134": ["Zwiń ", ["project"]],
   "e2d530b6975f1016": "Ukryj powiadomienie o aktualizacji dostawcy",
   "3cef7762c22f5fb1": "Ukryj do zmiany stanu dostawcy",
+  "d9f7f95628c07f17": "Ładowanie subagentów…",
+  "6909f2a11763b45a": "Nie udało się załadować subagentów",
   "ec7b0cdfbad3781b": "Ostatnie wyszukiwania",
   "864ca44018ff0359": "Wyczyść historię wyszukiwania",
   "7396d44bd1e6a2d7": "Wyczyść wyszukiwanie",
@@ -23752,6 +23754,7 @@
       }
     ]
   ],
+  "976bbf06747024db": "Brak subagentów",
   "2037ef971c4b7232": "Ukryj subagenty",
   "1157f537c401b4c1": "Pokaż subagenty",
   "5b43574dce682f85": "Wystąpił błąd",
