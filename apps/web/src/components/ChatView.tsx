@@ -178,7 +178,7 @@ import {
 import { AsyncResult } from "effect/reactivity";
 import { isElectron } from "../env";
 import { useActiveThreadRef } from "../hooks/useActiveThreadRef";
-import { composerRequiresModifier } from "../composer-logic";
+import { composerRequiresModifier, formatAssistantCitationForComposer } from "../composer-logic";
 import {
   deriveTimelineEntriesFromVisibleTurnItems,
   derivePhase,
@@ -248,6 +248,7 @@ import { toastManager } from "./ui/toast";
 import { projectScriptIdFromCommand } from "~/projectScripts";
 import { newMessageId } from "~/lib/utils";
 import {
+  consumeSideChatComposerFocus,
   isInSideChatPane,
   resolveThreadOpenRoute,
   type SideChatParentPanel,
@@ -2925,6 +2926,15 @@ export default function ChatView(props: ChatViewProps) {
     isCoarsePointer ? ignoreComposerFocus : focusComposerStable,
   );
 
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- focuses a side chat's composer once its pane mounts, after a start that left a draft there
+  useEffect(
+    () =>
+      embedded && activeThreadRef
+        ? consumeSideChatComposerFocus(activeThreadRef, focusComposerStable)
+        : undefined,
+    [embedded, activeThreadRef, focusComposerStable],
+  );
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- window focus listener that refocuses the composer after the window regains focus on a fine pointer
   useEffect(() => {
     if (
@@ -3800,6 +3810,12 @@ export default function ChatView(props: ChatViewProps) {
                 : null;
 
   const openSideChatStable = useStableCallback(() => void sideChat.open());
+
+  const sideChatAssistantTextStable = useStableCallback(
+    (citation: AssistantCitation) =>
+      void sideChat.open({ draft: formatAssistantCitationForComposer(citation) }),
+  );
+
   const openSurfaceInMainView = useOpenSurfaceInMainView(activeThreadRef);
   const sendSideChatStable = useStableCallback(sideChat.open);
 
@@ -4616,6 +4632,11 @@ export default function ChatView(props: ChatViewProps) {
                   citationRequest={citationRequest}
                   citationHistory={citationHistory}
                   onCiteAssistantText={citeAssistantTextStable}
+                  onSideChatAssistantText={
+                    sideChat.available && sideChatDisabledReason === null
+                      ? sideChatAssistantTextStable
+                      : undefined
+                  }
                   onReplyToResponse={replyToResponseStable}
                   {...(terminalAvailable && !runsOutsideHostCheckout
                     ? { onRunShellCommand: parentPanel?.runShellCommand ?? runShellCommandStable }

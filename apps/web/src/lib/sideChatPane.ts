@@ -1,4 +1,4 @@
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   resolveSideThreadOpenTarget,
   type SideThreadOpenIntent,
@@ -20,6 +20,31 @@ import { rightPanelHostRef, useRightPanelStore } from "../rightPanelStore";
 /** Whether an event started in the side chat pane (`data-side-chat-pane`), which the main chat ignores. */
 export function isInSideChatPane(target: EventTarget | null): boolean {
   return target instanceof Element && target.closest("[data-side-chat-pane]") !== null;
+}
+
+let composerFocusThreadKey: string | null = null;
+
+/** Focuses the side chat's composer once its pane mounts, after a start that left a draft there. */
+export function focusSideChatComposerOnOpen(threadRef: ScopedThreadRef): void {
+  composerFocusThreadKey = scopedThreadKey(threadRef);
+}
+
+/**
+ * Calls `focus` on the next frame when `threadRef` asked for composer focus, and returns its
+ * cancel. The request is spent only once `focus` runs, so a StrictMode remount still focuses.
+ */
+export function consumeSideChatComposerFocus(
+  threadRef: ScopedThreadRef,
+  focus: () => void,
+): () => void {
+  if (composerFocusThreadKey !== scopedThreadKey(threadRef)) return () => {};
+
+  const frame = window.requestAnimationFrame(() => {
+    composerFocusThreadKey = null;
+    focus();
+  });
+
+  return () => window.cancelAnimationFrame(frame);
 }
 
 /**

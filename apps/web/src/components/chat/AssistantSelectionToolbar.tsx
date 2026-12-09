@@ -5,7 +5,7 @@ import {
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import { useGT } from "gt-react";
-import { QuoteIcon } from "lucide-react";
+import { MessagesSquareIcon, QuoteIcon } from "lucide-react";
 import { use, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -25,10 +25,13 @@ export function AssistantSelectionToolbar({
   viewport,
   threadRef,
   onCite,
+  onSideChat,
 }: {
   viewport: HTMLElement | null;
   threadRef: ScopedThreadRef;
   onCite: (citation: AssistantCitation, sourceAnchor: AssistantCitationSourceAnchor) => boolean;
+  /** Starts a side chat with the citation in its composer; without it the toolbar only cites. */
+  onSideChat?: ((citation: AssistantCitation) => void) | undefined;
 }) {
   const [selection, setSelection] = useState<{
     citation: AssistantCitation;
@@ -36,7 +39,7 @@ export function AssistantSelectionToolbar({
     sourceAnchor: AssistantCitationSourceAnchor;
   } | null>(null);
 
-  const toolbarRef = useRef<HTMLButtonElement>(null);
+  const toolbarRef = useRef<HTMLDivElement>(null);
   const actionsRef = useRef<ReturnType<typeof observeSelectionActions> | null>(null);
   const backgroundThread = use(BackgroundThreadContext);
   const gt = useGT();
@@ -192,10 +195,12 @@ export function AssistantSelectionToolbar({
         return;
       }
 
-      if (toolbar.disabled) return;
+      const action = toolbar.querySelector<HTMLButtonElement>("button:enabled");
+
+      if (!action) return;
       event.preventDefault();
       event.stopPropagation();
-      toolbar.focus({ preventScroll: true });
+      action.focus({ preventScroll: true });
     };
 
     // Tab belongs to the foreground chat; a background timeline only follows its selection.
@@ -218,26 +223,30 @@ export function AssistantSelectionToolbar({
     setSelection(null);
   };
 
-  const cite = () => {
-    if (tooLong || !onCite(selection.citation, selection.sourceAnchor)) return false;
+  const finish = () => {
     window.getSelection()?.removeAllRanges();
     dismiss();
+  };
 
-    return true;
+  const cite = () => {
+    if (tooLong || !onCite(selection.citation, selection.sourceAnchor)) return;
+    finish();
+  };
+
+  const startSideChat = () => {
+    if (tooLong || !onSideChat) return;
+    onSideChat(selection.citation);
+    finish();
   };
 
   return createPortal(
-    <Button
+    <div
       ref={toolbarRef}
-      type="button"
-      size="xs"
-      variant="glass"
-      disabled={tooLong}
-      aria-label={tooLong ? gt`Selection is too long to cite` : gt`Cite selection in composer`}
-      className="fixed z-50 max-w-[calc(100vw-1rem)]"
+      role="group"
+      aria-label={gt`Selection actions`}
+      className="fixed z-50 flex max-w-[calc(100vw-1rem)] gap-1"
       style={{ left: selection.position.x, top: selection.position.y }}
       onPointerDown={(event) => event.preventDefault()}
-      onClick={cite}
       onKeyDown={(event) => {
         event.stopPropagation();
 
@@ -247,11 +256,33 @@ export function AssistantSelectionToolbar({
         }
       }}
     >
-      <QuoteIcon aria-hidden="true" className="size-3.5" />
-      {tooLong
-        ? gt`Shorten selection`
-        : gt({ context: "verb, button that quotes the selected text" })`Cite`}
-    </Button>,
+      <Button
+        type="button"
+        size="xs"
+        variant="glass"
+        disabled={tooLong}
+        aria-label={tooLong ? gt`Selection is too long to cite` : gt`Cite selection in composer`}
+        onClick={cite}
+      >
+        <QuoteIcon aria-hidden="true" className="size-3.5" />
+        {tooLong
+          ? gt`Shorten selection`
+          : gt({ context: "verb, button that quotes the selected text" })`Cite`}
+      </Button>
+      {onSideChat ? (
+        <Button
+          type="button"
+          size="xs"
+          variant="glass"
+          disabled={tooLong}
+          aria-label={gt`Ask about selection in a side chat`}
+          onClick={startSideChat}
+        >
+          <MessagesSquareIcon aria-hidden="true" className="size-3.5" />
+          {gt`Side chat`}
+        </Button>
+      ) : null}
+    </div>,
     document.body,
   );
 }

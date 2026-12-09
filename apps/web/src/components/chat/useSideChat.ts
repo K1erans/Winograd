@@ -21,6 +21,7 @@ import {
 } from "@t3tools/client-runtime/unconfirmed-side-chat-fork";
 import { useRef } from "react";
 
+import { focusSideChatComposerOnOpen } from "~/lib/sideChatPane";
 import { newMessageId, newThreadId, randomUUID } from "~/lib/utils";
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { useStableCallback } from "../../hooks/useStableCallback";
@@ -38,11 +39,14 @@ export type SideChatMessage = Pick<
   "text" | "attachments" | "context"
 > & { readonly titleSeed: string };
 
+/** A side chat starts by sending `message`, or with `draft` waiting unsent in its composer. */
+export type SideChatStart = { readonly message: SideChatMessage } | { readonly draft: string };
+
 /**
  * Starts side chats from `threadRef`, or offers none when it is null. `open` forks the
- * thread's latest stable point, sends `message` there with `readSettings()`, the parent
- * composer's settings, and shows the tab. It resolves false when the side chat did not
- * start, or another one is still starting.
+ * thread's latest stable point, sends the start's message there with `readSettings()`, the
+ * parent composer's settings, or leaves its draft in the side chat's composer, and shows the
+ * tab. It resolves false when the side chat did not start, or another one is still starting.
  */
 export function useSideChat(input: {
   readonly threadRef: ScopedThreadRef | null;
@@ -75,7 +79,7 @@ export function useSideChat(input: {
 
   const start = async (
     threadRef: ScopedThreadRef,
-    message: SideChatMessage | undefined,
+    sideChatStart: SideChatStart | undefined,
     reuseUnconfirmed = true,
   ): Promise<boolean> => {
     const { runtimeMode, modelSelection } = input.readSettings();
@@ -130,7 +134,7 @@ export function useSideChat(input: {
       discard();
 
       // The resent fork's side chat was deleted since; start a new one instead.
-      if (reused !== null) return start(threadRef, message, false);
+      if (reused !== null) return start(threadRef, sideChatStart, false);
       input.onError(m(msg("The side chat was created, but it did not reach this client.")));
 
       return false;
@@ -146,7 +150,8 @@ export function useSideChat(input: {
     }
 
     // A reused side chat not yet loaded at the retry may turn out to have its own run.
-    if (reused !== null && sideChatHasStarted(sideChat)) return start(threadRef, message, false);
+    if (reused !== null && sideChatHasStarted(sideChat))
+      return start(threadRef, sideChatStart, false);
 
     if (runtimeMode !== sideChat.runtimeMode) {
       const mode = await setThreadRuntimeMode({
@@ -163,8 +168,8 @@ export function useSideChat(input: {
     }
 
     // Send before showing the tab: closing a tab whose side chat has no run deletes it.
-    if (message) {
-      const { titleSeed, ...content } = message;
+    if (sideChatStart && "message" in sideChatStart) {
+      const { titleSeed, ...content } = sideChatStart.message;
 
       const turn = await startThreadTurn({
         environmentId: threadRef.environmentId,
@@ -199,8 +204,15 @@ export function useSideChat(input: {
 
         return false;
       }
-    } else if (modelSelection !== undefined) {
-      useComposerDraftStore.getState().setModelSelection(targetRef, modelSelection);
+    } else {
+      const drafts = useComposerDraftStore.getState();
+
+      if (modelSelection !== undefined) drafts.setModelSelection(targetRef, modelSelection);
+
+      if (sideChatStart) {
+        drafts.setPrompt(targetRef, sideChatStart.draft);
+        focusSideChatComposerOnOpen(targetRef);
+      }
     }
 
     useRightPanelStore.getState().openThread(threadRef, targetThreadId);
@@ -208,13 +220,13 @@ export function useSideChat(input: {
     return true;
   };
 
-  const open = async (message?: SideChatMessage) => {
+  const open = async (sideChatStart?: SideChatStart) => {
     const { threadRef } = input;
 
     if (!threadRef || pendingRef.current) return false;
     pendingRef.current = true;
 
-    return start(threadRef, message).finally(() => {
+    return start(threadRef, sideChatStart).finally(() => {
       pendingRef.current = false;
     });
   };
