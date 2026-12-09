@@ -87,20 +87,6 @@ function nestingParentKey(
 const runIdOf = (thread: OrchestrationV2ThreadShell) =>
   thread.activeRunId ?? thread.latestRunId ?? "live";
 
-function activityTokens(
-  key: string,
-  runId: string,
-  thread: OrchestrationV2ThreadShell,
-  activity: SubagentActivity,
-): string[] {
-  if (activity === "finished") return [];
-  const run = `${key}:run:${runId}`;
-
-  return thread.pendingRuntimeRequest === null
-    ? [run]
-    : [run, `${key}:request:${thread.pendingRuntimeRequest.id}`];
-}
-
 /**
  * Provider-native subagents have no runs of their own; their parent lists the ones at work.
  * They can outlast a parent turn, so their token ignores the parent's run. An older server
@@ -112,7 +98,7 @@ function runningNativeSubagents(
     readonly thread: OrchestrationV2ThreadShell;
   }>,
 ) {
-  const runIdByChild = new Map<string, string>();
+  const running = new Set<string>();
   const countOnly = new Map<string, string>();
 
   for (const { environmentId, thread } of threads) {
@@ -125,11 +111,11 @@ function runningNativeSubagents(
     }
 
     for (const threadId of thread.runningSubagentThreadIds) {
-      runIdByChild.set(scopedThreadKey({ environmentId, threadId }), "native");
+      running.add(scopedThreadKey({ environmentId, threadId }));
     }
   }
 
-  return { runIdByChild, countOnly };
+  return { running, countOnly };
 }
 
 export function buildSubagentTree(
@@ -181,18 +167,26 @@ export function buildSubagentTree(
     }
 
     const ownRunLive = isChildRunLive(thread);
-    const nativeRunId = ownRunLive ? undefined : native.runIdByChild.get(key);
+    const nativeRunning = !ownRunLive && native.running.has(key);
+    const request = thread.pendingRuntimeRequest;
 
     const activity: SubagentActivity =
-      stale === true || (!ownRunLive && nativeRunId === undefined)
+      stale === true || (!ownRunLive && !nativeRunning)
         ? "finished"
-        : thread.pendingRuntimeRequest === null
+        : request === null
           ? "running"
           : "waiting";
 
+    const run = `${key}:run:${nativeRunning ? "native" : runIdOf(thread)}`;
+
     candidates.set(key, {
       parent,
-      tokens: activityTokens(key, nativeRunId ?? runIdOf(thread), thread, activity),
+      tokens:
+        activity === "finished"
+          ? []
+          : request === null
+            ? [run]
+            : [run, `${key}:request:${request.id}`],
       node: {
         key,
         ref,
@@ -251,32 +245,27 @@ export function buildSubagentTree(
 
   const activeTokensByParent = new Map<string, string[]>();
 
-  for (const key of parentByChild.keys()) {
-    const tokens = candidates.get(key)?.tokens ?? [];
-
-    if (tokens.length === 0) continue;
-
-    for (const ancestor of subagentAncestorKeys(key, { ...EMPTY_SUBAGENT_TREE, parentByChild })) {
+  const addTokens = (ancestors: ReadonlyArray<string>, tokens: ReadonlyArray<string>) => {
+    for (const ancestor of ancestors) {
       const existing = activeTokensByParent.get(ancestor);
 
       if (existing === undefined) activeTokensByParent.set(ancestor, [...tokens]);
       else existing.push(...tokens);
     }
+  };
+
+  for (const key of parentByChild.keys()) {
+    const tokens = candidates.get(key)?.tokens ?? [];
+
+    if (tokens.length > 0) addTokens(subagentAncestorKeys(key, parentByChild), tokens);
   }
 
   for (const [parentKey, runId] of native.countOnly) {
     if (!childrenByParent.has(parentKey)) continue;
-    const token = `${parentKey}:subagents:${runId}`;
-
-    for (const ancestor of [
-      parentKey,
-      ...subagentAncestorKeys(parentKey, { ...EMPTY_SUBAGENT_TREE, parentByChild }),
-    ]) {
-      const existing = activeTokensByParent.get(ancestor);
-
-      if (existing === undefined) activeTokensByParent.set(ancestor, [token]);
-      else existing.push(token);
-    }
+    addTokens(
+      [parentKey, ...subagentAncestorKeys(parentKey, parentByChild)],
+      [`${parentKey}:subagents:${runId}`],
+    );
   }
 
   const anchorByThread = new Map<string, string>();
@@ -296,23 +285,15 @@ export function buildSubagentTree(
   return { childrenByParent, parentByChild, activeTokensByParent, anchorByThread, countedParents };
 }
 
-export type SubagentParentState = "has" | "none";
-
 /**
  * Whether a parent row gets a chevron. A counted parent keeps it until a settled family read
- * finds no children, which means the count went stale (a subagent archived elsewhere); then it has none.
+ * finds no children, which means the count went stale (a subagent archived elsewhere).
  */
-export function subagentParentState(
+export const hasSubagents = (
   tree: SubagentTree,
   key: string,
   familyRead: ThreadFamilyRead | undefined,
-): SubagentParentState {
-  if (tree.childrenByParent.has(key)) return "has";
-
-  if (!tree.countedParents.has(key)) return "none";
-
-  return familyRead === "settled" ? "none" : "has";
-}
+) => tree.childrenByParent.has(key) || (tree.countedParents.has(key) && familyRead !== "settled");
 
 /** The tree row the open route stands under: itself when nested, else the nested child it hangs off. */
 export function subagentRouteKey(routeKey: string | null, tree: SubagentTree): string | null {
@@ -320,15 +301,18 @@ export function subagentRouteKey(routeKey: string | null, tree: SubagentTree): s
 }
 
 /** Nesting ancestors of a key, nearest first; cycle-safe. */
-export function subagentAncestorKeys(key: string, tree: SubagentTree): string[] {
+export function subagentAncestorKeys(
+  key: string,
+  parentByChild: SubagentTree["parentByChild"],
+): string[] {
   const ancestors: string[] = [];
   const seen = new Set([key]);
-  let parent = tree.parentByChild.get(key);
+  let parent = parentByChild.get(key);
 
   while (parent !== undefined && !seen.has(parent)) {
     ancestors.push(parent);
     seen.add(parent);
-    parent = tree.parentByChild.get(parent);
+    parent = parentByChild.get(parent);
   }
 
   return ancestors;
@@ -342,7 +326,9 @@ export function routeActiveTokens(
   if (routeKey === null) return new Map();
   const token = `${routeKey}:route`;
 
-  return new Map(subagentAncestorKeys(routeKey, tree).map((ancestor) => [ancestor, token]));
+  return new Map(
+    subagentAncestorKeys(routeKey, tree.parentByChild).map((ancestor) => [ancestor, token]),
+  );
 }
 
 /** Open = hand-opened on this device, or some current token was not active when the user last folded it. */
@@ -414,5 +400,7 @@ export function resolveNestedRouteRowKey(
 ): string | null {
   if (routeKey === null || listedRowKey === null) return listedRowKey;
 
-  return subagentAncestorKeys(routeKey, tree).includes(listedRowKey) ? routeKey : listedRowKey;
+  return subagentAncestorKeys(routeKey, tree.parentByChild).includes(listedRowKey)
+    ? routeKey
+    : listedRowKey;
 }

@@ -1356,13 +1356,11 @@ describe("ThreadTopicService", () => {
 
     it.effect("join moving a thread out of a two-member topic dissolves the old topic", () =>
       Effect.gen(function* () {
-        const ids = yield* Effect.forEach(["a", "b", "c", "d"], (name) => seedThread(name));
-
         const [a, b, c, d] = [
-          ids[0] ?? id("a"),
-          ids[1] ?? id("b"),
-          ids[2] ?? id("c"),
-          ids[3] ?? id("d"),
+          yield* seedThread("a"),
+          yield* seedThread("b"),
+          yield* seedThread("c"),
+          yield* seedThread("d"),
         ];
 
         yield* createTopic(a, b, "X");

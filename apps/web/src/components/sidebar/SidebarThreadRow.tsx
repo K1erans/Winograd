@@ -222,7 +222,7 @@ export function SubagentsChevron(props: {
   actionFor?: string | undefined;
 }) {
   const gt = useGT();
-  const open = props.open;
+  const { open } = props;
   const label = open ? gt`Hide subagents` : gt`Show subagents`;
 
   return (

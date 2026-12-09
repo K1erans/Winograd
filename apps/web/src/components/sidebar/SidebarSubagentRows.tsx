@@ -3,12 +3,12 @@ import { useAtomValue } from "@effect/atom-react";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
+  hasSubagents,
   isSubagentParentOpen,
   resolveNestedRouteRowKey,
   routeActiveTokens,
   shownSubagentChildren,
   subagentAncestorKeys,
-  subagentParentState,
   subagentRouteKey,
   toggleSubagentParent,
   type SubagentTree,
@@ -165,13 +165,11 @@ export function useSubagentNesting(
     tree,
     activeRowKey: resolveNestedRouteRowKey(routeKey, listedRowKey, tree),
     routeChain:
-      routeKey === null ? EMPTY_KEYS : new Set([routeKey, ...subagentAncestorKeys(routeKey, tree)]),
+      routeKey === null
+        ? EMPTY_KEYS
+        : new Set([routeKey, ...subagentAncestorKeys(routeKey, tree.parentByChild)]),
     showAll,
-    openState: (key) =>
-      Match.value(subagentParentState(tree, key, familyReads.get(key))).pipe(
-        Match.when("none", () => undefined),
-        Match.orElse(() => isOpen(key)),
-      ),
+    openState: (key) => (hasSubagents(tree, key, familyReads.get(key)) ? isOpen(key) : undefined),
     familyRead: (key) => familyReads.get(key),
     toggle,
     expandAll,

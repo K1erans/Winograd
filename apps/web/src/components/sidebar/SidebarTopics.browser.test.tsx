@@ -33,10 +33,6 @@ import { SidebarProvider } from "../ui/sidebar";
 import { resetSidebarFilters, setSidebarGroupBy, setSidebarShow } from "./sidebarViewFilter";
 
 const RENAME_TOPIC_LABEL = "environment-data:commands:thread:rename-topic";
-const REMOVE_FROM_TOPIC_LABEL = "environment-data:commands:thread:remove-from-topic";
-
-const CREATE_TOPIC_LABEL = "environment-data:commands:thread:create-topic";
-const JOIN_TOPIC_LABEL = "environment-data:commands:thread:join-topic";
 
 const commands = vi.hoisted(() => ({
   renameTopic: vi.fn(),
@@ -44,6 +40,12 @@ const commands = vi.hoisted(() => ({
   createTopic: vi.fn(),
   joinTopic: vi.fn(),
 }));
+
+const orchestrationCommandMocks = new Map([
+  ["environment-data:commands:thread:remove-from-topic", commands.removeFromTopic],
+  ["environment-data:commands:thread:create-topic", commands.createTopic],
+  ["environment-data:commands:thread:join-topic", commands.joinTopic],
+]);
 
 vi.mock("../../state/entities", { spy: true });
 
@@ -101,13 +103,8 @@ vi.mock(import("../../state/use-orchestration-command"), async (original) => {
   return {
     ...actual,
     useOrchestrationCommand: (command, options, permitted) =>
-      command.label === REMOVE_FROM_TOPIC_LABEL
-        ? commands.removeFromTopic
-        : command.label === CREATE_TOPIC_LABEL
-          ? commands.createTopic
-          : command.label === JOIN_TOPIC_LABEL
-            ? commands.joinTopic
-            : actual.useOrchestrationCommand(command, options, permitted),
+      orchestrationCommandMocks.get(command.label) ??
+      actual.useOrchestrationCommand(command, options, permitted),
   };
 });
 
@@ -174,10 +171,11 @@ async function renderSidebar(options: {
 
   onTestFinished(() => window.localStorage.removeItem("t3code:sidebar:group-by"));
   onTestFinished(() => window.localStorage.removeItem("t3code:sidebar:collapsed-topics"));
-  commands.renameTopic.mockReset().mockResolvedValue(AsyncResult.success(undefined));
-  commands.removeFromTopic.mockReset().mockResolvedValue(AsyncResult.success(undefined));
-  commands.createTopic.mockReset().mockResolvedValue(AsyncResult.success(undefined));
-  commands.joinTopic.mockReset().mockResolvedValue(AsyncResult.success(undefined));
+
+  for (const command of Object.values(commands)) {
+    command.mockReset().mockResolvedValue(AsyncResult.success(undefined));
+  }
+
   const web = project("web");
   const docs = project("docs");
   vi.mocked(useNowMinute).mockReturnValue("2026-01-01T00:00");

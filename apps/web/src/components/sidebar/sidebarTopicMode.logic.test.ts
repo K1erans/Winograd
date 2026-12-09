@@ -90,12 +90,15 @@ describe("planTopicDrop", () => {
   const loose = thread("loose");
   const elsewhere = { ...thread("elsewhere"), environmentId: EnvironmentId.make("remote") };
 
-  const { items } = buildTopicModeList({
-    activeThreads: [a, b, c, d, loose, elsewhere],
-    unpinnedFolderThreads: [a, b, c, d, loose, elsewhere],
-    collapsedTopicKeys: noneCollapsed,
-    openThreadKey: null,
-  });
+  const itemsOf = (...threads: EnvironmentThreadShell[]) =>
+    buildTopicModeList({
+      activeThreads: threads,
+      unpinnedFolderThreads: threads,
+      collapsedTopicKeys: noneCollapsed,
+      openThreadKey: null,
+    }).items;
+
+  const items = itemsOf(a, b, c, d, loose, elsewhere);
 
   const plan = (dragged: EnvironmentThreadShell, overId: string) =>
     planTopicDrop(items, keyOf(dragged), overId);
@@ -132,38 +135,19 @@ describe("planTopicDrop", () => {
   it("clamps the suggested name to the topic name limit", () => {
     const long = { ...loose, title: `  ${"x".repeat(TOPIC_NAME_MAX_LENGTH + 5)}  ` };
 
-    const { items: longItems } = buildTopicModeList({
-      activeThreads: [a, long],
-      unpinnedFolderThreads: [a, long],
-      collapsedTopicKeys: noneCollapsed,
-      openThreadKey: null,
-    });
-
-    expect(planTopicDrop(longItems, keyOf(a), keyOf(long))).toMatchObject({
+    expect(planTopicDrop(itemsOf(a, long), keyOf(a), keyOf(long))).toMatchObject({
       name: "x".repeat(TOPIC_NAME_MAX_LENGTH),
     });
 
     const emoji = { ...loose, title: `${"x".repeat(TOPIC_NAME_MAX_LENGTH - 1)}🙂 tail` };
 
-    const { items: emojiItems } = buildTopicModeList({
-      activeThreads: [a, emoji],
-      unpinnedFolderThreads: [a, emoji],
-      collapsedTopicKeys: noneCollapsed,
-      openThreadKey: null,
-    });
-
-    expect(planTopicDrop(emojiItems, keyOf(a), keyOf(emoji))).toMatchObject({
+    expect(planTopicDrop(itemsOf(a, emoji), keyOf(a), keyOf(emoji))).toMatchObject({
       name: "x".repeat(TOPIC_NAME_MAX_LENGTH - 1),
     });
   });
 
   it("joins the real topic of a thread whose topic-mates are filtered out", () => {
-    const { items: filteredItems } = buildTopicModeList({
-      activeThreads: [a, c, loose],
-      unpinnedFolderThreads: [a, c, loose],
-      collapsedTopicKeys: noneCollapsed,
-      openThreadKey: null,
-    });
+    const filteredItems = itemsOf(a, c, loose);
 
     expect(planTopicDrop(filteredItems, keyOf(loose), keyOf(c))).toEqual({
       kind: "join",

@@ -64,13 +64,12 @@ export function sidebarTopicDropId(topicKey: string) {
   return `sidebar-topic-drop:${topicKey}`;
 }
 
-type TopicDropTarget =
-  | {
-      readonly kind: "thread";
-      readonly thread: EnvironmentThreadShell;
-      readonly topicId: TopicId | null;
-    }
-  | { readonly kind: "topic"; readonly environmentId: EnvironmentId; readonly topicId: TopicId };
+interface TopicDropTarget {
+  readonly environmentId: EnvironmentId;
+  readonly topicId: TopicId | null;
+  /** Null for a topic header. */
+  readonly thread: EnvironmentThreadShell | null;
+}
 
 export type TopicDropPlan =
   | { readonly kind: "none" }
@@ -104,21 +103,22 @@ function clampTopicName(title: string) {
 function findTopicDropTarget(items: TopicModeItems, id: string): TopicDropTarget | null {
   for (const item of items) {
     if (item.kind === "thread") {
-      if (keyOf(item.thread) === id) {
-        // A lone row may still carry a topic whose other members a filter hides.
-        return { kind: "thread", thread: item.thread, topicId: item.thread.topic?.id ?? null };
-      }
+      const { thread } = item;
 
-      continue;
+      if (keyOf(thread) !== id) continue;
+
+      // A lone row may still carry a topic whose other members a filter hides.
+      return { environmentId: thread.environmentId, topicId: thread.topic?.id ?? null, thread };
     }
 
     if (sidebarTopicDropId(item.key) === id) {
-      return { kind: "topic", environmentId: item.environmentId, topicId: item.topicId };
+      return { environmentId: item.environmentId, topicId: item.topicId, thread: null };
     }
 
     const member = item.threads.find((thread) => keyOf(thread) === id);
 
-    if (member) return { kind: "thread", thread: member, topicId: item.topicId };
+    if (member)
+      return { environmentId: member.environmentId, topicId: item.topicId, thread: member };
   }
 
   return null;
@@ -129,32 +129,27 @@ export function planTopicDrop(
   activeKey: string,
   overId: string,
 ): TopicDropPlan {
-  const dragged = findTopicDropTarget(items, activeKey);
+  if (activeKey === overId) return NO_TOPIC_DROP;
+
+  const dragged = findTopicDropTarget(items, activeKey)?.thread;
   const target = findTopicDropTarget(items, overId);
 
-  if (dragged?.kind !== "thread" || target === null) return NO_TOPIC_DROP;
+  if (!dragged || target?.environmentId !== dragged.environmentId) return NO_TOPIC_DROP;
 
-  const environmentId =
-    target.kind === "topic" ? target.environmentId : target.thread.environmentId;
-
-  if (environmentId !== dragged.thread.environmentId || activeKey === overId) return NO_TOPIC_DROP;
+  const { environmentId } = target;
 
   if (target.topicId !== null) {
-    return target.topicId === dragged.topicId
+    return target.topicId === dragged.topic?.id
       ? NO_TOPIC_DROP
-      : {
-          kind: "join",
-          environmentId,
-          input: { threadId: dragged.thread.id, topicId: target.topicId },
-        };
+      : { kind: "join", environmentId, input: { threadId: dragged.id, topicId: target.topicId } };
   }
 
-  if (target.kind !== "thread") return NO_TOPIC_DROP;
+  if (target.thread === null) return NO_TOPIC_DROP;
 
   return {
     kind: "create",
     environmentId,
-    threadIds: [dragged.thread.id, target.thread.id],
+    threadIds: [dragged.id, target.thread.id],
     name: clampTopicName(target.thread.title),
   };
 }
@@ -164,7 +159,7 @@ export function createTopicDropCollisionDetection(
   items: TopicModeItems,
   activeKey: string,
 ): CollisionDetection | null {
-  if (findTopicDropTarget(items, activeKey)?.kind !== "thread") return null;
+  if (!findTopicDropTarget(items, activeKey)?.thread) return null;
   const validity = new Map<string, boolean>();
 
   return (args) =>
