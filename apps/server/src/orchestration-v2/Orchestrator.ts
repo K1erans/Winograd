@@ -6327,7 +6327,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
           if (incoming === null) return { ...thread, topic: null };
 
-          if (thread.topicExcludedAt != null || thread.archivedAt !== null) return thread;
+          if (thread.archivedAt !== null) return thread;
+
+          if (command.manual === true) return { ...thread, topic: incoming, topicExcludedAt: null };
+
+          if (thread.topicExcludedAt != null) return thread;
 
           const current = thread.topic;
 

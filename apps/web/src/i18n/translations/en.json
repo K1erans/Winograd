@@ -21748,6 +21748,10 @@
   "a294d1740aa48375": "Press shortcut…",
   "9648647691fbd9e4": "Change shortcut",
   "5d79960ab601b701": "Choose shortcut",
+  "2416a52388c4d827": "Name this group",
+  "af6a013ac8fd5bd2": "The two threads become a new topic.",
+  "17a26127d9e6c769": "Create group",
+  "03e4fbcef0214307": "Topic name",
   "5d5350e1ba59cda5": ["Creates a project in a new folder inside ", ["project"], "."],
   "894efcba561397e2": [
     "Puts ",
@@ -22006,7 +22010,6 @@
   ],
   "054149fd090a744e": "Move to top level",
   "9c3870c2b72d8e9a": "Failed to rename topic",
-  "03e4fbcef0214307": "Topic name",
   "77e3955467d2f560": [
     [
       "count",
@@ -22439,6 +22442,7 @@
     ["version"],
     " again from the update button."
   ],
+  "42fa30ebf1fcfa9f": "Failed to group threads",
   "134629a0165c36b8": "Failed to remove thread from topic",
   "9e415f0ae5ad30e1": "Provider update interrupted",
   "aed147971ae54e39": "Failed to copy",

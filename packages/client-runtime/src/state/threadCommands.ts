@@ -589,6 +589,21 @@ export function createThreadEnvironmentAtoms<R, E>(
       scheduler,
       concurrency,
     }),
+    createTopic: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:commands:thread:create-topic",
+      tag: WS_METHODS.threadTopicsCreate,
+      scheduler,
+      concurrency: {
+        mode: "serial",
+        key: ({ environmentId, input }) => JSON.stringify([environmentId, input.threadIds[0]]),
+      },
+    }),
+    joinTopic: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:commands:thread:join-topic",
+      tag: WS_METHODS.threadTopicsJoin,
+      scheduler,
+      concurrency,
+    }),
     uploadFeedback: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:commands:thread:upload-feedback",
       tag: WS_METHODS.providerUploadFeedback,

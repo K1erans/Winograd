@@ -22033,6 +22033,10 @@
   "a294d1740aa48375": "Pulsa el atajo…",
   "9648647691fbd9e4": "Cambiar atajo",
   "5d79960ab601b701": "Elegir atajo",
+  "2416a52388c4d827": "Nombra este grupo",
+  "af6a013ac8fd5bd2": "Los dos hilos pasan a formar un tema nuevo.",
+  "17a26127d9e6c769": "Crear grupo",
+  "03e4fbcef0214307": "Nombre del tema",
   "5d5350e1ba59cda5": ["Crea un proyecto en una carpeta nueva dentro de ", ["project"], "."],
   "894efcba561397e2": [
     "Coloca ",
@@ -22292,7 +22296,6 @@
   ],
   "054149fd090a744e": "Mover al nivel superior",
   "9c3870c2b72d8e9a": "No se pudo cambiar el nombre del tema",
-  "03e4fbcef0214307": "Nombre del tema",
   "77e3955467d2f560": [
     [
       "count",
@@ -22731,6 +22734,7 @@
     ["version"],
     " desde el botón de actualizar."
   ],
+  "42fa30ebf1fcfa9f": "No se pudieron agrupar los hilos",
   "134629a0165c36b8": "No se pudo quitar el hilo del tema",
   "9e415f0ae5ad30e1": "Actualización del proveedor interrumpida",
   "aed147971ae54e39": "No se pudo copiar",

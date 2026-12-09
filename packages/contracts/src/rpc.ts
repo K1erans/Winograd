@@ -351,7 +351,12 @@ import {
   ProjectWriteFileInput,
   ProjectWriteFileResult,
 } from "./project.ts";
-import { ThreadTopicRemoveThreadInput, ThreadTopicRenameInput } from "./threadTopics.ts";
+import {
+  ThreadTopicCreateInput,
+  ThreadTopicJoinInput,
+  ThreadTopicRemoveThreadInput,
+  ThreadTopicRenameInput,
+} from "./threadTopics.ts";
 import {
   TerminalAttachInput,
   TerminalObserveInput,
@@ -556,6 +561,8 @@ export const WS_METHODS = {
   projectsCreateFromThread: "projects.createFromThread",
   threadTopicsRename: "threadTopics.rename",
   threadTopicsRemoveThread: "threadTopics.removeThread",
+  threadTopicsCreate: "threadTopics.create",
+  threadTopicsJoin: "threadTopics.join",
   threadsMoveWorkspace: "threads.moveWorkspace",
   organizeSubscribe: "organize.subscribe",
   organizePreview: "organize.preview",
@@ -1939,6 +1946,16 @@ const WsThreadTopicsRemoveThreadRpc = Rpc.make(WS_METHODS.threadTopicsRemoveThre
   error: Schema.Union([OrchestrationDispatchCommandError, EnvironmentAuthorizationError]),
 });
 
+const WsThreadTopicsCreateRpc = Rpc.make(WS_METHODS.threadTopicsCreate, {
+  payload: ThreadTopicCreateInput,
+  error: Schema.Union([OrchestrationDispatchCommandError, EnvironmentAuthorizationError]),
+});
+
+const WsThreadTopicsJoinRpc = Rpc.make(WS_METHODS.threadTopicsJoin, {
+  payload: ThreadTopicJoinInput,
+  error: Schema.Union([OrchestrationDispatchCommandError, EnvironmentAuthorizationError]),
+});
+
 export const ThreadWorkspaceDestination = Schema.Union([
   Schema.Struct({ type: Schema.Literal("project"), projectId: ProjectId }),
   Schema.Struct({ type: Schema.Literal("scratch") }),
@@ -2981,6 +2998,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsOrganizeUndoRpc,
   WsThreadTopicsRenameRpc,
   WsThreadTopicsRemoveThreadRpc,
+  WsThreadTopicsCreateRpc,
+  WsThreadTopicsJoinRpc,
   WsThreadsMoveWorkspaceRpc,
   WsProjectsWriteFileRpc,
   WsProjectContextListRpc,

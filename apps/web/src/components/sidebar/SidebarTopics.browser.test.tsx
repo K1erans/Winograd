@@ -15,7 +15,7 @@ import {
 } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { type Locator, userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
 import { writeLocalStorageValue } from "../../hooks/useLocalStorage";
@@ -35,7 +35,15 @@ import { resetSidebarFilters, setSidebarGroupBy, setSidebarShow } from "./sideba
 const RENAME_TOPIC_LABEL = "environment-data:commands:thread:rename-topic";
 const REMOVE_FROM_TOPIC_LABEL = "environment-data:commands:thread:remove-from-topic";
 
-const commands = vi.hoisted(() => ({ renameTopic: vi.fn(), removeFromTopic: vi.fn() }));
+const CREATE_TOPIC_LABEL = "environment-data:commands:thread:create-topic";
+const JOIN_TOPIC_LABEL = "environment-data:commands:thread:join-topic";
+
+const commands = vi.hoisted(() => ({
+  renameTopic: vi.fn(),
+  removeFromTopic: vi.fn(),
+  createTopic: vi.fn(),
+  joinTopic: vi.fn(),
+}));
 
 vi.mock("../../state/entities", { spy: true });
 
@@ -95,7 +103,11 @@ vi.mock(import("../../state/use-orchestration-command"), async (original) => {
     useOrchestrationCommand: (command, options, permitted) =>
       command.label === REMOVE_FROM_TOPIC_LABEL
         ? commands.removeFromTopic
-        : actual.useOrchestrationCommand(command, options, permitted),
+        : command.label === CREATE_TOPIC_LABEL
+          ? commands.createTopic
+          : command.label === JOIN_TOPIC_LABEL
+            ? commands.joinTopic
+            : actual.useOrchestrationCommand(command, options, permitted),
   };
 });
 
@@ -164,6 +176,8 @@ async function renderSidebar(options: {
   onTestFinished(() => window.localStorage.removeItem("t3code:sidebar:collapsed-topics"));
   commands.renameTopic.mockReset().mockResolvedValue(AsyncResult.success(undefined));
   commands.removeFromTopic.mockReset().mockResolvedValue(AsyncResult.success(undefined));
+  commands.createTopic.mockReset().mockResolvedValue(AsyncResult.success(undefined));
+  commands.joinTopic.mockReset().mockResolvedValue(AsyncResult.success(undefined));
   const web = project("web");
   const docs = project("docs");
   vi.mocked(useNowMinute).mockReturnValue("2026-01-01T00:00");
@@ -197,6 +211,36 @@ function contextMenuApi(show: LocalApi["contextMenu"]["show"]): LocalApi {
 
   // SAFETY: these sidebar tests only reach the local API's context menu.
   return api as LocalApi;
+}
+
+const pointer = (type: string, at: { x: number; y: number }) =>
+  new PointerEvent(type, {
+    bubbles: true,
+    cancelable: true,
+    isPrimary: true,
+    pointerId: 1,
+    button: 0,
+    buttons: type === "pointerup" ? 0 : 1,
+    clientX: at.x,
+    clientY: at.y,
+  });
+
+const centerOf = (element: Element) => {
+  const rect = element.getBoundingClientRect();
+
+  return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+};
+
+/** Presses a row, moves over `target` until it lights up as a drop target, and drops. */
+async function dragThread(row: Locator, target: Locator) {
+  const start = centerOf(row.element());
+  row.element().dispatchEvent(pointer("pointerdown", start));
+  document.dispatchEvent(pointer("pointermove", { x: start.x, y: start.y + 12 }));
+
+  const end = centerOf(target.element());
+  document.dispatchEvent(pointer("pointermove", end));
+  await expect.element(target).toHaveAttribute("data-drop-over", "true");
+  document.dispatchEvent(pointer("pointerup", end));
 }
 
 function shownItemIds(show: ReturnType<typeof vi.fn>): string[] {
@@ -358,6 +402,54 @@ describe("sidebar topics", () => {
     const menuIds = shownItemIds(show);
 
     expect(menuIds).not.toContain("remove-from-topic");
+  });
+
+  it("groups a thread dropped on an ungrouped thread after naming, and joins a topic dropped on its header", async () => {
+    onTestFinished(() => void vi.mocked(useServerConfigs).mockReset());
+    // SAFETY: the sidebar reads only the config map's keys here.
+    vi.mocked(useServerConfigs).mockReturnValue(
+      new Map([[environmentId, {} as EnvironmentServerConfig]]),
+    );
+
+    await using screen = await renderSidebar({
+      groupBy: "topic",
+      threads: [...fixtureThreads, thread("Loose end", "docs")],
+    });
+
+    const row = (title: string) =>
+      screen.getByTestId("sidebar-row-card").filter({ hasText: title });
+
+    await dragThread(row("Unrelated question"), row("Loose end"));
+
+    const name = screen.getByRole("textbox", { name: "Topic name" });
+    await expect.element(screen.getByText("Name this group")).toBeVisible();
+    await expect.element(name).toHaveValue("Loose end");
+    await expect.element(name).toHaveFocus();
+    await userEvent.fill(name, "Odds and ends");
+    await expect.element(screen.getByRole("button", { name: "Create group" })).toBeVisible();
+    await userEvent.keyboard("{Enter}");
+
+    await vi.waitFor(() =>
+      expect(commands.createTopic).toHaveBeenCalledWith({
+        environmentId,
+        input: {
+          threadIds: [ThreadId.make("Unrelated question"), ThreadId.make("Loose end")],
+          name: "Odds and ends",
+        },
+      }),
+    );
+    await expect.element(screen.getByText("Name this group")).not.toBeInTheDocument();
+
+    await dragThread(row("Unrelated question"), screen.getByTestId("sidebar-topic-header"));
+
+    await vi.waitFor(() =>
+      expect(commands.joinTopic).toHaveBeenCalledWith({
+        environmentId,
+        input: { threadId: ThreadId.make("Unrelated question"), topicId: polish.id },
+      }),
+    );
+    expect(screen.getByText("Name this group").query()).toBeNull();
+    expect(commands.createTopic).toHaveBeenCalledTimes(1);
   });
 
   describe("follows the Show filter", () => {

@@ -1,3 +1,4 @@
+import { useDroppable } from "@dnd-kit/core";
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
@@ -77,6 +78,8 @@ function TopicRenameInput(props: {
 
 export function SidebarTopicHeader(props: {
   rowId: string;
+  dropId: string;
+  dropOver: boolean;
   environmentId: EnvironmentId;
   topicId: TopicId;
   name: string;
@@ -88,6 +91,8 @@ export function SidebarTopicHeader(props: {
 }) {
   const {
     rowId,
+    dropId,
+    dropOver,
     environmentId,
     topicId,
     name,
@@ -105,6 +110,7 @@ export function SidebarTopicHeader(props: {
   const canRename = useAtomValue(threadEnvironment.renameTopic.permissionAtom(environmentId));
   const renameTopic = useAtomCommand(threadEnvironment.renameTopic, { reportFailure: false });
   const [renamingName, setRenamingName] = useState<string | null>(null);
+  const { setNodeRef } = useDroppable({ id: dropId, disabled: !canRename });
 
   if (renamingName !== null && !canRename) setRenamingName(null);
 
@@ -180,8 +186,13 @@ export function SidebarTopicHeader(props: {
 
   return (
     <li
+      ref={setNodeRef}
       data-testid="sidebar-topic-header"
-      className="group/topic relative mt-2 list-none first:mt-0"
+      data-drop-over={dropOver || undefined}
+      className={cn(
+        "group/topic relative mt-2 list-none rounded-(--control-radius) first:mt-0",
+        dropOver && "bg-sidebar-row-hover ring-1 ring-inset ring-primary/70",
+      )}
       onContextMenu={(event) => {
         if (renamingName !== null) return;
         event.preventDefault();

@@ -3540,6 +3540,26 @@ export const layerWsRpc = (
                 }),
             ),
           ),
+        [WS_METHODS.threadTopicsCreate]: (input) =>
+          threadTopics.create(input).pipe(
+            Effect.mapError(
+              (cause) =>
+                new OrchestrationDispatchCommandError({
+                  message: userFacingDispatchErrorMessage(cause) ?? cause.message,
+                  cause,
+                }),
+            ),
+          ),
+        [WS_METHODS.threadTopicsJoin]: (input) =>
+          threadTopics.join(input).pipe(
+            Effect.mapError(
+              (cause) =>
+                new OrchestrationDispatchCommandError({
+                  message: userFacingDispatchErrorMessage(cause) ?? cause.message,
+                  cause,
+                }),
+            ),
+          ),
         [WS_METHODS.projectCloneCancel]: (input) =>
           projectCloneTracker.cancel(input.projectId).pipe(Effect.map((applied) => ({ applied }))),
         [WS_METHODS.projectCloneRetry]: (input) =>

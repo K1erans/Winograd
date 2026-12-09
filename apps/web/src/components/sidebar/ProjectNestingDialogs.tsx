@@ -42,7 +42,7 @@ export function ProjectNestingDialogHost() {
   );
 }
 
-function NestingDialog(props: {
+export function NestingDialog(props: {
   title: string;
   description: string;
   formId: string;
@@ -50,13 +50,14 @@ function NestingDialog(props: {
   canSubmit: boolean;
   submitLabel: string;
   onSubmit: () => void;
+  onClose: () => void;
   children: ReactNode;
 }) {
   return (
     <Dialog
       open
       onOpenChange={(open) => {
-        if (!open && !props.pending) closeProjectNestingDialog();
+        if (!open && !props.pending) props.onClose();
       }}
     >
       <DialogPopup showCloseButton={!props.pending}>
@@ -78,7 +79,7 @@ function NestingDialog(props: {
           </form>
         </DialogPanel>
         <DialogFooter>
-          <Button variant="outline" onClick={closeProjectNestingDialog} disabled={props.pending}>
+          <Button variant="outline" onClick={props.onClose} disabled={props.pending}>
             <T>Cancel</T>
           </Button>
           <Button type="submit" form={props.formId} disabled={props.pending || !props.canSubmit}>
@@ -124,6 +125,7 @@ function NewSubProjectDialog({ request }: { readonly request: ProjectNestingDial
       canSubmit={name.trim().length > 0}
       submitLabel={pending ? gt`Creating…` : gt`Create`}
       onSubmit={() => void submit()}
+      onClose={closeProjectNestingDialog}
     >
       <Input
         aria-label={gt`Project name`}
@@ -181,6 +183,7 @@ function MoveIntoDialog({ request }: { readonly request: ProjectNestingDialogReq
       canSubmit={selection !== null}
       submitLabel={pending ? gt`Moving…` : gt`Move`}
       onSubmit={() => void submit()}
+      onClose={closeProjectNestingDialog}
     >
       <Input
         type="search"
