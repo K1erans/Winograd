@@ -355,20 +355,16 @@ describe("sidebar subagents", () => {
     expect(families.refresh.mock.calls[0]?.slice(1)).toEqual([environmentId, PARENT]);
   });
 
-  it("greys out the chevron when a settled read finds no subagents", async () => {
+  it("drops the chevron when a settled read finds no subagents", async () => {
     await using screen = await renderSidebar({ children: [], counted: true });
 
     await userEvent.click(screen.getByRole("button", { name: "Show subagents" }));
     await setFamily(PARENT, AsyncResult.success({ snapshotSequence: 1, threads: [] }));
 
-    const empty = screen.getByRole("button", { name: "No subagents" });
-    await expect.element(empty).toHaveAttribute("aria-disabled", "true");
+    await expect
+      .element(screen.getByRole("button", { name: /subagents$/ }))
+      .not.toBeInTheDocument();
     expect(screen.getByText("Loading subagents…").query()).toBeNull();
-
-    // userEvent refuses to click an aria-disabled button, so dispatch the click a stray tap makes.
-    await act(() => empty.element().dispatchEvent(new MouseEvent("click", { bubbles: true })));
-    await expect.element(empty).toHaveAttribute("aria-disabled", "true");
-    await expect.element(empty).not.toHaveAttribute("aria-expanded");
   });
 
   it("shows no chevron for a parent without a count or children", async () => {

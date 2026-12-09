@@ -296,11 +296,11 @@ export function buildSubagentTree(
   return { childrenByParent, parentByChild, activeTokensByParent, anchorByThread, countedParents };
 }
 
-export type SubagentParentState = "has" | "empty" | "none";
+export type SubagentParentState = "has" | "none";
 
 /**
  * Whether a parent row gets a chevron. A counted parent keeps it until a settled family read
- * finds no children, which means the count went stale (a subagent archived elsewhere).
+ * finds no children, which means the count went stale (a subagent archived elsewhere); then it has none.
  */
 export function subagentParentState(
   tree: SubagentTree,
@@ -311,7 +311,7 @@ export function subagentParentState(
 
   if (!tree.countedParents.has(key)) return "none";
 
-  return familyRead === "settled" ? "empty" : "has";
+  return familyRead === "settled" ? "none" : "has";
 }
 
 /** The tree row the open route stands under: itself when nested, else the nested child it hangs off. */

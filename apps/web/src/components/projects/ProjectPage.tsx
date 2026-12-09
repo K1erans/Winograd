@@ -1,3 +1,4 @@
+import { isListedThreadLineage } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { Link } from "@tanstack/react-router";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
@@ -102,7 +103,8 @@ function ProjectPageContent(props: {
     ),
   );
 
-  const allThreads = useThreadShells();
+  // Subagents, side chats and workflow steps live under their thread, not in project lists.
+  const allThreads = useThreadShells().filter((thread) => isListedThreadLineage(thread.lineage));
 
   const threads = familyThreads(allThreads, {
     environmentId,

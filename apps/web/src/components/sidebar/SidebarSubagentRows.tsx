@@ -75,8 +75,8 @@ export interface SubagentNesting {
   /** The route thread and its nesting ancestors. */
   readonly routeChain: ReadonlySet<string>;
   readonly showAll: ReadonlySet<string>;
-  /** Undefined for a thread with no subagents; "empty" when its count proved stale. */
-  readonly openState: (threadKey: string) => boolean | "empty" | undefined;
+  /** Undefined for a thread with no subagents, including one whose count proved stale. */
+  readonly openState: (threadKey: string) => boolean | undefined;
   /** Set only for an open parent whose children the server counts but may not have sent. */
   readonly familyRead: (threadKey: string) => ThreadFamilyRead | undefined;
   readonly toggle: (threadKey: string) => void;
@@ -166,7 +166,6 @@ export function useSubagentNesting(
     openState: (key) =>
       Match.value(subagentParentState(tree, key, familyReads.get(key))).pipe(
         Match.when("none", () => undefined),
-        Match.when("empty", () => "empty" as const),
         Match.orElse(() => isOpen(key)),
       ),
     familyRead: (key) => familyReads.get(key),
@@ -266,7 +265,7 @@ const SidebarSubagentRow = memo(function SidebarSubagentRow(props: {
   parentKey: string;
   depth: number;
   isActive: boolean;
-  open: boolean | "empty" | undefined;
+  open: boolean | undefined;
   onToggle: (threadKey: string) => void;
   onOpen: (threadRef: ScopedThreadRef) => void;
   revealRef: RevealRef | undefined;

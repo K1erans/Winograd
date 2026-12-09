@@ -415,7 +415,7 @@ describe("subagentParentState", () => {
       name: "counted, settled empty",
       threads: [shell("root", counted(1))],
       read: "settled",
-      state: "empty",
+      state: "none",
     },
     {
       name: "counted, settled with children",

@@ -215,24 +215,21 @@ export function RelativeTimeLabel(props: { timestamp: string | null }) {
     : compactSidebarTimeLabel(props.timestamp, Date.parse(`${nowMinute}:00.000Z`), m);
 }
 
-/** "empty": the server counted subagents but a full read found none, so it can't open. */
 export function SubagentsChevron(props: {
-  open: boolean | "empty";
+  open: boolean;
   onToggle: () => void;
   /** The tree row the chevron acts for, when it sits outside that row. */
   actionFor?: string | undefined;
 }) {
   const gt = useGT();
-  const empty = props.open === "empty";
-  const open = props.open === true;
-  const label = empty ? gt`No subagents` : open ? gt`Hide subagents` : gt`Show subagents`;
+  const open = props.open;
+  const label = open ? gt`Hide subagents` : gt`Show subagents`;
 
-  const button = (children?: ReactNode) => (
+  return (
     <button
       type="button"
       data-sidebar-action-for={props.actionFor}
-      aria-expanded={empty ? undefined : open}
-      aria-disabled={empty || undefined}
+      aria-expanded={open}
       aria-label={label}
       // The row under it drags and navigates; the chevron only folds.
       onPointerDown={(event) => event.stopPropagation()}
@@ -240,33 +237,15 @@ export function SubagentsChevron(props: {
       onClick={(event) => {
         event.preventDefault();
         event.stopPropagation();
-
-        if (!empty) props.onToggle();
+        props.onToggle();
       }}
-      className={cn(
-        "inline-flex size-5 shrink-0 items-center justify-center rounded-sm text-icon-muted outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-        empty
-          ? "cursor-default opacity-50"
-          : "cursor-pointer hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
-      )}
+      className="inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-sm text-icon-muted outline-none hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
     >
-      {children}
+      <ChevronDownIcon
+        aria-hidden
+        className={cn("size-3.5 transition-transform", !open && "-rotate-90")}
+      />
     </button>
-  );
-
-  const chevron = (
-    <ChevronDownIcon
-      aria-hidden
-      className={cn("size-3.5 transition-transform", !open && "-rotate-90")}
-    />
-  );
-
-  return empty ? (
-    <SharedTooltipTrigger render={button()} label={label}>
-      {chevron}
-    </SharedTooltipTrigger>
-  ) : (
-    button(chevron)
   );
 }
 
@@ -833,7 +812,7 @@ type SidebarThreadRowProps = {
   onAcknowledgeWoke: (threadRef: ScopedThreadRef, visitedAt: string) => void;
   onFileDropThreads?: ((threadRef: ScopedThreadRef, files: File[]) => void) | undefined;
   /** Whether the thread's subagents show under it; undefined for a thread with none. */
-  subagentsOpen?: boolean | "empty" | undefined;
+  subagentsOpen?: boolean | undefined;
   onToggleSubagents?: ((threadKey: string) => void) | undefined;
   /** A sample row in the layout editor: no live git, pull request or issue lookups, no hover card. */
   preview?: boolean | undefined;

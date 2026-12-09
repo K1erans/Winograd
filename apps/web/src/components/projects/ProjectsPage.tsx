@@ -1,3 +1,4 @@
+import { isListedThreadLineage } from "@t3tools/contracts";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { T, useGT } from "gt-react";
 import { ArrowUpDownIcon, FolderIcon, PlusIcon, SearchIcon } from "lucide-react";
@@ -35,7 +36,8 @@ import {
 export function ProjectsPage() {
   const gt = useGT();
   const projects = useProjects();
-  const threads = useThreadShells();
+  // Subagents, side chats and workflow steps live under their thread, not in project lists.
+  const threads = useThreadShells().filter((thread) => isListedThreadLineage(thread.lineage));
   const { environments } = useEnvironments();
   const { scratchWorkspaceRootFor } = useScratchProject();
   const [query, setQuery] = useState("");
