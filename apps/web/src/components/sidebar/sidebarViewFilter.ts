@@ -11,6 +11,7 @@ import { useLocalStorage, writeLocalStorageValue } from "../../hooks/useLocalSto
 const SIDEBAR_VIEW_FILTER_KEY = "t3code:sidebar:view-filter";
 const SIDEBAR_GROUP_BY_KEY = "t3code:sidebar:group-by";
 const COLLAPSED_TOPICS_KEY = "t3code:sidebar:collapsed-topics";
+const EXPANDED_SUBAGENT_PARENTS_KEY = "t3code:sidebar:expanded-subagent-parents";
 
 export const SidebarGroupBy = Schema.Literals(["topic", "project"]);
 
@@ -18,9 +19,9 @@ export type SidebarGroupBy = typeof SidebarGroupBy.Type;
 
 const DEFAULT_SIDEBAR_GROUP_BY: SidebarGroupBy = "topic";
 
-const CollapsedTopicKeys = Schema.Array(Schema.String);
+const StoredKeys = Schema.Array(Schema.String);
 
-const NO_COLLAPSED_TOPIC_KEYS: readonly string[] = [];
+const NO_KEYS: readonly string[] = [];
 
 export function useSidebarViewFilter() {
   return useLocalStorage(SIDEBAR_VIEW_FILTER_KEY, DEFAULT_THREAD_LIST_FILTER, ThreadListFilter);
@@ -54,11 +55,7 @@ export function setSidebarGroupBy(groupBy: SidebarGroupBy): void {
 }
 
 export function useCollapsedTopicKeys() {
-  const [keys, setKeys] = useLocalStorage(
-    COLLAPSED_TOPICS_KEY,
-    NO_COLLAPSED_TOPIC_KEYS,
-    CollapsedTopicKeys,
-  );
+  const [keys, setKeys] = useLocalStorage(COLLAPSED_TOPICS_KEY, NO_KEYS, StoredKeys);
 
   return {
     collapsedTopicKeys: new Set(keys),
@@ -69,4 +66,9 @@ export function useCollapsedTopicKeys() {
           : [...current, topicKey],
       ),
   };
+}
+
+/** Parents whose subagents the user opened by hand; folded is the default. */
+export function useExpandedSubagentParents() {
+  return useLocalStorage(EXPANDED_SUBAGENT_PARENTS_KEY, NO_KEYS, StoredKeys);
 }

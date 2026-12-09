@@ -84,6 +84,7 @@ import {
   SettingsIcon,
 } from "lucide-react";
 import {
+  Fragment,
   useEffect,
   useLayoutEffect,
   useReducer,
@@ -330,6 +331,7 @@ import {
   type SidebarProviderEntry,
   type SidebarSweepAction,
 } from "./sidebar/SidebarThreadRow";
+import { renderSubagentRows, useSubagentNesting } from "./sidebar/SidebarSubagentRows";
 import {
   draftTerminalLabel,
   SidebarDraftBlock,
@@ -1638,6 +1640,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       ? null
       : scopedThreadKey(resolveListedAncestorThreadRef(routeThreadRef, threads));
 
+  const subagentNesting = useSubagentNesting(routeThreadKey, routeRowThreadKey);
+  const activeRowThreadKey = subagentNesting.activeRowKey;
+
   // The open draft's first send names its thread in place; a finalized draft reached by
   // navigation resolves through its redirect instead, and still reveals.
   const routeKeyInPlace = routeDraftThread?.promotedTo != null;
@@ -2373,6 +2378,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   };
 
   const readOpensPullRequestsInRightPanel = useStableCallback(() => routeThreadRef !== null);
+
+  const openSubagent = useStableCallback((threadRef: ScopedThreadRef) => {
+    navigateToThread(threadRef);
+  });
 
   // Reading the order ref stops the compiler memoizing a plain function, and every row receives it.
   const handleThreadClick = useStableCallback(
@@ -4841,7 +4850,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
 
                       const rowVariant = isCard ? "card" : "slim";
 
-                      return (
+                      const row = (
                         <SortableThreadRow
                           key={threadKey}
                           sortableId={threadKey}
@@ -4892,8 +4901,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               : null
                           }
                           wokeAt={threadWokeAt(thread, { now: snoozeNow })}
-                          isActive={routeRowThreadKey === threadKey}
-                          revealRef={routeRowThreadKey === threadKey ? revealActiveRow : undefined}
+                          isActive={activeRowThreadKey === threadKey}
+                          revealRef={activeRowThreadKey === threadKey ? revealActiveRow : undefined}
                           isRouteThread={routeThreadKey === threadKey}
                           readOpensPullRequestsInRightPanel={readOpensPullRequestsInRightPanel}
                           jumpLabel={showJumpHints ? (jumpLabelByKey.get(threadKey) ?? null) : null}
@@ -4934,7 +4943,26 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           onUnpin={attemptUnpin}
                           onAcknowledgeWoke={acknowledgeWoke}
                           onFileDropThreads={handleThreadFileDrop}
+                          subagentsOpen={subagentNesting.openState(threadKey)}
+                          onToggleSubagents={subagentNesting.toggle}
                         />
+                      );
+
+                      const subagentRows = renderSubagentRows({
+                        parentKey: threadKey,
+                        nesting: subagentNesting,
+                        depth: treeDepth + (nested ? 1 : 0),
+                        onOpen: openSubagent,
+                        revealRef: revealActiveRow,
+                        revealKey: routeRowThreadKey,
+                      });
+
+                      // Always the same element type, so opening or folding never remounts the row.
+                      return (
+                        <Fragment key={threadKey}>
+                          {row}
+                          {subagentRows}
+                        </Fragment>
                       );
                     };
 

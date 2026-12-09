@@ -46,6 +46,7 @@ import {
   ArrowRightLeftIcon,
   BotIcon,
   CheckIcon,
+  ChevronDownIcon,
   CircleAlertIcon,
   CircleCheckIcon,
   CircleDashedIcon,
@@ -205,13 +206,45 @@ function PendingSyncLabel() {
 
 // Subscribes to the minute tick itself, so only the label re-renders each
 // minute. The minute is passed as the clock so it is the formatter's input.
-function RelativeTimeLabel(props: { timestamp: string | null }) {
+export function RelativeTimeLabel(props: { timestamp: string | null }) {
   const nowMinute = useNowMinute();
   const m = useMessages();
 
   return props.timestamp === null
     ? null
     : compactSidebarTimeLabel(props.timestamp, Date.parse(`${nowMinute}:00.000Z`), m);
+}
+
+export function SubagentsChevron(props: {
+  open: boolean;
+  onToggle: () => void;
+  /** The tree row the chevron acts for, when it sits outside that row. */
+  actionFor?: string | undefined;
+}) {
+  const gt = useGT();
+
+  return (
+    <button
+      type="button"
+      data-sidebar-action-for={props.actionFor}
+      aria-expanded={props.open}
+      aria-label={props.open ? gt`Hide subagents` : gt`Show subagents`}
+      // The row under it drags and navigates; the chevron only folds.
+      onPointerDown={(event) => event.stopPropagation()}
+      onDoubleClick={(event) => event.stopPropagation()}
+      onClick={(event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        props.onToggle();
+      }}
+      className="inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-sm text-icon-muted outline-none hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+    >
+      <ChevronDownIcon
+        aria-hidden
+        className={cn("size-3.5 transition-transform", !props.open && "-rotate-90")}
+      />
+    </button>
+  );
 }
 
 export function JumpHintBadge(props: { label: string }) {
@@ -776,6 +809,9 @@ type SidebarThreadRowProps = {
   onUnpin: (threadRef: ScopedThreadRef) => void;
   onAcknowledgeWoke: (threadRef: ScopedThreadRef, visitedAt: string) => void;
   onFileDropThreads?: ((threadRef: ScopedThreadRef, files: File[]) => void) | undefined;
+  /** Whether the thread's subagents show under it; undefined for a thread with none. */
+  subagentsOpen?: boolean | undefined;
+  onToggleSubagents?: ((threadKey: string) => void) | undefined;
   /** A sample row in the layout editor: no live git, pull request or issue lookups, no hover card. */
   preview?: boolean | undefined;
 };
@@ -1665,6 +1701,13 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       </SharedTooltipTrigger>
     ) : null;
 
+  const { onToggleSubagents } = props;
+
+  const subagentsToggle =
+    props.subagentsOpen === undefined || onToggleSubagents === undefined ? null : (
+      <SubagentsChevron open={props.subagentsOpen} onToggle={() => onToggleSubagents(threadKey)} />
+    );
+
   // A card whose provider icon is on shows "working" by spinning it.
   const spinsProviderIcon =
     variant === "card" && !props.layout.hidden.some((token) => token.id === "agents");
@@ -1996,6 +2039,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               <ThreadKindIcon kind={kind} className="size-3.5 text-icon-muted" />
             )}
             {multiline ? titleLineItems : null}
+            {subagentsToggle}
             {pinIndicator}
             {hostPressureIcon}
             {multiline || !shows("terminals") ? null : terminalStatusIcon}
@@ -2250,6 +2294,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               {hostPressureIcon}
               {renderLine("top", topTokens.slice(leadingTopTokens))}
             </div>
+            {subagentsToggle}
             {kind === null ? null : (
               <ThreadKindIcon kind={kind} className="size-3.5 shrink-0 text-icon-muted" />
             )}

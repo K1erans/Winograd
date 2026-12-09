@@ -2752,6 +2752,8 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   ),
   /** Active subagents currently running on this thread, including during an active run. Absent when 0 with no pending subagent tasks, or from older servers. */
   runningSubagentCount: Schema.optional(NonNegativeInt),
+  /** Child threads of the running subagents the server could link. Sent with runningSubagentCount; absent from older servers. */
+  runningSubagentThreadIds: Schema.optional(Schema.Array(ThreadId)),
   providerInstanceHistory: Schema.optional(Schema.Array(ProviderInstanceId)).pipe(
     Schema.withDecodingDefault(Effect.succeed([])),
   ),

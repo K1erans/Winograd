@@ -3,7 +3,7 @@ import { ProviderInstanceId, ProviderThreadId, RunId, ThreadId } from "@t3tools/
 import {
   backgroundWorkHoldsCompletion,
   derivePendingBackgroundWork,
-  deriveRunningSubagentCount,
+  deriveRunningSubagents,
   monitorHoldsWakeCompletion,
 } from "./orchestrationV2PendingBackgroundWork.ts";
 
@@ -497,7 +497,7 @@ describe("derivePendingBackgroundWork kinds", () => {
   });
 });
 
-describe("deriveRunningSubagentCount", () => {
+describe("deriveRunningSubagents", () => {
   it("counts active subagent items while the parent run is active", () => {
     const input = {
       latestRun: { id: RunId.make("run-1"), ordinal: 1, status: "running" as const },
@@ -546,59 +546,60 @@ describe("deriveRunningSubagentCount", () => {
     };
 
     expect(derivePendingBackgroundWork(input)).toEqual([]);
-    expect(deriveRunningSubagentCount(input)).toBe(2);
+    expect(deriveRunningSubagents(input).count).toBe(2);
   });
 
   it("dedupes provider-thread roster subagents and follow-ups sharing a child thread", () => {
-    expect(
-      deriveRunningSubagentCount({
-        latestRun: { id: RunId.make("run-1"), ordinal: 1, status: "running" },
-        activeProviderThreadId: "pt-active",
-        providerThreads: [
-          {
-            id: ProviderThreadId.make("pt-active"),
-            pendingBackgroundTasks: [
-              { taskId: "native-1", kind: "subagent" },
-              { taskId: "native-only", kind: "subagent" },
-              { taskId: "watch-1", kind: "monitor" },
-            ],
-          },
-          {
-            id: ProviderThreadId.make("pt-inactive"),
-            pendingBackgroundTasks: [{ taskId: "stale-sub", kind: "subagent" }],
-          },
-        ],
-        turnItems: [
-          {
-            id: "item-native-1",
-            type: "subagent",
-            status: "running",
-            title: "Subagent 1",
-            nativeItemRef: { nativeId: "native-1" },
-            childThreadId: ThreadId.make("thread:child-1"),
-          },
-          {
-            id: "item-followup-1",
-            type: "subagent",
-            status: "waiting",
-            title: "Subagent 1 follow-up",
-            childThreadId: ThreadId.make("thread:child-1"),
-          },
-          {
-            id: "item-remote",
-            type: "subagent",
-            status: "running",
-            title: "Remote child",
-            childThreadId: null,
-          },
-        ],
-      }),
-    ).toBe(3);
+    const running = deriveRunningSubagents({
+      latestRun: { id: RunId.make("run-1"), ordinal: 1, status: "running" },
+      activeProviderThreadId: "pt-active",
+      providerThreads: [
+        {
+          id: ProviderThreadId.make("pt-active"),
+          pendingBackgroundTasks: [
+            { taskId: "native-1", kind: "subagent" },
+            { taskId: "native-only", kind: "subagent" },
+            { taskId: "watch-1", kind: "monitor" },
+          ],
+        },
+        {
+          id: ProviderThreadId.make("pt-inactive"),
+          pendingBackgroundTasks: [{ taskId: "stale-sub", kind: "subagent" }],
+        },
+      ],
+      turnItems: [
+        {
+          id: "item-native-1",
+          type: "subagent",
+          status: "running",
+          title: "Subagent 1",
+          nativeItemRef: { nativeId: "native-1" },
+          childThreadId: ThreadId.make("thread:child-1"),
+        },
+        {
+          id: "item-followup-1",
+          type: "subagent",
+          status: "waiting",
+          title: "Subagent 1 follow-up",
+          childThreadId: ThreadId.make("thread:child-1"),
+        },
+        {
+          id: "item-remote",
+          type: "subagent",
+          status: "running",
+          title: "Remote child",
+          childThreadId: null,
+        },
+      ],
+    });
+
+    expect(running.count).toBe(3);
+    expect(running.childThreadIds).toEqual([ThreadId.make("thread:child-1")]);
   });
 
   it("returns 0 when the latest run is rolled back and skips items from rolled-back runs", () => {
     expect(
-      deriveRunningSubagentCount({
+      deriveRunningSubagents({
         latestRun: { id: RunId.make("run-1"), ordinal: 1, status: "rolled_back" },
         providerThreads: [
           {
@@ -615,11 +616,11 @@ describe("deriveRunningSubagentCount", () => {
             runId: "run-1",
           },
         ],
-      }),
+      }).count,
     ).toBe(0);
 
     expect(
-      deriveRunningSubagentCount({
+      deriveRunningSubagents({
         latestRun: { id: RunId.make("run-2"), ordinal: 2, status: "running" },
         runs: [
           { id: RunId.make("run-1"), ordinal: 1, status: "rolled_back" },
@@ -642,7 +643,7 @@ describe("deriveRunningSubagentCount", () => {
             runId: "run-2",
           },
         ],
-      }),
+      }).count,
     ).toBe(1);
   });
 });
