@@ -342,6 +342,19 @@ describe("sidebar subagents", () => {
     expect(families.mount).toHaveBeenCalledTimes(1);
   });
 
+  it("reads the family of an open parent whose shell has a child but no count", async () => {
+    await using screen = await renderSidebar({
+      children: [{ id: "Write the tests", activity: "finished" }],
+    });
+
+    expect(families.mount).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("button", { name: "Show subagents" }));
+
+    await expect.element(screen.getByText("Write the tests")).toBeVisible();
+    expect(families.mount).toHaveBeenCalledTimes(1);
+    expect(families.mount.mock.calls[0]?.slice(1)).toEqual([environmentId, PARENT]);
+  });
+
   it("offers a retry when the family read fails", async () => {
     await using screen = await renderSidebar({ children: [], counted: true });
 

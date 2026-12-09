@@ -110,7 +110,11 @@ export function useSubagentNesting(
     });
 
   // Only the open rule picks family parents, never family state, so a read can't fold or open one.
-  const familyKeys = [...tree.countedParents.keys()].filter(isOpen).join("\n");
+  // Parents with loaded children read too: a resumed shell cache can hold children without the count.
+  const familyKeys = [...new Set([...tree.countedParents.keys(), ...tree.childrenByParent.keys()])]
+    .filter(isOpen)
+    .join("\n");
+
   const familyReads = useAtomValue(familyReadsAtom(familyKeys));
 
   const mounted = useRef(new Map<string, () => void>());
