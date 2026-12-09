@@ -12,6 +12,7 @@ import {
   type SubagentTreeNode,
 } from "@t3tools/client-runtime/state/subagent-tree";
 import { part, plural, useGT } from "gt-react";
+import { BotIcon } from "lucide-react";
 import {
   memo,
   useState,
@@ -233,11 +234,12 @@ const SidebarSubagentRow = memo(function SidebarSubagentRow(props: {
             : "text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
         )}
       >
-        {dot === null ? (
-          <span aria-hidden className="size-1.5 shrink-0" />
-        ) : (
-          <SidebarStatusDot dot={dot} />
-        )}
+        <span className="relative inline-flex shrink-0 items-center">
+          <BotIcon aria-hidden className="size-3.5 text-icon-muted" />
+          {dot === null ? null : (
+            <SidebarStatusDot dot={dot} className="absolute -top-0.5 -right-0.5" />
+          )}
+        </span>
         <span className="min-w-0 flex-1 truncate">{thread.title}</span>
         <span className="shrink-0 text-secondary-label text-xs tabular-nums">
           <RelativeTimeLabel timestamp={node.lastActivityAt} />
