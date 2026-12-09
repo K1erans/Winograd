@@ -23547,6 +23547,10 @@
   "a294d1740aa48375": "Naciśnij skrót…",
   "9648647691fbd9e4": "Zmień skrót",
   "5d79960ab601b701": "Wybierz skrót",
+  "2416a52388c4d827": "Nazwij tę grupę",
+  "af6a013ac8fd5bd2": "Oba wątki tworzą nowy temat.",
+  "17a26127d9e6c769": "Utwórz grupę",
+  "03e4fbcef0214307": "Topic name",
   "5d5350e1ba59cda5": ["Tworzy projekt w nowym folderze wewnątrz ", ["project"], "."],
   "894efcba561397e2": [
     "Umieszcza ",
@@ -23872,7 +23876,6 @@
   ],
   "054149fd090a744e": "Przenieś na najwyższy poziom",
   "9c3870c2b72d8e9a": "Failed to rename topic",
-  "03e4fbcef0214307": "Topic name",
   "77e3955467d2f560": [
     [
       "count",
@@ -24366,6 +24369,7 @@
     ["version"],
     " ponownie z przycisku aktualizacji."
   ],
+  "42fa30ebf1fcfa9f": "Nie udało się zgrupować wątków",
   "134629a0165c36b8": "Failed to remove thread from topic",
   "9e415f0ae5ad30e1": "Aktualizacja dostawcy przerwana",
   "aed147971ae54e39": "Nie udało się skopiować",

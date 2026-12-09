@@ -22114,6 +22114,10 @@
   "a294d1740aa48375": "Tastenkürzel drücken…",
   "9648647691fbd9e4": "Tastenkürzel ändern",
   "5d79960ab601b701": "Tastenkürzel wählen",
+  "2416a52388c4d827": "Diese Gruppe benennen",
+  "af6a013ac8fd5bd2": "Die beiden Threads werden zu einem neuen Thema.",
+  "17a26127d9e6c769": "Gruppe erstellen",
+  "03e4fbcef0214307": "Themenname",
   "5d5350e1ba59cda5": ["Erstellt ein Projekt in einem neuen Ordner in ", ["project"], "."],
   "894efcba561397e2": [
     "Legt ",
@@ -22373,7 +22377,6 @@
   ],
   "054149fd090a744e": "Auf oberste Ebene verschieben",
   "9c3870c2b72d8e9a": "Thema konnte nicht umbenannt werden",
-  "03e4fbcef0214307": "Themenname",
   "77e3955467d2f560": [
     [
       "count",
@@ -22818,6 +22821,7 @@
     ["version"],
     " erneut über die Update-Schaltfläche."
   ],
+  "42fa30ebf1fcfa9f": "Threads konnten nicht gruppiert werden",
   "134629a0165c36b8": "Thread konnte nicht aus dem Thema entfernt werden",
   "9e415f0ae5ad30e1": "Anbieter-Update unterbrochen",
   "aed147971ae54e39": "Kopieren fehlgeschlagen",

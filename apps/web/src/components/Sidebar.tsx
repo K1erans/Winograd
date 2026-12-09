@@ -138,7 +138,14 @@ import {
   type SidebarGroupBy,
 } from "./sidebar/sidebarViewFilter";
 import { renderSidebarTopicRows } from "./sidebar/renderSidebarTopicRows";
-import { buildTopicModeList, NO_TOPIC_MODE_LIST } from "./sidebar/sidebarTopicMode.logic";
+import { NameTopicGroupDialog, type TopicGroupRequest } from "./sidebar/NameTopicGroupDialog";
+import {
+  buildTopicModeList,
+  createTopicDropCollisionDetection,
+  NO_TOPIC_MODE_LIST,
+  planTopicDrop,
+} from "./sidebar/sidebarTopicMode.logic";
+import { useGroupThreadsIntoTopic } from "./sidebar/useGroupThreadsIntoTopic";
 import { useRemoveThreadFromTopic } from "./sidebar/useRemoveThreadFromTopic";
 import { SidebarHiddenByFiltersRow, SidebarViewFilterMenu } from "./sidebar/SidebarViewFilterMenu";
 import {
@@ -1354,6 +1361,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   });
 
   const removeThreadFromTopic = useRemoveThreadFromTopic();
+  const groupThreadsIntoTopic = useGroupThreadsIntoTopic();
+  const [topicGroupRequest, setTopicGroupRequest] = useState<TopicGroupRequest | null>(null);
 
   const { copyToClipboard: copyPathToClipboard } = useCopyToClipboard<{ path: string }>({
     onError: (error) => {
@@ -1524,6 +1533,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     readonly activationY: number | null;
     readonly targetSection: SidebarSection | null;
     readonly contextDrag: boolean;
+    readonly topicDropId: string | null;
   } | null>(null);
 
   const dragSensorRef = useRef<SidebarPointerSensor | null>(null);
@@ -2833,6 +2843,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       activeSection,
       targetSection: activeSection,
       contextDrag: false,
+      topicDropId: null,
       occurredAt: new Date().toISOString(),
       activationY:
         event.activatorEvent instanceof PointerEvent ? event.activatorEvent.clientY : null,
@@ -2963,12 +2974,24 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       ? resolveSidebarDropTarget(sidebarListItems, String(event.active.id), String(event.over.id))
       : null;
 
+    const topicDropId =
+      event.over &&
+      planTopicDrop(topicItems, String(event.active.id), String(event.over.id)).kind !== "none"
+        ? String(event.over.id)
+        : null;
+
     setDragState((current) =>
-      current === null || current.activeKey !== String(event.active.id)
+      current === null ||
+      current.activeKey !== String(event.active.id) ||
+      (current.targetSection === (target?.section ?? null) && current.topicDropId === topicDropId)
         ? current
-        : { ...current, targetSection: target?.section ?? null },
+        : { ...current, targetSection: target?.section ?? null, topicDropId },
     );
   };
+
+  // Outside the list the drag is chat context, so no topic target lights up.
+  const topicDropOverId =
+    dragState === null || dragState.contextDrag ? null : dragState.topicDropId;
 
   const sortableIds = sidebarListItems.map(sidebarListItemId);
 
@@ -3032,6 +3055,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const dndCollisionDetection = (() => {
     if (draggedThreadKey === undefined || draggedFromSection === undefined)
       return createSidebarCollisionDetection(() => true);
+    const topicDropDetection = createTopicDropCollisionDetection(topicItems, draggedThreadKey);
+
+    if (topicDropDetection !== null) return topicDropDetection;
     const source = threadByKey.get(draggedThreadKey);
 
     if (source === undefined) return createSidebarCollisionDetection(() => false);
@@ -3067,8 +3093,20 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     );
   })();
 
+  const dropIntoTopic = (activeKey: string, overId: string) => {
+    const plan = planTopicDrop(topicItems, activeKey, overId);
+
+    if (plan.kind === "create") setTopicGroupRequest(plan);
+    else if (plan.kind === "join") void groupThreadsIntoTopic.join(plan.environmentId, plan.input);
+  };
+
   const handleThreadDragEnd = (event: DragEndEvent) => {
-    if (isContextDrag) return;
+    if (isContextDrag) {
+      if (event.over !== null) dropIntoTopic(String(event.active.id), String(event.over.id));
+
+      return;
+    }
+
     const activeKey = String(event.active.id);
     const activeSection = sectionByThreadKey.get(activeKey);
 
@@ -4842,6 +4880,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           dragOverPinned={
                             dragState?.activeKey === threadKey && dragTargetSection === "pinned"
                           }
+                          topicDropOver={topicDropOverId === threadKey}
                           sweepAction={actionSweep?.keys.has(threadKey) ? actionSweep.action : null}
                           snoozeWakeLabelText={
                             section === "snoozed" && thread.snoozedUntil != null
@@ -5076,6 +5115,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               : null,
                             renderThreadRow,
                             toggleTopic,
+                            dropOverId: topicDropOverId,
                           }),
                         );
 
@@ -5251,6 +5291,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           ) : null}
         </SidebarGroup>
       </SidebarContent>
+      {topicGroupRequest !== null ? (
+        <NameTopicGroupDialog
+          request={topicGroupRequest}
+          onClose={() => setTopicGroupRequest(null)}
+        />
+      ) : null}
       <SidebarChromeFooter />
     </SidebarFolderDrop>
   );

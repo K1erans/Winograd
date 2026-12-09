@@ -63,6 +63,8 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.projectsCreateFromThread]: AuthOrchestrationOperateScope,
   [WS_METHODS.threadTopicsRename]: AuthOrchestrationOperateScope,
   [WS_METHODS.threadTopicsRemoveThread]: AuthOrchestrationOperateScope,
+  [WS_METHODS.threadTopicsCreate]: AuthOrchestrationOperateScope,
+  [WS_METHODS.threadTopicsJoin]: AuthOrchestrationOperateScope,
   // Routing is the first step of sending: it reads project names and starts threads in them.
   [WS_METHODS.projectsRoute]: AuthOrchestrationOperateScope,
   [WS_METHODS.threadsMoveWorkspace]: AuthOrchestrationOperateScope,

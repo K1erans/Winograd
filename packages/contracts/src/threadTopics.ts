@@ -42,3 +42,18 @@ export const ThreadTopicRemoveThreadInput = Schema.Struct({
 });
 
 export type ThreadTopicRemoveThreadInput = typeof ThreadTopicRemoveThreadInput.Type;
+
+export const ThreadTopicCreateInput = Schema.Struct({
+  /** The dragged thread first, then the thread it was dropped on. */
+  threadIds: Schema.Tuple([ThreadId, ThreadId]),
+  name: TopicName,
+});
+
+export type ThreadTopicCreateInput = typeof ThreadTopicCreateInput.Type;
+
+export const ThreadTopicJoinInput = Schema.Struct({
+  threadId: ThreadId,
+  topicId: TopicId,
+});
+
+export type ThreadTopicJoinInput = typeof ThreadTopicJoinInput.Type;

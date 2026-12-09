@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 
 import { SidebarSectionLabel } from "./SidebarListMarkers";
 import { SidebarTopicHeader, sidebarTopicRowId } from "./SidebarTopicHeader";
+import { sidebarTopicDropId } from "./sidebarTopicMode.logic";
 
 export function renderSidebarTopicRows(input: {
   topicItems: readonly SidebarTopicListItem<EnvironmentThreadShell>[];
@@ -15,6 +16,8 @@ export function renderSidebarTopicRows(input: {
     nested?: boolean,
   ) => ReactNode;
   toggleTopic: (topicKey: string) => void;
+  /** The droppable a dragged thread hovers, when a drop there would group it. */
+  dropOverId: string | null;
 }): ReactNode[] {
   const rows: ReactNode[] = [];
 
@@ -29,11 +32,14 @@ export function renderSidebarTopicRows(input: {
     }
 
     const topicRow = sidebarTopicRowId(topicItem.key);
+    const dropId = sidebarTopicDropId(topicItem.key);
 
     rows.push(
       <SidebarTopicHeader
         key={topicRow}
         rowId={topicRow}
+        dropId={dropId}
+        dropOver={input.dropOverId === dropId}
         environmentId={topicItem.environmentId}
         topicId={topicItem.topicId}
         name={topicItem.name}

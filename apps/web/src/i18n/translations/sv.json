@@ -21913,6 +21913,10 @@
   "a294d1740aa48375": "Tryck på kortkommando…",
   "9648647691fbd9e4": "Ändra kortkommando",
   "5d79960ab601b701": "Välj kortkommando",
+  "2416a52388c4d827": "Namnge den här gruppen",
+  "af6a013ac8fd5bd2": "De två trådarna blir ett nytt ämne.",
+  "17a26127d9e6c769": "Skapa grupp",
+  "03e4fbcef0214307": "Ämnesnamn",
   "5d5350e1ba59cda5": ["Skapar ett projekt i en ny mapp i ", ["project"], "."],
   "894efcba561397e2": [
     "Placerar ",
@@ -22171,7 +22175,6 @@
   ],
   "054149fd090a744e": "Flytta till översta nivån",
   "9c3870c2b72d8e9a": "Det gick inte att byta namn på ämnet",
-  "03e4fbcef0214307": "Ämnesnamn",
   "77e3955467d2f560": [
     [
       "count",
@@ -22605,6 +22608,7 @@
     ["version"],
     " igen med uppdateringsknappen."
   ],
+  "42fa30ebf1fcfa9f": "Det gick inte att gruppera trådarna",
   "134629a0165c36b8": "Det gick inte att ta bort tråden från ämnet",
   "9e415f0ae5ad30e1": "Leverantörsuppdateringen avbröts",
   "aed147971ae54e39": "Kunde inte kopiera",

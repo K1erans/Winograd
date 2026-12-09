@@ -1291,4 +1291,202 @@ describe("ThreadTopicService", () => {
       }).pipe(Effect.provide(harness.layer));
     });
   });
+
+  describe("manual placement", () => {
+    const placementFailure = <E>(effect: Effect.Effect<void, E, ThreadTopic.ThreadTopicService>) =>
+      Effect.flip(effect).pipe(
+        Effect.map((error) => {
+          assert.instanceOf(error, ThreadTopic.ThreadTopicPlacementError);
+
+          return error;
+        }),
+      );
+
+    const createTopic = (left: ThreadId, right: ThreadId, name = "Mine") =>
+      Effect.flatMap(ThreadTopic.ThreadTopicService, (topics) =>
+        topics.create({ threadIds: [left, right], name }),
+      );
+
+    const joinTopic = (threadId: ThreadId, topicId: TopicId) =>
+      Effect.flatMap(ThreadTopic.ThreadTopicService, (topics) =>
+        topics.join({ threadId, topicId }),
+      );
+
+    const topicIdOf = (threadId: ThreadId) =>
+      Effect.map(topicOf(threadId), (topic) => topic?.id ?? TopicId.make("topic:missing"));
+
+    it.effect("create puts both threads in one new renamed topic with the typed name", () =>
+      Effect.gen(function* () {
+        const [a, b] = [yield* seedThread("a"), yield* seedThread("b")];
+        yield* createTopic(a, b, "Typed name");
+
+        const [forA, forB] = [yield* topicOf(a), yield* topicOf(b)];
+        assert.deepEqual(forA, forB);
+        assert.equal(forA?.name, "Typed name");
+        assert.equal(forA?.summary, "");
+        assert.isTrue(forA?.renamed);
+      }).pipe(Effect.provide(makeHarness().layer)),
+    );
+
+    it.effect("create moving a thread out of a two-member topic dissolves the old topic", () =>
+      Effect.gen(function* () {
+        const [a, b, c] = [yield* seedThread("a"), yield* seedThread("b"), yield* seedThread("c")];
+        yield* createTopic(a, b, "Old");
+        yield* createTopic(b, c, "New");
+
+        assert.isNull(yield* topicOf(a));
+        assert.equal((yield* topicOf(b))?.name, "New");
+        assert.equal((yield* topicOf(c))?.name, "New");
+      }).pipe(Effect.provide(makeHarness().layer)),
+    );
+
+    it.effect("join copies the topic, keeping a renamed name", () =>
+      Effect.gen(function* () {
+        const topics = yield* ThreadTopic.ThreadTopicService;
+        const [a, b, c] = [yield* seedThread("a"), yield* seedThread("b"), yield* seedThread("c")];
+        yield* createTopic(a, b, "First");
+        const topicId = yield* topicIdOf(a);
+        yield* topics.rename({ topicId, name: "Renamed" });
+        yield* joinTopic(c, topicId);
+
+        assert.deepEqual(yield* topicOf(c), yield* topicOf(a));
+        assert.equal((yield* topicOf(c))?.name, "Renamed");
+      }).pipe(Effect.provide(makeHarness().layer)),
+    );
+
+    it.effect("join moving a thread out of a two-member topic dissolves the old topic", () =>
+      Effect.gen(function* () {
+        const ids = yield* Effect.forEach(["a", "b", "c", "d"], (name) => seedThread(name));
+
+        const [a, b, c, d] = [
+          ids[0] ?? id("a"),
+          ids[1] ?? id("b"),
+          ids[2] ?? id("c"),
+          ids[3] ?? id("d"),
+        ];
+
+        yield* createTopic(a, b, "X");
+        yield* createTopic(c, d, "Y");
+        const y = yield* topicIdOf(c);
+        yield* joinTopic(b, y);
+
+        assert.isNull(yield* topicOf(a));
+        assert.equal((yield* topicOf(b))?.id, y);
+      }).pipe(Effect.provide(makeHarness().layer)),
+    );
+
+    it.effect("join onto a thread whose topic-mate was archived regroups them", () =>
+      Effect.gen(function* () {
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        const [a, b, c] = [yield* seedThread("a"), yield* seedThread("b"), yield* seedThread("c")];
+        yield* createTopic(a, b, "Kept");
+        const topicId = yield* topicIdOf(a);
+        yield* threads.dispatch({
+          type: "thread.archive",
+          commandId: CommandId.make("archive:b"),
+          threadId: b,
+        });
+        yield* joinTopic(c, topicId);
+
+        assert.equal((yield* topicOf(a))?.id, topicId);
+        assert.equal((yield* topicOf(c))?.name, "Kept");
+      }).pipe(Effect.provide(makeHarness().layer)),
+    );
+
+    it.effect("joining a thread's own topic changes nothing", () =>
+      Effect.gen(function* () {
+        const [a, b] = [yield* seedThread("a"), yield* seedThread("b")];
+        yield* createTopic(a, b);
+        const before = yield* topicOf(a);
+        yield* joinTopic(a, before?.id ?? TopicId.make("topic:missing"));
+
+        assert.deepEqual(yield* topicOf(a), before);
+        assert.deepEqual(yield* topicOf(b), before);
+      }).pipe(Effect.provide(makeHarness().layer)),
+    );
+
+    it.effect("places an excluded thread by hand and clears its exclusion", () =>
+      Effect.gen(function* () {
+        const topics = yield* ThreadTopic.ThreadTopicService;
+        const threads = yield* ThreadManagement.ThreadManagementService;
+
+        const [a, b, c, d] = [
+          yield* seedThread("a"),
+          yield* seedThread("b"),
+          yield* seedThread("c"),
+          yield* seedThread("d"),
+        ];
+
+        yield* topics.removeThread({ threadId: a });
+        yield* topics.removeThread({ threadId: c });
+        yield* topics.removeThread({ threadId: d });
+        yield* createTopic(a, b);
+        assert.isNotNull(yield* topicOf(a));
+        assert.isNull((yield* shellOf(a))?.topicExcludedAt ?? null);
+
+        yield* joinTopic(c, yield* topicIdOf(b));
+        assert.equal((yield* topicOf(c))?.id, (yield* topicOf(b))?.id);
+        assert.isNull((yield* shellOf(c))?.topicExcludedAt ?? null);
+
+        yield* threads.dispatch({
+          type: "thread.topic.set",
+          commandId: CommandId.make("auto:d"),
+          threadId: d,
+          topic: (yield* topicOf(b)) ?? null,
+        });
+        assert.isNull(yield* topicOf(d));
+      }).pipe(Effect.provide(makeHarness().layer)),
+    );
+
+    it.effect("rejects threads that can't be placed", () =>
+      Effect.gen(function* () {
+        const now = yield* DateTime.now;
+        const a = yield* seedThread("a");
+        const archived = yield* seedThread("archived", { archivedAt: now });
+        const settled = yield* seedThread("settled", { settledOverride: "settled" });
+
+        yield* placementFailure(createTopic(a, archived));
+        yield* placementFailure(createTopic(settled, a));
+
+        assert.equal(
+          (yield* placementFailure(createTopic(a, id("missing")))).reason,
+          "thread-not-found",
+        );
+
+        assert.equal((yield* placementFailure(createTopic(a, a))).reason, "same-thread");
+        assert.isNull(yield* topicOf(a));
+      }).pipe(Effect.provide(makeHarness().layer)),
+    );
+
+    it.effect("rejects joins onto missing or dissolved topics and by unplaceable threads", () =>
+      Effect.gen(function* () {
+        const topics = yield* ThreadTopic.ThreadTopicService;
+        const now = yield* DateTime.now;
+        const [a, b, c] = [yield* seedThread("a"), yield* seedThread("b"), yield* seedThread("c")];
+        const settled = yield* seedThread("settled", { settledOverride: "settled" });
+        const archived = yield* seedThread("archived", { archivedAt: now });
+        yield* createTopic(a, b);
+        const topicId = yield* topicIdOf(a);
+
+        assert.equal(
+          (yield* placementFailure(joinTopic(c, TopicId.make("topic:gone")))).reason,
+          "topic-not-found",
+        );
+
+        assert.equal(
+          (yield* placementFailure(joinTopic(settled, topicId))).reason,
+          "thread-not-placeable",
+        );
+        yield* placementFailure(joinTopic(archived, topicId));
+        assert.equal(
+          (yield* placementFailure(joinTopic(id("missing"), topicId))).reason,
+          "thread-not-found",
+        );
+
+        yield* topics.removeThread({ threadId: b });
+        assert.equal((yield* placementFailure(joinTopic(c, topicId))).reason, "topic-not-found");
+        assert.isNull(yield* topicOf(c));
+      }).pipe(Effect.provide(makeHarness().layer)),
+    );
+  });
 });

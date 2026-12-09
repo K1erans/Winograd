@@ -3804,6 +3804,8 @@ export const OrchestrationV2Command = Schema.Union([
     commandId: CommandId,
     threadId: ThreadId,
     topic: Schema.NullOr(ThreadTopic),
+    /** The user placed the thread by hand: clears its topic exclusion. Auto-grouping never sets it. */
+    manual: Schema.optional(Schema.Literal(true)),
   }),
   Schema.Struct({
     type: Schema.Literal("thread.topic.exclude"),

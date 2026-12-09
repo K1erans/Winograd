@@ -22066,6 +22066,10 @@
   "a294d1740aa48375": "Pressione o atalho…",
   "9648647691fbd9e4": "Alterar atalho",
   "5d79960ab601b701": "Escolher atalho",
+  "2416a52388c4d827": "Nomeie este grupo",
+  "af6a013ac8fd5bd2": "As duas threads formam um novo tópico.",
+  "17a26127d9e6c769": "Criar grupo",
+  "03e4fbcef0214307": "Nome do tópico",
   "5d5350e1ba59cda5": ["Cria um projeto em uma nova pasta dentro de ", ["project"], "."],
   "894efcba561397e2": [
     "Coloca ",
@@ -22325,7 +22329,6 @@
   ],
   "054149fd090a744e": "Mover para o nível superior",
   "9c3870c2b72d8e9a": "Falha ao renomear o tópico",
-  "03e4fbcef0214307": "Nome do tópico",
   "77e3955467d2f560": [
     [
       "count",
@@ -22766,6 +22769,7 @@
     ["version"],
     " novamente pelo botão de atualização."
   ],
+  "42fa30ebf1fcfa9f": "Falha ao agrupar as threads",
   "134629a0165c36b8": "Falha ao remover a thread do tópico",
   "9e415f0ae5ad30e1": "Atualização do provedor interrompida",
   "aed147971ae54e39": "Falha ao copiar",

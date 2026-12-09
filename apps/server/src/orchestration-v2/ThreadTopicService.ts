@@ -9,8 +9,10 @@ import {
   type OrchestrationV2ThreadShell,
   TOPIC_NAME_MAX_LENGTH,
   TOPIC_SUMMARY_MAX_LENGTH,
-  type ThreadId,
+  ThreadId,
   type ThreadTopic,
+  type ThreadTopicCreateInput,
+  type ThreadTopicJoinInput,
   type ThreadTopicRemoveThreadInput,
   type ThreadTopicRenameInput,
   TopicId,
@@ -25,6 +27,7 @@ import * as Equal from "effect/Equal";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
 import * as ServerConfig from "../config.ts";
@@ -38,6 +41,33 @@ type ThreadTopicFailure =
   | Orchestrator.OrchestratorV2Error
   | ThreadManagementService.ThreadManagementProviderInstanceDisabledError;
 
+const PLACEMENT_MESSAGES = {
+  "thread-not-found": "That thread no longer exists.",
+  "thread-not-placeable": "That thread can't be grouped.",
+  "topic-not-found": "That group no longer exists.",
+  "same-thread": "A thread can't be grouped with itself.",
+} as const;
+
+export class ThreadTopicPlacementError extends Schema.TaggedError<ThreadTopicPlacementError>()(
+  "ThreadTopicPlacementError",
+  {
+    reason: Schema.Literals([
+      "thread-not-found",
+      "thread-not-placeable",
+      "topic-not-found",
+      "same-thread",
+    ]),
+    threadId: Schema.optional(ThreadId),
+    topicId: Schema.optional(TopicId),
+  },
+) {
+  override get message(): string {
+    return PLACEMENT_MESSAGES[this.reason];
+  }
+}
+
+type ThreadTopicPlacementFailure = ThreadTopicFailure | ThreadTopicPlacementError;
+
 export class ThreadTopicService extends Context.Service<
   ThreadTopicService,
   {
@@ -46,6 +76,12 @@ export class ThreadTopicService extends Context.Service<
     readonly removeThread: (
       input: ThreadTopicRemoveThreadInput,
     ) => Effect.Effect<void, ThreadTopicFailure>;
+    readonly create: (
+      input: ThreadTopicCreateInput,
+    ) => Effect.Effect<void, ThreadTopicPlacementFailure>;
+    readonly join: (
+      input: ThreadTopicJoinInput,
+    ) => Effect.Effect<void, ThreadTopicPlacementFailure>;
     readonly backfill: () => Effect.Effect<void>;
   }
 >()("wino/orchestration-v2/ThreadTopicService") {}
@@ -72,14 +108,15 @@ interface TopicSet {
   readonly topic: ThreadTopic | null;
 }
 
-const isEligible = (thread: Thread) =>
+const isPlaceable = (thread: Thread) =>
   isListedThreadLineage(thread.lineage) &&
   !isDelegatedAppThread(thread) &&
   thread.scheduledTaskId == null &&
   thread.archivedAt === null &&
   thread.deletedAt === null &&
-  thread.settledOverride !== "settled" &&
-  thread.topicExcludedAt == null;
+  thread.settledOverride !== "settled";
+
+const isEligible = (thread: Thread) => isPlaceable(thread) && thread.topicExcludedAt == null;
 
 const isUngroupedCandidate = (thread: Thread) => isEligible(thread) && thread.topic == null;
 
@@ -287,6 +324,44 @@ const make = Effect.gen(function* () {
     yield* singleWriter.withPermits(1)(sweepLocked());
   });
 
+  const placeableThread = Effect.fn("ThreadTopicService.placeableThread")(function* (
+    view: ReadonlyArray<Thread>,
+    threadId: ThreadId,
+  ) {
+    const thread = view.find((candidate) => candidate.id === threadId);
+
+    if (thread === undefined) {
+      return yield* new ThreadTopicPlacementError({ reason: "thread-not-found", threadId });
+    }
+
+    if (!isPlaceable(thread)) {
+      return yield* new ThreadTopicPlacementError({ reason: "thread-not-placeable", threadId });
+    }
+
+    return thread;
+  });
+
+  const placeLocked = Effect.fn("ThreadTopicService.placeLocked")(function* (
+    threadIds: ReadonlyArray<ThreadId>,
+    topic: ThreadTopic,
+  ) {
+    const batchId = yield* randomUuidV4;
+
+    yield* Effect.forEach(
+      threadIds,
+      (threadId, index) =>
+        threads.dispatch({
+          type: "thread.topic.set",
+          commandId: CommandId.make(`thread-topic-place:${batchId}:${index}`),
+          threadId,
+          topic,
+          manual: true,
+        }),
+      { discard: true },
+    );
+    yield* sweepLocked();
+  });
+
   const ask = Effect.fn("ThreadTopicService.ask")(function* (input: {
     readonly model: ModelSelection;
     readonly topics: ReadonlyArray<KnownTopic>;
@@ -482,6 +557,61 @@ const make = Effect.gen(function* () {
     );
   });
 
+  const create: ThreadTopicService["Service"]["create"] = Effect.fn("ThreadTopicService.create")(
+    function* (input) {
+      const [dragged, target] = input.threadIds;
+
+      if (dragged === target) {
+        return yield* new ThreadTopicPlacementError({ reason: "same-thread", threadId: dragged });
+      }
+
+      yield* singleWriter.withPermits(1)(
+        Effect.gen(function* () {
+          const { view } = yield* readView();
+          yield* placeableThread(view, dragged);
+          yield* placeableThread(view, target);
+
+          const topicId = TopicId.make(`topic:${yield* randomUuidV4}:0`);
+          yield* placeLocked(input.threadIds, {
+            id: topicId,
+            name: input.name,
+            summary: "",
+            renamed: true,
+          });
+        }),
+      );
+    },
+  );
+
+  const join: ThreadTopicService["Service"]["join"] = Effect.fn("ThreadTopicService.join")(
+    function* (input) {
+      yield* singleWriter.withPermits(1)(
+        Effect.gen(function* () {
+          // Read before the dissolve: a lone carrier left by an archived mate is still a target.
+          const snapshot = (yield* threads.getShellSnapshot({ location: "active" })).threads;
+          const thread = yield* placeableThread(snapshot, input.threadId);
+
+          const topic = topicCarriers(snapshot)
+            .get(input.topicId)
+            ?.find((member) => member.id !== thread.id)?.topic;
+
+          if (topic == null) {
+            yield* sweepLocked();
+
+            return yield* new ThreadTopicPlacementError({
+              reason: "topic-not-found",
+              topicId: input.topicId,
+            });
+          }
+
+          if (thread.topic?.id === topic.id) return;
+
+          yield* placeLocked([thread.id], topic);
+        }),
+      );
+    },
+  );
+
   const markBackfilled = Effect.gen(function* () {
     yield* fileSystem.writeFileString(backfillMarkerPath, DateTime.formatIso(yield* DateTime.now));
   });
@@ -562,7 +692,14 @@ const make = Effect.gen(function* () {
     );
   });
 
-  return ThreadTopicService.of({ assign, rename, removeThread, backfill });
+  return ThreadTopicService.of({
+    assign,
+    rename,
+    removeThread,
+    create,
+    join,
+    backfill,
+  });
 });
 
 export const layer = Layer.effect(

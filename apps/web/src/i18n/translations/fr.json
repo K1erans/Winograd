@@ -22153,6 +22153,10 @@
   "a294d1740aa48375": "Appuyez sur le raccourci…",
   "9648647691fbd9e4": "Changer le raccourci",
   "5d79960ab601b701": "Choisir un raccourci",
+  "2416a52388c4d827": "Nommer ce groupe",
+  "af6a013ac8fd5bd2": "Les deux fils forment un nouveau sujet.",
+  "17a26127d9e6c769": "Créer le groupe",
+  "03e4fbcef0214307": "Nom du sujet",
   "5d5350e1ba59cda5": [
     "Crée un projet dans un nouveau dossier à l’intérieur de ",
     ["project"],
@@ -22416,7 +22420,6 @@
   ],
   "054149fd090a744e": "Déplacer au niveau supérieur",
   "9c3870c2b72d8e9a": "Échec du renommage du sujet",
-  "03e4fbcef0214307": "Nom du sujet",
   "77e3955467d2f560": [
     [
       "count",
@@ -22856,6 +22859,7 @@
     ["version"],
     " depuis le bouton de mise à jour."
   ],
+  "42fa30ebf1fcfa9f": "Échec du regroupement des fils",
   "134629a0165c36b8": "Échec du retrait du fil du sujet",
   "9e415f0ae5ad30e1": "Mise à jour du fournisseur interrompue",
   "aed147971ae54e39": "Échec de la copie",
