@@ -22196,6 +22196,8 @@
   "d6bfde8400d08134": ["Recolher ", ["project"]],
   "e2d530b6975f1016": "Dispensar aviso de atualização do provedor",
   "3cef7762c22f5fb1": "Dispensar até o status do provedor mudar",
+  "d9f7f95628c07f17": "Carregando subagentes…",
+  "6909f2a11763b45a": "Não foi possível carregar os subagentes",
   "ec7b0cdfbad3781b": "Pesquisas recentes",
   "864ca44018ff0359": "Limpar histórico de pesquisa",
   "7396d44bd1e6a2d7": "Limpar pesquisa",
@@ -22219,6 +22221,7 @@
       }
     ]
   ],
+  "976bbf06747024db": "Nenhum subagente",
   "2037ef971c4b7232": "Ocultar subagentes",
   "1157f537c401b4c1": "Mostrar subagentes",
   "5b43574dce682f85": "Ocorreu um erro",

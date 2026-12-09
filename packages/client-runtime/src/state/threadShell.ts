@@ -381,6 +381,8 @@ function subagentTreeSignature(tree: SubagentTree): string {
 
   for (const [thread, anchor] of tree.anchorByThread) parts.push(thread, anchor);
 
+  for (const parent of tree.countedParents.keys()) parts.push("counted", parent);
+
   return parts.join("\u0001");
 }
 

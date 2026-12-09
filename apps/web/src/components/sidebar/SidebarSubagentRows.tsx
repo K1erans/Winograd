@@ -1,20 +1,27 @@
 import * as Match from "effect/Match";
+import { useAtomValue } from "@effect/atom-react";
 import type { ScopedThreadRef } from "@t3tools/contracts";
+import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
   isSubagentParentOpen,
   resolveNestedRouteRowKey,
   routeActiveTokens,
   shownSubagentChildren,
   subagentAncestorKeys,
+  subagentParentState,
   subagentRouteKey,
   toggleSubagentParent,
   type SubagentTree,
   type SubagentTreeNode,
 } from "@t3tools/client-runtime/state/subagent-tree";
+import { threadFamilyRead, type ThreadFamilyRead } from "@t3tools/client-runtime/state/threads";
+import { Atom } from "effect/reactivity";
 import { part, plural, useGT } from "gt-react";
 import { BotIcon } from "lucide-react";
 import {
   memo,
+  useEffect,
+  useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
@@ -23,7 +30,9 @@ import {
 
 import { cn } from "~/lib/utils";
 import { useStableCallback } from "../../hooks/useStableCallback";
+import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { useQuietThreadShell, useSubagentTree } from "../../state/entities";
+import { threadFamilies } from "../../state/threads";
 import {
   SidebarStatusDot,
   sidebarTreeIndent,
@@ -37,6 +46,28 @@ type RevealRef = (row: HTMLElement, threadKey: string) => (() => void) | undefin
 const EMPTY_FOLDED: ReadonlyMap<string, ReadonlySet<string>> = new Map();
 const EMPTY_KEYS: ReadonlySet<string> = new Set();
 
+const familyParentRefs = (familyKeys: string) =>
+  familyKeys === ""
+    ? []
+    : familyKeys.split("\n").flatMap((key) => {
+        const ref = parseScopedThreadKey(key);
+
+        return ref === null ? [] : [{ key, ref }];
+      });
+
+/** Read status per family parent; keyed by the newline-joined parent keys. */
+const familyReadsAtom = Atom.family((familyKeys: string) =>
+  Atom.make(
+    (get) =>
+      new Map(
+        familyParentRefs(familyKeys).map(({ key, ref }) => [
+          key,
+          threadFamilyRead(get(threadFamilies.familyAtom(ref.environmentId, ref.threadId))),
+        ]),
+      ),
+  ),
+);
+
 export interface SubagentNesting {
   readonly tree: SubagentTree;
   /** The row that shows the open route: a nested subagent row when its parents are open. */
@@ -44,8 +75,10 @@ export interface SubagentNesting {
   /** The route thread and its nesting ancestors. */
   readonly routeChain: ReadonlySet<string>;
   readonly showAll: ReadonlySet<string>;
-  /** Undefined for a thread with no subagents. */
-  readonly openState: (threadKey: string) => boolean | undefined;
+  /** Undefined for a thread with no subagents; "empty" when its count proved stale. */
+  readonly openState: (threadKey: string) => boolean | "empty" | undefined;
+  /** Set only for an open parent whose children the server counts but may not have sent. */
+  readonly familyRead: (threadKey: string) => ThreadFamilyRead | undefined;
   readonly toggle: (threadKey: string) => void;
   readonly expandAll: (threadKey: string) => void;
 }
@@ -76,6 +109,44 @@ export function useSubagentNesting(
       foldedTokens: folded.get(key),
     });
 
+  // Only the open rule picks family parents, never family state, so a read can't fold or open one.
+  const familyKeys = [...tree.countedParents.keys()].filter(isOpen).join("\n");
+  const familyReads = useAtomValue(familyReadsAtom(familyKeys));
+
+  const mounted = useRef(new Map<string, () => void>());
+
+  // Mounts only parents that just opened and releases only those that closed, so opening one
+  // parent never drops another's merged rows for a render.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- holds each open counted parent's family in the thread family registry while it stays open
+  useEffect(() => {
+    const next = familyParentRefs(familyKeys);
+    const keep = new Set(next.map(({ key }) => key));
+
+    for (const [key, release] of mounted.current) {
+      if (keep.has(key)) continue;
+      release();
+      mounted.current.delete(key);
+    }
+
+    for (const { key, ref } of next) {
+      if (mounted.current.has(key)) continue;
+      mounted.current.set(
+        key,
+        threadFamilies.mount(appAtomRegistry, ref.environmentId, ref.threadId),
+      );
+    }
+  }, [familyKeys]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- releases every family mount when the sidebar unmounts
+  useEffect(() => {
+    const families = mounted.current;
+
+    return () => {
+      for (const release of families.values()) release();
+      families.clear();
+    };
+  }, []);
+
   const toggle = useStableCallback((key: string) => {
     const next = toggleSubagentParent({ expanded, folded }, key, tokensOf(key), isOpen(key));
     setExpanded([...next.expanded]);
@@ -92,7 +163,13 @@ export function useSubagentNesting(
     routeChain:
       routeKey === null ? EMPTY_KEYS : new Set([routeKey, ...subagentAncestorKeys(routeKey, tree)]),
     showAll,
-    openState: (key) => (tree.childrenByParent.has(key) ? isOpen(key) : undefined),
+    openState: (key) =>
+      Match.value(subagentParentState(tree, key, familyReads.get(key))).pipe(
+        Match.when("none", () => undefined),
+        Match.when("empty", () => "empty" as const),
+        Match.orElse(() => isOpen(key)),
+      ),
+    familyRead: (key) => familyReads.get(key),
     toggle,
     expandAll,
   };
@@ -115,9 +192,10 @@ export function renderSubagentRows(input: {
   readonly chainOnly?: boolean;
 }): ReactNode[] {
   const { parentKey, nesting } = input;
-  const children = nesting.tree.childrenByParent.get(parentKey);
+  const children = nesting.tree.childrenByParent.get(parentKey) ?? [];
+  const familyRead = nesting.familyRead(parentKey);
 
-  if (children === undefined) return [];
+  if (children.length === 0 && familyRead === undefined) return [];
   const routeChild = children.find((child) => nesting.routeChain.has(child.key));
 
   const chainOnly = input.chainOnly === true || nesting.openState(parentKey) !== true;
@@ -164,6 +242,22 @@ export function renderSubagentRows(input: {
     );
   }
 
+  const parentRef = nesting.tree.countedParents.get(parentKey);
+
+  if (!chainOnly && parentRef !== undefined && familyRead !== undefined) {
+    if (familyRead === "pending") {
+      rows.push(<SubagentLoadingRow key={`${parentKey}:subagents-loading`} depth={depth} />);
+    } else if (familyRead === "failed") {
+      rows.push(
+        <SubagentLoadFailedRow
+          key={`${parentKey}:subagents-failed`}
+          parentRef={parentRef}
+          depth={depth}
+        />,
+      );
+    }
+  }
+
   return rows;
 }
 
@@ -172,7 +266,7 @@ const SidebarSubagentRow = memo(function SidebarSubagentRow(props: {
   parentKey: string;
   depth: number;
   isActive: boolean;
-  open: boolean | undefined;
+  open: boolean | "empty" | undefined;
   onToggle: (threadKey: string) => void;
   onOpen: (threadRef: ScopedThreadRef) => void;
   revealRef: RevealRef | undefined;
@@ -273,6 +367,45 @@ function SubagentShowMoreRow(props: {
             other: part`Show ${{ count: props.hiddenCount }} more`,
           },
         )}`}
+      </button>
+    </li>
+  );
+}
+
+function SubagentLoadingRow(props: { depth: number }) {
+  const gt = useGT();
+
+  return (
+    <li
+      className="flex h-7 list-none items-center ps-6 pe-2 text-sidebar-muted-foreground text-xs"
+      style={sidebarTreeIndent(props.depth)}
+    >
+      {gt`Loading subagents…`}
+    </li>
+  );
+}
+
+function SubagentLoadFailedRow(props: { parentRef: ScopedThreadRef; depth: number }) {
+  const gt = useGT();
+
+  return (
+    <li
+      className="flex h-7 list-none items-center gap-2 ps-6 pe-2 text-sidebar-muted-foreground text-xs"
+      style={sidebarTreeIndent(props.depth)}
+    >
+      <span className="min-w-0 truncate">{gt`Couldn't load subagents`}</span>
+      <button
+        type="button"
+        onClick={() =>
+          threadFamilies.refresh(
+            appAtomRegistry,
+            props.parentRef.environmentId,
+            props.parentRef.threadId,
+          )
+        }
+        className="shrink-0 cursor-pointer rounded-sm px-1 text-sidebar-foreground outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+      >
+        {gt`Retry`}
       </button>
     </li>
   );

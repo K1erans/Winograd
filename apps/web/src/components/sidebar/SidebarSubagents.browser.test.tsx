@@ -4,16 +4,26 @@ import {
   scopeThreadRef,
 } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import type { createThreadFamilyAtoms } from "@t3tools/client-runtime/state/threads";
 import type {
   SubagentActivity,
   SubagentTree,
   SubagentTreeNode,
 } from "@t3tools/client-runtime/state/subagent-tree";
-import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import { useAtomValue } from "@effect/atom-react";
+import {
+  EnvironmentId,
+  ProjectId,
+  ThreadId,
+  type OrchestrationV2ThreadFamily,
+} from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
+import { AsyncResult, Atom } from "effect/reactivity";
 import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
-import { render } from "../../../test/render";
+import { act, render } from "../../../test/render";
+import { AppAtomRegistryProvider, appAtomRegistry } from "../../rpc/atomRegistry";
 import { useHandleNewThread } from "../../hooks/useHandleNewThread";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { useThreadRouteTarget } from "../../hooks/useThreadRouteTarget";
@@ -42,6 +52,55 @@ vi.mock("../../hooks/useNowMinute", { spy: true });
 vi.mock("../../hooks/useThreadRouteTarget", { spy: true });
 
 vi.mock("../../state/session", { spy: true });
+
+type ThreadFamilyAtoms = ReturnType<typeof createThreadFamilyAtoms>;
+
+type FamilyResult = AsyncResult.AsyncResult<OrchestrationV2ThreadFamily, unknown>;
+
+// Each mount or refresh stands in for one getThreadFamily read over the wire.
+const families = await vi.hoisted(async () => {
+  const reactivity = await import("effect/reactivity");
+  const atoms = new Map<string, Atom.Writable<FamilyResult>>();
+
+  return {
+    mount: vi.fn<ThreadFamilyAtoms["mount"]>(),
+    refresh: vi.fn<ThreadFamilyAtoms["refresh"]>(),
+    atoms,
+    atomFor: (threadId: string) => {
+      let atom = atoms.get(threadId);
+
+      if (atom === undefined) {
+        atom = reactivity.Atom.make<FamilyResult>(reactivity.AsyncResult.initial(true)).pipe(
+          reactivity.Atom.keepAlive,
+        );
+        atoms.set(threadId, atom);
+      }
+
+      return atom;
+    },
+  };
+});
+
+vi.mock(import("../../state/threads"), async (original) => {
+  const actual = await original();
+
+  return {
+    ...actual,
+    threadFamilies: {
+      ...actual.threadFamilies,
+      mount: families.mount,
+      refresh: families.refresh,
+      // SAFETY: the sidebar only reads the family result through threadFamilyRead.
+      familyAtom: ((_environmentId: string, threadId: string) =>
+        families.atomFor(threadId)) as never,
+    },
+  };
+});
+
+const setFamily = (threadId: string, result: FamilyResult) =>
+  act(() => appAtomRegistry.set(families.atomFor(threadId), result));
+
+const treeAtom = Atom.make<SubagentTree | null>(null).pipe(Atom.keepAlive);
 
 vi.mock("../../commandPaletteBus", () => ({
   openCommandPalette: vi.fn(),
@@ -107,17 +166,28 @@ function treeOf(children: ReadonlyArray<{ id: string; activity: SubagentActivity
   );
 
   return {
-    childrenByParent: new Map([[parentKey, nodes]]),
+    childrenByParent: nodes.length > 0 ? new Map([[parentKey, nodes]]) : new Map(),
     parentByChild: new Map(nodes.map((node) => [node.key, parentKey])),
     activeTokensByParent: tokens.length > 0 ? new Map([[parentKey, tokens]]) : new Map(),
     anchorByThread: new Map(),
+    countedParents: new Map(),
   };
 }
+
+const counted = (tree: SubagentTree): SubagentTree => ({
+  ...tree,
+  countedParents: new Map([[keyOf(PARENT), scopeThreadRef(environmentId, ThreadId.make(PARENT))]]),
+});
 
 async function renderSidebar(options: {
   readonly children: ReadonlyArray<{ id: string; activity: SubagentActivity }>;
   readonly routeThreadId?: string;
+  /** The parent's shell carries a subagent count. */
+  readonly counted?: boolean;
 }) {
+  families.mount.mockReset().mockReturnValue(() => undefined);
+  families.refresh.mockReset();
+  families.atoms.clear();
   setSidebarGroupBy("project");
   onTestFinished(resetSidebarFilters);
   onTestFinished(() => window.localStorage.removeItem("t3code:sidebar:group-by"));
@@ -137,14 +207,17 @@ async function renderSidebar(options: {
   vi.mocked(useEnvironmentScope).mockReturnValue(true);
   vi.mocked(useProjects).mockReturnValue([web]);
   vi.mocked(useQuietThreadShells).mockReturnValue(threads);
-  vi.mocked(useSubagentTree).mockReturnValue(treeOf(options.children));
+  const tree = treeOf(options.children);
+  appAtomRegistry.set(treeAtom, options.counted === true ? counted(tree) : tree);
+  vi.mocked(useSubagentTree).mockImplementation(() => useAtomValue(treeAtom) ?? tree);
 
-  vi.mocked(useQuietThreadShell).mockImplementation(
-    (ref) =>
-      threads.find(
-        (thread) =>
-          ref !== null && thread.environmentId === ref.environmentId && thread.id === ref.threadId,
-      ) ?? null,
+  // A subagent the family read brings in is missing from the shell threads.
+  vi.mocked(useQuietThreadShell).mockImplementation((ref) =>
+    ref === null
+      ? null
+      : (threads.find(
+          (thread) => thread.environmentId === ref.environmentId && thread.id === ref.threadId,
+        ) ?? shell(ref.threadId, PARENT)),
   );
 
   vi.mocked(useThreadRouteTarget).mockReturnValue(
@@ -162,9 +235,11 @@ async function renderSidebar(options: {
   });
 
   return render(
-    <SidebarProvider>
-      <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
-    </SidebarProvider>,
+    <AppAtomRegistryProvider>
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>
+    </AppAtomRegistryProvider>,
   );
 }
 
@@ -239,5 +314,68 @@ describe("sidebar subagents", () => {
 
     await expect.element(screen.getByText("Task Six")).toBeVisible();
     expect(document.querySelectorAll('[data-testid="sidebar-row-subagent"]')).toHaveLength(6);
+  });
+
+  it("shows a chevron for a counted parent and reads its family only once opened", async () => {
+    await using screen = await renderSidebar({ children: [], counted: true });
+
+    const show = screen.getByRole("button", { name: "Show subagents" });
+    await expect.element(show).toHaveAttribute("aria-expanded", "false");
+    expect(families.mount).not.toHaveBeenCalled();
+
+    await userEvent.click(show);
+
+    await expect.element(screen.getByText("Loading subagents…")).toBeVisible();
+    expect(families.mount).toHaveBeenCalledTimes(1);
+    expect(families.mount.mock.calls[0]?.slice(1)).toEqual([environmentId, PARENT]);
+
+    await setFamily(PARENT, AsyncResult.success({ snapshotSequence: 1, threads: [] }));
+    await act(() =>
+      appAtomRegistry.set(
+        treeAtom,
+        counted(treeOf([{ id: "Write the tests", activity: "finished" }])),
+      ),
+    );
+
+    await expect.element(screen.getByText("Write the tests")).toBeVisible();
+    expect(screen.getByText("Loading subagents…").query()).toBeNull();
+    expect(families.mount).toHaveBeenCalledTimes(1);
+  });
+
+  it("offers a retry when the family read fails", async () => {
+    await using screen = await renderSidebar({ children: [], counted: true });
+
+    await userEvent.click(screen.getByRole("button", { name: "Show subagents" }));
+    await setFamily(PARENT, AsyncResult.failure(Cause.fail("offline")));
+
+    await expect.element(screen.getByText("Couldn't load subagents")).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+
+    expect(families.refresh).toHaveBeenCalledTimes(1);
+    expect(families.refresh.mock.calls[0]?.slice(1)).toEqual([environmentId, PARENT]);
+  });
+
+  it("greys out the chevron when a settled read finds no subagents", async () => {
+    await using screen = await renderSidebar({ children: [], counted: true });
+
+    await userEvent.click(screen.getByRole("button", { name: "Show subagents" }));
+    await setFamily(PARENT, AsyncResult.success({ snapshotSequence: 1, threads: [] }));
+
+    const empty = screen.getByRole("button", { name: "No subagents" });
+    await expect.element(empty).toHaveAttribute("aria-disabled", "true");
+    expect(screen.getByText("Loading subagents…").query()).toBeNull();
+
+    // userEvent refuses to click an aria-disabled button, so dispatch the click a stray tap makes.
+    await act(() => empty.element().dispatchEvent(new MouseEvent("click", { bubbles: true })));
+    await expect.element(empty).toHaveAttribute("aria-disabled", "true");
+    await expect.element(empty).not.toHaveAttribute("aria-expanded");
+  });
+
+  it("shows no chevron for a parent without a count or children", async () => {
+    await using screen = await renderSidebar({ children: [] });
+
+    await expect.element(screen.getByText(PARENT)).toBeVisible();
+    expect(screen.getByRole("button", { name: "Show subagents" }).query()).toBeNull();
+    expect(families.mount).not.toHaveBeenCalled();
   });
 });
