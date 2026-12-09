@@ -140,7 +140,7 @@ import { projectRouteMessage } from "@t3tools/shared/projectRouteMessage";
 import { withCodingConfirmation } from "./codingConfirmation";
 import { projectThreadRuntimeMode } from "./runtimeModeConfig";
 import { projectEnvironment } from "../../state/projects";
-import type { SideChatMessage } from "./useSideChat";
+import type { SideChatStart } from "./useSideChat";
 import { type ComposerDispatchMode } from "@t3tools/client-runtime/state/composer-dispatch";
 import {
   getUploadedAttachments,
@@ -327,7 +327,7 @@ interface ComposerSendInput {
   readonly anchorNewTurn: TimelineFollow["anchorNewTurn"];
   readonly acknowledgeActiveThreadWoke: () => void;
   /** Resolves true once the side chat started and got the message. */
-  readonly onSideChat?: ((message: SideChatMessage | undefined) => Promise<boolean>) | undefined;
+  readonly onSideChat?: ((start: SideChatStart | undefined) => Promise<boolean>) | undefined;
   /** Refuses `/side` with this reason and keeps the draft. */
   readonly sideChatDisabledReason: string | null;
   readonly handleNewThreadInActiveProject: () => void;
@@ -807,18 +807,20 @@ export function useComposerSend(input: ComposerSendInput) {
         const attachmentIds = boundAttachmentIds(attachments, snapshot.attachments);
 
         return onSideChat({
-          attachments,
-          ...withMessageContext({
-            text: snapshot.messageText || ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
-            context: buildMessageContext({
-              ...snapshot,
-              attachments: snapshot.attachments.map((attachment, index) => ({
-                attachment,
-                attachmentId: attachmentIds[index]!,
-              })),
+          message: {
+            attachments,
+            ...withMessageContext({
+              text: snapshot.messageText || ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
+              context: buildMessageContext({
+                ...snapshot,
+                attachments: snapshot.attachments.map((attachment, index) => ({
+                  attachment,
+                  attachmentId: attachmentIds[index]!,
+                })),
+              }),
             }),
-          }),
-          titleSeed: deriveComposerSendTitle(snapshot),
+            titleSeed: deriveComposerSendTitle(snapshot),
+          },
         });
       }).finally(() => {
         sendInFlightRef.current = false;
