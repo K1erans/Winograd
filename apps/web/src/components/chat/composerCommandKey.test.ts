@@ -20,6 +20,7 @@ function setup(prompt: string, composerRichTextEnabled: boolean) {
     }),
     sendShortcut: "enter",
     composerRichTextEnabled,
+    vimCommandMode: false,
     routeKind: "draft",
     phase: "ready",
     canSteer: true,
@@ -93,6 +94,21 @@ describe.each([false, true])("composer list keys (rich text: %s)", (richText) =>
       expect(submitComposer).not.toHaveBeenCalled();
     },
   );
+});
+
+describe("composer keys in Vim Normal mode", () => {
+  it("sends with Enter but leaves list lines alone", () => {
+    const { input, applyPromptReplacement, submitComposer } = setup("1. item", true);
+    const onKey = composerCommandKeyHandler({ ...input, vimCommandMode: true });
+
+    expect(onKey("Enter", keyEvent("Enter", true))).toBe(false);
+    expect(onKey("Tab", keyEvent("Tab", false))).toBe(false);
+    expect(onKey("Tab", keyEvent("Tab", true))).toBe(false);
+    expect(applyPromptReplacement).not.toHaveBeenCalled();
+
+    onKey("Enter", keyEvent("Enter", false));
+    expect(submitComposer).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("composer menu arrows", () => {

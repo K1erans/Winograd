@@ -38,6 +38,8 @@ export function composerCommandKeyHandler(input: {
   readonly getShortcutContext: ChatComposerProps["getShortcutContext"];
   readonly sendShortcut: ChatComposerProps["settings"]["sendShortcut"];
   readonly composerRichTextEnabled: ChatComposerProps["settings"]["composerRichTextEnabled"];
+  /** Vim Normal or Visual mode: keys may send or work menus, but never edit the text. */
+  readonly vimCommandMode: boolean;
   readonly routeKind: ChatComposerProps["routeKind"];
   readonly phase: ChatComposerProps["phase"];
   readonly canSteer: boolean;
@@ -96,6 +98,7 @@ export function composerCommandKeyHandler(input: {
     getShortcutContext,
     sendShortcut,
     composerRichTextEnabled,
+    vimCommandMode,
     routeKind,
     phase,
     canSteer,
@@ -254,6 +257,10 @@ export function composerCommandKeyHandler(input: {
       sendShortcut,
       prompt: promptRef.current,
     });
+
+    if (vimCommandMode && submissionIntent === null && (key === "Tab" || key === "Enter")) {
+      return false;
+    }
 
     if (key === "Tab" && event.shiftKey && submissionIntent === null) {
       return applyListEdit(event, listOutdentForTab);

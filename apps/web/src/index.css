@@ -2756,6 +2756,25 @@ code {
   pointer-events: none;
 }
 
+/* Vim Normal mode: a block over the character at the caret, drawn by a decoration. */
+.composer-tiptap:has(.composer-vim-cursor) {
+  caret-color: transparent;
+}
+
+.composer-tiptap .composer-vim-cursor {
+  background: color-mix(in oklab, var(--foreground) 35%, transparent);
+  border-radius: 1px;
+}
+
+/* On an empty line or past the end, a box that takes no width. */
+.composer-tiptap .composer-vim-cursor-empty {
+  display: inline-block;
+  width: 0.6em;
+  height: 1.2em;
+  margin-inline-end: -0.6em;
+  vertical-align: text-bottom;
+}
+
 /* Rich-text task lists render as real checkboxes. Tiptap's TaskItem NodeView
    builds the <li> imperatively with only a data-checked attribute (no
    data-type), so items are targeted that way. Indentation comes from list

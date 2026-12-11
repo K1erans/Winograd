@@ -18,7 +18,7 @@ import { Paragraph } from "@tiptap/extension-paragraph";
 import StarterKit from "@tiptap/starter-kit";
 import { useGT } from "gt-react";
 import { newlineInCode, splitBlockKeepMarks } from "@tiptap/pm/commands";
-import { closeHistory, isHistoryTransaction } from "@tiptap/pm/history";
+import { closeHistory, isHistoryTransaction, redo, undo } from "@tiptap/pm/history";
 import {
   EditorState,
   NodeSelection,
@@ -124,6 +124,15 @@ import {
   markAsClipboardEdit,
   markAsCompositionReplace,
 } from "~/composer-undo-grouping";
+import { INITIAL_VIM_STATE, vimKeyDown, type VimMode } from "~/composer-vim";
+import {
+  ComposerVimCursorExtension,
+  composerVimDocView,
+  type ComposerVimRegisterNodes,
+  composerVimTextView,
+  composerVimTransaction,
+  showComposerVimCursor,
+} from "~/composer-vim-editor";
 import { collectInlineContextIds } from "~/lib/composerContextReferences";
 import { resolveDiffThemeName } from "~/lib/diffRendering";
 import { isRichTextFormattingShortcut } from "~/keybindings";
@@ -188,6 +197,9 @@ export interface ComposerPromptEditorProps {
   value: string;
   cursor: number;
   richTextEnabled?: boolean;
+  vimModeEnabled?: boolean;
+  /** Called only when the Vim mode changes. */
+  onVimModeChange?: (mode: VimMode) => void;
   literalText?: boolean;
   contextRecords: ComposerDraftContextRecords;
   buildContextClipboardFragment?:
@@ -1077,6 +1089,7 @@ function createComposerExtensions(richText: boolean) {
     ComposerCitationExtension,
     ComposerContextReferenceExtension,
     ComposerChipSelectionExtension,
+    ComposerVimCursorExtension,
     ...(richText
       ? [
           ComposerMarkdownSourceExtension,
@@ -1169,6 +1182,8 @@ function ComposerPromptEditorTiptapInner(
     value,
     cursor,
     richTextEnabled,
+    vimModeEnabled = false,
+    onVimModeChange,
     literalText = false,
     contextRecords,
     buildContextClipboardFragment,
@@ -1221,6 +1236,8 @@ function ComposerPromptEditorTiptapInner(
     onCommandKeyDown,
     isPathQueryActive,
     importContextFragment,
+    vimModeEnabled,
+    onVimModeChange,
   }));
 
   const { environmentId } = use(ComposerContextActionsContext);
@@ -1283,6 +1300,85 @@ function ComposerPromptEditorTiptapInner(
       citationDraftRef.current = { key: nodeKey, comment };
     },
     onSubmitAndSend: onCitationSubmitAndSend ?? (() => false),
+  };
+
+  // ProseMirror handlers read and write Vim state per key, so it lives outside React state.
+  const vimStateRef = useRef(INITIAL_VIM_STATE);
+  const vimRegisterNodesRef = useRef<ComposerVimRegisterNodes>([]);
+
+  const resetVimMode = useEffectEvent((current: TiptapEditor) => {
+    const { mode, register } = vimStateRef.current;
+
+    if (mode === "insert" && !vimModeEnabled) return;
+
+    // Also clears a cursor carried in by a draft state restored after a question answer.
+    if (!current.isDestroyed) {
+      current.view.dispatch(showComposerVimCursor(current.state.tr, false));
+    }
+
+    if (mode === "insert") return;
+    vimStateRef.current = { ...INITIAL_VIM_STATE, register };
+    onVimModeChange?.("insert");
+  });
+
+  /** True when Vim took the key; false to continue with the editor's own key handling. */
+  const handleVimKeyDown = (view: EditorView, event: KeyboardEvent): boolean => {
+    if (event.isComposing || event.keyCode === 229) return false;
+    const current = vimStateRef.current;
+
+    const consume = () => {
+      event.preventDefault();
+      event.stopPropagation();
+
+      return true;
+    };
+
+    // Esc closes a menu or dismisses a suggestion before it leaves Insert mode.
+    if (current.mode === "insert" && readCallbacks().onCommandKeyDown?.("Escape", event)) {
+      return consume();
+    }
+
+    // The machine leaves Enter alone; it sends in every mode but never opens a line in Normal.
+    if (current.mode !== "insert" && event.key === "Enter") {
+      readCallbacks().onCommandKeyDown?.("Enter", event);
+
+      return consume();
+    }
+
+    const doc = composerVimDocView(view.state.doc);
+
+    const result = vimKeyDown(
+      current,
+      { key: event.key, ctrlKey: event.ctrlKey, metaKey: event.metaKey, altKey: event.altKey },
+      composerVimTextView(view.state, doc, current.mode),
+    );
+
+    vimStateRef.current = result.state;
+
+    if (!result.handled) return false;
+    consume();
+
+    const { tr, register } = composerVimTransaction(
+      view.state,
+      doc,
+      result,
+      vimRegisterNodesRef.current,
+    );
+
+    vimRegisterNodesRef.current = register;
+    view.dispatch(showComposerVimCursor(tr, result.state.mode === "normal").scrollIntoView());
+
+    if (result.history) {
+      const step = result.history.kind === "undo" ? undo : redo;
+
+      for (let index = 0; index < result.history.count; index += 1) {
+        step(view.state, view.dispatch);
+      }
+    }
+
+    if (result.state.mode !== current.mode) readCallbacks().onVimModeChange?.(result.state.mode);
+
+    return true;
   };
 
   const handleEditorChange = (updated: TiptapEditor, transaction: Transaction) => {
@@ -1569,6 +1665,15 @@ function ComposerPromptEditorTiptapInner(
           },
         },
         handleKeyDown: (view, event) => {
+          // With Vim off the mode stays Insert, so only Escape reaches this check.
+          if (
+            (event.key === "Escape" || vimStateRef.current.mode !== "insert") &&
+            readCallbacks().vimModeEnabled &&
+            handleVimKeyDown(view, event)
+          ) {
+            return true;
+          }
+
           // In a right-to-left line the start is on the right.
           const backArrow = caretLineDirection(view.state) === "rtl" ? "ArrowRight" : "ArrowLeft";
 
@@ -1743,6 +1848,7 @@ function ComposerPromptEditorTiptapInner(
             event.key === "Tab" &&
             !event.metaKey &&
             !event.ctrlKey &&
+            vimStateRef.current.mode === "insert" &&
             selectionInOneCodeBlock(view.state)
           ) {
             event.preventDefault();
@@ -1849,6 +1955,8 @@ function ComposerPromptEditorTiptapInner(
           return handled;
         },
         handleTextInput: (view, from, to, text) => {
+          if (vimStateRef.current.mode !== "insert" && !view.composing) return true;
+
           if (!richText || view.composing || text.length !== 1) return false;
           const closer = SURROUND_CLOSE.get(text);
           const { selection } = view.state;
@@ -2215,6 +2323,8 @@ function ComposerPromptEditorTiptapInner(
     }
 
     selectMarkdownOffset(editor, value, normalizedExpandedCursor);
+
+    if (draftChanged || previousSnapshot.value !== value) resetVimMode(editor);
     const map = serializeEditorDoc(editor.state.doc);
 
     if (isFocused) scrollTiptapCaretIntoView(editor);
@@ -2266,6 +2376,14 @@ function ComposerPromptEditorTiptapInner(
     isKnownModel,
     value,
   ]);
+
+  // Turning Vim off, or a text-mode switch remounting the editor, returns the reported mode to Insert.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Vim state lives in a ref the ProseMirror key handlers read
+  useEffect(() => {
+    if (!editor || !vimModeEnabled) return;
+
+    return () => resetVimMode(editor);
+  }, [editor, vimModeEnabled]);
 
   // Moving between a new-thread draft and a thread remounts the composer, so an open comment is
   // saved into the draft it leaves before this editor goes.
