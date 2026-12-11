@@ -4266,7 +4266,7 @@ export default function ChatView(props: ChatViewProps) {
         )}
         {noMatchProjectCardThreadRef === null ? null : (
           <NoMatchProjectCard
-            key={scopedThreadKey(noMatchProjectCardThreadRef)}
+            key={`no-match:${scopedThreadKey(noMatchProjectCardThreadRef)}`}
             threadRef={noMatchProjectCardThreadRef}
             title={serverThread?.title ?? ""}
             busy={threadRuntimeIsActive(serverThread?.runtime)}
