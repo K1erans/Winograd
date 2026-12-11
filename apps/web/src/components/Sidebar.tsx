@@ -1427,6 +1427,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     select: (location) => location.pathname === "/scheduled",
   });
 
+  const budsPageOpen = useLocation({
+    select: (location) => location.pathname === "/buds",
+  });
+
   const projectsPageOpen = useLocation({
     select: (location) =>
       location.pathname === "/projects" || location.pathname.startsWith("/projects/"),
@@ -4329,6 +4333,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 }}
                 projectsActive={projectsPageOpen}
                 onOpenProjects={() => void router.navigate({ to: "/projects" })}
+                budsActive={budsPageOpen}
+                onOpenBuds={() => void router.navigate({ to: "/buds" })}
                 scheduledActive={scheduledPageOpen}
                 onOpenScheduled={() => {
                   setSidebarLens("threads");

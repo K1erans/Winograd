@@ -3,6 +3,7 @@ import { ClockIcon, FoldersIcon, PlusIcon } from "lucide-react";
 import type { MouseEvent as ReactMouseEvent, ReactNode } from "react";
 
 import { cn } from "~/lib/utils";
+import { TriangleFaceIcon } from "../buds/TriangleFaceIcon";
 import { Kbd } from "../ui/kbd";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
@@ -11,7 +12,7 @@ const ROW_CLASS_NAME =
 
 const ICON_CLASS_NAME = "size-4 shrink-0 text-(--sidebar-icon-color)";
 
-/** The sidebar's top menu: start a thread, open projects, and open scheduled tasks. */
+/** The sidebar's top menu: start a thread, open projects, buds, and scheduled tasks. */
 export function SidebarNavMenu(props: {
   newThread: {
     onClick: (event: ReactMouseEvent) => void;
@@ -21,6 +22,8 @@ export function SidebarNavMenu(props: {
   };
   projectsActive: boolean;
   onOpenProjects: () => void;
+  budsActive: boolean;
+  onOpenBuds: () => void;
   scheduledActive: boolean;
   onOpenScheduled: () => void;
 }) {
@@ -54,6 +57,16 @@ export function SidebarNavMenu(props: {
       >
         <FoldersIcon aria-hidden className={ICON_CLASS_NAME} />
         <span className="min-w-0 flex-1 truncate">{gt({ context: "sidebar menu" })`Projects`}</span>
+      </button>
+      <button
+        type="button"
+        aria-current={props.budsActive ? "page" : undefined}
+        data-testid="sidebar-nav-buds"
+        onClick={props.onOpenBuds}
+        className={cn(ROW_CLASS_NAME, props.budsActive && "bg-sidebar-row-selected")}
+      >
+        <TriangleFaceIcon aria-hidden className={ICON_CLASS_NAME} />
+        <span className="min-w-0 flex-1 truncate">{gt({ context: "sidebar menu" })`Buds`}</span>
       </button>
       <button
         type="button"
