@@ -188,6 +188,7 @@ import {
   ComposerContextActionsContext,
   composerContextRecordsFromDraft,
 } from "../composerContextPresentation";
+import type { VimMode } from "~/composer-vim";
 import { useOpenPrLink } from "~/lib/openPullRequestLink";
 import {
   collectInlineContextIds,
@@ -872,6 +873,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const uploadsByImageId = useAttachmentUploadStore((state) => state.uploadsByImageId);
   const openPrLink = useOpenPrLink(routeThreadRef);
   const [previewFileId, setPreviewFileId] = useState<string | null>(null);
+  const [vimMode, setVimMode] = useState<VimMode>("insert");
   const previewFile = composerFiles.find((file) => file.id === previewFileId);
 
   const composerContextActions = {
@@ -3111,6 +3113,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       getShortcutContext,
       sendShortcut: settings.sendShortcut,
       composerRichTextEnabled: settings.composerRichTextEnabled,
+      vimCommandMode: settings.composerVimModeEnabled && vimMode !== "insert",
       routeKind,
       phase,
       canSteer,
@@ -4811,6 +4814,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     }
                     editorRef={composerEditorRef}
                     richTextEnabled={settings.composerRichTextEnabled}
+                    vimModeEnabled={settings.composerVimModeEnabled}
+                    onVimModeChange={setVimMode}
                     literalText={isLiteralPendingAnswer}
                     isPathQueryActive={isPathQueryActiveStable}
                     value={activePendingProgress ? activePendingProgress.customAnswer : prompt}
@@ -4931,6 +4936,21 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               >
                 {composerAttachButton && !dictationTakesFooter ? (
                   <div className="me-2">{composerAttachButton}</div>
+                ) : null}
+                {settings.composerVimModeEnabled && !dictationTakesFooter ? (
+                  <span
+                    data-chat-composer-vim-mode={vimMode}
+                    className="me-2 shrink-0 font-mono text-3xs tracking-wide text-muted-foreground/70"
+                  >
+                    {
+                      {
+                        insert: gt`INSERT`,
+                        normal: gt`NORMAL`,
+                        visual: gt`VISUAL`,
+                        "visual-line": gt`VISUAL LINE`,
+                      }[vimMode]
+                    }
+                  </span>
                 ) : null}
                 <div
                   data-chat-composer-actions="right"
