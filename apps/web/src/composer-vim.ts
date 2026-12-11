@@ -156,12 +156,50 @@ function clampLine(text: string, index: number) {
   return Math.min(Math.max(index, 0), lineIndex(text, text.length));
 }
 
+// ProseMirror offsets are UTF-16. Vim motions and inclusive ranges count visible characters.
+const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+export function graphemeStart(text: string, offset: number) {
+  if (offset <= 0 || offset >= text.length || text.charCodeAt(offset) < 128) return offset;
+
+  return graphemes.segment(text).containing(offset)?.index ?? offset;
+}
+
+export function graphemeEnd(text: string, offset: number) {
+  if (offset >= text.length) return text.length;
+
+  if (text.charCodeAt(offset) < 128 && text.charCodeAt(offset + 1) < 128) return offset + 1;
+  const part = graphemes.segment(text).containing(offset);
+
+  return part ? part.index + part.segment.length : text.length;
+}
+
+function moveCharacters(text: string, head: number, delta: number) {
+  const limit = delta < 0 ? lineStart(text, head) : lineEnd(text, head);
+
+  if (delta === 1) return head === limit ? null : graphemeEnd(text, head);
+
+  if (delta === -1) return head === limit ? null : graphemeStart(text, head - 1);
+  const segments = graphemes.segment(text);
+  let target = head;
+
+  for (let i = 0; i < Math.abs(delta); i++) {
+    if (target === limit) return null;
+    const part = segments.containing(delta < 0 ? target - 1 : target);
+
+    if (!part) return null;
+    target = delta < 0 ? part.index : part.index + part.segment.length;
+  }
+
+  return target;
+}
+
 /** Normal-mode caret: on a character, never on a line's "\n" unless the line is empty. */
 function clampCaret(text: string, offset: number) {
   const start = lineStart(text, Math.min(Math.max(offset, 0), text.length));
   const end = lineEnd(text, start);
 
-  return Math.min(Math.max(offset, start), Math.max(start, end - 1));
+  return graphemeStart(text, Math.min(Math.max(offset, start), Math.max(start, end - 1)));
 }
 
 function firstNonBlank(text: string, start: number) {
@@ -306,12 +344,12 @@ function lineMotion(text: string, index: number): MotionResult {
 
 const MOTIONS = {
   h: ({ text, head, count }) => {
-    const target = Math.max(lineStart(text, head), head - count);
+    const target = moveCharacters(text, head, -count) ?? lineStart(text, head);
 
     return target === head ? null : { target };
   },
   l: ({ text, head, count }) => {
-    const target = Math.min(lineEnd(text, head), head + count);
+    const target = moveCharacters(text, head, count) ?? lineEnd(text, head);
 
     return target === head ? null : { target };
   },
@@ -389,11 +427,12 @@ function wordObject(text: string, head: number, count: number, around: boolean):
   )
     from--;
   let to = runEnd(from);
+  const range = () => ({ from: graphemeStart(text, from), to: graphemeEnd(text, to - 1) });
 
   if (!around) {
     for (let i = 1; i < count && to < end; i++) to = runEnd(to);
 
-    return { from, to };
+    return range();
   }
 
   if (isBlank(text[head])) {
@@ -405,7 +444,7 @@ function wordObject(text: string, head: number, count: number, around: boolean):
       if (to < end) to = runEnd(to);
     }
 
-    return { from, to };
+    return range();
   }
 
   for (let i = 0; i < count && to <= end; i++) {
@@ -418,7 +457,7 @@ function wordObject(text: string, head: number, count: number, around: boolean):
     while (from > start && isBlank(text[from - 1])) from--;
   }
 
-  return { from, to };
+  return range();
 }
 
 // Parsing: [count] (operator [count] (motion | text object | operator) | motion | r<char> | command)
@@ -592,10 +631,11 @@ function operatorRange(
   if (motion.linewise)
     return { range: lineRange(text, head, motion.target), target: motion.target };
 
-  const from = Math.min(head, motion.target);
+  const from = graphemeStart(text, Math.min(head, motion.target));
   let to = Math.max(head, motion.target);
 
-  if (motion.inclusive && to < text.length && text[to] !== "\n") to++;
+  if (motion.inclusive && to < text.length && text[to] !== "\n") to = graphemeEnd(text, to);
+  else to = graphemeStart(text, to);
 
   if ((target.key === "w" || target.key === "W") && !changeWord) {
     const start = lineStart(text, to);
@@ -708,7 +748,7 @@ function put(ctx: Context, before: boolean, count: number) {
   }
 
   const block = register.text.repeat(count);
-  const at = before || head === lineEnd(text, head) ? head : head + 1;
+  const at = before || head === lineEnd(text, head) ? head : graphemeEnd(text, head);
 
   return editTo(ctx, { from: at, to: at, text: block }, "normal", () =>
     block.includes("\n") ? at : at + block.length - 1,
@@ -746,7 +786,7 @@ function normalCommand(ctx: Context, key: string, count: number): VimResult {
     case "i":
       return insertAt(ctx, head);
     case "a":
-      return insertAt(ctx, Math.min(head + 1, end));
+      return insertAt(ctx, Math.min(graphemeEnd(text, head), end));
     case "I":
       return insertAt(ctx, firstNonBlank(text, start));
     case "A":
@@ -785,16 +825,15 @@ function normalKey(ctx: Context, command: Command): VimResult {
     case "operator":
       return runOperator(ctx, command.operator, command.target, command.count, command.hasCount);
     case "replace": {
-      const to = head + command.count;
+      const to = moveCharacters(text, head, command.count);
 
-      if (head === lineEnd(text, head) || to > lineEnd(text, head))
-        return normalAt(state, text, head);
+      if (to === null) return normalAt(state, text, head);
 
       return editTo(
         ctx,
         { from: head, to, text: command.char.repeat(command.count) },
         "normal",
-        () => to - 1,
+        () => head + (command.count - 1) * command.char.length,
       );
     }
 
@@ -814,7 +853,7 @@ function visualRange(ctx: Context, anchor: number): OperatorRange {
 
   if (state.mode === "visual-line") return lineRange(text, from, last);
 
-  return { from, to: Math.min(last + 1, text.length), linewise: false };
+  return { from, to: graphemeEnd(text, last), linewise: false };
 }
 
 function replaceSelection(ctx: Context, range: OperatorRange, count: number) {
@@ -865,7 +904,7 @@ function visualKey(ctx: Context, command: Command): VimResult {
 
       if (object === null) return select(head);
 
-      return select(Math.max(object.from, object.to - 1), {
+      return select(graphemeStart(text, Math.max(object.from, object.to - 1)), {
         mode: "visual",
         visualAnchor: object.from,
       });

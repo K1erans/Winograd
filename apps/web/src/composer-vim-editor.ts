@@ -10,7 +10,13 @@ import {
 } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
 
-import type { VimMode, VimResult, VimTextView } from "~/composer-vim";
+import {
+  graphemeEnd,
+  graphemeStart,
+  type VimMode,
+  type VimResult,
+  type VimTextView,
+} from "~/composer-vim";
 
 const OBJECT = "￼";
 
@@ -120,8 +126,8 @@ export function composerVimTextView(
   const floor = (offset: number) => (mode === "visual-line" ? lineStart(doc.text, offset) : 0);
 
   if (isVisual(mode)) {
-    if (head > anchor) head = Math.max(floor(head), head - 1);
-    else if (anchor > head) anchor = Math.max(floor(anchor), anchor - 1);
+    if (head > anchor) head = Math.max(floor(head), graphemeStart(doc.text, head - 1));
+    else if (anchor > head) anchor = Math.max(floor(anchor), graphemeStart(doc.text, anchor - 1));
   }
 
   return { text: doc.text, anchor, head };
@@ -162,7 +168,20 @@ export function composerVimTransaction(
 
     if (!edit.text.includes(OBJECT) && !edit.text.includes("\n")) {
       if (edit.text) tr.insertText(edit.text, from, to);
-      else tr.delete(from, to);
+      else {
+        const $to = state.doc.resolve(to);
+        const depth = $from.sharedDepth(to) + 1;
+
+        // Joining textblocks would pull the first item out of a following list.
+        if (
+          depth <= $from.depth &&
+          depth <= $to.depth &&
+          from - $from.start(depth) === $from.depth - depth &&
+          to - $to.start(depth) === $to.depth - depth
+        ) {
+          tr.delete($from.before(depth), $to.before(depth));
+        } else tr.delete(from, to);
+      }
     } else if ($from.parent.type.spec.code && $from.sameParent(state.doc.resolve(to))) {
       tr.insertText(edit.text.replaceAll(OBJECT, ""), from, to);
     } else {
@@ -197,8 +216,8 @@ export function composerVimTransaction(
       const end = lineEnd(after.text, Math.max(anchor, head));
       [anchor, head] = head >= anchor ? [start, end] : [end, start];
     } else if (result.state.mode === "visual") {
-      if (head >= anchor) head += 1;
-      else anchor += 1;
+      if (head >= anchor) head = graphemeEnd(after.text, head);
+      else anchor = graphemeEnd(after.text, anchor);
     }
 
     tr.setSelection(
@@ -209,25 +228,30 @@ export function composerVimTransaction(
   return { tr, register: nextRegister };
 }
 
-const VimCursorKey = new PluginKey<boolean>("composer-vim-cursor");
+const VimModeKey = new PluginKey<VimMode>("composer-vim-mode");
 
-export const showComposerVimCursor = (tr: Transaction, show: boolean) =>
-  tr.setMeta(VimCursorKey, show);
+export const composerVimBlocksInput = (state: EditorState) =>
+  (VimModeKey.getState(state) ?? "insert") !== "insert";
+
+export const setComposerVimMode = (tr: Transaction, mode: VimMode) => tr.setMeta(VimModeKey, mode);
 
 /** Normal mode draws a block over the character at the caret, or a box where there is none. */
 export const ComposerVimCursorExtension = Extension.create({
   name: "composer-vim-cursor",
   addProseMirrorPlugins() {
     return [
-      new Plugin<boolean>({
-        key: VimCursorKey,
+      new Plugin<VimMode>({
+        key: VimModeKey,
         state: {
-          init: () => false,
-          apply: (tr, show) => tr.getMeta(VimCursorKey) ?? show,
+          init: () => "insert",
+          apply: (tr, mode) => tr.getMeta(VimModeKey) ?? mode,
         },
+        // IMEs can mutate the DOM even when beforeinput is not cancelable.
+        filterTransaction: (tr, state) =>
+          !tr.docChanged || !tr.getMeta("composition") || !composerVimBlocksInput(state),
         props: {
           decorations: (state) => {
-            if (!VimCursorKey.getState(state) || !state.selection.empty) return null;
+            if (VimModeKey.getState(state) !== "normal" || !state.selection.empty) return null;
             const { $head } = state.selection;
             const next = $head.nodeAfter;
 
@@ -239,7 +263,11 @@ export const ComposerVimCursorExtension = Extension.create({
 
             return DecorationSet.create(state.doc, [
               onCharacter
-                ? Decoration.inline($head.pos, $head.pos + 1, { class: "composer-vim-cursor" })
+                ? Decoration.inline(
+                    $head.pos,
+                    $head.pos + (next.text ? graphemeEnd(next.text, 0) : 1),
+                    { class: "composer-vim-cursor" },
+                  )
                 : Decoration.widget($head.pos, cursorWidget, { key: "composer-vim-cursor" }),
             ]);
           },

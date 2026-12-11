@@ -106,6 +106,28 @@ describe("composerVimTransaction", () => {
     expect(next.head).toBe(1);
   });
 
+  it("deletes a whole paragraph above a list without unwrapping its first item", () => {
+    const paragraph = (value: string) => schema.node("paragraph", null, text(value));
+
+    const list = schema.node("bulletList", null, [
+      schema.node("listItem", null, paragraph("first")),
+      schema.node("listItem", null, paragraph("second")),
+    ]);
+
+    const doc = schema.node("doc", null, [paragraph("intro"), list]);
+
+    const next = run(
+      EditorState.create({ doc }),
+      result({
+        edit: { from: 0, to: 6, text: "" },
+        selection: { anchor: 0, head: 0 },
+      }),
+    );
+
+    expect(next.state.doc.eq(schema.node("doc", null, list))).toBe(true);
+    expect(next.head).toBe(0);
+  });
+
   it("splits paragraphs for inserted newlines", () => {
     const next = run(
       stateOf([text("xy")]),

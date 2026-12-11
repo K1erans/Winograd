@@ -127,11 +127,12 @@ import {
 import { INITIAL_VIM_STATE, vimKeyDown, type VimMode } from "~/composer-vim";
 import {
   ComposerVimCursorExtension,
+  composerVimBlocksInput,
   composerVimDocView,
   type ComposerVimRegisterNodes,
   composerVimTextView,
   composerVimTransaction,
-  showComposerVimCursor,
+  setComposerVimMode,
 } from "~/composer-vim-editor";
 import { collectInlineContextIds } from "~/lib/composerContextReferences";
 import { resolveDiffThemeName } from "~/lib/diffRendering";
@@ -958,7 +959,10 @@ const ComposerChipSelectionExtension = Extension.create({
           handleDOMEvents: {
             // Chrome's IME skips deleting a range bounded by a user-select: none chip.
             compositionstart: (view) => {
-              if (ChipSelectionPluginKey.getState(view.state)?.find().length) {
+              if (
+                !composerVimBlocksInput(view.state) &&
+                ChipSelectionPluginKey.getState(view.state)?.find().length
+              ) {
                 view.dispatch(markAsCompositionReplace(view.state.tr.deleteSelection()));
               }
 
@@ -1313,7 +1317,7 @@ function ComposerPromptEditorTiptapInner(
 
     // Also clears a cursor carried in by a draft state restored after a question answer.
     if (!current.isDestroyed) {
-      current.view.dispatch(showComposerVimCursor(current.state.tr, false));
+      current.view.dispatch(setComposerVimMode(current.state.tr, "insert"));
     }
 
     if (mode === "insert") return;
@@ -1366,7 +1370,7 @@ function ComposerPromptEditorTiptapInner(
     );
 
     vimRegisterNodesRef.current = register;
-    view.dispatch(showComposerVimCursor(tr, result.state.mode === "normal").scrollIntoView());
+    view.dispatch(setComposerVimMode(tr, result.state.mode).scrollIntoView());
 
     if (result.history) {
       const step = result.history.kind === "undo" ? undo : redo;
@@ -1647,6 +1651,19 @@ function ComposerPromptEditorTiptapInner(
       editorProps: {
         attributes: editorAttributes,
         handleDOMEvents: {
+          beforeinput: (_view, event) => {
+            if (vimStateRef.current.mode === "insert") return false;
+
+            if (
+              !event.isComposing &&
+              event.inputType !== "insertText" &&
+              event.inputType !== "insertFromComposition"
+            )
+              return false;
+            event.preventDefault();
+
+            return true;
+          },
           // Composer commands keep precedence; otherwise true skips the editor's keymaps without
           // preventDefault, so a bound app command still runs.
           keydown: (_view, event) => {
@@ -1955,7 +1972,7 @@ function ComposerPromptEditorTiptapInner(
           return handled;
         },
         handleTextInput: (view, from, to, text) => {
-          if (vimStateRef.current.mode !== "insert" && !view.composing) return true;
+          if (vimStateRef.current.mode !== "insert") return true;
 
           if (!richText || view.composing || text.length !== 1) return false;
           const closer = SURROUND_CLOSE.get(text);

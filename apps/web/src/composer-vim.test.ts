@@ -83,6 +83,13 @@ describe("composer vim: modes and key ownership", () => {
     expect(view("ab|", "cd", { mode: "insert" })).toBe("abcd|");
   });
 
+  it("moves, replaces and deletes whole graphemes", () => {
+    expect(view("Hi 👋|", "<Esc>x", { mode: "insert" })).toBe("Hi| ");
+    expect(view("|👩‍💻é!", "2x")).toBe("|!");
+    expect(view("|a👋b", "lrx")).toBe("a|xb");
+    expect(view("|a👋b", "vld")).toBe("|b");
+  });
+
   it("Escape from insert moves the caret one left unless at line start", () => {
     const left = run("abc|", "<Esc>", { mode: "insert" });
     expect(left.view).toBe("ab|c");

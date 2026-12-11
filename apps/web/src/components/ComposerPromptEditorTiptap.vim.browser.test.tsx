@@ -129,3 +129,40 @@ it("closes an open menu with Esc before leaving Insert mode", async () => {
   await userEvent.keyboard("{Escape}");
   expect(screen.mode()).toBe("normal");
 });
+
+it("blocks composed input in Normal mode and accepts it in Insert mode", async () => {
+  await using screen = await mountVimComposer("hello");
+  const { view } = screen.editor;
+
+  const compose = async () => {
+    await act(async () => {
+      view.dom.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+      view.dom.dispatchEvent(
+        new CompositionEvent("compositionupdate", { bubbles: true, data: "あ" }),
+      );
+      const node = document.createTreeWalker(view.dom, NodeFilter.SHOW_TEXT).nextNode()!;
+      node.textContent = "あ" + node.textContent;
+    });
+    await act(async () => {
+      view.dom.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "あ" }));
+    });
+  };
+
+  await userEvent.keyboard("{Escape}0");
+
+  const accent = new InputEvent("beforeinput", {
+    inputType: "insertText",
+    data: "é",
+    cancelable: true,
+    bubbles: true,
+  });
+
+  view.dom.dispatchEvent(accent);
+  expect(accent.defaultPrevented).toBe(true);
+  await compose();
+  expect(screen.text()).toBe("hello");
+  expect(view.dom.textContent).toBe("hello");
+  await userEvent.keyboard("i");
+  await compose();
+  await vi.waitFor(() => expect(screen.text()).toBe("あhello"));
+});
