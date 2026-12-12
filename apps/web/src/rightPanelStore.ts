@@ -28,6 +28,7 @@ const RIGHT_PANEL_KINDS = [
   "files",
   "file",
   "preview",
+  "desktop",
   "device",
   "terminal",
   "pull-request",
@@ -50,6 +51,7 @@ export interface DeviceTabTarget {
 }
 
 export type RightPanelSurface =
+  | { id: "desktop"; kind: "desktop" }
   | { id: `browser:${string}`; kind: "preview"; resourceId: string }
   | { id: "browser:new"; kind: "preview"; resourceId: null }
   | { id: "device" | `device:${string}`; kind: "device"; target?: DeviceTabTarget; title?: string }
@@ -349,6 +351,8 @@ const singletonSurface = (
       return { id: "files", kind };
     case "pull-requests":
       return { id: "pull-requests", kind };
+    case "desktop":
+      return { id: "desktop", kind };
     case "device":
       return { id: "device", kind };
   }

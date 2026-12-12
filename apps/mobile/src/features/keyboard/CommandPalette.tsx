@@ -1,3 +1,4 @@
+import { useCanUseDesktop } from "../../state/testDesktop";
 import { LegendList, type LegendListRef } from "@legendapp/list/react-native";
 import { useAtomValue } from "@effect/atom-react";
 import { uuidv4 } from "../../lib/uuid";
@@ -322,6 +323,7 @@ export function CommandPalette(props: {
 
   const canShareWithGuest = useCanShareWithGuest(activeThreadRef?.environmentId ?? null);
   const canMoveThreads = useCanMoveThreads(activeThreadRef?.environmentId ?? null);
+  const canUseDesktop = useCanUseDesktop(activeThreadRef?.environmentId ?? null);
   const canMoveWorkspace = useCanMoveThreadWorkspace(activeThreadRef?.environmentId ?? null);
 
   const contentMatchByKey = new Map(
@@ -452,6 +454,16 @@ export function CommandPalette(props: {
     }
 
     if (activeThreadRef) {
+      if (canUseDesktop && activeProject) {
+        actions.push({
+          key: "desktop",
+          kind: "action",
+          title: gt`Desktop`,
+          searchTerms: ["linux", "desktop", "VM"],
+          run: () => navigation.navigate("ThreadDesktop", activeThreadRef),
+        });
+      }
+
       const threadActions = [
         ["files", gt`Go to file`, ["open", "files", "browse", "search"]],
         ...(threadHasCodingTools(activeProject)
@@ -589,6 +601,7 @@ export function CommandPalette(props: {
     canTriage,
     canShareWithGuest,
     canMoveThreads,
+    canUseDesktop,
     canMoveWorkspace,
     navigation,
     projects,

@@ -21,6 +21,15 @@ Skip are defined in the root [GLOSSARY.md](../../GLOSSARY.md).
 | Discussion     | A project thread that has never changed files, such as planning, questions, or orchestration.     |
 | T3 home        | The base data directory. Runtime state normally lives under its `userdata` directory.             |
 
+## Integrated desktop
+
+| Term             | Meaning                                                                                                                          |
+| ---------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| Virtual desktop  | An isolated test desktop for a project. The selected environment hosts it, and clients connect to it.                            |
+| Device desktop   | The host's existing graphical session. Approved clients share the screen, applications and input with the person at the machine. |
+| Desktop viewer   | One connection to a desktop. At most one remote viewer controls input at a time.                                                 |
+| Desktop snapshot | A named restore point for a test desktop, independent of the project's Git checkpoints.                                          |
+
 ## Orchestration
 
 | Term                    | Meaning                                                                                                   |

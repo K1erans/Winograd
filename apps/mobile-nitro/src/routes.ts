@@ -169,6 +169,10 @@ export type DetailRoutes = AddProjectRoutes & {
     readonly threadId: ThreadId;
     readonly tabId?: string;
   };
+  ThreadDesktop: {
+    readonly environmentId: EnvironmentId;
+    readonly threadId: ThreadId;
+  };
   /** The thread's interactive iOS Simulator / Android Emulator streams. */
   ThreadDevicePreview: {
     readonly environmentId: EnvironmentId;

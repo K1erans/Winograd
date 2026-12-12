@@ -46,6 +46,8 @@ const DevicePanel = lazy(() =>
   import("../device/DevicePanel").then((module) => ({ default: module.DevicePanel })),
 );
 
+const DesktopPanel = lazy(() => import("../testDesktop/DesktopPanel"));
+
 const FilePreviewPanel = lazy(() => import("../files/FilePreviewPanel"));
 
 type PullRequestSurfaceTarget = Parameters<
@@ -88,7 +90,9 @@ interface RightPanelPullRequestProps {
 }
 
 interface RightPanelFileProps {
-  readonly onAttachFile?: ((readFile: () => Promise<File>) => Promise<void>) | undefined;
+  readonly onAttachFile?:
+    | ((readFile: () => Promise<File>, attached?: () => void) => Promise<void>)
+    | undefined;
   readonly projectId?: ProjectId | undefined;
   readonly projectName: string | null;
   readonly workspaceRoot: string | undefined;
@@ -299,6 +303,17 @@ export function RightPanelSurfaceContent(props: {
           surface={surface}
           visible={visible && props.activeSurfaceId === surface.id}
         />
+      );
+    case "desktop":
+      return (
+        <Suspense fallback={null}>
+          <DesktopPanel
+            key={JSON.stringify(threadRef)}
+            threadRef={threadRef}
+            visible={visible}
+            onAttachFile={props.files.onAttachFile}
+          />
+        </Suspense>
       );
     case "device":
       return (

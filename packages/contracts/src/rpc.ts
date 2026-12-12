@@ -1,4 +1,10 @@
 import {
+  DesktopCommandInput,
+  DesktopCommandResult,
+  DesktopError,
+  DesktopState,
+} from "./testDesktop.ts";
+import {
   OrchestrationV2SearchThreadError,
   OrchestrationV2SearchThreadInput,
   OrchestrationV2SearchThreadResult,
@@ -653,6 +659,8 @@ export const WS_METHODS = {
   previewReportStatus: "preview.reportStatus",
   previewStopLocalServer: "preview.stopLocalServer",
 
+  desktopCommand: "desktop.command",
+  subscribeDesktopState: "subscribeDesktopState",
   deviceConfigure: "device.configure",
   deviceList: "device.list",
   deviceTestHost: "device.testHost",
@@ -2397,6 +2405,19 @@ const WsDeviceSimlockIdentityRpc = Rpc.make(WS_METHODS.deviceSimlockIdentity, {
   error: Schema.Union([DeviceSimlockIdentityError, EnvironmentAuthorizationError]),
 });
 
+const WsDesktopCommandRpc = Rpc.make(WS_METHODS.desktopCommand, {
+  payload: DesktopCommandInput,
+  success: DesktopCommandResult,
+  error: Schema.Union([DesktopError, EnvironmentAuthorizationError]),
+});
+
+const WsSubscribeDesktopStateRpc = Rpc.make(WS_METHODS.subscribeDesktopState, {
+  payload: Schema.Struct({ threadId: ThreadId }),
+  success: DesktopState,
+  error: Schema.Union([DesktopError, EnvironmentAuthorizationError]),
+  stream: true,
+});
+
 const WsDeviceListRpc = Rpc.make(WS_METHODS.deviceList, {
   payload: DeviceListInput,
   success: DeviceServiceState,
@@ -3076,6 +3097,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsPreviewStopLocalServerRpc,
   WsSubscribeDiscoveredLocalServersRpc,
   WsDeviceConfigureRpc,
+  WsDesktopCommandRpc,
+  WsSubscribeDesktopStateRpc,
   WsDeviceListRpc,
   WsDeviceTestHostRpc,
   WsDeviceEasAccountRpc,

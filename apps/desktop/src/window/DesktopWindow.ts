@@ -32,6 +32,7 @@ import * as ElectronTheme from "../electron/ElectronTheme.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import {
   MENU_ACTION_CHANNEL,
+  PREPARE_DESKTOP_WINDOW_CHANNEL,
   QUIT_SHORTCUT_CHANNEL,
   SNAP_SHOT_EVENT_CHANNEL,
   TRACKPAD_SCROLL_BEGIN_CHANNEL,
@@ -873,6 +874,11 @@ export const make = Effect.gen(function* () {
         );
       });
       contents.on("did-create-window", (popup) => {
+        if (contents === window.webContents) {
+          popup.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+          popup.webContents.on("will-navigate", (event) => event.preventDefault());
+        }
+
         installContextMenu(popup, popup.webContents, isBrowserContents);
       });
     };
@@ -883,9 +889,45 @@ export const make = Effect.gen(function* () {
       void runPromise(previewManager.prepareWebview(contents));
     });
 
-    // Popups from every frame in this window arrive here without a caller, so only web links
-    // pass. The app opens editors and other applications over IPC.
-    window.webContents.setWindowOpenHandler(({ url }) => {
+    // Electron omits the calling frame from window.open. Only the trusted main frame
+    // can obtain a single-use name for a blank viewer that the renderer fills itself.
+    let desktopWindowName: string | null = null;
+
+    window.webContents.ipc.handle(PREPARE_DESKTOP_WINDOW_CHANNEL, (event) => {
+      const frame = event.senderFrame;
+
+      if (
+        !frame ||
+        frame !== window.webContents.mainFrame ||
+        !isSameOriginRendererNavigation({ applicationUrl, navigationUrl: frame.url })
+      ) {
+        return null;
+      }
+
+      desktopWindowName = Buffer.from(
+        globalThis.crypto.getRandomValues(new Uint8Array(16)),
+      ).toString("hex");
+
+      return desktopWindowName;
+    });
+    window.webContents.setWindowOpenHandler(({ url, frameName }) => {
+      if (url === "about:blank" && desktopWindowName && frameName === desktopWindowName) {
+        desktopWindowName = null;
+
+        return {
+          action: "allow",
+          overrideBrowserWindowOptions: {
+            autoHideMenuBar: true,
+            webPreferences: {
+              nodeIntegration: false,
+              contextIsolation: true,
+              sandbox: true,
+              webviewTag: false,
+            },
+          },
+        };
+      }
+
       if (Option.isSome(ElectronShell.parseWebExternalUrl(url))) {
         void runPromise(electronShell.openExternal(url));
       }

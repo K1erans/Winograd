@@ -10,3 +10,4 @@ android/**/build/
 android/**/.cxx/
 src/features/browser/previewStream.generated.ts
 src/features/devices/deviceStream.generated.ts
+src/features/testDesktop/desktopStream.generated.ts
