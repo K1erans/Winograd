@@ -1,7 +1,7 @@
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { familyThreads, projectFamily, projectThreadRows } from "./projectFamily.logic";
+import { familyThreads, projectFamily } from "./projectFamily.logic";
 
 const environmentId = EnvironmentId.make("env-1");
 const otherEnvironmentId = EnvironmentId.make("env-2");
@@ -99,39 +99,49 @@ describe("familyThreads", () => {
         thread("solo", "solo", "2026-11-06T00:00:00.000Z"),
         thread("remote", "college", "2026-11-07T00:00:00.000Z", null, otherEnvironmentId),
       ],
-      { environmentId, projectId: college.id, subProjectPaths: family.subProjectPaths },
+      [
+        {
+          environmentId,
+          projectId: college.id,
+          subProjectPaths: family.subProjectPaths,
+          workspaceKey: "local",
+        },
+      ],
     );
 
-    expect(threads.map((entry) => entry.id)).toEqual(["deep", "sibling", "own"]);
+    expect(threads.map((entry) => entry.thread.id)).toEqual(["deep", "sibling", "own"]);
   });
-});
 
-describe("projectThreadRows", () => {
-  const family = projectFamily(projects, environmentId, college.id);
+  it("keeps machine and path with each thread when two checkouts reuse ids", () => {
+    const local = projectFamily(projects, environmentId, college.id);
 
-  const threads = [
-    thread("deep", "a2", "2026-11-03T00:00:00.000Z"),
-    thread("own", "college", "2026-11-01T00:00:00.000Z"),
-  ];
+    const rows = familyThreads(
+      [
+        thread("same", "a2", "2026-11-03T00:00:00.000Z"),
+        thread("same", "a2", "2026-11-04T00:00:00.000Z", null, otherEnvironmentId),
+        thread("unrelated", "co510", "2026-11-05T00:00:00.000Z", null, otherEnvironmentId),
+        thread("root", "college", "2026-11-02T00:00:00.000Z"),
+      ],
+      [
+        {
+          environmentId,
+          projectId: college.id,
+          subProjectPaths: local.subProjectPaths,
+          workspaceKey: "local",
+        },
+        {
+          environmentId: otherEnvironmentId,
+          projectId: college.id,
+          subProjectPaths: new Map([[assignment.id, "Other"]]),
+          workspaceKey: "remote",
+        },
+      ],
+    );
 
-  it("tags sub-project threads with their path", () => {
-    const rows = projectThreadRows(threads, {
-      subProjectPaths: family.subProjectPaths,
-      includeSubProjects: true,
-    });
-
-    expect(rows.map((row) => [row.thread.id, row.path])).toEqual([
-      ["deep", "CO510 / Assignment 2"],
-      ["own", null],
+    expect(rows.map(({ thread, workspaceKey, path }) => [thread.id, workspaceKey, path])).toEqual([
+      ["same", "remote", "Other"],
+      ["same", "local", "CO510 / Assignment 2"],
+      ["root", "local", null],
     ]);
-  });
-
-  it("keeps only the project's own threads when sub-projects are left out", () => {
-    const rows = projectThreadRows(threads, {
-      subProjectPaths: family.subProjectPaths,
-      includeSubProjects: false,
-    });
-
-    expect(rows.map((row) => row.thread.id)).toEqual(["own"]);
   });
 });

@@ -80,6 +80,7 @@ function AncestorCrumb(props: { readonly ancestor: PageProject }) {
 /** Cards for the project's direct sub-projects; counts and activity cover each one's own sub-projects. */
 export function SubProjectCards(props: {
   readonly subProjects: ReadonlyArray<ProjectCardSource & ProjectFaviconProject>;
+  readonly machines?: ReadonlyMap<string, string | null>;
   readonly stats: {
     readonly threadCounts: ReadonlyMap<string, number>;
     readonly activity: ReadonlyMap<string, string>;
@@ -104,13 +105,13 @@ export function SubProjectCards(props: {
       </h2>
       <ul className="grid gap-3 sm:grid-cols-2">
         {cards.map(({ project, lastActivity }) => (
-          <li key={project.id}>
+          <li key={projectCountKey(project)}>
             <ProjectCard
               project={project}
               label={project.title}
               threadCount={props.stats.threadCounts.get(projectCountKey(project)) ?? 0}
               lastActivity={lastActivity}
-              machine={null}
+              machine={props.machines?.get(projectCountKey(project)) ?? null}
             />
           </li>
         ))}

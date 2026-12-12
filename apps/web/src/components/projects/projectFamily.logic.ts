@@ -1,6 +1,8 @@
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
 import { buildProjectTree, PROJECT_PATH_SEPARATOR } from "@t3tools/shared/projectTree";
 
+import { projectKey } from "./projectsPage.logic";
+
 interface FamilyProject {
   readonly environmentId: EnvironmentId;
   readonly id: ProjectId;
@@ -55,38 +57,34 @@ interface FamilyThread {
   readonly archivedAt: string | null;
 }
 
-/** Live threads of the project and its live sub-projects, newest first. */
-export function familyThreads<T extends FamilyThread>(
-  threads: ReadonlyArray<T>,
-  family: {
-    readonly environmentId: EnvironmentId;
-    readonly projectId: ProjectId;
-    readonly subProjectPaths: ReadonlyMap<ProjectId, string>;
-  },
-): ReadonlyArray<T> {
-  return threads
-    .filter(
-      (thread) =>
-        thread.environmentId === family.environmentId &&
-        thread.archivedAt === null &&
-        (thread.projectId === family.projectId || family.subProjectPaths.has(thread.projectId)),
-    )
-    .toSorted((left, right) => right.updatedAt.localeCompare(left.updatedAt));
+interface ThreadFamily {
+  readonly environmentId: EnvironmentId;
+  readonly projectId: ProjectId;
+  readonly subProjectPaths: ReadonlyMap<ProjectId, string>;
+  readonly workspaceKey: string;
 }
 
-/** Each thread with its sub-project's path, or null for the project's own. */
-export function projectThreadRows<T extends { readonly projectId: ProjectId }>(
+/** Look up both the checkout and relative path by scoped id. Machines can reuse project ids. */
+export function familyThreads<T extends FamilyThread>(
   threads: ReadonlyArray<T>,
-  options: {
-    readonly subProjectPaths: ReadonlyMap<ProjectId, string>;
-    readonly includeSubProjects: boolean;
-  },
-): ReadonlyArray<{ readonly thread: T; readonly path: string | null }> {
-  return threads.flatMap((thread): ReadonlyArray<{ thread: T; path: string | null }> => {
-    const path = options.subProjectPaths.get(thread.projectId);
+  families: ReadonlyArray<ThreadFamily>,
+) {
+  const projects = new Map<string, { workspaceKey: string; path: string | null }>();
 
-    if (path === undefined) return [{ thread, path: null }];
+  for (const { environmentId, projectId, workspaceKey, subProjectPaths } of families) {
+    projects.set(projectKey(environmentId, projectId), { workspaceKey, path: null });
 
-    return options.includeSubProjects ? [{ thread, path }] : [];
-  });
+    for (const [id, path] of subProjectPaths) {
+      projects.set(projectKey(environmentId, id), { workspaceKey, path });
+    }
+  }
+
+  return threads
+    .flatMap((thread) => {
+      if (thread.archivedAt !== null) return [];
+      const owner = projects.get(projectKey(thread.environmentId, thread.projectId));
+
+      return owner ? [{ thread, ...owner }] : [];
+    })
+    .sort((left, right) => right.thread.updatedAt.localeCompare(left.thread.updatedAt));
 }

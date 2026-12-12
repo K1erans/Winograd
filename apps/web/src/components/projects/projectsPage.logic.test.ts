@@ -1,8 +1,10 @@
 import { EnvironmentId, ProjectId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
+import { buildSidebarProjectSnapshots } from "../../sidebarProjectGrouping";
 import {
   latestThreadActivity,
+  projectGroupCard,
   projectCountKey,
   projectDateLabel,
   projectTreeStats,
@@ -52,6 +54,74 @@ describe("visibleProjectCards", () => {
   it("filters by title", () => {
     expect(titles("activity", "CODI")).toEqual(["Coding"]);
   });
+});
+
+it("combines live checkouts by repository and keeps each machine's count when searching by alias", () => {
+  const checkout = (
+    machine: string,
+    title: string,
+    repo: string,
+    archivedAt: string | null = null,
+  ) => ({
+    ...project("same-id", title, "2026-10-01", archivedAt),
+    environmentId: EnvironmentId.make(machine),
+    workspaceRoot: `/${machine}/work`,
+    repositoryIdentity: {
+      canonicalKey: `github.com/team/${repo}`,
+      locator: {
+        source: "git-remote" as const,
+        remoteName: "origin",
+        remoteUrl: `https://github.com/team/${repo}.git`,
+      },
+      name: repo,
+      rootPath: `/${machine}/work`,
+    },
+    scripts: [],
+    defaultModelSelection: null,
+  });
+
+  const projects = [
+    checkout("local", "Desktop", "app"),
+    checkout("linux", "Laptop clone", "app"),
+    checkout("old", "Old", "app", "2026-10-02"),
+    checkout("other", "Desktop", "another-repo"),
+  ];
+
+  const groups = buildSidebarProjectSnapshots({
+    projects,
+    settings: { sidebarProjectGroupingMode: "repository", sidebarProjectGroupingOverrides: {} },
+    primaryEnvironmentId: EnvironmentId.make("local"),
+    resolveEnvironmentLabel: (id) => id,
+  });
+
+  const stats = projectTreeStats(
+    projects,
+    ["local", "linux", "linux", "old", "other"].map((machine, index) => ({
+      environmentId: EnvironmentId.make(machine),
+      projectId: ProjectId.make("same-id"),
+      updatedAt: `2026-10-0${index + 2}`,
+    })),
+  );
+
+  const cards = groups.map((group) => projectGroupCard(group, stats));
+  expect(cards).toHaveLength(2);
+
+  const results = visibleProjectCards(cards, {
+    query: "Laptop clone",
+    sort: "activity",
+    activity: stats.activity,
+    isHidden: () => false,
+  });
+
+  expect(results).toHaveLength(1);
+  expect(results[0]?.lastActivity).toBe("2026-10-04");
+  expect(results[0]?.project.threadCount).toBe(3);
+  expect(
+    results[0]?.project.workspaces.map(({ label, threadCount }) => [label, threadCount]),
+  ).toEqual([
+    ["local", 1],
+    ["linux", 2],
+  ]);
 });
 
 describe("projectDateLabel", () => {

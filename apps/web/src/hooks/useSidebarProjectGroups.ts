@@ -12,11 +12,18 @@ import { legacyProjectCwdPreferenceKey, useUiStateStore } from "../uiStateStore"
 import { useClientSettings } from "./useSettings";
 
 export function useSidebarProjectGroups() {
-  const projects = useProjects();
+  const groups = useProjectGroups();
+  const sortOrder = useClientSettings((s) => s.sidebarProjectSortOrder);
   // Activity order lags a running thread's streaming ticks until its next
   // real change; reading every tick re-rendered the whole sidebar with it.
   const threads = useQuietThreadShells();
   const delegatedUnderParent = useDelegatedUnderParent();
+
+  return sortSidebarV2ProjectGroups(groups, threads, sortOrder, delegatedUnderParent);
+}
+
+export function useProjectGroups() {
+  const projects = useProjects();
   const projectOrder = useUiStateStore((store) => store.projectOrder);
   const sortOrder = useClientSettings((s) => s.sidebarProjectSortOrder);
   const groupingSettings = useClientSettings(selectProjectGroupingSettings);
@@ -38,7 +45,7 @@ export function useSidebarProjectGroups() {
     environments.map((environment) => [environment.environmentId, environment.label] as const),
   );
 
-  const unsortedGroups = buildSidebarProjectSnapshots(
+  return buildSidebarProjectSnapshots(
     {
       projects: sortOrder === "manual" ? orderedProjects : projects,
       groupScratchProjects: true,
@@ -48,6 +55,4 @@ export function useSidebarProjectGroups() {
     },
     resolve,
   );
-
-  return sortSidebarV2ProjectGroups(unsortedGroups, threads, sortOrder, delegatedUnderParent);
 }

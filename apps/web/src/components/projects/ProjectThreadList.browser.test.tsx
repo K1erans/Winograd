@@ -36,7 +36,7 @@ function list(
     <ProjectThreadList
       environmentId={environmentId}
       projectId={projectId}
-      threads={threads}
+      threads={threads.map((thread) => ({ thread, path: null, workspaceKey: "local" }))}
       isChat={isChat}
       nowMs={NOW_MS}
     />

@@ -13,6 +13,12 @@ Use the **"Applying settings for …"** selector at the top of Settings (web/des
 - **Per-project providers**: With a project selected in **Settings → Providers**, toggling a provider enables or disables it for that project only (in either direction). Running turns finish; no new turns start on a disabled provider.
 - **Per-project skills**: With a project selected in **Settings → Skills**, each skill is **Inherit**, **On**, or **Off** for that project only. **Inherit** follows the machine's choice, so you can always go back.
 
+## Work across machines
+
+With **Project grouping** enabled, **Projects** on web and desktop shows matching repositories together. Open a card to see the threads from each machine. Choose a machine beside **Threads** to filter the list, or choose **All environments** to see them together again.
+
+Use **Run on** to choose the checkout for new threads. Its path appears beside the selector. Instructions, context, and new sub-projects belong to that checkout. Filtering the thread list leaves this choice alone.
+
 ## Pin and archive projects
 
 - **Pin**: Pinned projects sort first in project pickers, the command palette, the sidebar filter, and mobile (`mod+shift+p` on a highlighted row, or **Settings → Projects**). A pinned sub-project shows in **Pinned** on its own, with its path, and not under its parent.

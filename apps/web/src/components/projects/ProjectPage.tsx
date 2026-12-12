@@ -20,7 +20,7 @@ import { isElectron } from "../../env";
 import { useNewThreadHandler } from "../../hooks/useHandleNewThread";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { useProjectPin } from "../../hooks/useProjectGroupUpdate";
-import { useSidebarProjectGroups } from "../../hooks/useSidebarProjectGroups";
+import { useProjectGroups } from "../../hooks/useSidebarProjectGroups";
 import { openProjectNestingDialog, useProjectNestingSupported } from "../../projectNesting";
 import { useProject, useProjects, useThreadShells } from "../../state/entities";
 import { serverEnvironment } from "../../state/server";
@@ -36,7 +36,8 @@ import { ProjectDropTarget } from "./ProjectDropTarget";
 import { familyThreads, type ProjectFamily, projectFamily } from "./projectFamily.logic";
 import { InstructionsScope, ProjectBreadcrumbs, SubProjectCards } from "./ProjectFamilySections";
 import { ProjectInstructionsDialog, projectInstructionsOf } from "./ProjectInstructionsDialog";
-import { projectTreeStats } from "./projectsPage.logic";
+import { projectWorkspaces, projectTreeStats, projectCountKey } from "./projectsPage.logic";
+import { ProjectWorkspaceMenu } from "./ProjectWorkspaceMenu";
 import { ProjectThreadList } from "./ProjectThreadList";
 
 export function ProjectPage(props: {
@@ -82,7 +83,51 @@ function ProjectPageContent(props: {
   readonly projects: ReadonlyArray<EnvironmentProject>;
   readonly family: ProjectFamily<EnvironmentProject>;
 }) {
-  const { project, family } = props;
+  const group = useProjectGroups().find((candidate) =>
+    candidate.memberProjects.some(
+      (member) =>
+        member.environmentId === props.project.environmentId && member.id === props.project.id,
+    ),
+  );
+
+  const workspaces =
+    group && !props.project.isScratch && props.project.archivedAt == null
+      ? projectWorkspaces(group)
+      : [];
+
+  const combined = workspaces.length > 1;
+  const [target, setTarget] = useState("");
+
+  const active =
+    workspaces.find((workspace) => workspace.key === target) ??
+    workspaces.find(
+      ({ project }) =>
+        project.environmentId === props.project.environmentId && project.id === props.project.id,
+    );
+
+  const project = active?.project ?? props.project;
+  const title = combined && group ? group.displayName : project.title;
+
+  const families = (combined ? workspaces : [{ project, key: "", label: null }]).map(
+    (workspace) => {
+      const member = workspace.project;
+
+      const family =
+        member.environmentId === props.project.environmentId && member.id === props.project.id
+          ? props.family
+          : projectFamily(props.projects, member.environmentId, member.id);
+
+      return {
+        ...family,
+        machine: workspace.label,
+        environmentId: member.environmentId,
+        projectId: member.id,
+        workspaceKey: workspace.key,
+      };
+    },
+  );
+
+  const family = families.find((entry) => entry.workspaceKey === active?.key) ?? props.family;
   const environmentId = project.environmentId;
   const projectId = project.id;
   const isChat = project.isScratch === true;
@@ -97,20 +142,12 @@ function ProjectPageContent(props: {
   const canNest = useProjectNestingSupported(environmentId) && !isChat;
   const hasSubProjects = family.subProjectPaths.size > 0;
 
-  const group = useSidebarProjectGroups().find((candidate) =>
-    candidate.memberProjects.some(
-      (member) => member.environmentId === environmentId && member.id === projectId,
-    ),
+  // Subagents, side chats and workflow steps live under their thread, not in project lists.
+  const allThreads = useThreadShells().filter(
+    (thread) => thread.archivedAt === null && isListedThreadLineage(thread.lineage),
   );
 
-  // Subagents, side chats and workflow steps live under their thread, not in project lists.
-  const allThreads = useThreadShells().filter((thread) => isListedThreadLineage(thread.lineage));
-
-  const threads = familyThreads(allThreads, {
-    environmentId,
-    projectId,
-    subProjectPaths: family.subProjectPaths,
-  });
+  const threads = familyThreads(allThreads, families);
 
   const inheritedInstructions = family.ancestors.flatMap((ancestor) => {
     const text = projectInstructionsOf(settings, ancestor.id);
@@ -121,13 +158,15 @@ function ProjectPageContent(props: {
   const startThread = () =>
     void handleNewThread(
       scopeProjectRef(environmentId, projectId),
-      prompt.trim() ? { prompt, sendPrompt: true } : undefined,
+      prompt.trim()
+        ? { prompt, sendPrompt: true, manualEnvironment: combined }
+        : { manualEnvironment: combined },
     );
 
   return (
     <ProjectDropTarget project={project} projects={props.projects} enabled={canNest}>
-      <div className="flex min-w-0 items-center gap-2">
-        <h1 className="min-w-0 truncate text-3xl font-semibold tracking-tight">{project.title}</h1>
+      <div className="flex min-w-0 flex-wrap items-center gap-2">
+        <h1 className="min-w-0 truncate text-3xl font-semibold tracking-tight">{title}</h1>
         <div className="ms-auto flex shrink-0 items-center gap-1">
           {canNest && project.archivedAt == null ? (
             <Button
@@ -155,6 +194,12 @@ function ProjectPageContent(props: {
           ) : null}
         </div>
       </div>
+      {combined && active ? (
+        <div className="-mt-4 flex min-w-0 items-center gap-2">
+          <ProjectWorkspaceMenu workspaces={workspaces} value={active.key} onChange={setTarget} />
+          <span className="truncate text-xs text-muted-foreground">{project.workspaceRoot}</span>
+        </div>
+      ) : null}
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
         <div className="flex min-w-0 flex-col gap-6">
           <form
@@ -165,8 +210,8 @@ function ProjectPageContent(props: {
             }}
           >
             <textarea
-              aria-label={gt`New thread in ${{ project: project.title }}`}
-              placeholder={gt`New thread in ${{ project: project.title }}`}
+              aria-label={gt`New thread in ${{ project: title }}`}
+              placeholder={gt`New thread in ${{ project: title }}`}
               className="min-h-16 w-full resize-none bg-transparent px-1 text-sm outline-none placeholder:text-muted-foreground"
               value={prompt}
               onChange={(event) => setPrompt(event.target.value)}
@@ -185,21 +230,29 @@ function ProjectPageContent(props: {
           </form>
 
           <SubProjectCards
-            subProjects={family.children}
+            subProjects={families.flatMap((entry) => entry.children)}
+            machines={
+              new Map(
+                families.flatMap((entry) =>
+                  entry.children.map((child) => [projectCountKey(child), entry.machine] as const),
+                ),
+              )
+            }
             stats={projectTreeStats(props.projects, allThreads)}
           />
 
           <ProjectThreadList
-            environmentId={environmentId}
-            projectId={projectId}
+            environmentId={props.project.environmentId}
+            projectId={props.project.id}
             threads={threads}
-            subProjectPaths={family.subProjectPaths}
+            workspaces={workspaces}
+            hasSubProjects={families.some((entry) => entry.subProjectPaths.size > 0)}
             isChat={isChat}
             nowMs={nowMs}
           />
         </div>
 
-        <aside className="flex min-w-0 flex-col gap-4">
+        <aside key={active?.key} className="flex min-w-0 flex-col gap-4">
           <section
             className="rounded-xl border bg-card"
             aria-labelledby="project-instructions-heading"
@@ -209,6 +262,11 @@ function ProjectPageContent(props: {
                 <NotebookPenIcon className="size-4 text-muted-foreground" />
                 <T>Instructions</T>
               </h2>
+              {combined ? (
+                <span className="ms-auto truncate text-xs text-muted-foreground">
+                  {active?.label}
+                </span>
+              ) : null}
               <Button
                 variant="ghost"
                 size="icon-xs"
@@ -258,6 +316,7 @@ function ProjectPageContent(props: {
 
       {editingInstructions && settings !== null ? (
         <ProjectInstructionsDialog
+          key={active?.key}
           environmentId={environmentId}
           projectId={projectId}
           projectTitle={project.title}

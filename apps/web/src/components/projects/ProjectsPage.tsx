@@ -7,7 +7,7 @@ import { useState } from "react";
 import { openCommandPalette } from "../../commandPaletteBus";
 import { isElectron } from "../../env";
 import { useScratchProject } from "../../hooks/useScratchProject";
-import { useEnvironments } from "../../state/environments";
+import { useProjectGroups } from "../../hooks/useSidebarProjectGroups";
 import { useProjects, useThreadShells } from "../../state/entities";
 import { Button } from "../ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "../ui/empty";
@@ -30,15 +30,20 @@ import {
   projectCountKey,
   type ProjectsSort,
   projectTreeStats,
+  projectGroupCard,
   visibleProjectCards,
 } from "./projectsPage.logic";
 
 export function ProjectsPage() {
   const gt = useGT();
   const projects = useProjects();
+
   // Subagents, side chats and workflow steps live under their thread, not in project lists.
-  const threads = useThreadShells().filter((thread) => isListedThreadLineage(thread.lineage));
-  const { environments } = useEnvironments();
+  const threads = useThreadShells().filter(
+    (thread) => thread.archivedAt === null && isListedThreadLineage(thread.lineage),
+  );
+
+  const groups = useProjectGroups();
   const { scratchWorkspaceRootFor } = useScratchProject();
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<ProjectsSort>("activity");
@@ -48,20 +53,19 @@ export function ProjectsPage() {
   const searching = query.trim() !== "";
 
   // Sub-projects live on their parent's page; a search still reaches them.
-  const cards = visibleProjectCards(projects, {
+  const entries = groups.map((group) => projectGroupCard(group, stats));
+
+  const cards = visibleProjectCards(entries, {
     query,
     sort,
     activity: stats.activity,
     isHidden: (project) =>
+      project.workspaces.length === 0 ||
       isScratchProject(project, scratchWorkspaceRootFor(project.environmentId)) ||
       (!searching && stats.pathLabels.has(projectCountKey(project))),
   });
 
-  // The same project can be open on several machines; the machine name tells those cards apart.
   const showMachine = new Set(projects.map((project) => project.environmentId)).size > 1;
-
-  const machineLabel = (environmentId: string) =>
-    environments.find((entry) => entry.environmentId === environmentId)?.label ?? null;
 
   return (
     <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
@@ -158,14 +162,21 @@ export function ProjectsPage() {
                   {cards.map(({ project, lastActivity }) => {
                     const key = projectCountKey(project);
 
+                    const { workspaces } = project;
+
                     return (
-                      <li key={`${project.environmentId}:${project.id}`}>
+                      <li key={project.projectKey}>
                         <ProjectCard
                           project={project}
                           label={stats.pathLabels.get(key) ?? project.title}
-                          threadCount={stats.threadCounts.get(key) ?? 0}
+                          threadCount={project.threadCount}
                           lastActivity={lastActivity}
-                          machine={showMachine ? machineLabel(project.environmentId) : null}
+                          machine={
+                            showMachine && workspaces.length === 1
+                              ? (workspaces[0]?.label ?? null)
+                              : null
+                          }
+                          workspaces={workspaces}
                         />
                       </li>
                     );

@@ -1,5 +1,5 @@
 import { Link } from "@tanstack/react-router";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
   DEFAULT_PROJECT_THREAD_KIND_FILTER,
@@ -11,7 +11,7 @@ import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
 import { Schema } from "effect";
 import { T, useGT, useMessages } from "gt-react";
 import { MessageSquareIcon } from "lucide-react";
-import { useId } from "react";
+import { useId, useState } from "react";
 
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { formatRelativeTimeLabel } from "../../timestampFormat";
@@ -19,7 +19,9 @@ import { Button } from "../ui/button";
 import { Label } from "../ui/label";
 import { Switch } from "../ui/switch";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
-import { projectThreadRows } from "./projectFamily.logic";
+import type { familyThreads } from "./projectFamily.logic";
+import type { ProjectWorkspace } from "./projectsPage.logic";
+import { ProjectWorkspaceMenu } from "./ProjectWorkspaceMenu";
 import {
   useProjectIncludeSubProjects,
   useProjectThreadKindFilter,
@@ -28,14 +30,12 @@ import { ThreadKindIcon } from "./ThreadKindIcon";
 
 const isKindFilter = Schema.is(ProjectThreadKindFilter);
 
-const NO_SUB_PROJECTS: ReadonlyMap<ProjectId, string> = new Map();
-
-/** `threads` may include sub-projects' threads; `subProjectPaths` tags them and drives the toggle. */
 export function ProjectThreadList(props: {
   readonly environmentId: EnvironmentId;
   readonly projectId: ProjectId;
-  readonly threads: ReadonlyArray<EnvironmentThreadShell>;
-  readonly subProjectPaths?: ReadonlyMap<ProjectId, string>;
+  readonly threads: ReturnType<typeof familyThreads<EnvironmentThreadShell>>;
+  readonly workspaces?: ReadonlyArray<ProjectWorkspace>;
+  readonly hasSubProjects?: boolean;
   readonly isChat: boolean;
   readonly nowMs: number;
 }) {
@@ -49,14 +49,16 @@ export function ProjectThreadList(props: {
     props.projectId,
   );
 
-  const subProjectPaths = props.subProjectPaths ?? NO_SUB_PROJECTS;
-  const hasSubProjects = subProjectPaths.size > 0;
+  const [workspaceKey, setWorkspaceKey] = useState("");
+  const workspaces = props.workspaces ?? [];
+  const labels = new Map(workspaces.map((workspace) => [workspace.key, workspace.label]));
+  const selected = workspaces.length > 1 && labels.has(workspaceKey) ? workspaceKey : "";
   const activeFilter = props.isChat ? DEFAULT_PROJECT_THREAD_KIND_FILTER : filter;
 
-  const scoped = projectThreadRows(props.threads, {
-    subProjectPaths,
-    includeSubProjects,
-  });
+  const scoped = props.threads.filter(
+    (row) =>
+      (includeSubProjects || row.path === null) && (!selected || row.workspaceKey === selected),
+  );
 
   const rows = scoped.flatMap((row) => {
     const kind = threadKind({ hasChangedFiles: row.thread.hasChangedFiles, isChat: props.isChat });
@@ -66,13 +68,21 @@ export function ProjectThreadList(props: {
 
   return (
     <section aria-labelledby="project-threads-heading" className="flex flex-col gap-1">
-      <div className="flex items-center justify-between gap-2 pb-1">
+      <div className="flex flex-wrap items-center justify-between gap-2 pb-1">
         <h2 id="project-threads-heading" className="px-1 text-sm font-medium text-muted-foreground">
           <T>Threads</T>
         </h2>
+        {workspaces.length > 1 ? (
+          <ProjectWorkspaceMenu
+            workspaces={workspaces}
+            value={selected}
+            onChange={setWorkspaceKey}
+            filter
+          />
+        ) : null}
         {props.threads.length > 0 && !props.isChat ? (
-          <div className="flex shrink-0 items-center gap-3">
-            {hasSubProjects ? (
+          <div className="ms-auto flex flex-wrap items-center gap-3">
+            {props.hasSubProjects ? (
               <Label htmlFor={includeSwitchId}>
                 <Switch
                   id={includeSwitchId}
@@ -105,7 +115,7 @@ export function ProjectThreadList(props: {
           </div>
         ) : null}
       </div>
-      {scoped.length === 0 ? (
+      {props.threads.length === 0 ? (
         <p className="px-1 text-sm text-muted-foreground">
           <T>No threads in this project yet.</T>
         </p>
@@ -114,14 +124,23 @@ export function ProjectThreadList(props: {
           <span>
             <T>No threads match this filter.</T>
           </span>
-          <Button size="sm" variant="link" onClick={() => setFilter("all")}>
+          <Button
+            size="sm"
+            variant="link"
+            onClick={() => {
+              setFilter("all");
+              setWorkspaceKey("");
+
+              if (props.hasSubProjects) setIncludeSubProjects(true);
+            }}
+          >
             <T>Show all</T>
           </Button>
         </div>
       ) : (
         <ul className="flex flex-col divide-y rounded-xl border">
-          {rows.map(({ thread, kind, path }) => (
-            <li key={thread.id}>
+          {rows.map(({ thread, kind, path, workspaceKey }) => (
+            <li key={scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id))}>
               <Link
                 to="/$environmentId/$threadId"
                 params={buildThreadRouteParams(scopeThreadRef(thread.environmentId, thread.id))}
@@ -143,6 +162,11 @@ export function ProjectThreadList(props: {
                     {path}
                   </span>
                 )}
+                {workspaces.length > 1 && !selected ? (
+                  <span className="max-w-[36%] truncate text-xs text-muted-foreground">
+                    {labels.get(workspaceKey)}
+                  </span>
+                ) : null}
                 <span className="shrink-0 text-xs text-muted-foreground">
                   {formatRelativeTimeLabel(thread.updatedAt, props.nowMs, messages)}
                 </span>

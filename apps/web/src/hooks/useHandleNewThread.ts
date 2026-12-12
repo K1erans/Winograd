@@ -146,6 +146,8 @@ export function createNewThreadHandler(router: AnyRouter) {
       prompt?: string;
       /** Sends `prompt` once the draft opens; skipped when the draft kept its own text. */
       sendPrompt?: boolean;
+      /** The user already picked a checkout, so auto balancing must not move the draft. */
+      manualEnvironment?: boolean;
     },
   ): Promise<{ draftId: DraftId; threadId: ThreadId } | null> => {
     const projects = readProjects();
@@ -168,10 +170,17 @@ export function createNewThreadHandler(router: AnyRouter) {
       setPrompt,
     } = useComposerDraftStore.getState();
 
-    // Never over text the user wrote: a draft can gain some while this awaits.
-    const seedPrompt = (draftId: DraftId) => {
+    const prepareDraft = (draftId: DraftId) => {
+      if (options?.manualEnvironment) {
+        setDraftThreadContext(draftId, {
+          environmentSelection: "manual",
+          loadBalancedEnvironmentId: null,
+        });
+      }
+
       if (options?.prompt === undefined) return;
 
+      // A draft can gain user text while the workspace is being prepared.
       if (composerDraftHasUserContent(getComposerDraft(draftId))) return;
       setPrompt(draftId, options.prompt);
 
@@ -443,7 +452,7 @@ export function createNewThreadHandler(router: AnyRouter) {
         };
 
         resetProjectChoice(opened.threadId);
-        seedPrompt(emptyStoredDraftThread.draftId);
+        prepareDraft(emptyStoredDraftThread.draftId);
         applyProjectFile?.(emptyStoredDraftThread.draftId);
         const routeTargetAfterWrites = getCurrentRouteTarget();
 
@@ -488,7 +497,7 @@ export function createNewThreadHandler(router: AnyRouter) {
         ...pickExplicitWorkspaceOptions(options),
       });
       resetProjectChoice(latestActiveDraftThread.threadId);
-      seedPrompt(currentRouteTarget.draftId);
+      prepareDraft(currentRouteTarget.draftId);
 
       return Promise.resolve({
         draftId: currentRouteTarget.draftId,
@@ -531,7 +540,7 @@ export function createNewThreadHandler(router: AnyRouter) {
       }
 
       resetProjectChoice(threadId);
-      seedPrompt(draftId);
+      prepareDraft(draftId);
       defaultEnvMode?.applyProjectFile(draftId);
       await router.navigate({
         to: "/draft/$draftId",

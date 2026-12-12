@@ -1,12 +1,35 @@
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
 import { buildProjectTree } from "@t3tools/shared/projectTree";
 
+import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
+
+export function projectWorkspaces(group: SidebarProjectSnapshot) {
+  const members = group.memberProjects.filter((member) => member.archivedAt == null);
+
+  return members.map((member) => {
+    const machine = member.environmentLabel || member.environmentId;
+
+    const duplicate = members.some(
+      (other) => other !== member && (other.environmentLabel || other.environmentId) === machine,
+    );
+
+    return {
+      project: member,
+      key: member.physicalProjectKey,
+      label: duplicate ? `${machine} · ${member.workspaceRoot}` : machine,
+    };
+  });
+}
+
+export type ProjectWorkspace = ReturnType<typeof projectWorkspaces>[number];
+
 export type ProjectsSort = "activity" | "name" | "created";
 
 export interface ProjectCardSource {
   readonly environmentId: EnvironmentId;
   readonly id: ProjectId;
   readonly title: string;
+  readonly aliases?: ReadonlyArray<string>;
   readonly parentProjectId?: ProjectId | null | undefined;
   readonly createdAt: string;
   readonly updatedAt: string;
@@ -19,7 +42,7 @@ export interface ThreadActivitySource {
   readonly updatedAt: string;
 }
 
-const projectKey = (environmentId: EnvironmentId, projectId: ProjectId) =>
+export const projectKey = (environmentId: EnvironmentId, projectId: ProjectId) =>
   `${environmentId}\u0000${projectId}`;
 
 /** The newest thread update in each project, which says more about use than the project's own row. */
@@ -111,6 +134,39 @@ function projectLastActivity(
   return thread !== undefined && thread > project.updatedAt ? thread : project.updatedAt;
 }
 
+export function projectGroupCard(
+  group: SidebarProjectSnapshot,
+  stats: ReturnType<typeof projectTreeStats>,
+) {
+  const workspaces = projectWorkspaces(group).map((workspace) => ({
+    ...workspace,
+    threadCount: stats.threadCounts.get(projectCountKey(workspace.project)) ?? 0,
+  }));
+
+  let updatedAt = group.updatedAt;
+  let createdAt = group.createdAt;
+  let threadCount = 0;
+
+  for (const workspace of workspaces) {
+    const activity = projectLastActivity(workspace.project, stats.activity);
+
+    if (activity > updatedAt) updatedAt = activity;
+
+    if (workspace.project.createdAt < createdAt) createdAt = workspace.project.createdAt;
+    threadCount += workspace.threadCount;
+  }
+
+  return {
+    ...group,
+    title: workspaces.length > 1 ? group.displayName : group.title,
+    aliases: workspaces.map(({ project }) => project.title),
+    createdAt,
+    updatedAt,
+    workspaces,
+    threadCount,
+  };
+}
+
 type ProjectCard<Project> = { readonly project: Project; readonly lastActivity: string };
 
 const PROJECT_ORDER: Record<
@@ -134,13 +190,19 @@ export function visibleProjectCards<Project extends ProjectCardSource>(
   const query = options.query.trim().toLocaleLowerCase();
 
   return projects
-    .flatMap((project) =>
-      project.archivedAt == null &&
-      !options.isHidden(project) &&
-      (query === "" || project.title.toLocaleLowerCase().includes(query))
-        ? [{ project, lastActivity: projectLastActivity(project, options.activity) }]
-        : [],
-    )
+    .flatMap((project) => {
+      if (project.archivedAt != null || options.isHidden(project)) return [];
+
+      if (
+        query &&
+        ![project.title, ...(project.aliases ?? [])].some((title) =>
+          title.toLocaleLowerCase().includes(query),
+        )
+      )
+        return [];
+
+      return [{ project, lastActivity: projectLastActivity(project, options.activity) }];
+    })
     .toSorted(PROJECT_ORDER[options.sort]);
 }
 

@@ -62,12 +62,15 @@ function familySections(projectId: string) {
       <ProjectThreadList
         environmentId={environmentId}
         projectId={id}
-        threads={familyThreads(threads, {
-          environmentId,
-          projectId: id,
-          subProjectPaths: family.subProjectPaths,
-        })}
-        subProjectPaths={family.subProjectPaths}
+        threads={familyThreads(threads, [
+          {
+            workspaceKey: "local",
+            environmentId,
+            projectId: id,
+            subProjectPaths: family.subProjectPaths,
+          },
+        ])}
+        hasSubProjects={family.subProjectPaths.size > 0}
         isChat={false}
         nowMs={NOW_MS}
       />
@@ -127,7 +130,9 @@ describe("project page family sections", () => {
         <ProjectThreadList
           environmentId={environmentId}
           projectId={ProjectId.make("co520")}
-          threads={[thread("Revise lecture 3", "co520")]}
+          threads={[
+            { thread: thread("Revise lecture 3", "co520"), path: null, workspaceKey: "local" },
+          ]}
           isChat={false}
           nowMs={NOW_MS}
         />
