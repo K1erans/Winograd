@@ -20628,19 +20628,6 @@
   "0074c3875b7d3964": "Webhooks",
   "89257a5d2d21ec89": "Schedules",
   "15538506d93d2d29": ["还需 ", ["duration"]],
-  "08bba353995a04e6": [
-    "Branch ",
-    ["branch"],
-    ", ",
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " thread"],
-        "other": [["count"], " threads"]
-      }
-    ]
-  ],
   "2fbd421139ce3c29": "后退",
   "c4828c33d09ed09c": "前进",
   "c41b0c84c2ea49b2": "Winograd 首页",

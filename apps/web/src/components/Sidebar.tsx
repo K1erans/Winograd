@@ -167,7 +167,7 @@ import {
   type SidebarProjectFolder,
   type SidebarProjectSnapshot,
 } from "../sidebarProjectGrouping";
-import { isProjectFolderExpanded, resolveProjectExpanded, useUiStateStore } from "../uiStateStore";
+import { isProjectFolderExpanded, useUiStateStore } from "../uiStateStore";
 import {
   getThreadKeysToDeselectAfterDelete,
   useThreadSelectionStore,
@@ -347,17 +347,10 @@ import {
   sidebarTreeIndent,
 } from "./sidebar/SidebarProjectFolderHeader";
 import { SidebarTopLevelDropZone } from "./sidebar/SidebarTopLevelDropZone";
-import { SidebarBranchHeader } from "./sidebar/SidebarBranchHeader";
 import { SidebarAttentionStrip } from "./sidebar/SidebarAttentionStrip";
 import { SidebarAutomations } from "./sidebar/SidebarAutomationsList";
 import { SidebarNavMenu } from "./sidebar/SidebarNavMenu";
-import {
-  mostUrgentDot,
-  nestSidebarThreadsByBranch,
-  rolledUpDot,
-  sidebarAttentionProjects,
-  sidebarBranchRowId,
-} from "./sidebar/sidebarView.logic";
+import { mostUrgentDot, rolledUpDot, sidebarAttentionProjects } from "./sidebar/sidebarView.logic";
 import {
   SidebarDragBoundary,
   SidebarPinnedHeader,
@@ -614,10 +607,7 @@ function useSidebarThreads(input: {
     Schema.Boolean,
   );
 
-  // Branch lines keep their open state where the old per-project sidebar kept its folders'.
   const projectExpandedById = useUiStateStore((store) => store.projectExpandedById);
-  const setProjectExpanded = useUiStateStore((store) => store.setProjectExpanded);
-
   const toggleProjectFolderExpanded = useUiStateStore((store) => store.toggleProjectFolderExpanded);
 
   const [showAllFolderKeys, setShowAllFolderKeys] = useState<ReadonlySet<string>>(() => new Set());
@@ -958,9 +948,6 @@ function useSidebarThreads(input: {
         : activeThreads.filter((thread) => !unlistedFolderThreadKeys.has(threadShellKey(thread))),
     folders,
     topicItems: topicList.items,
-    isBranchExpanded: (key: string) => resolveProjectExpanded(projectExpandedById, [key]),
-    toggleBranch: (key: string) =>
-      setProjectExpanded([key], !resolveProjectExpanded(projectExpandedById, [key])),
     toggleProjectFolder: toggleProjectFolderExpanded,
     toggleFolderShowAll: (projectKey: string) =>
       setShowAllFolderKeys((current) => {
@@ -2022,8 +2009,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     listedActiveThreads,
     folders,
     topicItems,
-    isBranchExpanded,
-    toggleBranch,
     toggleProjectFolder,
     toggleFolderShowAll,
     liveThreads,
@@ -4879,7 +4864,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     const renderThreadRow = (
                       thread: EnvironmentThreadShell,
                       section: SidebarSection,
-                      // The tree row of the folder or branch line this row sits in.
                       folderRow?: string,
                       // Rows in a project folder indent beneath it.
                       nested = false,
@@ -5124,43 +5108,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             />,
                           );
 
-                          for (const entry of nestSidebarThreadsByBranch(folder.threads)) {
-                            if (entry.kind === "thread") {
-                              items.push(
-                                renderThreadRow(entry.thread, "active", folderRow, true, depth),
-                              );
-                              continue;
-                            }
-
-                            const branchRow = sidebarBranchRowId(folder.key, entry.branch);
-                            const branchExpanded = isBranchExpanded(branchRow);
-
-                            // A closed branch still lists the open thread.
-                            const branchRows = branchExpanded
-                              ? entry.threads
-                              : routeThreadOnly(entry.threads, routeRowThreadKey);
-
-                            items.push(
-                              <SidebarBranchHeader
-                                key={branchRow}
-                                rowId={branchRow}
-                                parentRowId={folderRow}
-                                depth={depth}
-                                branch={entry.branch}
-                                collapsed={!branchExpanded}
-                                threads={entry.threads}
-                                hiddenThreads={
-                                  branchExpanded
-                                    ? EMPTY_THREADS
-                                    : entry.threads.filter((thread) => !branchRows.includes(thread))
-                                }
-                                onToggle={() => toggleBranch(branchRow)}
-                              />,
-                            );
-
-                            for (const thread of branchRows) {
-                              items.push(renderThreadRow(thread, "active", branchRow, true, depth));
-                            }
+                          for (const thread of folder.threads) {
+                            items.push(renderThreadRow(thread, "active", folderRow, true, depth));
                           }
 
                           if (showMore || folder.canShowLess) {

@@ -3,7 +3,6 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   bucketSidebarThreads,
   mostUrgentDot,
-  nestSidebarThreadsByBranch,
   rolledUpDot,
   sidebarAttentionProjects,
 } from "./sidebarView.logic";
@@ -40,26 +39,6 @@ describe("bucketSidebarThreads", () => {
       ["a", 1],
       ["b", 2],
     ]);
-  });
-});
-
-describe("nestSidebarThreadsByBranch", () => {
-  it("puts every branched thread under its branch line, placed at the first thread", () => {
-    const items = nestSidebarThreadsByBranch([
-      { id: 1, branch: "main" },
-      { id: 2, branch: "feat" },
-      { id: 3, branch: null },
-      { id: 4, branch: "feat" },
-      { id: 5, branch: "fix" },
-    ]);
-
-    expect(
-      items.map((item) =>
-        item.kind === "thread"
-          ? item.thread.id
-          : `${item.branch}:${item.threads.map((t) => t.id).join(",")}`,
-      ),
-    ).toEqual(["main:1", "feat:2,4", 3, "fix:5"]);
   });
 });
 

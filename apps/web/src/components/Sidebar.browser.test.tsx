@@ -1469,25 +1469,6 @@ describe("sidebar view", () => {
     await expect.element(screen.getByText("demo work")).toBeVisible();
   });
 
-  it("nests each thread under its branch line, which folds", async () => {
-    await using screen = await renderSidebarView([
-      thread("first on feature", { branch: "feature/x" }),
-      thread("second on feature", { branch: "feature/x" }),
-      thread("alone on main", { branch: "main" }),
-    ]);
-
-    const branch = screen.getByRole("button", { name: "Branch feature/x, 2 threads" });
-    await expect.element(branch).toHaveAttribute("aria-expanded", "true");
-    await expect.element(screen.getByText("second on feature")).toBeVisible();
-    expect(document.querySelectorAll('[data-testid="sidebar-branch-line"]')).toHaveLength(2);
-
-    await userEvent.click(branch);
-
-    await expect.element(branch).toHaveAttribute("aria-expanded", "false");
-    expect(screen.getByText("second on feature").query()).toBeNull();
-    await expect.element(screen.getByText("alone on main")).toBeVisible();
-  });
-
   it("moves a running thread out of its project folder into Working", async () => {
     onTestFinished(() => window.localStorage.removeItem("t3code:sidebar:working-expanded"));
 
@@ -1701,8 +1682,8 @@ describe("nested projects", () => {
     await using screen = await renderTree(
       [college, remoteCollege, { ...co510, environmentId: remote }],
       [
-        thread("term plan", college.id),
-        { ...thread("course notes", co510.id), environmentId: remote },
+        { ...thread("term plan", college.id), branch: "feature/plan" },
+        { ...thread("course notes", co510.id), environmentId: remote, branch: "main" },
       ],
       null,
       handleNewThread,
@@ -1716,7 +1697,12 @@ describe("nested projects", () => {
     await expect.element(screen.getByText("term plan")).toBeVisible();
     const root = folderRow(screen, "College");
     const office = folderRow(screen, "Office");
-    expect(folderRow(screen, "Laptop").dataset.sidebarParent).toBe(root.dataset.sidebarRow);
+    const laptop = folderRow(screen, "Laptop");
+    expect(laptop.dataset.sidebarParent).toBe(root.dataset.sidebarRow);
+    expect(screen.getByText("term plan").element().closest("[data-sidebar-row]")).toHaveAttribute(
+      "data-sidebar-parent",
+      laptop.dataset.sidebarRow,
+    );
     expect(office.dataset.sidebarParent).toBe(root.dataset.sidebarRow);
     expect(folderRow(screen, "CO510").dataset.sidebarParent).toBe(office.dataset.sidebarRow);
     await userEvent.click(screen.getByRole("button", { name: "New thread in College / Office" }));

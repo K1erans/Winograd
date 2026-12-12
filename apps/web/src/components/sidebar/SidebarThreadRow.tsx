@@ -750,7 +750,6 @@ type SidebarThreadRowProps = {
   // "folder" is a one-line row inside a compact project folder;
   // "folder-multiline" adds the card's top and bottom line items under it.
   variant: "card" | "slim" | "folder" | "folder-multiline";
-  /** A row under a branch line, one step further in. */
   nested?: boolean | undefined;
   /** How many sub-project levels deep the folder holding this row sits; indents the row. */
   treeDepth?: number | undefined;
@@ -2232,7 +2231,6 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       // that have not rendered yet, so a hint off by a pixel lands it a pixel short per row above.
       className={cn(
         "list-none py-0.5 [content-visibility:auto]",
-        // Inside a project folder or under a branch line.
         props.nested && "ps-5",
         sortable?.isDragging && "relative z-20",
       )}

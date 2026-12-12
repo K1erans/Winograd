@@ -61,51 +61,6 @@ export function bucketSidebarThreads<T, K extends string>(
   return [...buckets].flatMap(([key, list]) => (list.length > 0 ? [{ key, threads: list }] : []));
 }
 
-export type SidebarBranchNesting<T> =
-  | { readonly kind: "thread"; readonly thread: T }
-  | { readonly kind: "branch"; readonly branch: string; readonly threads: readonly T[] };
-
-/**
- * Inside a project folder, each thread on a branch sits under that branch's line, which takes the
- * place of the branch's first thread. Threads without a branch stay plain rows.
- */
-export function nestSidebarThreadsByBranch<T extends { readonly branch: string | null }>(
-  threads: readonly T[],
-): SidebarBranchNesting<T>[] {
-  const byBranch = new Map<string, T[]>();
-
-  for (const thread of threads) {
-    if (thread.branch === null) continue;
-    const list = byBranch.get(thread.branch);
-
-    if (list) list.push(thread);
-    else byBranch.set(thread.branch, [thread]);
-  }
-
-  const placed = new Set<string>();
-  const items: SidebarBranchNesting<T>[] = [];
-
-  for (const thread of threads) {
-    const list = thread.branch === null ? undefined : byBranch.get(thread.branch);
-
-    if (thread.branch === null || list === undefined) {
-      items.push({ kind: "thread", thread });
-      continue;
-    }
-
-    if (placed.has(thread.branch)) continue;
-    placed.add(thread.branch);
-    items.push({ kind: "branch", branch: thread.branch, threads: list });
-  }
-
-  return items;
-}
-
-/** The sidebar tree row of a branch line inside a project folder. */
-export function sidebarBranchRowId(projectKey: string, branch: string): string {
-  return `branch:${projectKey}:${branch}`;
-}
-
 /**
  * Projects whose live threads call for something, the most urgent first, each with the thread a
  * click should open: its most urgent, then most recently active.
