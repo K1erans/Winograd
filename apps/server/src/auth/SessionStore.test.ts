@@ -153,6 +153,13 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("SessionStore.lay
       ticket: "media",
     },
     {
+      name: "a successor key when an approval is tied to just one session",
+      renewal: {},
+      closesAtMinute: 60,
+      ticket: "media",
+      bound: true,
+    },
+    {
       name: "a renewal for another key",
       renewal: { proofKeyThumbprint: "other-proof-key" },
       closesAtMinute: 60,
@@ -192,7 +199,11 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("SessionStore.lay
             };
 
       const watcher = yield* sessions
-        .awaitInvalidation(watched.sessionId, watched.proofKeyThumbprint)
+        .awaitInvalidation(
+          watched.sessionId,
+          watched.proofKeyThumbprint,
+          "bound" in testCase ? "same-session" : undefined,
+        )
         .pipe(
           Effect.andThen(Deferred.succeed(invalidated, undefined)),
           Effect.forkScoped({ startImmediately: true }),

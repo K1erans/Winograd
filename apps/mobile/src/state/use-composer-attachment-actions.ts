@@ -159,7 +159,10 @@ export function useComposerAttachmentActions(props: {
     });
   };
 
-  const onAttachPreviewFile: AttachPreviewFile = async (loadFile) => {
+  const onAttachPreviewFile = async (
+    loadFile: Parameters<AttachPreviewFile>[0],
+    onAttached?: () => void,
+  ) => {
     const key = props.draftKey;
 
     if (!key || props.locked) return;
@@ -197,6 +200,8 @@ export function useComposerAttachmentActions(props: {
 
         if (!signal.aborted) report(m(msg("Could not attach file")), null, rejected);
 
+        if (!signal.aborted && !rejected) onAttached?.();
+
         return;
       }
 
@@ -209,6 +214,8 @@ export function useComposerAttachmentActions(props: {
 
       if (!signal.aborted)
         report(m(msg("Could not attach photo or video")), result.error, rejected);
+
+      if (!signal.aborted && result.attachments.length > rejected) onAttached?.();
     });
   };
 

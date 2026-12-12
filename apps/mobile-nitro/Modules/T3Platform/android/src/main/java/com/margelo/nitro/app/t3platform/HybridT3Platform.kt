@@ -186,6 +186,16 @@ class HybridT3Platform : HybridT3PlatformSpec() {
       if (file.exists()) file.deleteRecursively()
     }
 
+  override fun writeCacheFileBytes(path: String, contents: ArrayBuffer): Promise<String> {
+    val bytes = contents.toByteArray()
+    return Promise.async {
+      val file = cacheFile(path)
+      file.parentFile?.mkdirs()
+      file.writeBytes(bytes)
+      android.net.Uri.fromFile(file).toString()
+    }
+  }
+
   override fun readCacheFileBytes(path: String): Promise<ArrayBuffer> =
     Promise.async {
       val bytes = cacheFile(path).readBytes()

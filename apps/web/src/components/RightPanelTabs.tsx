@@ -49,6 +49,7 @@ import {
   Bot,
   CircleDotIcon,
   Smartphone,
+  Monitor,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -179,6 +180,7 @@ export interface RightPanelTabsProps {
   onAddPullRequest: () => void;
   onAddPullRequests: () => void;
   onAddDevice: () => void;
+  onAddDesktop?: (() => void) | undefined;
   /** Absent where side chats are not offered. */
   onAddSideChat?: (() => void) | undefined;
   browserAvailable: boolean;
@@ -385,6 +387,7 @@ function RightPanelEmptyState(props: {
   onAddPullRequest: () => void;
   onAddPullRequests: () => void;
   onAddDevice: () => void;
+  onAddDesktop?: (() => void) | undefined;
   /** Absent where side chats are not offered. */
   onAddSideChat?: (() => void) | undefined;
   browserAvailable: boolean;
@@ -459,6 +462,18 @@ function RightPanelEmptyState(props: {
       disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.device),
       onClick: props.onAddDevice,
     },
+    ...(props.onAddDesktop
+      ? [
+          {
+            label: msg("Desktop"),
+            icon: Monitor,
+            shortcut: "X",
+            available: true,
+            disabledReason: "",
+            onClick: props.onAddDesktop,
+          },
+        ]
+      : []),
     ...(props.onAddSideChat
       ? [
           {
@@ -679,6 +694,8 @@ function surfaceTitle(
     case "issue":
       // A git host numbers its issues; a tracker with keys of its own, such as Linear, names them.
       return /^\d+$/.test(surface.key) ? `#${surface.key}` : surface.key;
+    case "desktop":
+      return resolve(msg("Desktop"));
     case "device":
       return surface.title ?? surface.target?.name ?? resolve(msg("Device"));
     case "thread":
@@ -800,6 +817,8 @@ function SurfaceIcon({
       return <MessagesSquare className="size-3 shrink-0" />;
     case "workflow-run":
       return <WorkflowIcon className="size-3 shrink-0" />;
+    case "desktop":
+      return <Monitor className="size-3 shrink-0" />;
     case "device":
       switch (surface.target?.platform) {
         case "ios":
@@ -1466,6 +1485,18 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
       disabledReason: messages(SURFACE_DISABLED_REASONS.device),
       onClick: props.onAddDevice,
     },
+    ...(props.onAddDesktop
+      ? [
+          {
+            label: msg("Desktop"),
+            icon: Monitor,
+            shortcut: "X",
+            available: true,
+            disabledReason: "",
+            onClick: props.onAddDesktop,
+          },
+        ]
+      : []),
     ...(props.onAddSideChat
       ? [
           {
@@ -2047,6 +2078,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
             onAddPullRequest={props.onAddPullRequest}
             onAddPullRequests={props.onAddPullRequests}
             onAddDevice={props.onAddDevice}
+            onAddDesktop={props.onAddDesktop}
             onAddSideChat={props.onAddSideChat}
             browserAvailable={props.browserAvailable}
             terminalAvailable={props.terminalAvailable}

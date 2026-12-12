@@ -351,6 +351,18 @@
       "types": "./src/state/presentation.ts",
       "default": "./src/state/presentation.ts"
     },
+    "./state/desktop": {
+      "types": "./src/state/desktop.ts",
+      "default": "./src/state/desktop.ts"
+    },
+    "./test-desktop/mobile": {
+      "types": "./src/testDesktop/mobile.ts",
+      "default": "./src/testDesktop/mobile.ts"
+    },
+    "./test-desktop/viewer": {
+      "types": "./src/testDesktop/viewer.ts",
+      "default": "./src/testDesktop/viewer.ts"
+    },
     "./state/device": {
       "types": "./src/state/device.ts",
       "default": "./src/state/device.ts"

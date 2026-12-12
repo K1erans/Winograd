@@ -145,6 +145,17 @@ final class HybridT3Platform: HybridT3PlatformSpec {
     }
   }
 
+  func writeCacheFileBytes(path: String, contents: ArrayBuffer) throws -> any Promise<String> {
+    let data = contents.toData(copyIfNeeded: true)
+    return .async {
+      let url = try Self.cacheURL(path)
+      try FileManager.default.createDirectory(
+        at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+      try data.write(to: url, options: .atomic)
+      return url.absoluteString
+    }
+  }
+
   func readCacheFileBytes(path: String) throws -> any Promise<ArrayBuffer> {
     return .async {
       try ArrayBuffer.copy(data: Data(contentsOf: try Self.cacheURL(path), options: .mappedIfSafe))

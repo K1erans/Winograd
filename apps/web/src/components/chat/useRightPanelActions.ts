@@ -180,6 +180,11 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
 
   const addPullRequestsSurfaceStable = useStableCallback(addPullRequestsSurface);
 
+  const addDesktopSurface = useStableCallback(() => {
+    if (activeThreadRef && activeProject)
+      useRightPanelStore.getState().open(activeThreadRef, "desktop");
+  });
+
   const addDeviceSurface = () => {
     if (!activeThreadRef) return;
 
@@ -414,6 +419,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     shortcuts,
     activateRightPanelSurfaceStable,
     addDeviceSurfaceStable,
+    addDesktopSurface,
     addDiffSurfaceStable,
     addFilesSurfaceStable,
     addPullRequestSurfaceStable,

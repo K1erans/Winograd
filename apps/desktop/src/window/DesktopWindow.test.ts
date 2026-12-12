@@ -80,6 +80,8 @@ function makeFakeBrowserWindow() {
 
   const webContents = {
     id: 1,
+    ipc: partialFake<Electron.IpcMain>({ handle: vi.fn() }),
+    mainFrame: partialFake<Electron.WebFrameMain>({ url: "t3code-dev://app/" }),
     session: partialFake<Electron.Session>({
       setPermissionRequestHandler: vi.fn(),
       availableSpellCheckerLanguages: ["en-GB", "en-US"],
@@ -974,6 +976,18 @@ describe("DesktopWindow", () => {
         if (!openHandler) {
           return yield* Effect.die("window open handler was not registered");
         }
+
+        const { webContents } = fakeWindow.window;
+        const arm = vi.mocked(webContents.ipc.handle).mock.lastCall?.[1];
+
+        if (!arm) return yield* Effect.die("Missing desktop window handler");
+        // SAFETY: The handler checks the sending frame only.
+        const name = arm({ senderFrame: webContents.mainFrame } as Electron.IpcMainInvokeEvent);
+        // SAFETY: Only the popup URL and one-time window name reach the policy.
+        const blank = { url: "about:blank", frameName: name } as Electron.HandlerDetails;
+        assert.strictEqual(openHandler({ ...blank, frameName: "untrusted" }).action, "deny");
+        assert.strictEqual(openHandler(blank).action, "allow");
+        assert.strictEqual(openHandler(blank).action, "deny");
 
         for (const url of [
           "vscode://file/home/user/project/readme.md",
