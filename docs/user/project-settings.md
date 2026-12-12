@@ -31,7 +31,7 @@ To nest a project, use any of these:
 
 To lift a sub-project out, drag it onto **Move to top level** at the top of the project list, or choose **Move out of** the parent from its menu. T3 Code refuses a move into the project itself, into one of its own sub-projects, or into an archived project. [Chats](./thread-sidebar.md#start-a-chat) can't be nested, and nothing can be nested inside it.
 
-Pickers and the composer chip show a nested project with its path, such as "College / CO510".
+On web and desktop, the sidebar’s **Projects** filter lists top-level projects. Choose a parent to see its sub-projects in the sidebar, including folders with no threads yet. When starting a thread, you can still pick a sub-project directly by its path, such as **College / CO510**.
 
 ### A parent's page
 

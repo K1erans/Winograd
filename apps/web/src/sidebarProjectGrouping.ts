@@ -5,6 +5,7 @@ import type {
 } from "@t3tools/contracts";
 import {
   buildProjectGroups,
+  buildProjectGroupTree,
   derivePhysicalProjectKey,
   isPickableProjectMember,
   resolveScratchProjectScopeKey,
@@ -12,6 +13,7 @@ import {
   type ProjectGroupingSettings,
   type ProjectGroupTreeNode,
 } from "@t3tools/client-runtime/state/project-grouping";
+import { groupBy } from "effect/Array";
 import { msg, type Msg } from "gt-react";
 
 import { m, type MessageResolver } from "./i18n/messages";
@@ -61,6 +63,158 @@ export interface SidebarProjectSnapshot extends Project {
   pathLabel?: string;
 }
 
+export interface SidebarProjectFolder extends SidebarProjectSnapshot {
+  device?: { label: string; projectKey: string };
+}
+
+function matchingProjectRoots(
+  roots: readonly SidebarProjectSnapshot[],
+  settings: ProjectGroupingSettings,
+) {
+  const byName = groupBy(
+    roots.filter((group) => !group.isScratch && group.displayName.trim()),
+    (group) => group.displayName.trim().toLowerCase(),
+  );
+
+  const matches = new Map<string, SidebarProjectSnapshot[]>();
+
+  for (const candidates of Object.values(byName)) {
+    if (candidates.length < 2) continue;
+    const members = candidates.flatMap((group) => group.memberProjects);
+
+    if (new Set(members.map((member) => member.environmentId)).size !== members.length) continue;
+
+    const allowsGrouping = members.every(
+      (member) =>
+        (settings.sidebarProjectGroupingOverrides[member.physicalProjectKey] ??
+          settings.sidebarProjectGroupingMode) === "repository",
+    );
+
+    if (!allowsGrouping) continue;
+
+    // Known copies already share a repository key. Two different keys mean different repositories.
+    const repositories = candidates.filter(
+      (group) => group.projectKey !== group.memberProjects[0]?.physicalProjectKey,
+    );
+
+    if (repositories.length > 1) continue;
+
+    for (const group of candidates) matches.set(group.projectKey, candidates);
+  }
+
+  return matches;
+}
+
+function deviceFolderLabels(members: readonly SidebarProjectGroupMember[]) {
+  const labels = new Map<EnvironmentId, string>();
+
+  const byLabel = groupBy(
+    members,
+    (member) => member.environmentLabel?.trim() || member.environmentId,
+  );
+
+  for (const [label, projects] of Object.entries(byLabel)) {
+    const ids = [...new Set(projects.map((project) => project.environmentId))].sort();
+    ids.forEach((id, index) => labels.set(id, ids.length > 1 ? `${label} · ${index + 1}` : label));
+  }
+
+  return labels;
+}
+
+/** Only the sidebar combines matching folder names. Keep settings and thread targets tied to
+ * the original project on each machine, including when a repository has several checkouts. */
+export function buildSidebarProjectFolders(
+  groups: readonly SidebarProjectSnapshot[],
+  settings: ProjectGroupingSettings,
+  primaryEnvironmentId: EnvironmentId | null,
+) {
+  const tree = buildProjectGroupTree(groups, sidebarProjectTreeNode);
+  const roots = groups.filter((group) => !tree.parentOf(group.projectKey));
+  const matches = matchingProjectRoots(roots, settings);
+  const rootGroups: SidebarProjectSnapshot[] = [];
+  const folders: SidebarProjectFolder[] = [];
+  const scopeByProjectKey = new Map<string, SidebarProjectSnapshot>();
+
+  for (const root of roots) {
+    const copies = matches.get(root.projectKey) ?? [root];
+
+    if (copies[0] !== root) continue;
+
+    const members =
+      copies.length === 1 ? root.memberProjects : copies.flatMap((copy) => copy.memberProjects);
+
+    const split =
+      !root.isScratch && members.some((member) => member.environmentId !== root.environmentId);
+
+    const labels = split ? deviceFolderLabels(members) : null;
+    let folder = root;
+
+    if (labels) {
+      const source =
+        copies.find((copy) => copy.environmentId === primaryEnvironmentId) ??
+        copies.toSorted((a, b) => a.projectKey.localeCompare(b.projectKey))[0]!;
+
+      folder = {
+        ...source,
+        memberProjects: members,
+        // Each device row owns its threads, including refs for deduplicated checkouts.
+        memberProjectRefs: [],
+        groupedProjectCount: members.length,
+        pinned: copies.some((copy) => copy.pinned),
+      };
+    }
+
+    rootGroups.push(folder);
+    folders.push(folder);
+
+    for (const copy of copies) {
+      scopeByProjectKey.set(copy.projectKey, folder);
+      const deviceKeys = new Map<EnvironmentId, string>();
+
+      if (labels) {
+        for (const projects of Object.values(
+          groupBy(copy.memberProjects, (member) => member.environmentId),
+        )) {
+          const { environmentId } = projects[0];
+
+          const project =
+            selectGroupDefaultProject(projects.filter(isPickableProjectMember)) ??
+            selectGroupDefaultProject(projects)!;
+
+          const key = JSON.stringify([copy.projectKey, environmentId]);
+          deviceKeys.set(environmentId, key);
+          folders.push({
+            ...copy,
+            ...project,
+            projectKey: key,
+            parentProjectKey: folder.projectKey,
+            device: { label: labels.get(environmentId)!, projectKey: copy.projectKey },
+            memberProjects: projects,
+            memberProjectRefs: copy.memberProjectRefs.filter(
+              (ref) => ref.environmentId === environmentId,
+            ),
+            groupedProjectCount: projects.length,
+            pinned: false,
+            archived: !projects.some(isPickableProjectMember),
+          });
+        }
+      }
+
+      for (const child of tree.descendants(copy.projectKey)) {
+        scopeByProjectKey.set(child.projectKey, folder);
+        const deviceKey = deviceKeys.get(child.environmentId);
+        folders.push(
+          deviceKey && child.parentProjectKey === copy.projectKey
+            ? { ...child, parentProjectKey: deviceKey }
+            : child,
+        );
+      }
+    }
+  }
+
+  return { folders, rootGroups, scopeByProjectKey };
+}
+
 /** What pickers call a group: its path when it is a sub-project. */
 export function sidebarProjectLabel(
   group: Pick<SidebarProjectSnapshot, "displayName" | "pathLabel">,
@@ -102,12 +256,12 @@ export interface SidebarProjectPickerEntry {
 }
 
 export function getSidebarProjectSettingsKey(
-  group: SidebarProjectSnapshot,
+  group: SidebarProjectFolder,
   settings: ProjectGroupingSettings,
   projects: ReadonlyArray<Project>,
   projectRef?: ScopedProjectRef,
 ): string {
-  if (!group.isScratch) return group.projectKey;
+  if (!group.isScratch) return group.device?.projectKey ?? group.projectKey;
 
   const project =
     group.memberProjects.find(
