@@ -3998,6 +3998,7 @@ export const layerWsRpc = (
         [WS_METHODS.subscribeHtmlPreviewTheme]: ({ threadId, theme }) =>
           threadViewers.watchPreviewTheme(threadId, theme),
         [WS_METHODS.desktopCommand]: (input) => testDesktop.command(input, currentSession),
+        [WS_METHODS.subscribeDesktopInventory]: () => testDesktop.inventory,
         [WS_METHODS.subscribeDesktopState]: (input) => testDesktop.state(input.threadId),
         [WS_METHODS.deviceConfigure]: (input) => deviceService.configure(input),
         [WS_METHODS.deviceTestHost]: (input) => deviceService.testHost(input),

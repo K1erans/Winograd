@@ -79,6 +79,10 @@ it("deduplicates launches and expires detached guests without deleting kept desk
     if (!id) throw new Error("Missing desktop");
     await manager.settled(id);
     expect(disks.size).toBe(1);
+    expect(manager.inventory()).toEqual([
+      { id, name: launch.name, projectId, threadId: context.threadId, status: "running" },
+    ]);
+    expect(manager.state(ProjectId.make("other")).sessions).toEqual([]);
     await execute({ kind: "cancel", id });
     const viewer = manager.attach(id, () => {}, false);
     now += 3600001;

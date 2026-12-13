@@ -144,6 +144,7 @@ export function createNewThreadHandler(router: AnyRouter) {
       replace?: boolean;
       /** Composer text for the draft, set before it shows. A draft with user text keeps it. */
       prompt?: string;
+      pinEnvironment?: boolean;
       /** Sends `prompt` once the draft opens; skipped when the draft kept its own text. */
       sendPrompt?: boolean;
     },
@@ -173,6 +174,14 @@ export function createNewThreadHandler(router: AnyRouter) {
       if (options?.prompt === undefined) return;
 
       if (composerDraftHasUserContent(getComposerDraft(draftId))) return;
+
+      if (options.pinEnvironment) {
+        setDraftThreadContext(draftId, {
+          environmentSelection: "manual",
+          loadBalancedEnvironmentId: null,
+        });
+      }
+
       setPrompt(draftId, options.prompt);
 
       if (options.sendPrompt) appAtomRegistry.set(draftSendOnOpenAtom(draftId), options.prompt);

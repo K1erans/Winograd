@@ -15,6 +15,7 @@ import { Maximize } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "~/components/ui/button";
 import { useStableCallback } from "~/hooks/useStableCallback";
+import { DesktopSetupButton } from "./DesktopSetupButton";
 import { DesktopStreamStats } from "./DesktopStreamStats";
 import { desktopUrl } from "~/state/testDesktop";
 
@@ -89,10 +90,12 @@ export function DeviceDesktop({
   return (
     <div className="flex flex-col gap-3 overflow-y-auto px-3 pb-3">
       <div className="rounded-lg border p-3">
-        <p className="font-medium wrap-anywhere">
-          {[host, status?.display].filter(Boolean).join(" · ")}
-        </p>
-        <p className="mt-1 text-muted-foreground">{l.warning}</p>
+        {status?.display ? (
+          <p className="mb-1 font-medium wrap-anywhere">
+            {host} · {status.display}
+          </p>
+        ) : null}
+        <p className="text-muted-foreground">{l.warning}</p>
       </div>
       <div role="status" className="space-y-2">
         {ended ? <p>{l.ended}</p> : null}
@@ -100,7 +103,7 @@ export function DeviceDesktop({
         {status?.detail ? (
           <p className="text-muted-foreground wrap-anywhere">{status.detail}</p>
         ) : null}
-        {status?.code ? (
+        {status?.code && status.status !== "unavailable" && status.status !== "denied" ? (
           <p>
             {l.code} <strong className="ml-1 font-mono select-text">{status.code}</strong>
           </p>
@@ -112,6 +115,9 @@ export function DeviceDesktop({
         ) : null}
       </div>
       <div className="flex flex-wrap gap-2">
+        {status?.status === "unavailable" ? (
+          <DesktopSetupButton environmentId={environmentId} device />
+        ) : null}
         {status?.status === "ready" && status.display ? (
           <Button
             size="compact"

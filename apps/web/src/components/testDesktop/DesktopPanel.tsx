@@ -1,5 +1,6 @@
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { desktopHostLabel, deviceDesktopLabels } from "@t3tools/client-runtime/test-desktop/mobile";
+import { DesktopSetupButton } from "./DesktopSetupButton";
 import { DeviceDesktop } from "./DeviceDesktop";
 import { randomUUID } from "~/lib/utils";
 import { useAtomValue } from "@effect/atom-react";
@@ -10,6 +11,9 @@ import {
   type DesktopAction,
   type DesktopCommandResult,
   type DesktopLaunch,
+  type DesktopInventory,
+  type EnvironmentId,
+  type ThreadId,
   type DesktopSession,
   type DesktopState,
   type ProjectScript,
@@ -35,7 +39,11 @@ import { requestConfirmDialog } from "~/confirmDialog";
 import { connectionAtomRuntime } from "~/connection/runtime";
 import { useEnvironmentSettings } from "~/hooks/useSettings";
 import { useProjects, useQuietThreadShell, useVisibleThreadShells } from "~/state/entities";
-import { useEnvironment, useEnvironments } from "~/state/environments";
+import {
+  type EnvironmentPresentation,
+  useEnvironment,
+  useEnvironments,
+} from "~/state/environments";
 import { formatEnvironmentQueryError, useEnvironmentQuery } from "~/state/query";
 import { useEnvironmentScope } from "~/state/session";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -47,24 +55,42 @@ type Run = (action: DesktopAction) => Promise<DesktopCommandResult | null>;
 
 type Props = { threadRef: ScopedThreadRef; visible: boolean; onAttachFile: AttachFile | undefined };
 
+type Target = { ref: ScopedThreadRef; session?: DesktopInventory[number] };
+
+function useDesktopPermission(environmentId: EnvironmentId) {
+  const allowed = useAtomValue(desktops.command.permissionAtom(environmentId));
+  const readFiles = useEnvironmentScope(environmentId, AuthFilesystemReadScope);
+  const readThreads = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
+
+  return allowed && readFiles && readThreads;
+}
+
 export default function DesktopPanel(props: Props) {
-  const [target, setTarget] = useState(props.threadRef);
-  const environment = useEnvironment(target.environmentId);
-  const thread = useQuietThreadShell(target);
+  const [target, setTarget] = useState<Target & { selection: number }>({
+    ref: props.threadRef,
+    selection: 0,
+  });
+
+  const [deviceId, setDeviceId] = useState(props.threadRef.environmentId);
+  const [device, setDevice] = useState(false);
+  const environmentId = device ? deviceId : target.ref.environmentId;
+  const environment = useEnvironment(environmentId);
+  const thread = useQuietThreadShell(target.ref);
   const projects = useProjects();
+  const projectId = thread?.projectId ?? target.session?.projectId;
 
   const project = projects.find(
-    (p) => p.environmentId === target.environmentId && p.id === thread?.projectId,
+    (p) => p.environmentId === target.ref.environmentId && p.id === projectId,
   );
 
-  const settings = useEnvironmentSettings(target.environmentId);
-  const allowed = useAtomValue(desktops.command.permissionAtom(target.environmentId));
-  const readFiles = useEnvironmentScope(target.environmentId, AuthFilesystemReadScope);
-  const readThreads = useEnvironmentScope(target.environmentId, AuthOrchestrationReadScope);
-  const compatible = environment?.serverConfig?.environment.capabilities.testDesktop === true;
-  const platform = environment?.serverConfig?.environment.platform.os;
-  const permitted = allowed && readFiles && readThreads;
-  const [device, setDevice] = useState(false);
+  const settings = useEnvironmentSettings(target.ref.environmentId);
+  const permitted = useDesktopPermission(environmentId);
+  const capabilities = environment?.serverConfig?.environment.capabilities;
+
+  const compatible =
+    environment?.connection.phase === "connected" &&
+    (device ? capabilities?.deviceDesktop : capabilities?.testDesktop);
+
   const labels = deviceDesktopLabels(useMessages());
   const [picking, setPicking] = useState(false);
   const [captures, setCaptures] = useState<readonly string[]>([]);
@@ -76,35 +102,22 @@ export default function DesktopPanel(props: Props) {
   const reviewing = captures.length > 0;
   const gt = useGT();
 
+  const hostLabel = device
+    ? desktopHostLabel(environment?.label, environmentId)
+    : (environment?.label ?? environmentId);
+
+  const pickerLabel = device ? gt`Choose device` : gt`Choose desktop`;
+
   return (
     <div className="flex size-full min-h-0 flex-col gap-2 overflow-hidden bg-background text-xs">
-      <div className="flex shrink-0 items-center gap-2 border-b px-3 py-2">
-        <Monitor className="size-4 shrink-0 text-muted-foreground" />
-        <div className="min-w-0 flex-1">
-          <p className="truncate font-medium">
-            {environment?.label ?? target.environmentId}
-            {device ? null : " · Linux"}
-          </p>
-          <p className="truncate text-muted-foreground">
-            {project?.title} · {thread?.worktreePath ?? project?.workspaceRoot}
-          </p>
-        </div>
-        <Button
-          variant="outline"
-          size="compact"
-          disabled={reviewing}
-          onClick={() => setPicking(!picking)}
-        >
-          {picking ? gt`Cancel` : gt`Choose host`}
-        </Button>
-      </div>
-      <div className="flex flex-wrap gap-1 px-3">
+      <div className="flex flex-wrap gap-1 border-b px-3 py-2">
         <Button
           variant={device ? "ghost" : "secondary"}
           size="compact"
           aria-pressed={!device}
           onClick={() => setDevice(false)}
         >
+          <Layers />
           {labels.virtual}
         </Button>
         <Button
@@ -114,109 +127,328 @@ export default function DesktopPanel(props: Props) {
           disabled={reviewing}
           onClick={() => setDevice(true)}
         >
+          <Monitor />
           {labels.device}
+        </Button>
+      </div>
+      <div className="flex shrink-0 items-center gap-2 px-3">
+        <div className="min-w-0 flex-1">
+          <p className="truncate font-medium">
+            {picking ? (device ? gt`Connected devices` : gt`Virtual desktops`) : hostLabel}
+          </p>
+          {!picking && !device && project ? (
+            <p className="truncate text-muted-foreground">
+              {project.title}
+              {thread ? " · " + (thread.worktreePath ?? project.workspaceRoot) : null}
+            </p>
+          ) : null}
+        </div>
+        <Button
+          variant="outline"
+          size="compact"
+          disabled={reviewing}
+          aria-expanded={picking}
+          onClick={() => setPicking(!picking)}
+        >
+          {picking ? gt`Cancel` : pickerLabel}
         </Button>
       </div>
       {picking && !reviewing ? (
         <HostPicker
-          choose={(next) => {
-            setTarget(next);
+          device={device}
+          selected={environmentId}
+          current={props.threadRef}
+          chooseDevice={(id) => {
+            setDeviceId(id);
+            setPicking(false);
+          }}
+          chooseDesktop={(next) => {
+            setTarget((previous) => ({ ...next, selection: previous.selection + 1 }));
             setPicking(false);
           }}
         />
-      ) : null}
-      {!compatible || !project || !thread ? (
+      ) : !compatible || (!device && (!project || (!thread && !target.session))) ? (
         <p className="px-3 text-muted-foreground">
-          <T>Connect to a project on a host that supports desktops.</T>
+          <T>Choose a connected host that supports desktops.</T>
         </p>
       ) : !permitted ? (
         <p className="px-3 text-muted-foreground">
           <T>This connection cannot manage desktops.</T>
         </p>
       ) : device ? (
-        !picking &&
-        props.visible &&
-        (environment?.serverConfig?.environment.capabilities.deviceDesktop === true ? (
+        props.visible && (
           <DeviceWorkspace
-            key={scopedThreadKey(target)}
-            threadRef={target}
-            host={desktopHostLabel(environment.label, target.environmentId)}
+            key={deviceId}
+            environmentId={deviceId}
+            legacy={!capabilities?.desktopInventory}
+            current={props.threadRef}
+            host={hostLabel}
           />
-        ) : (
-          <p className="px-3 text-muted-foreground">
-            <T>Connect to a project on a host that supports desktops.</T>
-          </p>
-        ))
-      ) : (
-        <Workspace
-          key={scopedThreadKey(target)}
-          linux={platform === "linux"}
-          visible={props.visible}
-          reviewing={reviewing}
-          onCapture={onCapture}
-          onAttachFile={
-            scopedThreadKey(props.threadRef) === scopedThreadKey(target)
-              ? props.onAttachFile
-              : undefined
-          }
-          threadRef={target}
-          scripts={resolveProjectScripts(settings, project)}
-        />
-      )}
+        )
+      ) : null}
+      {!device && compatible && permitted && project && (thread || target.session) ? (
+        <div hidden={picking} className="flex min-h-0 flex-1 flex-col gap-2">
+          <Workspace
+            key={target.selection}
+            initialId={target.session?.id}
+            linux={environment.serverConfig?.environment.platform.os === "linux"}
+            visible={props.visible && !picking}
+            reviewing={reviewing}
+            onCapture={onCapture}
+            onAttachFile={
+              scopedThreadKey(props.threadRef) === scopedThreadKey(target.ref)
+                ? props.onAttachFile
+                : undefined
+            }
+            threadRef={target.ref}
+            scripts={resolveProjectScripts(settings, project)}
+          />
+        </div>
+      ) : null}
     </div>
   );
 }
 
-function HostPicker({ choose }: { choose: (ref: ScopedThreadRef) => void }) {
+type PickerProps = {
+  device: boolean;
+  selected: EnvironmentId;
+  current: ScopedThreadRef;
+  chooseDevice: (id: EnvironmentId) => void;
+  chooseDesktop: (target: Target) => void;
+};
+
+function HostPicker(props: PickerProps) {
   const { environments } = useEnvironments();
-  const projects = useProjects();
-  const threads = useVisibleThreadShells();
+
+  const hosts = environments.filter(
+    ({ connection, serverConfig }) =>
+      connection.phase === "connected" &&
+      (props.device
+        ? serverConfig?.environment.capabilities.deviceDesktop
+        : serverConfig?.environment.capabilities.testDesktop),
+  );
 
   return (
-    <div className="max-h-[45%] shrink-0 space-y-2 overflow-auto border-b px-3 pb-3">
-      {environments.map((environment) => {
-        const supported = environment.serverConfig?.environment.capabilities.testDesktop === true;
-
-        const candidates = threads.filter(
-          (t) => t.environmentId === environment.environmentId && !t.archivedAt,
-        );
-
-        return (
-          <div key={environment.environmentId}>
-            <p className="font-medium">
-              {desktopHostLabel(environment.label, environment.environmentId)}
-            </p>
-            {!supported || candidates.length === 0 ? (
-              <span className="text-muted-foreground">
-                <T>No compatible project threads</T>
-              </span>
-            ) : (
-              candidates.map((thread) => {
-                const ref = scopeThreadRef(thread.environmentId, thread.id);
-
-                const project = projects.find(
-                  (p) => p.environmentId === thread.environmentId && p.id === thread.projectId,
-                );
-
-                return project ? (
-                  <div key={thread.id}>
-                    <Button size="compact" variant="ghost" onClick={() => choose(ref)}>
-                      <span className="max-w-72 truncate">
-                        {project.title} · {thread.title}
-                      </span>
-                    </Button>
-                  </div>
-                ) : null;
-              })
-            )}
-          </div>
-        );
-      })}
+    <div className="min-h-0 space-y-2 overflow-y-auto px-3 pb-3">
+      {hosts.length === 0 ? (
+        <p className="text-muted-foreground">
+          <T>Choose a connected host that supports desktops.</T>
+        </p>
+      ) : null}
+      {hosts.map((host) => (
+        <PickerHost key={host.environmentId} {...props} host={host} />
+      ))}
     </div>
   );
 }
 
-function useDesktopCommand({ environmentId, threadId }: ScopedThreadRef) {
+function PickerHost({
+  host,
+  device,
+  selected,
+  current,
+  chooseDevice,
+  chooseDesktop,
+}: PickerProps & { host: EnvironmentPresentation }) {
+  const gt = useGT();
+  const { environmentId, serverConfig } = host;
+  const permitted = useDesktopPermission(environmentId);
+  const active = selected === environmentId;
+  const os = serverConfig?.environment.platform.os;
+
+  return (
+    <section className="space-y-2 rounded-xl border p-3">
+      <div className="flex items-center gap-2">
+        <Monitor className="size-4 shrink-0 text-muted-foreground" />
+        <div className="min-w-0 flex-1">
+          <p className="truncate font-medium">{host.label}</p>
+          <p className="truncate text-muted-foreground">
+            {os && { darwin: "macOS", linux: "Linux", windows: "Windows", unknown: "" }[os]} ·{" "}
+            {environmentId.slice(-8)}
+          </p>
+        </div>
+        {device && permitted ? (
+          <Button
+            variant={active ? "secondary" : "outline"}
+            size="compact"
+            aria-pressed={active}
+            onClick={() => chooseDevice(environmentId)}
+          >
+            {active ? gt`Selected` : gt`Select`}
+          </Button>
+        ) : null}
+      </div>
+      {!permitted ? (
+        <p className="text-muted-foreground">
+          <T>This connection cannot manage desktops.</T>
+        </p>
+      ) : !device ? (
+        <VirtualChoices
+          environmentId={environmentId}
+          supported={!!serverConfig?.environment.capabilities.desktopInventory}
+          current={current}
+          choose={chooseDesktop}
+        />
+      ) : null}
+    </section>
+  );
+}
+
+function useSessionStatuses() {
+  const gt = useGT();
+
+  return {
+    running: gt`Running`,
+    starting: gt`Starting…`,
+    stopped: gt`Stopped`,
+    failed: gt`Failed`,
+  };
+}
+
+function VirtualChoices({
+  environmentId,
+  supported,
+  current,
+  choose,
+}: {
+  environmentId: EnvironmentId;
+  supported: boolean;
+  current: ScopedThreadRef;
+  choose: PickerProps["chooseDesktop"];
+}) {
+  const gt = useGT();
+  const statuses = useSessionStatuses();
+  const projects = useProjects();
+
+  const query = useEnvironmentQuery(
+    supported ? desktops.inventory({ environmentId, input: {} }) : null,
+    useMessages(),
+  );
+
+  const [creating, setCreating] = useState(false);
+
+  return (
+    <>
+      {!supported ? (
+        <p className="text-muted-foreground">
+          <T>Update this host to list all desktops.</T>
+        </p>
+      ) : query.error ? (
+        <p role="alert">
+          {query.error}{" "}
+          <Button size="compact" onClick={query.refresh}>
+            <T>Retry</T>
+          </Button>
+        </p>
+      ) : !query.data ? (
+        <p>{gt`Checking host…`}</p>
+      ) : !query.data.length ? (
+        <p className="text-muted-foreground">
+          <T>No virtual desktops yet.</T>
+        </p>
+      ) : (
+        query.data.map((session) => {
+          const project = projects.find(
+            (p) => p.environmentId === environmentId && p.id === session.projectId,
+          );
+
+          return (
+            <div key={session.id} className="flex items-center gap-2 border-t pt-2">
+              <Layers className="size-4 shrink-0 text-muted-foreground" />
+              <div className="min-w-0 flex-1">
+                <p className="truncate font-medium">{session.name}</p>
+                <p className="truncate text-muted-foreground">
+                  {statuses[session.status]}
+                  {project ? " · " + project.title : null}
+                </p>
+              </div>
+              <Button
+                size="compact"
+                variant="outline"
+                onClick={() =>
+                  choose({ ref: scopeThreadRef(environmentId, session.threadId), session })
+                }
+              >
+                <T>Open</T>
+              </Button>
+            </div>
+          );
+        })
+      )}
+      <Button
+        size="compact"
+        variant="ghost"
+        aria-expanded={creating}
+        onClick={() => setCreating(!creating)}
+      >
+        <Plus />
+        <T>Choose workspace</T>
+      </Button>
+      {creating ? (
+        <WorkspaceChoices environmentId={environmentId} current={current} choose={choose} />
+      ) : null}
+    </>
+  );
+}
+
+function WorkspaceChoices({
+  environmentId,
+  current,
+  choose,
+}: {
+  environmentId: EnvironmentId;
+  current: ScopedThreadRef;
+  choose: PickerProps["chooseDesktop"];
+}) {
+  const projects = useProjects();
+
+  const byId = new Map(
+    projects.filter((p) => p.environmentId === environmentId).map((p) => [p.id, p]),
+  );
+
+  const threads = useVisibleThreadShells();
+  const workspaces = new Map<string, { ref: ScopedThreadRef; title: string; path: string }>();
+
+  for (const thread of threads) {
+    if (thread.environmentId !== environmentId || thread.archivedAt) continue;
+
+    const project = byId.get(thread.projectId);
+
+    if (!project) continue;
+    const path = thread.worktreePath ?? project.workspaceRoot;
+    const key = JSON.stringify([project.id, path]);
+
+    if (!workspaces.has(key) || thread.id === current.threadId) {
+      workspaces.set(key, {
+        ref: scopeThreadRef(environmentId, thread.id),
+        title: project.title,
+        path,
+      });
+    }
+  }
+
+  return workspaces.size === 0 ? (
+    <p className="text-muted-foreground">
+      <T>No compatible project threads</T>
+    </p>
+  ) : (
+    <div className="space-y-2">
+      {Array.from(workspaces, ([key, { ref, title, path }]) => (
+        <div key={key} className="flex items-center gap-2">
+          <div className="min-w-0 flex-1">
+            <p className="truncate">{title}</p>
+            <p className="break-all text-muted-foreground">{path}</p>
+          </div>
+          <Button size="compact" variant="outline" onClick={() => choose({ ref })}>
+            <T>Select</T>
+          </Button>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function useDesktopCommand(environmentId: EnvironmentId, threadId?: ThreadId) {
   const resolve = useMessages();
   const command = useAtomCommand(desktops.command, { reportFailure: false });
   const [error, setError] = useState<string | null>(null);
@@ -225,7 +457,12 @@ function useDesktopCommand({ environmentId, threadId }: ScopedThreadRef) {
   const run: Run = async (action) => {
     setPending(true);
     setError(null);
-    const result = await command({ environmentId, input: { threadId, action } });
+
+    const result = await command({
+      environmentId,
+      input: threadId ? { threadId, action } : { action },
+    });
+
     setPending(false);
 
     if (Predicate.isTagged(result, "Failure")) {
@@ -240,13 +477,40 @@ function useDesktopCommand({ environmentId, threadId }: ScopedThreadRef) {
   return { error, setError, pending, run };
 }
 
-function DeviceWorkspace({ threadRef, host }: { threadRef: ScopedThreadRef; host: string }) {
-  const { error, pending, run } = useDesktopCommand(threadRef);
+function DeviceWorkspace({
+  environmentId,
+  host,
+  legacy,
+  current,
+}: {
+  environmentId: EnvironmentId;
+  host: string;
+  legacy: boolean;
+  current: ScopedThreadRef;
+}) {
+  const threads = useVisibleThreadShells(legacy && current.environmentId !== environmentId);
+
+  const legacyThread =
+    current.environmentId === environmentId
+      ? current.threadId
+      : threads.find((t) => t.environmentId === environmentId && !t.archivedAt)?.id;
+
+  const { error, pending, run } = useDesktopCommand(
+    environmentId,
+    legacy ? legacyThread : undefined,
+  );
+
+  if (legacy && !legacyThread)
+    return (
+      <p className="px-3 text-muted-foreground">
+        <T>Update this host to use Device Desktop without a thread.</T>
+      </p>
+    );
 
   return (
     <DeviceDesktop
       host={host}
-      environmentId={threadRef.environmentId}
+      environmentId={environmentId}
       error={error}
       pending={pending}
       run={run}
@@ -255,6 +519,7 @@ function DeviceWorkspace({ threadRef, host }: { threadRef: ScopedThreadRef; host
 }
 
 function Workspace({
+  initialId,
   linux,
   threadRef,
   visible,
@@ -263,6 +528,7 @@ function Workspace({
   reviewing,
   onCapture,
 }: Props & {
+  initialId: string | undefined;
   linux: boolean;
   scripts: readonly ProjectScript[];
   reviewing: boolean;
@@ -277,9 +543,9 @@ function Workspace({
     resolve,
   );
 
-  const { error, setError, pending, run } = useDesktopCommand(threadRef);
-  const [ids, setIds] = useState<readonly string[]>([]);
-  const [menu, setMenu] = useState(true);
+  const { error, setError, pending, run } = useDesktopCommand(environmentId, threadId);
+  const [ids, setIds] = useState<readonly string[]>(initialId ? [initialId] : []);
+  const [menu, setMenu] = useState(!initialId);
 
   const show = useStableCallback((id: string, alongside = false) => {
     if (reviewing) return;
@@ -351,6 +617,17 @@ function Workspace({
         className="min-h-0 flex-1 overflow-y-auto scrollbar-gutter-both px-3 pb-4"
       >
         <div className="mx-auto flex max-w-lg flex-col gap-3">
+          {sessions.map((session) => (
+            <SessionCard
+              key={session.id}
+              session={session}
+              state={state}
+              selected={ids[0]}
+              show={show}
+              run={run}
+              pending={pending}
+            />
+          ))}
           {host.status !== "ready" ? (
             <div className="space-y-3 rounded-xl border p-4">
               <h2 className="text-sm font-medium">
@@ -367,18 +644,23 @@ function Workspace({
                 <p>{host.location}</p>
               </div>
               <pre className="max-h-48 overflow-auto whitespace-pre-wrap">{host.log}</pre>
-              {host.status === "installing" ? (
-                <Button disabled={pending} onClick={() => void run({ kind: "cancelSetup" })}>
-                  <T>Cancel</T>
-                </Button>
-              ) : (
-                <Button
-                  disabled={pending || host.status === "unavailable"}
-                  onClick={() => void run({ kind: "setup" })}
-                >
-                  {host.status === "failed" ? gt`Retry` : gt`Set up`}
-                </Button>
-              )}
+              <div className="flex flex-wrap items-center gap-2">
+                {host.status === "installing" ? (
+                  <Button disabled={pending} onClick={() => void run({ kind: "cancelSetup" })}>
+                    <T>Cancel</T>
+                  </Button>
+                ) : (
+                  <Button
+                    disabled={pending || host.status === "unavailable"}
+                    onClick={() => void run({ kind: "setup" })}
+                  >
+                    {host.status === "failed" ? gt`Retry` : gt`Set up`}
+                  </Button>
+                )}
+                {host.status !== "installing" ? (
+                  <DesktopSetupButton environmentId={environmentId} device={false} />
+                ) : null}
+              </div>
             </div>
           ) : (
             <Launcher
@@ -391,17 +673,6 @@ function Workspace({
               threadRef={threadRef}
             />
           )}
-          {sessions.map((session) => (
-            <SessionCard
-              key={session.id}
-              session={session}
-              state={state}
-              selected={ids[0]}
-              show={show}
-              run={run}
-              pending={pending}
-            />
-          ))}
           {host.status === "ready" && sessions.length === 0 ? (
             <Button
               variant="ghost-muted"
@@ -471,12 +742,7 @@ function SessionCard({
   const { id, name, status, expiresAt } = session;
   const [snapshot, setSnapshot] = useState("");
 
-  const statuses = {
-    running: gt`Running`,
-    starting: gt`Starting…`,
-    stopped: gt`Stopped`,
-    failed: gt`Failed`,
-  };
+  const statuses = useSessionStatuses();
 
   return (
     <div className="space-y-2 rounded-xl border p-3">

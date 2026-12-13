@@ -202,6 +202,16 @@ export class DesktopManager {
     }, 250);
   }
 
+  inventory() {
+    return Array.from(this.sessions.values(), ({ id, name, projectId, threadId, status }) => ({
+      id,
+      name,
+      projectId,
+      threadId,
+      status,
+    }));
+  }
+
   state(projectId: ProjectId): DesktopState {
     return {
       host: this.host,

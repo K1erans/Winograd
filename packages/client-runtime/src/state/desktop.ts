@@ -10,6 +10,10 @@ export function createDesktopEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
 ) {
   return {
+    inventory: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: "environment-data:desktop:inventory",
+      tag: WS_METHODS.subscribeDesktopInventory,
+    }),
     state: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
       label: "environment-data:desktop:state",
       tag: WS_METHODS.subscribeDesktopState,

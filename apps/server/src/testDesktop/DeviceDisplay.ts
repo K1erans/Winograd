@@ -55,11 +55,14 @@ export async function inspectDisplay() {
 
         resolve({
           display: "",
-          detail: !linux
-            ? "Check Python 3 with Tk, pynput and FFmpeg in the host session."
-            : hyprland
-              ? "Check Python 3, PyGObject, GTK 4 and gtk4-layer-shell on the host."
-              : "Check Python 3, PyGObject, GTK 4, libportal and GStreamer on the host.",
+          detail:
+            NodeProcess.platform === "darwin"
+              ? "Check Python 3 with Tk, pynput and PyObjC, and FFmpeg with AVFoundation in the host session."
+              : !linux
+                ? "Check Python 3 with Tk, pynput and FFmpeg in the host session."
+                : hyprland
+                  ? "Check Python 3, PyGObject, GTK 4 and gtk4-layer-shell on the host."
+                  : "Check Python 3, PyGObject, GTK 4, libportal and GStreamer on the host.",
         });
       },
     );

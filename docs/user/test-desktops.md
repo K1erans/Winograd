@@ -4,6 +4,12 @@ Open a project thread, open the right panel and choose **Desktop**. You can also
 
 **Virtual Desktop** opens by default. Use it to test apps in isolation. Choose **Device Desktop** only if you want to see and control the existing screen of the selected computer. You can leave a virtual desktop running while you switch. Neither mode is required for everyday Winograd use.
 
+Use **Choose device** in Device Desktop to switch between connected computers. In Virtual Desktop, **Choose desktop** lists existing desktops by host, including stopped ones. Choose **Open** to view a running desktop or see the controls for a stopped one. To start from a different project or worktree, select **Choose workspace** on its host. Older hosts may need an update to list desktops across projects.
+
+## Get setup help
+
+If the host screen is unavailable or a virtual desktop needs setup, choose **Set up with agent**. This opens a new chat draft on the selected computer when you can start chats there. Review the machine, agent and request before sending. The request asks the agent to check dependencies and ask before making changes. Screen permissions, client approval and restarts stay with you. Return to the Desktop panel after setup and choose **Check again** for Device Desktop or **Set up** for Virtual Desktop.
+
 ## Control the host computer
 
 Device Desktop starts off. It shares your real session, including open apps, notifications and any sensitive information on screen. People at the computer can see your actions. A trusted client can change real files and settings, so only approve devices you control. Agents have no Device Desktop controls.

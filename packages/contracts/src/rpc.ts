@@ -3,6 +3,7 @@ import {
   DesktopCommandResult,
   DesktopError,
   DesktopState,
+  DesktopInventory,
 } from "./testDesktop.ts";
 import {
   OrchestrationV2SearchThreadError,
@@ -661,6 +662,7 @@ export const WS_METHODS = {
 
   desktopCommand: "desktop.command",
   subscribeDesktopState: "subscribeDesktopState",
+  subscribeDesktopInventory: "subscribeDesktopInventory",
   deviceConfigure: "device.configure",
   deviceList: "device.list",
   deviceTestHost: "device.testHost",
@@ -2411,6 +2413,13 @@ const WsDesktopCommandRpc = Rpc.make(WS_METHODS.desktopCommand, {
   error: Schema.Union([DesktopError, EnvironmentAuthorizationError]),
 });
 
+const WsSubscribeDesktopInventoryRpc = Rpc.make(WS_METHODS.subscribeDesktopInventory, {
+  payload: Schema.Struct({}),
+  success: DesktopInventory,
+  error: Schema.Union([DesktopError, EnvironmentAuthorizationError]),
+  stream: true,
+});
+
 const WsSubscribeDesktopStateRpc = Rpc.make(WS_METHODS.subscribeDesktopState, {
   payload: Schema.Struct({ threadId: ThreadId }),
   success: DesktopState,
@@ -3099,6 +3108,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsDeviceConfigureRpc,
   WsDesktopCommandRpc,
   WsSubscribeDesktopStateRpc,
+  WsSubscribeDesktopInventoryRpc,
   WsDeviceListRpc,
   WsDeviceTestHostRpc,
   WsDeviceEasAccountRpc,

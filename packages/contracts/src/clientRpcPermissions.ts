@@ -23,6 +23,7 @@ import { WS_METHODS } from "./rpc.ts";
 export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.desktopCommand]: AuthEnvironmentMaintainScope,
   [WS_METHODS.subscribeDesktopState]: AuthEnvironmentMaintainScope,
+  [WS_METHODS.subscribeDesktopInventory]: AuthEnvironmentMaintainScope,
   [WS_METHODS.providerAuthRemoveMethod]: AuthProvidersManageScope,
   // An MCP sign-in stores a credential for the agent, as an account sign-in does.
   [WS_METHODS.providerMcpSignInStart]: AuthProvidersManageScope,
@@ -144,7 +145,11 @@ export function clientRpcRequiredScopes<Input>(
   method: string,
   input?: Input,
 ): readonly AuthEnvironmentScope[] {
-  if (method === WS_METHODS.desktopCommand || method === WS_METHODS.subscribeDesktopState) {
+  if (
+    method === WS_METHODS.desktopCommand ||
+    method === WS_METHODS.subscribeDesktopState ||
+    method === WS_METHODS.subscribeDesktopInventory
+  ) {
     return [AuthEnvironmentMaintainScope, AuthFilesystemReadScope, AuthOrchestrationReadScope];
   }
 

@@ -295,6 +295,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.deviceSimlockIdentity]: "device",
   [WS_METHODS.desktopCommand]: "desktop",
   [WS_METHODS.subscribeDesktopState]: "desktop",
+  [WS_METHODS.subscribeDesktopInventory]: "desktop",
   [WS_METHODS.deviceList]: "device",
   [WS_METHODS.deviceOpen]: "device",
   [WS_METHODS.deviceClose]: "device",

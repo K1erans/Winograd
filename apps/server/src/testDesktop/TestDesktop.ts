@@ -4,6 +4,7 @@ import {
   type DesktopCommandInput,
   type DesktopCommandResult,
   type DesktopState,
+  type DesktopInventory,
   type ThreadId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
@@ -32,6 +33,7 @@ export class TestDesktop extends Context.Service<
       input: DesktopCommandInput,
       session: AuthenticatedSession,
     ) => Effect.Effect<DesktopCommandResult, DesktopError>;
+    readonly inventory: Stream.Stream<DesktopInventory, DesktopError>;
     readonly state: (threadId: ThreadId) => Stream.Stream<DesktopState, DesktopError>;
     readonly attach: (
       ...args: [...Parameters<DesktopManager["attach"]>, AuthenticatedSession]
@@ -104,7 +106,6 @@ const make = Effect.gen(function* () {
     input: DesktopCommandInput,
     session: AuthenticatedSession,
   ) {
-    const context = yield* workspace(input.threadId);
     const { action } = input;
 
     if (
@@ -119,6 +120,8 @@ const make = Effect.gen(function* () {
       });
     }
 
+    if (!input.threadId) return yield* new DesktopError({ reason: "workspace" });
+    const context = yield* workspace(input.threadId);
     yield* initialize;
 
     return yield* Effect.tryPromise({
@@ -127,22 +130,34 @@ const make = Effect.gen(function* () {
     });
   });
 
-  const state = (threadId: ThreadId) =>
-    Stream.callback<DesktopState, DesktopError>(
+  const observe = <A>(read: () => A) =>
+    Stream.callback<A, DesktopError>(
       (queue) =>
         Effect.gen(function* () {
-          const { projectId } = yield* workspace(threadId);
           yield* initialize;
-
-          const unsubscribe = manager.subscribe(() =>
-            Queue.offerUnsafe(queue, manager.state(projectId)),
-          );
+          const unsubscribe = manager.subscribe(() => Queue.offerUnsafe(queue, read()));
 
           yield* Effect.addFinalizer(() => Effect.sync(unsubscribe));
 
           return yield* Effect.never;
         }),
       { bufferSize: 1, strategy: "sliding" },
+    );
+
+  const inventory = observe(() => manager.inventory()).pipe(
+    Stream.changesWith(
+      (a, b) =>
+        a.length === b.length &&
+        a.every(
+          (item, i) =>
+            item.id === b[i]?.id && item.status === b[i]?.status && item.name === b[i]?.name,
+        ),
+    ),
+  );
+
+  const state = (threadId: ThreadId) =>
+    Stream.unwrap(
+      Effect.map(workspace(threadId), ({ projectId }) => observe(() => manager.state(projectId))),
     );
 
   const attach: TestDesktop["Service"]["attach"] = Effect.fn("TestDesktop.attach")(
@@ -160,7 +175,7 @@ const make = Effect.gen(function* () {
     },
   );
 
-  return TestDesktop.of({ command, state, attach });
+  return TestDesktop.of({ command, inventory, state, attach });
 });
 
 export const layer = Layer.effect(TestDesktop, make);

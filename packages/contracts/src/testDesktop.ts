@@ -49,6 +49,18 @@ export const DesktopSession = Schema.Struct({
 
 export type DesktopSession = typeof DesktopSession.Type;
 
+export const DesktopInventory = Schema.Array(
+  Schema.Struct({
+    id: Id,
+    name: Name,
+    projectId: ProjectId,
+    threadId: ThreadId,
+    status: DesktopSession.fields.status,
+  }),
+);
+
+export type DesktopInventory = typeof DesktopInventory.Type;
+
 export const DesktopState = Schema.Struct({
   host: DesktopHost,
   sessions: Schema.Array(DesktopSession),
@@ -111,7 +123,10 @@ export const DesktopAction = Schema.Union([
 
 export type DesktopAction = typeof DesktopAction.Type;
 
-export const DesktopCommandInput = Schema.Struct({ threadId: ThreadId, action: DesktopAction });
+export const DesktopCommandInput = Schema.Struct({
+  threadId: Schema.optionalKey(ThreadId),
+  action: DesktopAction,
+});
 
 export type DesktopCommandInput = typeof DesktopCommandInput.Type;
 
