@@ -355,6 +355,10 @@
       "types": "./src/state/desktop.ts",
       "default": "./src/state/desktop.ts"
     },
+    "./test-desktop/keys": {
+      "types": "./src/testDesktop/keys.ts",
+      "default": "./src/testDesktop/keys.ts"
+    },
     "./test-desktop/mobile": {
       "types": "./src/testDesktop/mobile.ts",
       "default": "./src/testDesktop/mobile.ts"

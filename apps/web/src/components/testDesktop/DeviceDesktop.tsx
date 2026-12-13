@@ -16,9 +16,12 @@ import { use, useEffect, useRef, useState } from "react";
 import { Input } from "~/components/ui/input";
 import { Button } from "~/components/ui/button";
 import { useStableCallback } from "~/hooks/useStableCallback";
+import { cn } from "~/lib/utils";
 import { DesktopSetupButton } from "./DesktopSetupButton";
 import { DesktopStreamStats } from "./DesktopStreamStats";
 import { DesktopChrome, FullscreenBar } from "./FullscreenBar";
+import { DesktopKeyboard, DesktopKeyboardButton } from "./DesktopKeyboard";
+import { useDesktopKeyboardLock } from "./keyboardLock";
 import { desktopUrl } from "~/state/testDesktop";
 
 type DeviceAction = Extract<
@@ -288,6 +291,7 @@ function DeviceScreen({
   const [state, setState] = useState(disconnectedDesktop);
   const [error, setError] = useState<string | null>(null);
   const [focused, setFocused] = useState(false);
+  const [keyboard, setKeyboard] = useState(false);
   const stop = useStableCallback(disconnect);
   const textLimit = useStableCallback(() => setError(l.textLimit));
   const { fullscreen } = use(DesktopChrome);
@@ -299,11 +303,16 @@ function DeviceScreen({
       video: true,
       canvas: canvas.current,
       access: () => desktopUrl(environmentId, id),
-      onState: setState,
+      onState(next) {
+        setState(next);
+
+        if (!next.control) setKeyboard(false);
+      },
       onError: setError,
       device: { disconnect: stop, textLimit },
     });
 
+    client.trackpad(true);
     viewer.current = client;
 
     return () => {
@@ -311,6 +320,7 @@ function DeviceScreen({
       viewer.current = null;
     };
   }, [environmentId, id, stop, textLimit]);
+  useDesktopKeyboardLock(canvas, state.control);
 
   const control = (
     <Button
@@ -323,14 +333,24 @@ function DeviceScreen({
     </Button>
   );
 
+  const keys = state.control ? (
+    <DesktopKeyboardButton open={keyboard} onOpenChange={setKeyboard} />
+  ) : null;
+
   return (
     <div className="relative flex min-h-0 flex-1 flex-col gap-2 bg-background text-xs text-foreground">
-      {fullscreen ? <FullscreenBar title={host + " · " + display}>{control}</FullscreenBar> : null}
+      {fullscreen ? (
+        <FullscreenBar title={host + " · " + display}>
+          {control}
+          {keys}
+        </FullscreenBar>
+      ) : null}
       <div hidden={fullscreen} className="flex flex-wrap items-center gap-1 px-2">
         <span className="min-w-28 flex-1 wrap-anywhere font-medium">
           {l.device} · {host} · <span className="inline-block max-w-full">{display}</span>
         </span>
         {control}
+        {keys}
         <Button
           size="icon-xs"
           variant="ghost"
@@ -361,9 +381,16 @@ function DeviceScreen({
           aria-label={gt`Desktop screen`}
           onFocus={() => setFocused(true)}
           onBlur={() => setFocused(false)}
-          className="m-auto max-h-full max-w-full shrink-0 touch-none focus:outline-none"
+          // The host's size arrives with the first frame; hide the default-sized canvas until then.
+          className={cn(
+            "m-auto max-h-full max-w-full shrink-0 touch-none focus:outline-none",
+            !state.connected && "invisible",
+          )}
         />
       </div>
+      {keyboard && state.control ? (
+        <DesktopKeyboard input={(event) => viewer.current?.input(event)} />
+      ) : null}
       <div
         hidden={fullscreen}
         className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 px-2 pb-2 text-muted-foreground"

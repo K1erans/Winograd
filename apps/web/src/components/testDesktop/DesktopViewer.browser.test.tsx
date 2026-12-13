@@ -1,7 +1,9 @@
 import { expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
-import { EnvironmentId } from "@t3tools/contracts";
+import { page, userEvent } from "vite-plus/test/browser";
+import { EnvironmentId, type DesktopInput, type DesktopSession } from "@t3tools/contracts";
+import { DesktopScreen } from "./DesktopScreen";
 import { DeviceDesktop } from "./DeviceDesktop";
+import { DesktopKeyboard } from "./DesktopKeyboard";
 import { CaptureReview } from "./CaptureReview";
 import { createDesktopViewer } from "@t3tools/client-runtime/test-desktop/viewer";
 import { render, stubGlobal } from "../../../test/render";
@@ -371,7 +373,8 @@ it("acknowledges video only after paint and returns to JPEG when the browser dec
         pointerType: "mouse",
       }),
     );
-    expect(sent.at(-1)).toMatchObject({ type: "pointer", x: 30, y: 23 });
+    // A move goes out on the next animation frame.
+    await vi.waitFor(() => expect(sent.at(-1)).toMatchObject({ type: "pointer", x: 30, y: 23 }));
     const before = sent.length;
     packet[4] = 11;
     socket.onmessage?.({ data: packet.buffer });
@@ -484,4 +487,156 @@ it("shows a pending remote request separately from local approval and never star
   await expect.element(page.getByText("1111-2222-3333")).toBeVisible();
   expect(page.getByRole("button", { name: "Open permissions on host" }).query()).toBeNull();
   expect(actions).toEqual(["deviceStatus", "deviceRequest"]);
+});
+
+it("takes control without a remote click, locks system keys only in full screen and types from the soft keyboard", async () => {
+  const sent: { type: string }[] = [];
+  const opened = Promise.withResolvers<Socket>();
+  const lock = vi.fn(async () => {});
+  const unlock = vi.fn();
+
+  class Socket {
+    static OPEN = 1;
+    readyState = 1;
+    onclose?: () => void;
+    onmessage?: (event: { data: string }) => void;
+    constructor() {
+      opened.resolve(this);
+    }
+    control(owner: string | null, generation: number) {
+      this.onmessage?.({
+        data: JSON.stringify({ type: "control", viewer: "me", owner, generation }),
+      });
+    }
+    send(data: string) {
+      sent.push(JSON.parse(data));
+    }
+    close() {}
+  }
+
+  using _socket = stubGlobal("WebSocket", Socket);
+  Object.defineProperty(navigator, "keyboard", { value: { lock, unlock }, configurable: true });
+  using _keyboard = { [Symbol.dispose]: () => Reflect.deleteProperty(navigator, "keyboard") };
+
+  // SAFETY: DesktopScreen reads only these fields of its session.
+  const session = {
+    id: "bdc6938e-41c0-4bdb-933c-26dc9c0e3bc3",
+    name: "Fixture",
+    build: "1",
+    log: "",
+    width: 1600,
+    height: 900,
+  } as DesktopSession;
+
+  await using _screen = await render(
+    <DesktopScreen
+      session={session}
+      environmentId={EnvironmentId.make("local")}
+      visible
+      onAttachFile={undefined}
+      onCapture={() => {}}
+    />,
+  );
+
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  const canvas = page.getByLabelText("Desktop screen");
+  const screen = document.querySelector("canvas")!;
+  await expect.element(page.getByText("Connecting…")).toBeVisible();
+  expect(button("Disconnected · Reconnect").query()).toBeNull();
+  expect([screen.width, screen.height]).toEqual([1600, 900]);
+
+  const socket = await opened.promise;
+  socket.control(null, 1);
+  await button("Take control").click();
+  socket.control("me", 2);
+  await expect.element(canvas).toHaveFocus();
+  expect(sent.filter((message) => message.type === "pointer")).toEqual([]);
+
+  await button("Full screen").click();
+  await vi.waitFor(() => expect(lock).toHaveBeenCalledTimes(1));
+  socket.control("other", 3);
+  await vi.waitFor(() => expect(unlock).toHaveBeenCalledTimes(1));
+  socket.control("me", 4);
+  await vi.waitFor(() => expect(lock).toHaveBeenCalledTimes(2));
+  await document.exitFullscreen();
+  await vi.waitFor(() => expect(unlock).toHaveBeenCalledTimes(2));
+  await expect.element(canvas).toHaveFocus();
+
+  await button("Keyboard").click();
+  const field = page.getByRole("textbox", { name: "Type on the desktop" });
+  await expect.element(field).toHaveFocus();
+  sent.length = 0;
+  await userEvent.keyboard("hi");
+  await button("Ctrl").click();
+  await expect.element(button("Ctrl")).toHaveAttribute("aria-pressed", "true");
+  await userEvent.keyboard("c");
+  await button("Esc").click();
+  await button("Left arrow").click();
+  await expect.element(field).toHaveFocus();
+  await expect.element(field).toHaveValue("");
+  const key = (code: string, down: boolean) => ({ type: "key", code, down, generation: 4 });
+  expect(sent).toEqual([
+    { type: "text", text: "h", generation: 4 },
+    { type: "text", text: "i", generation: 4 },
+    key("ControlLeft", true),
+    key("KeyC", true),
+    key("KeyC", false),
+    key("ControlLeft", false),
+    key("Escape", true),
+    key("Escape", false),
+    key("ArrowLeft", true),
+    key("ArrowLeft", false),
+  ]);
+
+  socket.onclose?.();
+  await expect.element(button("Disconnected · Reconnect")).toBeVisible();
+});
+
+it("sends deletes, autocorrect and sticky shortcuts on punctuation from the soft keyboard", async () => {
+  const sent: DesktopInput[] = [];
+  await using screen = await render(<DesktopKeyboard input={(event) => sent.push(event)} />);
+  const field = screen.container.querySelector("textarea")!;
+  const ctrl = screen.getByRole("button", { name: "Ctrl", exact: true });
+
+  const input = (inputType: string, data: string | null = null) =>
+    field.dispatchEvent(new InputEvent("beforeinput", { inputType, data, cancelable: true }));
+
+  const press = (code: string) => [
+    { type: "key", code, down: true },
+    { type: "key", code, down: false },
+  ];
+
+  const shortcut = (code: string) => [
+    { type: "key", code: "ControlLeft", down: true },
+    ...press(code),
+    { type: "key", code: "ControlLeft", down: false },
+  ];
+
+  await expect.element(field).toHaveFocus();
+  await userEvent.keyboard("{Delete}");
+  input("deleteContentForward");
+  input("deleteWordBackward");
+  input("deleteWordForward");
+  input("insertReplacementText", "word");
+  await ctrl.click();
+  await userEvent.keyboard(" ");
+  await ctrl.click();
+  await userEvent.keyboard("-");
+  await ctrl.click();
+  await userEvent.keyboard("?");
+  await ctrl.click();
+  await userEvent.keyboard("é");
+
+  expect(sent).toEqual([
+    ...press("Delete"),
+    ...press("Delete"),
+    ...shortcut("Backspace"),
+    ...shortcut("Delete"),
+    { type: "text", text: "word" },
+    ...shortcut("Space"),
+    ...shortcut("Minus"),
+    ...shortcut("Slash"),
+    { type: "text", text: "é" },
+  ]);
+  await expect.element(ctrl).toHaveAttribute("aria-pressed", "false");
 });

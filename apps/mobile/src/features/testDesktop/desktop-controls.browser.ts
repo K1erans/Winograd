@@ -2,6 +2,7 @@ import {
   createDesktopViewer,
   disconnectedDesktop,
 } from "@t3tools/client-runtime/test-desktop/viewer";
+import { pressDesktopKey } from "@t3tools/client-runtime/test-desktop/keys";
 import type { DesktopUpdate } from "@t3tools/client-runtime/test-desktop/mobile";
 
 export function el<K extends keyof HTMLElementTagNameMap>(tag: K, text?: string) {
@@ -161,11 +162,7 @@ export function showViewer(
       return;
     }
 
-    for (const mod of modifiers.keys()) viewer.input({ type: "key", code: mod, down: true });
-    viewer.input({ type: "key", code, down: true });
-    viewer.input({ type: "key", code, down: false });
-
-    for (const mod of modifiers.keys()) viewer.input({ type: "key", code: mod, down: false });
+    pressDesktopKey(viewer.input, modifiers.keys(), code);
     clearModifiers();
   }
 
