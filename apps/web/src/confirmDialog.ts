@@ -1,28 +1,25 @@
 import type { ConfirmDialogOptions, ConfirmDialogVariant } from "@t3tools/contracts";
 
-export type ConfirmDialogState =
-  | { readonly status: "idle" }
-  | {
-      readonly status: "confirming";
-      readonly message: string;
-      readonly variant: ConfirmDialogVariant;
-      readonly initialFocus: ConfirmDialogOptions["initialFocus"];
-    }
-  | {
-      readonly status: "closing";
-      readonly message: string;
-      readonly variant: ConfirmDialogVariant;
-      readonly initialFocus: ConfirmDialogOptions["initialFocus"];
-    };
-
-type PendingConfirmation = {
+type Confirmation = {
   readonly message: string;
   readonly variant: ConfirmDialogVariant;
   readonly initialFocus: ConfirmDialogOptions["initialFocus"];
-  readonly resolve: (confirmed: boolean) => void;
+  /** Another window's body when the request comes from UI shown there. */
+  readonly container: HTMLElement | undefined;
 };
 
+export type ConfirmDialogState =
+  | { readonly status: "idle" }
+  | ({ readonly status: "confirming" | "closing" } & Confirmation);
+
+type PendingConfirmation = Confirmation & { readonly resolve: (confirmed: boolean) => void };
+
 const idleState: ConfirmDialogState = { status: "idle" };
+
+function shown({ message, variant, initialFocus, container }: Confirmation): Confirmation {
+  return { message, variant, initialFocus, container };
+}
+
 let state: ConfirmDialogState = idleState;
 let activeConfirmation: PendingConfirmation | null = null;
 let queuedConfirmations: PendingConfirmation[] = [];
@@ -68,7 +65,7 @@ export function subscribeConfirmDialogHost(listener: () => void): () => void {
 /** Undefined means no themed host is available. */
 export function requestConfirmDialog(
   message: string,
-  options?: ConfirmDialogOptions,
+  options?: ConfirmDialogOptions & { readonly container?: HTMLElement | undefined },
 ): Promise<boolean> | undefined {
   if (listeners.size === 0) return undefined;
 
@@ -77,6 +74,7 @@ export function requestConfirmDialog(
       message,
       variant: options?.variant ?? "default",
       initialFocus: options?.initialFocus,
+      container: options?.container,
       resolve,
     } satisfies PendingConfirmation;
 
@@ -87,12 +85,7 @@ export function requestConfirmDialog(
     }
 
     activeConfirmation = pending;
-    publish({
-      status: "confirming",
-      message,
-      variant: pending.variant,
-      initialFocus: pending.initialFocus,
-    });
+    publish({ ...shown(pending), status: "confirming" });
   });
 
   return confirmation;
@@ -108,12 +101,7 @@ export function respondToConfirmDialog(confirmed: boolean): void {
   const confirmation = activeConfirmation;
   activeConfirmation = null;
   confirmation.resolve(confirmed);
-  publish({
-    status: "closing",
-    message: state.message,
-    variant: state.variant,
-    initialFocus: state.initialFocus,
-  });
+  publish({ ...state, status: "closing" });
 }
 
 export function completeConfirmDialogClose(): void {
@@ -128,12 +116,18 @@ export function completeConfirmDialogClose(): void {
   }
 
   activeConfirmation = next;
-  publish({
-    status: "confirming",
-    message: next.message,
-    variant: next.variant,
-    initialFocus: next.initialFocus,
-  });
+  publish({ ...shown(next), status: "confirming" });
+}
+
+/** Shows confirmations aimed at a closing window in the main window instead. */
+export function releaseConfirmDialogContainer(container: HTMLElement): void {
+  const release = <C extends Confirmation>(item: C): C =>
+    item.container === container ? { ...item, container: undefined } : item;
+
+  activeConfirmation = activeConfirmation && release(activeConfirmation);
+  queuedConfirmations = queuedConfirmations.map(release);
+
+  if (state.status !== "idle" && state.container === container) publish(release(state));
 }
 
 export function resetConfirmDialogForTests(): void {

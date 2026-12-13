@@ -17,7 +17,7 @@ import {
   VolumeX,
   X,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { use, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
@@ -26,6 +26,8 @@ import { desktopUrl } from "~/state/testDesktop";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { DesktopStreamStats } from "./DesktopStreamStats";
 import { CaptureReview } from "./CaptureReview";
+import { DesktopChrome, FullscreenBar } from "./FullscreenBar";
+import { useDesktopWindow } from "./useDesktopWindow";
 
 export type AttachFile = (read: () => Promise<File>, attached?: () => void) => Promise<void>;
 
@@ -57,7 +59,8 @@ export function DesktopScreen({
   const [clipboard, setClipboard] = useState<string | null>(null);
   const [fileName, setFileName] = useState("");
   const [international, setInternational] = useState("");
-  const [popup, setPopup] = useState<Window | null>(null);
+  const { popup, open } = useDesktopWindow(() => setMuted(true));
+  const { fullscreen, poppedOut } = use(DesktopChrome);
   const { id } = session;
   const launchError = session.log.split("\n").find((line) => line.startsWith("Launch failed."));
   const pendingCapture = recording || !!capture;
@@ -114,22 +117,6 @@ export function DesktopScreen({
   useEffect(() => {
     viewer.current?.visible(visible || !!popup);
   }, [visible, popup]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Child windows share the viewer lifetime and update the parent on native close.
-  useEffect(() => {
-    if (!popup) return;
-
-    const close = () => {
-      setPopup(null);
-      setMuted(true);
-    };
-
-    popup.addEventListener("pagehide", close);
-
-    return () => {
-      popup.removeEventListener("pagehide", close);
-      popup.close();
-    };
-  }, [popup]);
 
   async function popOut() {
     if (popup) {
@@ -138,29 +125,12 @@ export function DesktopScreen({
       return;
     }
 
-    const target = window.desktopBridge?.prepareDesktopWindow
-      ? await window.desktopBridge.prepareDesktopWindow()
-      : "_blank";
+    if (!canvas.current) return;
 
-    if (!canvas.current || !target) return;
-    const child = window.open("about:blank", target, "popup,width=1280,height=820");
+    const child = await open(session.name);
 
-    if (!child) {
-      setError(gt`Allow pop-ups to open the desktop in a separate window.`);
-
-      return;
-    }
-
-    child.document.title = session.name;
-    child.document.body.className = "h-screen";
-    child.document.documentElement.className = document.documentElement.className;
-
-    for (const style of document.querySelectorAll('style, link[rel="stylesheet"]')) {
-      child.document.head.append(style.cloneNode(true));
-    }
-
-    setMuted(true);
-    setPopup(child);
+    if (child) setMuted(true);
+    else if (child === null) setError(gt`Allow pop-ups to open the desktop in a separate window.`);
   }
 
   function toggleRecording() {
@@ -234,20 +204,27 @@ export function DesktopScreen({
     });
   }
 
+  const control = (
+    <Button
+      size="compact"
+      variant={state.control ? "outline" : "default"}
+      disabled={!state.connected}
+      onClick={() => (state.control ? viewer.current?.release() : viewer.current?.take())}
+    >
+      {state.control ? gt`Release` : gt`Take control`}
+    </Button>
+  );
+
+  const bare = fullscreen && visible && !popup;
+
   const content = (
-    <div className="flex size-full min-h-0 min-w-0 flex-1 flex-col gap-1 overflow-hidden bg-background text-xs text-foreground">
-      <div className="flex flex-wrap items-center gap-1 px-2">
+    <div className="relative flex size-full min-h-0 min-w-0 flex-1 flex-col gap-1 overflow-hidden bg-background text-xs text-foreground">
+      {bare ? <FullscreenBar title={session.name}>{control}</FullscreenBar> : null}
+      <div hidden={bare} className="flex flex-wrap items-center gap-1 px-2">
         <span className="min-w-12 flex-1 truncate font-medium">
           {session.name} · {session.build}
         </span>
-        <Button
-          size="compact"
-          variant={state.control ? "outline" : "default"}
-          disabled={!state.connected}
-          onClick={() => (state.control ? viewer.current?.release() : viewer.current?.take())}
-        >
-          {state.control ? gt`Release` : gt`Take control`}
-        </Button>
+        {control}
         <Button
           size="icon-xs"
           variant="ghost"
@@ -259,15 +236,18 @@ export function DesktopScreen({
         >
           {muted ? <VolumeX /> : <Volume2 />}
         </Button>
-        <Button
-          size="icon-xs"
-          variant="ghost"
-          aria-label={popup ? gt`Return to thread` : gt`Open in separate window`}
-          disabled={pendingCapture}
-          onClick={() => void popOut()}
-        >
-          <PictureInPicture2 />
-        </Button>
+        {/* Browsers block a window opened by the main window from a click inside the pop-out. */}
+        {popup || !poppedOut ? (
+          <Button
+            size="icon-xs"
+            variant="ghost"
+            aria-label={popup ? gt`Return to thread` : gt`Open in separate window`}
+            disabled={pendingCapture}
+            onClick={() => void popOut()}
+          >
+            <PictureInPicture2 />
+          </Button>
+        ) : null}
         <Button
           size="icon-xs"
           variant="ghost"
@@ -309,7 +289,7 @@ export function DesktopScreen({
           </Button>
         </div>
       ) : null}
-      {tools ? (
+      {tools && !bare ? (
         <div className="max-h-[45%] shrink-0 space-y-2 overflow-auto border-y p-2">
           <div className="flex flex-wrap items-center gap-1">
             <Button variant="outline" size="compact" onClick={() => setActual(!actual)}>
@@ -502,7 +482,10 @@ export function DesktopScreen({
           />
         ) : null}
       </div>
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 px-2 pb-2 text-muted-foreground">
+      <div
+        hidden={bare}
+        className="flex flex-wrap items-center gap-x-2 gap-y-1 px-2 pb-2 text-muted-foreground"
+      >
         {state.control ? (
           <span>{focused ? gt`Keyboard controls the desktop` : gt`Click the desktop to type`}</span>
         ) : (

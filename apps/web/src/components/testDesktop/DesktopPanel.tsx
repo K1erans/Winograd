@@ -22,9 +22,21 @@ import {
 import { resolveProjectScripts } from "@t3tools/shared/projectScripts";
 import { Predicate } from "effect";
 import { T, useGT, useMessages, Var } from "gt-react";
-import { ChevronLeft, Layers, Monitor, Play, Plus, X } from "lucide-react";
+import {
+  ChevronLeft,
+  ExternalLink,
+  Layers,
+  Maximize,
+  Minimize,
+  Monitor,
+  Play,
+  Plus,
+  Undo2,
+  X,
+} from "lucide-react";
 import { useStableCallback } from "~/hooks/useStableCallback";
-import { useState, useRef } from "react";
+import { createContext, use, useEffect, useState, useRef } from "react";
+import { createPortal } from "react-dom";
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
 import {
@@ -35,7 +47,7 @@ import {
   SelectValue,
 } from "~/components/ui/select";
 import { Textarea } from "~/components/ui/textarea";
-import { requestConfirmDialog } from "~/confirmDialog";
+import { releaseConfirmDialogContainer, requestConfirmDialog } from "~/confirmDialog";
 import { connectionAtomRuntime } from "~/connection/runtime";
 import { useEnvironmentSettings } from "~/hooks/useSettings";
 import { useProjects, useQuietThreadShell, useVisibleThreadShells } from "~/state/entities";
@@ -48,6 +60,8 @@ import { formatEnvironmentQueryError, useEnvironmentQuery } from "~/state/query"
 import { useEnvironmentScope } from "~/state/session";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { DesktopScreen, type AttachFile } from "./DesktopScreen";
+import { DesktopChrome, FullscreenBar } from "./FullscreenBar";
+import { useDesktopWindow } from "./useDesktopWindow";
 
 const desktops = createDesktopEnvironmentAtoms(connectionAtomRuntime);
 
@@ -56,6 +70,15 @@ type Run = (action: DesktopAction) => Promise<DesktopCommandResult | null>;
 type Props = { threadRef: ScopedThreadRef; visible: boolean; onAttachFile: AttachFile | undefined };
 
 type Target = { ref: ScopedThreadRef; session?: DesktopInventory[number] };
+
+const WindowBody = createContext<HTMLElement | undefined>(undefined);
+
+function useConfirm() {
+  const container = use(WindowBody);
+
+  return (message: string, options?: { variant?: "destructive" }) =>
+    requestConfirmDialog(message, { ...options, container });
+}
 
 function useDesktopPermission(environmentId: EnvironmentId) {
   const allowed = useAtomValue(desktops.command.permissionAtom(environmentId));
@@ -108,30 +131,127 @@ export default function DesktopPanel(props: Props) {
 
   const pickerLabel = device ? gt`Choose device` : gt`Choose desktop`;
 
-  return (
-    <div className="flex size-full min-h-0 flex-col gap-2 overflow-hidden bg-background text-xs">
-      <div className="flex flex-wrap gap-1 border-b px-3 py-2">
-        <Button
-          variant={device ? "ghost" : "secondary"}
-          size="compact"
-          aria-pressed={!device}
-          onClick={() => setDevice(false)}
-        >
-          <Layers />
-          {labels.virtual}
-        </Button>
-        <Button
-          variant={device ? "secondary" : "ghost"}
-          size="compact"
-          aria-pressed={device}
-          disabled={reviewing}
-          onClick={() => setDevice(true)}
-        >
-          <Monitor />
-          {labels.device}
-        </Button>
+  // Always portalled into one node that moves between the thread and the pop-out, so open
+  // screens keep their canvases and streams. Chromium kills a canvas whose window has closed,
+  // so the node is adopted back while the window is still closing.
+  const [container] = useState(() =>
+    Object.assign(document.createElement("div"), { className: "size-full min-h-0" }),
+  );
+
+  const { popup, open } = useDesktopWindow(() => {
+    releaseConfirmDialogContainer(container.ownerDocument.body);
+    document.adoptNode(container);
+  });
+
+  const root = useRef<HTMLDivElement>(null);
+  const [fullscreen, setFullscreen] = useState(false);
+  const [blocked, setBlocked] = useState(false);
+  const shown = props.visible || !!popup;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Follow the browser's full-screen state in whichever window shows the panel.
+  useEffect(() => {
+    const doc = popup?.document ?? document;
+    const sync = () => setFullscreen(!!root.current && doc.fullscreenElement === root.current);
+    sync();
+    doc.addEventListener("fullscreenchange", sync);
+
+    return () => doc.removeEventListener("fullscreenchange", sync);
+  }, [popup]);
+
+  async function popOut() {
+    if (popup) {
+      popup.close();
+
+      return;
+    }
+
+    const child = await open(gt`Desktops`);
+    setBlocked(child === null);
+    child?.document.body.append(container);
+  }
+
+  function toggleFullscreen() {
+    const element = root.current;
+
+    if (!element) return;
+    const doc = element.ownerDocument;
+
+    if (doc.fullscreenElement) void doc.exitFullscreen();
+    else void element.requestFullscreen();
+  }
+
+  const switcher = (
+    <>
+      <Button
+        variant={device ? "ghost" : "secondary"}
+        size="compact"
+        aria-pressed={!device}
+        onClick={() => setDevice(false)}
+      >
+        <Layers />
+        {labels.virtual}
+      </Button>
+      <Button
+        variant={device ? "secondary" : "ghost"}
+        size="compact"
+        aria-pressed={device}
+        disabled={reviewing}
+        onClick={() => setDevice(true)}
+      >
+        <Monitor />
+        {labels.device}
+      </Button>
+    </>
+  );
+
+  const actions = (
+    <>
+      <Button
+        size="icon-xs"
+        variant="ghost"
+        aria-label={popup ? gt`Return to thread` : gt`Open in separate window`}
+        onClick={() => void popOut()}
+      >
+        {popup ? <Undo2 /> : <ExternalLink />}
+      </Button>
+      <Button
+        size="icon-xs"
+        variant="ghost"
+        aria-label={fullscreen ? gt`Exit full screen` : gt`Full screen`}
+        onClick={toggleFullscreen}
+      >
+        {fullscreen ? <Minimize /> : <Maximize />}
+      </Button>
+    </>
+  );
+
+  const content = (
+    <div
+      ref={root}
+      className="group/panel relative flex size-full min-h-0 flex-col gap-2 overflow-hidden bg-background text-xs text-foreground"
+    >
+      {fullscreen ? (
+        <div className="contents group-has-[[data-screen-bar]]/panel:hidden">
+          <FullscreenBar />
+        </div>
+      ) : null}
+      <div hidden={fullscreen} className="flex flex-wrap items-center gap-1 border-b px-3 py-2">
+        {switcher}
+        <div className="ml-auto flex gap-1">{actions}</div>
       </div>
-      <div className="flex shrink-0 items-center gap-2 px-3">
+      {blocked ? (
+        <div role="alert" className="flex items-center justify-between gap-2 px-3 text-destructive">
+          {gt`Allow pop-ups to open the desktop in a separate window.`}
+          <Button
+            variant="ghost"
+            size="icon-xs"
+            aria-label={gt`Dismiss`}
+            onClick={() => setBlocked(false)}
+          >
+            <X />
+          </Button>
+        </div>
+      ) : null}
+      <div hidden={fullscreen} className="flex shrink-0 items-center gap-2 px-3">
         <div className="min-w-0 flex-1">
           <p className="truncate font-medium">
             {picking ? (device ? gt`Connected devices` : gt`Virtual desktops`) : hostLabel}
@@ -176,7 +296,7 @@ export default function DesktopPanel(props: Props) {
           <T>This connection cannot manage desktops.</T>
         </p>
       ) : device ? (
-        props.visible && (
+        shown && (
           <DeviceWorkspace
             key={deviceId}
             environmentId={deviceId}
@@ -192,7 +312,7 @@ export default function DesktopPanel(props: Props) {
             key={target.selection}
             initialId={target.session?.id}
             linux={environment.serverConfig?.environment.platform.os === "linux"}
-            visible={props.visible && !picking}
+            visible={shown && !picking}
             reviewing={reviewing}
             onCapture={onCapture}
             onAttachFile={
@@ -206,6 +326,38 @@ export default function DesktopPanel(props: Props) {
         </div>
       ) : null}
     </div>
+  );
+
+  return (
+    <>
+      {popup ? (
+        <div className="flex size-full flex-col items-center justify-center gap-1 p-4 text-center text-xs text-muted-foreground">
+          <p className="font-medium text-foreground">
+            <T>Desktops are in a separate window</T>
+          </p>
+          <p>
+            <T>Streaming continues there.</T>
+          </p>
+          <Button variant="outline" size="compact" className="mt-2" onClick={() => popup.close()}>
+            <Undo2 />
+            <T>Return to thread</T>
+          </Button>
+        </div>
+      ) : (
+        <div
+          ref={(host) => {
+            if (host && container.parentNode !== host) host.append(container);
+          }}
+          className="size-full min-h-0"
+        />
+      )}
+      {createPortal(
+        <DesktopChrome value={{ fullscreen, poppedOut: !!popup, switcher, actions }}>
+          <WindowBody value={popup?.document.body}>{content}</WindowBody>
+        </DesktopChrome>,
+        container,
+      )}
+    </>
   );
 }
 
@@ -544,6 +696,8 @@ function Workspace({
   );
 
   const { error, setError, pending, run } = useDesktopCommand(environmentId, threadId);
+  const { fullscreen } = use(DesktopChrome);
+  const requestConfirm = useConfirm();
   const [ids, setIds] = useState<readonly string[]>(initialId ? [initialId] : []);
   const [menu, setMenu] = useState(!initialId);
 
@@ -587,7 +741,10 @@ function Workspace({
         </div>
       ) : null}
       {open.length > 0 ? (
-        <div className="flex shrink-0 flex-wrap items-center gap-1 px-2">
+        <div
+          hidden={fullscreen && !browsing}
+          className="flex shrink-0 flex-wrap items-center gap-1 px-2"
+        >
           <Button
             size="compact"
             variant="ghost"
@@ -680,7 +837,7 @@ function Workspace({
               disabled={pending}
               onClick={async () => {
                 if (
-                  await requestConfirmDialog(
+                  await requestConfirm(
                     gt`Remove desktop tools from this host? Saved disks and snapshots will stay.`,
                   )
                 )
@@ -743,6 +900,7 @@ function SessionCard({
   const [snapshot, setSnapshot] = useState("");
 
   const statuses = useSessionStatuses();
+  const requestConfirm = useConfirm();
 
   return (
     <div className="space-y-2 rounded-xl border p-3">
@@ -837,7 +995,7 @@ function SessionCard({
             variant="outline"
             onClick={async () => {
               if (
-                await requestConfirmDialog(
+                await requestConfirm(
                   gt`Stop ${{ name }}? Open applications and unsaved changes will be lost.`,
                 )
               )
@@ -853,7 +1011,7 @@ function SessionCard({
             variant="ghost-destructive"
             onClick={async () => {
               if (
-                await requestConfirmDialog(
+                await requestConfirm(
                   gt`Delete ${{ name }}, including all its files and unsaved work? Saved snapshots will stay.`,
                   { variant: "destructive" },
                 )
@@ -903,7 +1061,7 @@ function SessionCard({
                   disabled={pending}
                   onClick={async () => {
                     if (
-                      await requestConfirmDialog(
+                      await requestConfirm(
                         gt`Replace all files in ${{ name }} with ${{ snapshot: s.name }}? This cannot be undone.`,
                         { variant: "destructive" },
                       )
@@ -941,6 +1099,8 @@ function Launcher({
   threadRef: ScopedThreadRef;
 }) {
   const gt = useGT();
+  const requestConfirm = useConfirm();
+  const windowBody = use(WindowBody);
   const key = "desktop:idle:" + scopedThreadKey(threadRef);
   const [hours, setHours] = useState(() => localStorage.getItem(key) ?? "24");
   const pendingLaunch = useRef<{ key: string; id: string } | null>(null);
@@ -1039,7 +1199,7 @@ function Launcher({
             <SelectTrigger size="compact" aria-label={gt`Start from`}>
               <SelectValue />
             </SelectTrigger>
-            <SelectPopup>
+            <SelectPopup container={windowBody}>
               {options.map((item) => (
                 <SelectItem key={item.value} value={item.value}>
                   {item.label}
@@ -1054,7 +1214,7 @@ function Launcher({
               aria-label={gt`Delete snapshot`}
               onClick={async () => {
                 if (
-                  await requestConfirmDialog(
+                  await requestConfirm(
                     gt`Delete snapshot ${{ name: snapshot.name }}? This cannot be undone.`,
                     { variant: "destructive" },
                   )
@@ -1173,7 +1333,7 @@ function Launcher({
                     variant="outline"
                     onClick={async () => {
                       if (
-                        (await requestConfirmDialog(
+                        (await requestConfirm(
                           gt`Restart the app in ${{ name: selection.name }}? Changes in the app may be lost.`,
                         )) &&
                         (await run({

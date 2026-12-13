@@ -12,12 +12,13 @@ import type {
 } from "@t3tools/contracts";
 import { useGT, useMessages } from "gt-react";
 import { Maximize } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { use, useEffect, useRef, useState } from "react";
 import { Input } from "~/components/ui/input";
 import { Button } from "~/components/ui/button";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { DesktopSetupButton } from "./DesktopSetupButton";
 import { DesktopStreamStats } from "./DesktopStreamStats";
+import { DesktopChrome, FullscreenBar } from "./FullscreenBar";
 import { desktopUrl } from "~/state/testDesktop";
 
 type DeviceAction = Extract<
@@ -289,6 +290,7 @@ function DeviceScreen({
   const [focused, setFocused] = useState(false);
   const stop = useStableCallback(disconnect);
   const textLimit = useStableCallback(() => setError(l.textLimit));
+  const { fullscreen } = use(DesktopChrome);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- A one-use grant belongs to this visible canvas and must be dropped on unmount.
   useEffect(() => {
     if (!canvas.current) return;
@@ -310,26 +312,33 @@ function DeviceScreen({
     };
   }, [environmentId, id, stop, textLimit]);
 
+  const control = (
+    <Button
+      size="compact"
+      variant="outline"
+      disabled={!state.connected}
+      onClick={() => (state.control ? viewer.current?.release() : viewer.current?.take())}
+    >
+      {state.control ? gt`Release` : gt`Take control`}
+    </Button>
+  );
+
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-2 bg-background text-xs text-foreground">
-      <div className="flex flex-wrap items-center gap-1 px-2">
+    <div className="relative flex min-h-0 flex-1 flex-col gap-2 bg-background text-xs text-foreground">
+      {fullscreen ? <FullscreenBar title={host + " · " + display}>{control}</FullscreenBar> : null}
+      <div hidden={fullscreen} className="flex flex-wrap items-center gap-1 px-2">
         <span className="min-w-28 flex-1 wrap-anywhere font-medium">
           {l.device} · {host} · <span className="inline-block max-w-full">{display}</span>
         </span>
-        <Button
-          size="compact"
-          variant="outline"
-          disabled={!state.connected}
-          onClick={() => (state.control ? viewer.current?.release() : viewer.current?.take())}
-        >
-          {state.control ? gt`Release` : gt`Take control`}
-        </Button>
+        {control}
         <Button
           size="icon-xs"
           variant="ghost"
           aria-label={gt`Full screen`}
           onClick={(event) => {
-            if (document.fullscreenElement) void document.exitFullscreen();
+            const doc = event.currentTarget.ownerDocument;
+
+            if (doc.fullscreenElement) void doc.exitFullscreen();
             else void event.currentTarget.parentElement?.parentElement?.requestFullscreen();
           }}
         >
@@ -355,7 +364,10 @@ function DeviceScreen({
           className="m-auto max-h-full max-w-full shrink-0 touch-none focus:outline-none"
         />
       </div>
-      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 px-2 pb-2 text-muted-foreground">
+      <div
+        hidden={fullscreen}
+        className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 px-2 pb-2 text-muted-foreground"
+      >
         <span>
           {!state.connected
             ? l.connecting
