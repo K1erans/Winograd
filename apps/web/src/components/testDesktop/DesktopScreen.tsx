@@ -1,10 +1,12 @@
+import { pressDesktopKey } from "@t3tools/client-runtime/test-desktop/keys";
+import { deviceDesktopLabels } from "@t3tools/client-runtime/test-desktop/mobile";
 import {
   createDesktopViewer,
   disconnectedDesktop,
   type DesktopViewer,
 } from "@t3tools/client-runtime/test-desktop/viewer";
 import type { DesktopSession, EnvironmentId } from "@t3tools/contracts";
-import { T, useGT } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
 import {
   Camera,
   Circle,
@@ -27,6 +29,8 @@ import { useStableCallback } from "~/hooks/useStableCallback";
 import { DesktopStreamStats } from "./DesktopStreamStats";
 import { CaptureReview } from "./CaptureReview";
 import { DesktopChrome, FullscreenBar } from "./FullscreenBar";
+import { DesktopKeyboard, DesktopKeyboardButton } from "./DesktopKeyboard";
+import { useDesktopKeyboardLock } from "./keyboardLock";
 import { useDesktopWindow } from "./useDesktopWindow";
 
 export type AttachFile = (read: () => Promise<File>, attached?: () => void) => Promise<void>;
@@ -45,10 +49,13 @@ export function DesktopScreen({
   readonly onAttachFile: AttachFile | undefined;
 }) {
   const gt = useGT();
+  const l = deviceDesktopLabels(useMessages());
   const canvas = useRef<HTMLCanvasElement>(null);
   const viewer = useRef<DesktopViewer | null>(null);
   const recorder = useRef<MediaRecorder | null>(null);
   const [state, setState] = useState(disconnectedDesktop);
+  const [lost, setLost] = useState(false);
+  const [keyboard, setKeyboard] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [muted, setMuted] = useState(true);
   const [actual, setActual] = useState(false);
@@ -83,6 +90,8 @@ export function DesktopScreen({
 
     if (!screen || (popup && screen.ownerDocument !== popup.document)) return;
 
+    let connected = false;
+
     const client = createDesktopViewer({
       video: true,
       canvas: screen,
@@ -90,7 +99,14 @@ export function DesktopScreen({
       onState(next) {
         setState(next);
 
-        if (!next.control) setClipboard(null);
+        if (next.connected) connected = true;
+        // Only a connection that was up can be lost; until then the first connect is pending.
+        setLost(connected && !next.connected);
+
+        if (!next.control) {
+          setClipboard(null);
+          setKeyboard(false);
+        }
       },
       onError: setError,
       onClipboard: setClipboard,
@@ -102,6 +118,7 @@ export function DesktopScreen({
       },
     });
 
+    client.trackpad(true);
     viewer.current = client;
     updateVisibility();
 
@@ -117,6 +134,7 @@ export function DesktopScreen({
   useEffect(() => {
     viewer.current?.visible(visible || !!popup);
   }, [visible, popup]);
+  useDesktopKeyboardLock(canvas, state.control, popup);
 
   async function popOut() {
     if (popup) {
@@ -180,9 +198,7 @@ export function DesktopScreen({
   function shortcut(codes: readonly string[]) {
     const client = viewer.current;
 
-    for (const code of codes) client?.input({ type: "key", code, down: true });
-
-    for (const code of codes.toReversed()) client?.input({ type: "key", code, down: false });
+    if (client) pressDesktopKey(client.input, codes.slice(0, -1), codes.at(-1) ?? "");
     canvas.current?.focus();
   }
 
@@ -215,16 +231,26 @@ export function DesktopScreen({
     </Button>
   );
 
+  const keys = state.control ? (
+    <DesktopKeyboardButton open={keyboard} onOpenChange={setKeyboard} />
+  ) : null;
+
   const bare = fullscreen && visible && !popup;
 
   const content = (
     <div className="relative flex size-full min-h-0 min-w-0 flex-1 flex-col gap-1 overflow-hidden bg-background text-xs text-foreground">
-      {bare ? <FullscreenBar title={session.name}>{control}</FullscreenBar> : null}
+      {bare ? (
+        <FullscreenBar title={session.name}>
+          {control}
+          {keys}
+        </FullscreenBar>
+      ) : null}
       <div hidden={bare} className="flex flex-wrap items-center gap-1 px-2">
         <span className="min-w-12 flex-1 truncate font-medium">
           {session.name} · {session.build}
         </span>
         {control}
+        {keys}
         <Button
           size="icon-xs"
           variant="ghost"
@@ -455,6 +481,8 @@ export function DesktopScreen({
         <div className="flex size-full">
           <canvas
             ref={canvas}
+            width={session.width}
+            height={session.height}
             data-keybinding-capture
             tabIndex={0}
             aria-label={gt`Desktop screen`}
@@ -469,9 +497,15 @@ export function DesktopScreen({
         </div>
         {!state.connected ? (
           <div className="absolute inset-0 grid place-items-center bg-black/70 text-white">
-            <Button variant="outline" size="compact" onClick={() => viewer.current?.reconnect()}>
-              <T>Disconnected · Reconnect</T>
-            </Button>
+            {lost ? (
+              <Button variant="outline" size="compact" onClick={() => viewer.current?.reconnect()}>
+                <T>Disconnected · Reconnect</T>
+              </Button>
+            ) : (
+              <span role="status" className="text-white/70">
+                {l.connecting}
+              </span>
+            )}
           </div>
         ) : null}
         {capture ? (
@@ -482,6 +516,9 @@ export function DesktopScreen({
           />
         ) : null}
       </div>
+      {keyboard && state.control ? (
+        <DesktopKeyboard input={(event) => viewer.current?.input(event)} />
+      ) : null}
       <div
         hidden={bare}
         className="flex flex-wrap items-center gap-x-2 gap-y-1 px-2 pb-2 text-muted-foreground"

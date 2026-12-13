@@ -1,4 +1,58 @@
 import type { DesktopInput } from "@t3tools/contracts";
+import { createGestures, type GestureEvent } from "./gestures.ts";
+
+type Pointer = Extract<DesktopInput, { type: "pointer" }>;
+
+type Wheel = Extract<DesktopInput, { type: "wheel" }>;
+
+/**
+ * Sends the latest pointer move and the summed wheel once per frame. Anything else, a press or
+ * release included, first flushes them so nothing is reordered.
+ */
+function coalesce(send: (event: DesktopInput) => void, frame: (flush: () => void) => void) {
+  let move: Pointer | null = null;
+  let wheel: Wheel | null = null;
+  let buttons = 0;
+  let scheduled = false;
+
+  function flush() {
+    if (move) send(move);
+
+    if (wheel) send(wheel);
+    move = null;
+    wheel = null;
+  }
+
+  return {
+    flush,
+    send(event: DesktopInput) {
+      if (event.type === "pointer" && event.buttons === buttons) move = event;
+      else if (event.type === "wheel")
+        wheel = wheel
+          ? {
+              type: "wheel",
+              deltaX: wheel.deltaX + event.deltaX,
+              deltaY: wheel.deltaY + event.deltaY,
+            }
+          : event;
+      else {
+        flush();
+
+        if (event.type === "pointer") buttons = event.buttons;
+        send(event);
+
+        return;
+      }
+
+      if (scheduled) return;
+      scheduled = true;
+      frame(() => {
+        scheduled = false;
+        flush();
+      });
+    },
+  };
+}
 
 export function bindDesktopInput(
   canvas: HTMLCanvasElement,
@@ -7,34 +61,71 @@ export function bindDesktopInput(
 ) {
   const lifetime = new AbortController();
   const { signal } = lifetime;
-  const touches = new Map<number, PointerEvent>();
+  const view = canvas.ownerDocument.defaultView;
+  const gestures = createGestures();
   const activePointers = new Set<number>();
-  let relative = false;
-  let dragged = false;
-  let pinching = false;
-  let zoom = 1;
-  let baseline = 1;
-  let x = canvas.width / 2;
-  let y = canvas.height / 2;
-  let lastTap = -Infinity;
-  let held = false;
+  let frameId = 0;
+  let wakeId = 0;
 
-  const span = () => {
-    const [a, b] = touches.values();
+  const out = coalesce(send, (flush) => {
+    frameId = view?.requestAnimationFrame(flush) ?? 0;
+  });
 
-    return a && b ? Math.max(1, Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY)) : 1;
-  };
+  // The canvas's box without the zoom transform, read on layout changes rather than per event.
+  // A new desktop size can resize the canvas before the ResizeObserver reports it.
+  let box = { left: 0, top: 0, width: 1, height: 1, desktopWidth: 0, desktopHeight: 0 };
+  // A page scroll moves the canvas; re-measure on the next pointer event, not per scroll event.
+  let stale = false;
 
-  function point(buttons: number) {
-    x = Math.max(0, Math.min(x, canvas.width - 1));
-    y = Math.max(0, Math.min(y, canvas.height - 1));
-    send({ type: "pointer", buttons, x: Math.round(x), y: Math.round(y) });
+  function measure() {
+    const rect = canvas.getBoundingClientRect();
+    const { scale, x, y } = gestures.view;
+    stale = false;
+    box = {
+      left: rect.left - x,
+      top: rect.top - y,
+      width: Math.max(1, rect.width / scale),
+      height: Math.max(1, rect.height / scale),
+      desktopWidth: canvas.width,
+      desktopHeight: canvas.height,
+    };
   }
 
-  function absolute(event: PointerEvent) {
-    const box = canvas.getBoundingClientRect();
-    x = ((event.clientX - box.left) * canvas.width) / box.width;
-    y = ((event.clientY - box.top) * canvas.height) / box.height;
+  measure();
+  const resizes = view && new view.ResizeObserver(measure);
+  resizes?.observe(canvas);
+  view?.addEventListener("resize", measure, { signal });
+  view?.addEventListener(
+    "scroll",
+    () => {
+      stale = true;
+    },
+    { signal, capture: true, passive: true },
+  );
+  canvas.addEventListener("pointerenter", measure, { signal });
+
+  function zoom() {
+    const { scale, x, y } = gestures.view;
+    canvas.style.transformOrigin = "0 0";
+    canvas.style.transform =
+      scale === 1 ? "" : "translate(" + x + "px, " + y + "px) scale(" + scale + ")";
+  }
+
+  function handle(event: GestureEvent) {
+    const before = gestures.view;
+    const events = gestures.handle(event, box);
+
+    if (gestures.view !== before) zoom();
+
+    for (const message of events) out.send(message);
+    view?.clearTimeout(wakeId);
+    const { deadline } = gestures;
+
+    if (deadline === null || !view) return;
+    wakeId = view.setTimeout(
+      () => handle({ type: "wake", time: view.performance.now() }),
+      deadline - view.performance.now(),
+    );
   }
 
   function pointer(event: PointerEvent) {
@@ -44,6 +135,7 @@ export function bindDesktopInput(
     if (!controls()) return;
 
     if (down) {
+      measure();
       activePointers.add(event.pointerId);
       canvas.focus({ preventScroll: true });
       canvas.setPointerCapture(event.pointerId);
@@ -57,65 +149,22 @@ export function bindDesktopInput(
 
     if (up) activePointers.delete(event.pointerId);
 
+    if (stale || box.desktopWidth !== canvas.width || box.desktopHeight !== canvas.height)
+      measure();
+    const at = { x: event.clientX - box.left, y: event.clientY - box.top };
+
     if (event.pointerType !== "touch") {
-      absolute(event);
-      point(event.buttons & 7);
+      handle({ type: "mouse", at, buttons: event.buttons & 7 });
 
       return;
     }
 
-    const previous = touches.get(event.pointerId);
-
-    if (up) touches.delete(event.pointerId);
-    else touches.set(event.pointerId, event);
-
-    if (touches.size > 1) {
-      if (!pinching) {
-        baseline = span() / zoom;
-        pinching = true;
-        point(0);
-      }
-
-      zoom = Math.max(1, Math.min(5, span() / baseline));
-      canvas.style.transformOrigin = "top left";
-      canvas.style.transform = zoom === 1 ? "" : "scale(" + zoom + ")";
-
-      return;
-    }
-
-    if (pinching) {
-      pinching = touches.size > 0;
-
-      return;
-    }
-
-    if (!relative) {
-      absolute(event);
-      point(up ? 0 : 1);
-
-      return;
-    }
-
-    if (down) {
-      dragged = false;
-
-      held = event.timeStamp - lastTap < 300;
-
-      if (held) point(1);
-    } else if (up) {
-      if (!dragged && event.type === "pointerup") {
-        point(1);
-        lastTap = event.timeStamp;
-      }
-
-      point(0);
-    } else if (previous) {
-      const box = canvas.getBoundingClientRect();
-      x += ((event.clientX - previous.clientX) * canvas.width) / box.width;
-      y += ((event.clientY - previous.clientY) * canvas.height) / box.height;
-      dragged = true;
-      point(held ? 1 : 0);
-    }
+    handle({
+      type: down ? "down" : !up ? "move" : event.type === "pointerup" ? "up" : "cancel",
+      id: event.pointerId,
+      at,
+      time: event.timeStamp,
+    });
   }
 
   for (const type of ["pointermove", "pointerdown", "pointerup", "pointercancel"] as const) {
@@ -129,18 +178,17 @@ export function bindDesktopInput(
       if (!controls()) return;
       event.preventDefault();
       const unit = [1, 16, canvas.height][event.deltaMode] ?? 1;
-      send({ type: "wheel", deltaX: event.deltaX * unit, deltaY: event.deltaY * unit });
+      out.send({ type: "wheel", deltaX: event.deltaX * unit, deltaY: event.deltaY * unit });
     },
     { signal, passive: false },
   );
 
   function reset() {
     activePointers.clear();
-    touches.clear();
-    pinching = false;
-    dragged = false;
-    held = false;
-    lastTap = -Infinity;
+    view?.clearTimeout(wakeId);
+
+    for (const message of gestures.reset()) out.send(message);
+    out.flush();
   }
 
   function release() {
@@ -149,11 +197,11 @@ export function bindDesktopInput(
   }
 
   canvas.addEventListener("blur", release, { signal });
-  canvas.ownerDocument.defaultView?.addEventListener("blur", release, { signal });
+  view?.addEventListener("blur", release, { signal });
   canvas.addEventListener(
     "compositionend",
     (event) => {
-      if (event.data) send({ type: "text", text: event.data });
+      if (event.data) out.send({ type: "text", text: event.data });
     },
     { signal },
   );
@@ -171,9 +219,9 @@ export function bindDesktopInput(
       !event.altKey &&
       event.key.charCodeAt(0) > 127
     ) {
-      if (down) send({ type: "text", text: event.key });
+      if (down) out.send({ type: "text", text: event.key });
     } else if (event.code) {
-      send({ type: "key", code: event.code, down });
+      out.send({ type: "key", code: event.code, down });
     }
   }
 
@@ -182,10 +230,15 @@ export function bindDesktopInput(
 
   return {
     reset,
-    dispose: () => lifetime.abort(),
+    dispose() {
+      lifetime.abort();
+      resizes?.disconnect();
+      view?.cancelAnimationFrame(frameId);
+      view?.clearTimeout(wakeId);
+    },
     trackpad(enabled: boolean) {
       release();
-      relative = enabled;
+      gestures.trackpad(enabled);
     },
   };
 }
