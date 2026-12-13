@@ -14,12 +14,18 @@ export type Encoder = {
   close: () => void;
 };
 
-export type EncoderFactory = (
-  bitrate: number,
-  frame: (data: Buffer, tag?: FrameTag) => void,
-  failed: () => void,
-  prewarm?: boolean,
-) => Encoder;
+// At very low rates, encoding fewer pixels preserves motion without
+// resizing the host desktop or changing its input coordinates.
+export const reduceBelowKbps = 600;
+
+export type EncoderFactory = (options: {
+  readonly bitrate: number;
+  // Declared input frame rate, integer 1..60. Rate control spends bitrate / fps per frame.
+  readonly fps: number;
+  readonly prewarm?: boolean;
+  readonly frame: (data: Buffer, tag?: FrameTag) => void;
+  readonly failed: () => void;
+}) => Encoder;
 
 type Backend = {
   codec: string;
@@ -126,7 +132,7 @@ function candidates(av1: boolean): Backend[] {
   }
 }
 
-function encoderArgs(backend: Backend, bitrate: number, prewarm: boolean) {
+export function encoderArgs(backend: Backend, bitrate: number, fps: number, prewarm: boolean) {
   const { renderNode, hardwareDecode } = backend;
   const av1 = backend.codec.startsWith("av1_");
 
@@ -138,16 +144,11 @@ function encoderArgs(backend: Backend, bitrate: number, prewarm: boolean) {
     ? ["-hwaccel", "vaapi", "-hwaccel_device", "va", "-hwaccel_output_format", "vaapi"]
     : [];
 
-  const quality =
-    backend.codec === "av1_nvenc"
-      ? ["-cq", String(Math.round(48 + 5 * Math.log2(1500 / bitrate)))]
-      : [];
+  // No -cq for av1_nvenc: a quality target overrides -b:v (spending 34-60% below it at a
+  // real 15 fps, 43% above it at 60 fps), so the controller's bitrate stops binding.
+  const quality = backend.codec === "h264_vaapi" ? ["-quality", "1"] : [];
 
-  if (backend.codec === "h264_vaapi") quality.push("-quality", "1");
-
-  // At very low rates, encoding fewer pixels preserves motion without
-  // resizing the host desktop or changing its input coordinates.
-  const reduce = bitrate < 600;
+  const reduce = bitrate < reduceBelowKbps;
   const dimensions = reduce ? "ceil(iw/4)*2:ceil(ih/4)*2" : "ceil(iw/2)*2:ceil(ih/2)*2";
 
   const pad = reduce
@@ -173,7 +174,7 @@ function encoderArgs(backend: Backend, bitrate: number, prewarm: boolean) {
     "-max_pixels",
     "16777216",
     "-r",
-    "60",
+    String(fps),
     "-i",
     "pipe:0",
   ];
@@ -233,7 +234,7 @@ const maxEncoders = 8;
 let activeEncoders = 0;
 
 export function encoderFactories(av1 = false): EncoderFactory[] {
-  return candidates(av1).map((backend) => (bitrate, frame, failed, prewarm = false) => {
+  return candidates(av1).map((backend) => ({ bitrate, fps, frame, failed, prewarm = false }) => {
     if (activeEncoders >= maxEncoders) {
       let cancelled = false;
       queueMicrotask(() => {
@@ -255,7 +256,7 @@ export function encoderFactories(av1 = false): EncoderFactory[] {
 
     const child = NodeChildProcess.spawn(
       "ffmpeg",
-      encoderArgs(backend, Math.min(bitrate, maxBitrate), prewarm),
+      encoderArgs(backend, Math.min(bitrate, maxBitrate), fps, prewarm),
       {
         windowsHide: true,
         stdio: "pipe",

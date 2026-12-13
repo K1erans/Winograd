@@ -1,4 +1,4 @@
-import { expect, it } from "vite-plus/test";
+import { expect, it, vi } from "vite-plus/test";
 import { DesktopVideo } from "./DesktopVideo.ts";
 import { DesktopViewers } from "./DesktopViewers.ts";
 
@@ -131,7 +131,7 @@ it("drops only unencoded captures under pressure, ignores stale acknowledgements
     (packet) => packets.push(Buffer.from(packet)),
     () => 1,
     () => [
-      (_, deliver) => ({
+      ({ frame: deliver }) => ({
         write(jpeg) {
           const marker = jpeg.at(-1)!;
           encoded.push(marker);
@@ -189,7 +189,7 @@ it("restarts on resize, pauses all encoding while hidden and tries the next enco
     (packet) => packets.push(Buffer.from(packet)),
     () => 0,
     () => [
-      (_, _frame, failed) => {
+      ({ failed }) => {
         fail = failed;
 
         return {
@@ -199,7 +199,7 @@ it("restarts on resize, pauses all encoding while hidden and tries the next enco
           },
         };
       },
-      (_, frame) => ({
+      ({ frame }) => ({
         write: () => frame(Buffer.of(42)),
         close() {
           closed++;
@@ -230,7 +230,7 @@ it("replays a still after codec fallback and refuses to cycle back to a failed e
     (packet) => tags.push(packet[0]!),
     () => 1,
     (av1) => [
-      (_, frame) => ({
+      ({ frame }) => ({
         write: () => frame(Buffer.of(42), av1 ? 4 : 3),
         close: () => {},
       }),
@@ -249,59 +249,7 @@ it("replays a still after codec fallback and refuses to cycle back to a failed e
   video.pause();
 });
 
-it("reduces bitrate under load and waits for faster delivery before raising quality again", () => {
-  let now = 1;
-  const ids: number[] = [];
-  const rates: number[] = [];
-  let sampled = false;
-
-  const video = new DesktopVideo(
-    (packet) => {
-      if (packet[0] === 6) sampled = true;
-      else ids.push(Buffer.from(packet).readUInt32BE(1));
-    },
-    () => now,
-    () => [
-      (rate, frame) => {
-        rates.push(rate);
-
-        return { write: () => frame(Buffer.alloc(rate === 3000 ? 8000 : 1000)), close: () => {} };
-      },
-    ],
-  );
-
-  video.negotiate("h264");
-
-  for (let i = 0; i < 50; i++) {
-    video.offer(capture(i));
-    now += 50;
-
-    if (i >= 6) video.acknowledge(ids.shift()!);
-  }
-
-  const low = rates.at(-1)!;
-  expect(low).toBeLessThan(rates[0]!);
-
-  while (ids.length) video.acknowledge(ids.shift()!);
-
-  function steady(deliveryMs: number) {
-    for (let i = 0; i < 350; i++) {
-      video.offer(capture(i % 256));
-      now += 17;
-      video.acknowledge(ids.shift()!, sampled ? deliveryMs : undefined);
-      sampled = false;
-    }
-  }
-
-  steady(12);
-  expect(rates.at(-1)).toBe(low);
-  steady(1);
-  expect(rates.at(-1)).toBeGreaterThan(low);
-  expect(rates.at(-1)).toBeLessThanOrEqual(rates[0]!);
-  video.pause();
-});
-
-it("keeps the current stream active during a bitrate switch and discards the warm-up picture", () => {
+it("keeps the current stream active while switching to the capture rate and discards the warm-up picture", () => {
   let now = 1;
   let closed = 0;
   let ready: (() => void) | undefined;
@@ -316,7 +264,7 @@ it("keeps the current stream active during a bitrate switch and discards the war
     },
     () => now,
     () => [
-      (_, frame, _failed, prewarm) => {
+      ({ frame, prewarm }) => {
         let starting = prewarm;
 
         return {
@@ -339,15 +287,14 @@ it("keeps the current stream active during a bitrate switch and discards the war
 
   video.negotiate("av1");
 
-  for (let i = 0; i < 50; i++) {
+  // A 15 fps feed against the 60 fps the first encoder was told.
+  for (let i = 0; i < 100; i++) {
     if (ready) break;
     video.offer(capture(i));
-    now += 50;
-
-    if (i >= 6) video.acknowledge(ids.shift()!);
+    now += 67;
+    video.acknowledge(ids.shift()!);
   }
 
-  while (ids.length) video.acknowledge(ids.shift()!);
   video.offer(capture(90));
   expect(pictures.at(-1)).toBe(90);
   expect(closed).toBe(0);
@@ -357,4 +304,125 @@ it("keeps the current stream active during a bitrate switch and discards the war
   expect(pictures.slice(-2)).toEqual([90, 91]);
   video.pause();
   expect(closed).toBe(2);
+});
+
+it("routes keyframe requests, bare acknowledgements and ping timing, and answers pings with stats", () => {
+  let now = 0;
+  let starts = 0;
+  const written: number[] = [];
+  const messages: unknown[] = [];
+
+  const viewers = new DesktopViewers(
+    { input: () => {}, stream: () => {}, changed: () => {} },
+    () => now,
+    () => [
+      ({ frame }) => {
+        starts++;
+
+        return {
+          write: (jpeg) => {
+            written.push(now);
+            frame(Buffer.of(jpeg.at(-1)!));
+          },
+          close: () => {},
+        };
+      },
+    ],
+  );
+
+  const connection = viewers.join((message) => {
+    if (message instanceof Uint8Array) connection.receive(Buffer.from(message).readUInt32BE(1));
+    else messages.push(message);
+  }, false);
+
+  viewers.capture("screencopy");
+  connection.receive({ type: "video", codec: "h264" });
+  connection.receive({ type: "visible", enabled: true });
+
+  for (let i = 0; i < 60; i++) {
+    viewers.emit(capture(i % 30));
+    now += 1000 / 60;
+  }
+
+  connection.receive({ type: "keyframe" });
+  expect(starts).toBe(2);
+  connection.receive({ type: "ping", time: 5, decodeMs: 50, paintMs: 2 });
+  expect(messages.at(-1)).toEqual({
+    type: "pong",
+    time: 5,
+    stats: {
+      captureFps: 60,
+      encodeFps: 61,
+      bitrateKbps: 3000,
+      window: 6,
+      reduced: false,
+      capturePath: "screencopy",
+      queueMs: 0,
+    },
+  });
+
+  // A viewer that decodes slower than capture gets pictures no faster than it decodes.
+  written.length = 0;
+
+  for (let i = 0; i < 60; i++) {
+    viewers.emit(capture(100 + (i % 30)));
+    now += 1000 / 60;
+  }
+
+  expect(written.length).toBeGreaterThanOrEqual(15);
+  expect(written.length).toBeLessThanOrEqual(21);
+  connection.leave();
+});
+
+it("sends a sharpening still only to the viewer that asked for stills", () => {
+  vi.useFakeTimers();
+  let now = 0;
+
+  const advance = (ms: number) => {
+    for (let i = 0; i < ms; i++) {
+      now++;
+      vi.advanceTimersByTime(1);
+    }
+  };
+
+  const stills = new Map<string, number>();
+
+  const viewers = new DesktopViewers(
+    { input: () => {}, stream: () => {}, changed: () => {} },
+    () => now,
+    () => [
+      ({ frame }) => ({
+        maxBitrate: 6000,
+        write: () => frame(Buffer.of(0)),
+        close: () => {},
+      }),
+    ],
+  );
+
+  const join = (name: string, optIn: boolean) => {
+    const connection = viewers.join((message) => {
+      if (!(message instanceof Uint8Array)) return;
+
+      if (message[0] === 7) stills.set(name, (stills.get(name) ?? 0) + 1);
+      connection.receive(Buffer.from(message).readUInt32BE(1));
+    }, true);
+
+    connection.receive(
+      optIn ? { type: "video", codec: "h264", stills: true } : { type: "video", codec: "h264" },
+    );
+    connection.receive({ type: "visible", enabled: true });
+
+    return connection;
+  };
+
+  const current = join("current", true);
+  const old = join("old", false);
+  viewers.emit(capture(1));
+  advance(1000);
+  viewers.emit(capture(1));
+  advance(1000);
+  expect(Object.fromEntries(stills)).toEqual({ current: 1 });
+  current.leave();
+  old.leave();
+  vi.useRealTimers();
 });

@@ -2,7 +2,8 @@
 // Viewer IDs are assigned synchronously by the media socket callback.
 import * as NodeCrypto from "node:crypto";
 import type { GuestOutput } from "./runtime/protocol.ts";
-import { DesktopMedia } from "@t3tools/contracts/desktop-media";
+import { DesktopMedia, type DesktopPong } from "@t3tools/contracts/desktop-media";
+import { encoderFactories, type EncoderFactory } from "./DesktopEncoder.ts";
 import { DesktopVideo } from "./DesktopVideo.ts";
 import { DesktopInput } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
@@ -18,7 +19,7 @@ type Message =
   | Uint8Array
   | Transfer
   | { type: "control"; owner: string | null; viewer: string; generation: number }
-  | { type: "pong"; time: number }
+  | DesktopPong
   | { type: "gone" };
 
 type Viewer = {
@@ -28,6 +29,9 @@ type Viewer = {
   recording: boolean;
   audio: boolean;
   video: DesktopVideo;
+  // Captures counted and the time at this viewer's previous ping.
+  pingAt: number;
+  pingCaptured: number;
 };
 
 const decodeInput = Schema.decodeUnknownOption(DesktopInput);
@@ -41,6 +45,8 @@ export class DesktopViewers {
   private latest: Uint8Array | undefined;
   private transfer: { type: "clipboard" | "file"; id: number; started: number } | null = null;
   private transferId = 0;
+  private captured = 0;
+  private capturePath: string | null = null;
 
   private readonly guest: {
     input: (event: DesktopInput & { transfer?: number }) => void;
@@ -48,9 +54,20 @@ export class DesktopViewers {
     changed: (viewers: number, recording: boolean) => void;
   };
   private readonly now: () => number;
-  constructor(guest: DesktopViewers["guest"], now: () => number = Date.now) {
+  private readonly factories: (av1: boolean) => EncoderFactory[];
+  constructor(
+    guest: DesktopViewers["guest"],
+    now: () => number = Date.now,
+    factories: (av1: boolean) => EncoderFactory[] = encoderFactories,
+  ) {
     this.now = now;
     this.guest = guest;
+    this.factories = factories;
+  }
+
+  // The helper's capture method, shown in the viewer's diagnostics.
+  capture(path: string) {
+    this.capturePath = path;
   }
 
   private control(viewer: Viewer) {
@@ -104,7 +121,9 @@ export class DesktopViewers {
       visible: false,
       recording: false,
       audio: false,
-      video: new DesktopVideo(send, this.now),
+      video: new DesktopVideo(send, this.now, this.factories),
+      pingAt: this.now(),
+      pingCaptured: this.captured,
     };
 
     this.viewers.add(viewer);
@@ -148,7 +167,7 @@ export class DesktopViewers {
     switch (message.type) {
       case "video":
         if (message.codec === "av1" || message.codec === "h264" || message.codec === "jpeg")
-          viewer.video.negotiate(message.codec);
+          viewer.video.negotiate(message.codec, { stills: message.stills === true });
 
         return;
       case "ack":
@@ -159,10 +178,30 @@ export class DesktopViewers {
           );
 
         return;
-      case "ping":
-        if (Predicate.isNumber(message.time)) viewer.send({ type: "pong", time: message.time });
+      case "keyframe":
+        viewer.video.keyframe();
 
         return;
+      case "ping": {
+        if (!Predicate.isNumber(message.time)) return;
+        viewer.video.timing(
+          Predicate.isNumber(message.decodeMs) ? message.decodeMs : undefined,
+          Predicate.isNumber(message.paintMs) ? message.paintMs : undefined,
+        );
+        const now = this.now();
+        const seconds = Math.max(1, now - viewer.pingAt) / 1000;
+        const captureFps = Math.round(((this.captured - viewer.pingCaptured) * 10) / seconds) / 10;
+        viewer.pingAt = now;
+        viewer.pingCaptured = this.captured;
+        viewer.send({
+          type: "pong",
+          time: message.time,
+          stats: { ...viewer.video.stats(), captureFps, capturePath: this.capturePath },
+        });
+
+        return;
+      }
+
       case "take":
         if (viewer.visible) this.take(viewer);
 
@@ -218,6 +257,8 @@ export class DesktopViewers {
   emit(message: GuestOutput) {
     if (message instanceof Uint8Array) {
       if (message[0] === DesktopMedia.jpeg) {
+        this.captured++;
+
         if (!this.viewers.size || (this.latest && Buffer.compare(this.latest, message) === 0))
           return;
 
