@@ -121,6 +121,25 @@ export function deviceDesktopLabels(m: M) {
         ),
       ),
     },
+    requestAccess: m(msg("Request remote approval")),
+    pendingAccess: m(
+      msg("Enter this code on your approver device within five minutes. Never send it in chat."),
+    ),
+    reviewAccess: m(msg("Desktop access requests")),
+    approvalWarning: m(
+      msg("Enter the requesting device’s code to allow ongoing screen, keyboard and mouse access."),
+    ),
+    approveAccess: m(msg("Approve access")),
+    denyAccess: m(msg("Deny")),
+    trustedClients: m(msg("Trusted desktop clients")),
+    currentClient: m(msg("This device")),
+    revokeClient: m(msg("Revoke access")),
+    revokeWarning: m(
+      msg(
+        "Revoking desktop access ends all active desktop streams. Reconnecting this device requires approval on the host.",
+      ),
+    ),
+    cancelRevoke: m(msg("Cancel")),
     permissions: m(msg("Open permissions on host")),
     code: m(msg("Client code")),
     textLimit: m(msg("Enter up to 256 characters at a time.")),

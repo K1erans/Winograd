@@ -488,6 +488,10 @@ export class DesktopManager {
 
       switch (action.kind) {
         case "deviceStatus":
+        case "deviceRequest":
+        case "deviceApprove":
+        case "deviceDeny":
+        case "deviceRevoke":
         case "deviceAccess":
         case "deviceConnect":
           throw unavailable();

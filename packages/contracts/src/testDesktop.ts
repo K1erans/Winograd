@@ -81,7 +81,20 @@ export const DesktopLaunch = Schema.Union([
 
 export type DesktopLaunch = typeof DesktopLaunch.Type;
 
+const GrantId = Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/));
+
 export const DeviceDesktopStatus = Schema.Struct({
+  remote: Schema.optionalKey(Schema.Literals(["available", "pending"])),
+  requests: Schema.optionalKey(Schema.Array(Schema.Struct({ id: Id, name: Name }))),
+  clients: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        id: GrantId,
+        name: Schema.String,
+        current: Schema.Boolean,
+      }),
+    ),
+  ),
   revokeOnly: Schema.optionalKey(Schema.Boolean),
   status: Schema.Literals(["disabled", "approval", "ready", "unavailable", "denied", "busy"]),
   code: Schema.String,
@@ -94,6 +107,14 @@ export type DeviceDesktopStatus = typeof DeviceDesktopStatus.Type;
 export const DesktopAction = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("deviceStatus") }),
   Schema.Struct({ kind: Schema.Literal("deviceAccess") }),
+  Schema.Struct({ kind: Schema.Literal("deviceRequest") }),
+  Schema.Struct({ kind: Schema.Literal("deviceDeny"), id: Id }),
+  Schema.Struct({
+    kind: Schema.Literal("deviceApprove"),
+    id: Id,
+    code: Schema.String.check(Schema.isMaxLength(16)),
+  }),
+  Schema.Struct({ kind: Schema.Literal("deviceRevoke"), id: GrantId }),
   Schema.Struct({ kind: Schema.Literal("deviceConnect"), display: Name }),
   Schema.Struct({ kind: Schema.Literals(["setup", "cancelSetup", "removeSetup"]) }),
   Schema.Struct({ kind: Schema.Literal("plan"), launch: DesktopLaunch }),

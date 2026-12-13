@@ -43,6 +43,7 @@ import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import { liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
 import * as PeerForwarding from "./PeerForwarding.ts";
 import * as PeerLinks from "./PeerLinks.ts";
+import { TestDesktop } from "../testDesktop/TestDesktop.ts";
 import * as PeerLinkRequests from "./PeerLinkRequests.ts";
 import * as ThreadImportService from "../orchestration-v2/ThreadImportService.ts";
 import { descriptorOf, layerLinkingEnvironment, linkTo, servePeer } from "./PeerLinks.testkit.ts";
@@ -281,8 +282,9 @@ const serveBox = (seen: Ref.Ref<Seen>, linkSession: Ref.Ref<string>) =>
       Layer.provide(Layer.mock(PeerForwarding.PeerForwarding)({})),
       Layer.provide(Layer.mock(RemoteDelegation.RemoteDelegation)({})),
       Layer.provide(
-        Layer.merge(
+        Layer.mergeAll(
           Layer.mock(PeerLinkRequests.PeerLinkRequests)({}),
+          Layer.mock(TestDesktop)({}),
           Layer.merge(
             Layer.mock(ThreadImportService.ThreadImportService)({}),
             HandoffTestkit.layerUnused,
@@ -374,6 +376,7 @@ const makeLaptop = Effect.gen(function* () {
           followUp: (_scope, _environmentId, _request, sent) => Effect.succeed(sent),
         }),
         Layer.mock(PeerLinkRequests.PeerLinkRequests)({}),
+        Layer.mock(TestDesktop)({}),
         Layer.merge(
           Layer.mock(ThreadImportService.ThreadImportService)({}),
           HandoffTestkit.layerUnused,

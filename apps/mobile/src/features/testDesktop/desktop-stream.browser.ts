@@ -235,7 +235,10 @@ function desktop(initial: DesktopUpdate) {
         label,
         () => {
           dialog.close();
-          send(action);
+          send(
+            action,
+            action.kind === "deviceRevoke" ? (result) => showDevice(result.device) : undefined,
+          );
         },
         "danger",
       ),
@@ -530,9 +533,18 @@ function desktop(initial: DesktopUpdate) {
     if (message) screen.append(el("p", message));
 
     if (status) {
-      screen.append(el("p", l.status[status.status]));
+      if (status.remote !== "pending") screen.append(el("p", l.status[status.status]));
 
       if (status.detail) screen.append(el("p", status.detail));
+
+      if (status.remote === "pending") screen.append(el("p", l.pendingAccess));
+
+      if (status.remote === "available")
+        screen.append(
+          button(l.requestAccess, () =>
+            send({ kind: "deviceRequest" }, (result) => showDevice(result.device)),
+          ),
+        );
 
       if (status.code) screen.append(el("p", l.code + " · " + status.code));
 
@@ -555,7 +567,8 @@ function desktop(initial: DesktopUpdate) {
         );
 
       if (
-        ["disabled", "approval", "ready"].includes(status.status) ||
+        (status.remote !== "pending" &&
+          ["disabled", "approval", "ready"].includes(status.status)) ||
         (status.status === "unavailable" && (status.display || status.revokeOnly))
       )
         screen.append(
@@ -567,6 +580,61 @@ function desktop(initial: DesktopUpdate) {
             status.status === "ready" ? "" : "primary",
           ),
         );
+
+      if (status.requests) {
+        screen.append(el("h3", l.reviewAccess + " (" + status.requests.length + ")"));
+
+        for (const item of status.requests) {
+          const code = field(l.code);
+          code.maxLength = 16;
+
+          const approve = button(
+            l.approveAccess,
+            () => {
+              send({ kind: "deviceApprove", id: item.id, code: code.value }, (result) =>
+                showDevice(result.device),
+              );
+              code.value = "";
+            },
+            "primary",
+          );
+
+          approve.disabled = true;
+          code.oninput = () => {
+            approve.disabled = !code.value.trim();
+          };
+
+          screen.append(
+            el("strong", item.name),
+            el("p", l.approvalWarning),
+            code,
+            approve,
+            button(l.denyAccess, () =>
+              send({ kind: "deviceDeny", id: item.id }, (result) => showDevice(result.device)),
+            ),
+          );
+        }
+      }
+
+      if (status.clients?.length) {
+        screen.append(el("h3", l.trustedClients));
+
+        for (const client of status.clients) {
+          const name = client.name + (client.current ? " · " + l.currentClient : "");
+          screen.append(
+            el("p", name),
+            button(
+              l.revokeClient,
+              () =>
+                confirmAction(l.revokeClient, name + " · " + l.revokeWarning, {
+                  kind: "deviceRevoke",
+                  id: client.id,
+                }),
+              "danger",
+            ),
+          );
+        }
+      }
     }
 
     screen.append(button(l.check, checkDevice));

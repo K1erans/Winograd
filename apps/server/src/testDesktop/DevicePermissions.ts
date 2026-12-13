@@ -1,11 +1,13 @@
 // @effect-diagnostics nodeBuiltinImport:off
-// Only the local host session can answer the native prompt. No grant response is accepted over RPC.
+// Only the native host prompt can designate a remote approver.
 import * as NodeChildProcess from "node:child_process";
 import * as Schema from "effect/Schema";
 import { helperOptions, python, linux } from "./DeviceDisplay.ts";
 import { dialog as nativeDialog } from "./native/permissions.ts";
 
 export const DeviceGrant = Schema.Struct({
+  connect: Schema.optionalKey(Schema.Boolean),
+  approver: Schema.optionalKey(Schema.Boolean),
   key: Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/)),
   name: Schema.String.check(Schema.isMaxLength(64)),
 });
@@ -17,6 +19,7 @@ const Decision = Schema.Union([
     action: Schema.Literal("trust"),
     name: Schema.String.check(Schema.isMaxLength(64)),
   }),
+  Schema.Struct({ action: Schema.Literal("toggleApprover"), index: Schema.Int }),
   Schema.Struct({ action: Schema.Literal("revoke"), index: Schema.Int }),
   Schema.Struct({ action: Schema.Literal("disable") }),
 ]);
@@ -64,7 +67,12 @@ export function askHost(options: {
       .end(
         JSON.stringify({
           code: options.code,
-          grants: options.grants.map((g) => ({ name: g.name, code: pairingCode(g.key) })),
+          grants: options.grants.map((g) => ({
+            name: g.name,
+            connect: !!g.connect,
+            approver: !!g.approver,
+            code: pairingCode(g.key),
+          })),
         }),
       );
   });
@@ -115,12 +123,14 @@ if code:
 else:
     label("Device Desktop access")
 if grants:
-    label("Trusted clients")
+    label("Trusted clients · Approvers can grant desktop control to other T3 Connect devices.")
     items=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=6)
     for i,g in enumerate(grants):
         row=Gtk.Box(spacing=8)
         row.append(Gtk.Label(label=g["name"]+" · "+g["code"],xalign=0,hexpand=True,
                              ellipsize=3,max_width_chars=40))
+        if g["connect"]:
+            row.append(button("Remove approver" if g["approver"] else "Make approver",lambda i=i: finish(action="toggleApprover",index=i)))
         row.append(button("Revoke",lambda i=i: finish(action="revoke",index=i)))
         items.append(row)
     scroller=Gtk.ScrolledWindow(min_content_height=min(185,len(grants)*48))

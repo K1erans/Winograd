@@ -6,7 +6,7 @@ import * as NodePath from "node:path";
 import { AuthSessionId, AuthStandardClientScopes, type DesktopInput } from "@t3tools/contracts";
 import { expect, it } from "vite-plus/test";
 import type { AuthenticatedSession } from "../auth/EnvironmentAuth.ts";
-import { DeviceDesktop } from "./DeviceDesktop.ts";
+import { DeviceDesktop, connectKey } from "./DeviceDesktop.ts";
 
 const session: AuthenticatedSession = {
   sessionId: AuthSessionId.make("test-client"),
@@ -194,6 +194,160 @@ it("ends every viewer before local management, then revokes only the selected gr
     available = true;
     await expect(host.attach(pending, other, () => {})).rejects.toThrow();
     expect((await host.command(other, connect)).device?.status).toBe("disabled");
+  } finally {
+    await host.close();
+    await NodeFSP.rm(root, { recursive: true, force: true });
+  }
+});
+
+it("keeps Connect grants across sessions but isolates tickets and revokes active access", async () => {
+  const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "device-connect-"));
+
+  const client: AuthenticatedSession = {
+    ...session,
+    subject: "cloud-connect",
+    method: "dpop-access-token",
+    proofKeyThumbprint: "first",
+  };
+
+  const renewed = { ...client, sessionId: other.sessionId };
+
+  const second = {
+    ...renewed,
+    proofKeyThumbprint: "second",
+    sessionId: AuthSessionId.make("second"),
+  };
+
+  let now = 0;
+  let stops = 0;
+
+  const host = new DeviceDesktop(root, {
+    now: () => now,
+    inspect: async () => ({ display: "test", detail: "" }),
+    approve: async () => ({ action: "trust", name: now ? "Phone" : "Laptop" }),
+    share: async () => ({
+      input: () => {},
+      visible: () => {},
+      stop: async () => {
+        stops++;
+      },
+    }),
+  });
+
+  const status = { kind: "deviceStatus" } as const;
+  const connect = { kind: "deviceConnect", display: "test" } as const;
+
+  try {
+    await host.command(client, { kind: "deviceAccess" }, 1);
+    await host.settled();
+    const ticket = (await host.command(client, connect, 1)).id!;
+    await expect(host.attach(ticket, renewed, () => {})).rejects.toThrow();
+    const trusted = (await host.command(renewed, status, 1)).device!;
+    expect(trusted.status).toBe("ready");
+    expect(trusted.clients).toMatchObject([{ name: "Laptop", current: true }]);
+    expect((await host.command(renewed, status, 2)).device?.status).toBe("approval");
+    expect((await host.command(renewed, status)).device?.status).toBe("approval");
+    expect((await host.command(second, status, 1)).device?.clients).toBeUndefined();
+    const revoke = { kind: "deviceRevoke", id: trusted.clients![0]!.id } as const;
+    expect((await host.command(second, revoke, 1)).device?.status).toBe("denied");
+    now += 6000;
+    await host.command(second, { kind: "deviceAccess" }, 1);
+    await host.settled();
+    const fresh = (await host.command(renewed, connect, 1)).id!;
+    await host.attach(fresh, renewed, () => {});
+    const pending = (await host.command(client, connect, 1)).id!;
+    const after = (await host.command(second, revoke, 1)).device!;
+    expect(stops).toBe(1);
+    expect(after.clients).toMatchObject([{ name: "Phone", current: true }]);
+    await expect(host.attach(pending, client, () => {})).rejects.toThrow();
+    expect((await host.command(renewed, connect, 1)).device?.status).toBe("approval");
+    expect(
+      (await host.command(second, { kind: "deviceRevoke", id: after.clients![0]!.id }, 1)).device
+        ?.status,
+    ).toBe("disabled");
+  } finally {
+    await host.close();
+    await NodeFSP.rm(root, { recursive: true, force: true });
+  }
+});
+
+it("requires a host-designated Connect approver and a fresh, single-use device challenge", async () => {
+  const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "desktop-requests-"));
+
+  const admin: AuthenticatedSession = {
+    ...session,
+    subject: "cloud-connect",
+    method: "dpop-access-token",
+    proofKeyThumbprint: "admin",
+  };
+
+  const phone = { ...admin, sessionId: other.sessionId, proofKeyThumbprint: "phone" };
+  const adminKey = connectKey("admin", 1);
+  const phoneKey = connectKey("phone", 1);
+
+  const active = new Map([
+    [adminKey, "Laptop"],
+    [phoneKey, "Phone"],
+  ]);
+
+  let now = 0;
+
+  const host = new DeviceDesktop(root, {
+    now: () => now,
+    inspect: async () => ({ display: "test", detail: "" }),
+    share: async () => {
+      throw new Error("never start sharing");
+    },
+    approve: async () =>
+      now === 0 ? { action: "trust", name: "Laptop" } : { action: "toggleApprover", index: 0 },
+  });
+
+  const command = async (
+    client: AuthenticatedSession,
+    action: Parameters<DeviceDesktop["command"]>[1],
+  ) => (await host.command(client, action, 1, active)).device!;
+
+  const status = { kind: "deviceStatus" } as const;
+  const request = { kind: "deviceRequest" } as const;
+  const access = { kind: "deviceAccess" } as const;
+  const queued = async () => (await command(admin, status)).requests![0]!;
+
+  try {
+    await command(admin, access);
+    await host.settled();
+    expect((await command(phone, request)).status).toBe("denied");
+    now += 6000;
+    await command(admin, access);
+    await host.settled();
+    expect(await host.request(phoneKey, "Phone", new Set(active.keys()))).toBe("pending");
+    const pending = await command(phone, status);
+    expect(pending.remote).toBe("pending");
+    expect(pending.requests).toBeUndefined();
+    const first = await queued();
+    expect(first).toEqual({ id: expect.any(String), name: "Phone" });
+    const approve = { kind: "deviceApprove", id: first.id, code: pending.code } as const;
+    expect((await command(phone, approve)).status).toBe("denied");
+    expect((await command({ ...admin, subject: "mcp-client" }, approve)).status).toBe("denied");
+    expect((await command(admin, { ...approve, code: "invalid" })).status).toBe("denied");
+    expect((await command(admin, approve)).status).toBe("denied");
+    await command(phone, request);
+    const expired = await queued();
+    now += 300000;
+    expect((await command(admin, { ...approve, id: expired.id })).status).toBe("denied");
+    await command(phone, request);
+    await command(admin, { kind: "deviceDeny", id: (await queued()).id });
+    expect((await command(phone, status)).remote).toBe("available");
+    const current = await command(phone, request);
+    const confirm = { ...approve, id: (await queued()).id, code: current.code };
+    active.delete(phoneKey);
+    expect((await command(admin, confirm)).status).toBe("denied");
+    active.set(phoneKey, "Phone");
+    const result = await command(admin, confirm);
+    expect(result.clients).toHaveLength(2);
+    expect((await command(admin, confirm)).status).toBe("denied");
+    const trusted = await command(phone, status);
+    expect(trusted.status).toBe("ready");
+    expect(trusted.requests).toBeUndefined();
   } finally {
     await host.close();
     await NodeFSP.rm(root, { recursive: true, force: true });

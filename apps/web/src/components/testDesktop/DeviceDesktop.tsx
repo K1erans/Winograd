@@ -13,6 +13,7 @@ import type {
 import { useGT, useMessages } from "gt-react";
 import { Maximize } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { Input } from "~/components/ui/input";
 import { Button } from "~/components/ui/button";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { DesktopSetupButton } from "./DesktopSetupButton";
@@ -21,7 +22,16 @@ import { desktopUrl } from "~/state/testDesktop";
 
 type DeviceAction = Extract<
   DesktopAction,
-  { kind: "deviceStatus" | "deviceAccess" | "deviceConnect" }
+  {
+    kind:
+      | "deviceStatus"
+      | "deviceAccess"
+      | "deviceRequest"
+      | "deviceApprove"
+      | "deviceDeny"
+      | "deviceRevoke"
+      | "deviceConnect";
+  }
 >;
 
 export function DeviceDesktop({
@@ -41,11 +51,13 @@ export function DeviceDesktop({
   const [status, setStatus] = useState<DeviceDesktopStatus>();
   const [stream, setStream] = useState<{ id: string; display: string }>();
   const [ended, setEnded] = useState(false);
+  const [revoking, setRevoking] = useState<string>();
   const visibility = useRef(0);
 
   const request = useStableCallback(async (action: DeviceAction) => {
     const epoch = visibility.current;
     setEnded(false);
+    setRevoking(undefined);
     const result = await run(action);
 
     if (action.kind === "deviceConnect" && visibility.current !== epoch) return;
@@ -99,10 +111,11 @@ export function DeviceDesktop({
       </div>
       <div role="status" className="space-y-2">
         {ended ? <p>{l.ended}</p> : null}
-        {status ? <p>{l.status[status.status]}</p> : null}
+        {status && status.remote !== "pending" ? <p>{l.status[status.status]}</p> : null}
         {status?.detail ? (
           <p className="text-muted-foreground wrap-anywhere">{status.detail}</p>
         ) : null}
+        {status?.remote === "pending" ? <p>{l.pendingAccess}</p> : null}
         {status?.code && status.status !== "unavailable" && status.status !== "denied" ? (
           <p>
             {l.code} <strong className="ml-1 font-mono select-text">{status.code}</strong>
@@ -118,6 +131,15 @@ export function DeviceDesktop({
         {status?.status === "unavailable" ? (
           <DesktopSetupButton environmentId={environmentId} device />
         ) : null}
+        {status?.remote === "available" ? (
+          <Button
+            size="compact"
+            disabled={pending}
+            onClick={() => void request({ kind: "deviceRequest" })}
+          >
+            {l.requestAccess}
+          </Button>
+        ) : null}
         {status?.status === "ready" && status.display ? (
           <Button
             size="compact"
@@ -128,6 +150,7 @@ export function DeviceDesktop({
           </Button>
         ) : null}
         {status &&
+        status.remote !== "pending" &&
         (["disabled", "approval", "ready"].includes(status.status) ||
           (status.status === "unavailable" && (status.display || status.revokeOnly))) ? (
           <Button
@@ -148,6 +171,98 @@ export function DeviceDesktop({
           {l.check}
         </Button>
       </div>
+      {status?.requests ? (
+        <section className="space-y-2 border-t pt-3">
+          <h3 className="font-medium">
+            {l.reviewAccess} ({status.requests.length})
+          </h3>
+          {status.requests.map((item) => (
+            <form
+              key={item.id}
+              className="space-y-2"
+              onSubmit={(event) => {
+                event.preventDefault();
+                const code = String(new FormData(event.currentTarget).get("code") ?? "");
+                event.currentTarget.reset();
+                void request({ kind: "deviceApprove", id: item.id, code });
+              }}
+            >
+              <strong className="wrap-anywhere">{item.name}</strong>
+              <p>{l.approvalWarning}</p>
+              <Input
+                name="code"
+                required
+                autoComplete="off"
+                maxLength={16}
+                aria-label={l.code}
+                placeholder={l.code}
+              />
+              <div className="flex flex-wrap gap-2">
+                <Button type="submit" size="compact" disabled={pending}>
+                  {l.approveAccess}
+                </Button>
+                <Button
+                  type="button"
+                  size="compact"
+                  variant="outline"
+                  disabled={pending}
+                  onClick={() => void request({ kind: "deviceDeny", id: item.id })}
+                >
+                  {l.denyAccess}
+                </Button>
+              </div>
+            </form>
+          ))}
+        </section>
+      ) : null}
+      {status?.clients?.length ? (
+        <section className="space-y-2 border-t pt-3">
+          <h3 className="font-medium">{l.trustedClients}</h3>
+          {status.clients.map((client) => (
+            <div key={client.id} className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="min-w-0 wrap-anywhere">
+                  {client.name}
+                  {client.current ? " · " + l.currentClient : ""}
+                </span>
+                {revoking !== client.id ? (
+                  <Button
+                    size="compact"
+                    variant="outline"
+                    disabled={pending}
+                    onClick={() => setRevoking(client.id)}
+                  >
+                    {l.revokeClient}
+                  </Button>
+                ) : null}
+              </div>
+              {revoking === client.id ? (
+                <>
+                  <p className="text-muted-foreground">{l.revokeWarning}</p>
+                  <div className="flex gap-2">
+                    <Button
+                      size="compact"
+                      variant="outline"
+                      disabled={pending}
+                      onClick={() => setRevoking(undefined)}
+                    >
+                      {l.cancelRevoke}
+                    </Button>
+                    <Button
+                      size="compact"
+                      variant="destructive"
+                      disabled={pending}
+                      onClick={() => void request({ kind: "deviceRevoke", id: client.id })}
+                    >
+                      {l.revokeClient}
+                    </Button>
+                  </div>
+                </>
+              ) : null}
+            </div>
+          ))}
+        </section>
+      ) : null}
     </div>
   );
 }

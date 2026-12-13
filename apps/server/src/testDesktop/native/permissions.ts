@@ -1,4 +1,4 @@
-// Only a local response on stdout can change a grant. Never put the
+// Only a local response can designate an approver. Never put the
 // verification code or the list of clients on the command line.
 export const dialog = String.raw`
 import json, sys, tkinter as tk
@@ -34,11 +34,21 @@ if code:
     accept.pack(fill='x',pady=8)
 
 if config['grants']:
-    ttk.Label(body,text='Trusted clients').pack(anchor='w')
+    ttk.Label(body,wraplength=425,text='Trusted clients · Approvers can grant desktop control to other T3 Connect devices.').pack(anchor='w')
     devices=tk.Listbox(body,width=52,height=min(6,len(config['grants'])),exportselection=False)
     for grant in config['grants']:
-        devices.insert(tk.END,grant['code']+'   '+grant['name'])
+        devices.insert(tk.END,grant['code']+'   '+grant['name']+(' (approver)' if grant['approver'] else ''))
     devices.pack(fill='x',pady=6)
+    def toggle():
+        selection=devices.curselection()
+        if selection and config['grants'][selection[0]]['connect']:
+            finish(action='toggleApprover',index=selection[0])
+    change=ttk.Button(body,text='Make or remove selected approver',state='disabled',command=toggle)
+    def selected(*_):
+        selection=devices.curselection()
+        change['state']='normal' if selection and config['grants'][selection[0]]['connect'] else 'disabled'
+    devices.bind('<<ListboxSelect>>',selected)
+    change.pack(fill='x')
     def revoke():
         selection=devices.curselection()
         if selection:

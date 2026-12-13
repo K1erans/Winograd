@@ -16,11 +16,12 @@ import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
-import type { AuthenticatedSession } from "../auth/EnvironmentAuth.ts";
+import * as DateTime from "effect/DateTime";
+import { EnvironmentAuth, type AuthenticatedSession } from "../auth/EnvironmentAuth.ts";
 import { ServerConfig } from "../config.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
-import { DeviceDesktop } from "./DeviceDesktop.ts";
+import { DeviceDesktop, connectKey } from "./DeviceDesktop.ts";
 import { askHost } from "./DevicePermissions.ts";
 import { inspectDisplay, shareDisplay } from "./DeviceDisplay.ts";
 import { DesktopManager } from "./DesktopManager.ts";
@@ -29,6 +30,9 @@ import { createDesktopRuntime } from "./runtime/index.ts";
 export class TestDesktop extends Context.Service<
   TestDesktop,
   {
+    readonly requestDesktop: (
+      os: string,
+    ) => Effect.Effect<"pending" | "trusted" | "unavailable" | "ambiguous", DesktopError>;
     readonly command: (
       input: DesktopCommandInput,
       session: AuthenticatedSession,
@@ -44,6 +48,7 @@ export class TestDesktop extends Context.Service<
 const isDesktopError = Schema.is(DesktopError);
 
 const make = Effect.gen(function* () {
+  const auth = yield* EnvironmentAuth;
   const config = yield* ServerConfig;
   const path = yield* Path.Path;
   const fs = yield* FileSystem.FileSystem;
@@ -102,6 +107,41 @@ const make = Effect.gen(function* () {
     Effect.forkScoped,
   );
 
+  const connectDevices = Effect.fn("TestDesktop.connectDevices")(function* () {
+    const devices = yield* auth
+      .listConnectDevices()
+      .pipe(Effect.mapError(() => new DesktopError({ reason: "storage" })));
+
+    return devices.map((d) => {
+      const approvedAt = DateTime.toEpochMillis(d.approvedAt);
+      const os = d.client?.os?.trim() ?? "";
+
+      return {
+        approvedAt,
+        thumbprint: d.proofKeyThumbprint,
+        key: connectKey(d.proofKeyThumbprint, approvedAt),
+        os,
+        name:
+          [os, d.client?.browser].filter(Boolean).join(" · ").slice(0, 64).trim() || "T3 Connect",
+      };
+    });
+  });
+
+  const requestDesktop: TestDesktop["Service"]["requestDesktop"] = Effect.fn(
+    "TestDesktop.requestDesktop",
+  )(function* (os) {
+    const devices = yield* connectDevices();
+    const matches = devices.filter((d) => d.os && d.os.toLowerCase() === os.trim().toLowerCase());
+
+    if (matches.length !== 1) return "ambiguous" as const;
+    const target = matches[0]!;
+
+    return yield* Effect.tryPromise({
+      try: () => device.request(target.key, target.name, new Set(devices.map((d) => d.key))),
+      catch: () => new DesktopError({ reason: "unavailable" }),
+    });
+  });
+
   const command = Effect.fn("TestDesktop.command")(function* (
     input: DesktopCommandInput,
     session: AuthenticatedSession,
@@ -111,10 +151,33 @@ const make = Effect.gen(function* () {
     if (
       action.kind === "deviceStatus" ||
       action.kind === "deviceConnect" ||
+      action.kind === "deviceRequest" ||
+      action.kind === "deviceApprove" ||
+      action.kind === "deviceDeny" ||
+      action.kind === "deviceRevoke" ||
       action.kind === "deviceAccess"
     ) {
+      // Connect preserves approvedAt across exchanges, but replaces it after revocation.
+      let approvedAt: number | undefined;
+
+      const active = new Map<string, string>();
+
+      if (
+        session.subject === "cloud-connect" &&
+        session.proofKeyThumbprint &&
+        session.method === "dpop-access-token"
+      ) {
+        const devices = yield* connectDevices();
+        const client = devices.find((d) => d.thumbprint === session.proofKeyThumbprint);
+
+        if (!client) return yield* new DesktopError({ reason: "unavailable" });
+        approvedAt = client.approvedAt;
+
+        for (const d of devices) active.set(d.key, d.name);
+      }
+
       return yield* Effect.tryPromise({
-        try: () => device.command(session, action),
+        try: () => device.command(session, action, approvedAt, active),
         catch: (cause) =>
           isDesktopError(cause) ? cause : new DesktopError({ reason: "unavailable" }),
       });
@@ -175,7 +238,7 @@ const make = Effect.gen(function* () {
     },
   );
 
-  return TestDesktop.of({ command, inventory, state, attach });
+  return TestDesktop.of({ command, inventory, state, attach, requestDesktop });
 });
 
 export const layer = Layer.effect(TestDesktop, make);

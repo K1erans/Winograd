@@ -3,6 +3,7 @@ import { OrchestratorToolkit } from "./tools.ts";
 import * as Effect from "effect/Effect";
 import * as Match from "effect/Match";
 
+import { TestDesktop } from "../../../testDesktop/TestDesktop.ts";
 import * as PeerForwarding from "../../../peer/PeerForwarding.ts";
 import * as PeerLinkRequests from "../../../peer/PeerLinkRequests.ts";
 import * as PeerLinks from "../../../peer/PeerLinks.ts";
@@ -258,6 +259,23 @@ const handlers = {
           } in a card. End your turn: the thread moves if they accept and stays here if they decline. Do not ask again.`,
         };
       }),
+  ),
+  t3_desktop_request: McpToolAccess.writesEnvironment(({ os }) =>
+    Effect.gen(function* () {
+      const desktop = yield* TestDesktop;
+
+      const status = yield* desktop.requestDesktop(os).pipe(
+        Effect.mapError(
+          () =>
+            new OrchestratorMcpFailure({
+              code: "orchestration_error",
+              message: "Desktop access request unavailable.",
+            }),
+        ),
+      );
+
+      return { status };
+    }),
   ),
   t3_environment_links: McpToolAccess.reads(() =>
     Effect.gen(function* () {

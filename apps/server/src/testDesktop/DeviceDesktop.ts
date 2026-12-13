@@ -31,7 +31,19 @@ type Live = {
   display: string;
 };
 
-type Action = Extract<DesktopAction, { kind: "deviceStatus" | "deviceAccess" | "deviceConnect" }>;
+type Action = Extract<
+  DesktopAction,
+  {
+    kind:
+      | "deviceStatus"
+      | "deviceAccess"
+      | "deviceRequest"
+      | "deviceApprove"
+      | "deviceDeny"
+      | "deviceRevoke"
+      | "deviceConnect";
+  }
+>;
 
 const grantsSchema = Schema.fromJsonString(Schema.Array(DeviceGrant));
 const decode = Schema.decodeUnknownSync(grantsSchema);
@@ -53,6 +65,19 @@ const keyFor = (session: AuthenticatedSession) =>
     .update(JSON.stringify([session.sessionId, session.subject, session.method]))
     .digest("hex");
 
+// Never expose grant keys remotely. Their prefix is the host verification code.
+const grantId = (grant: DeviceGrant) =>
+  NodeCrypto.createHash("sha256")
+    .update(JSON.stringify([grant.key, grant.name]))
+    .digest("hex");
+
+export const connectKey = (thumbprint: string, approvedAt: number) =>
+  NodeCrypto.createHash("sha256")
+    .update(JSON.stringify(["connect", thumbprint, approvedAt]))
+    .digest("hex");
+
+type Request = { id: string; name: string; key: string; expires: number; challenge: string };
+
 const unavailable = () => new DesktopError({ reason: "unavailable" });
 
 export class DeviceDesktop {
@@ -65,10 +90,54 @@ export class DeviceDesktop {
   private starting = false;
   private generation = 0;
   private failure = "";
+  private readonly requests = new Map<string, Request>();
+
   private nextPrompt = 0;
   constructor(secretsDir: string, host: Host) {
     this.host = host;
     this.path = NodePath.join(secretsDir, "device-desktop.json");
+  }
+
+  private expire() {
+    for (const [key, request] of this.requests) {
+      if (request.expires <= this.host.now()) this.requests.delete(key);
+    }
+  }
+
+  private enqueue(key: string, name: string) {
+    this.expire();
+
+    if (this.requests.has(key)) return;
+
+    if (this.requests.size >= 16) throw unavailable();
+    this.requests.set(key, {
+      key,
+      name,
+      id: NodeCrypto.randomUUID(),
+      expires: this.host.now() + 300000,
+      challenge: pairingCode(NodeCrypto.randomBytes(6).toString("hex")),
+    });
+  }
+
+  // The MCP path can only queue a request for an existing Connect identity.
+  async request(key: string, name: string, active: ReadonlySet<string>) {
+    const generation = this.generation;
+    const grants = await this.grants();
+
+    if (
+      generation !== this.generation ||
+      this.pending ||
+      this.shutdown.signal.aborted ||
+      !active.has(key)
+    )
+      return "unavailable" as const;
+
+    if (grants.some((g) => g.key === key)) return "trusted" as const;
+
+    if (!grants.some((g) => g.approver && active.has(g.key))) return "unavailable" as const;
+    this.enqueue(key, name);
+
+    return "pending" as const;
   }
 
   private async grants() {
@@ -80,7 +149,7 @@ export class DeviceDesktop {
     }
   }
 
-  private async manage(key?: string) {
+  private async manage(key?: string, connect = false) {
     const grants = await this.grants();
     const code = key && !grants.some((g) => g.key === key) ? pairingCode(key) : "";
 
@@ -93,7 +162,12 @@ export class DeviceDesktop {
     switch (decision.action) {
       case "trust":
         if (!key || !code || !decision.name.trim() || !(await this.host.inspect()).display) return;
-        next = [...grants, { key, name: decision.name.trim() }];
+        next = [...grants, { key, name: decision.name.trim(), connect }];
+        break;
+      case "toggleApprover":
+        next = grants.map((g, i) =>
+          i === decision.index && g.connect ? { ...g, approver: !g.approver } : g,
+        );
         break;
       case "disable":
         next = [];
@@ -102,6 +176,11 @@ export class DeviceDesktop {
         next = grants.filter((_, i) => i !== decision.index);
     }
 
+    this.requests.clear();
+    await this.save(next);
+  }
+
+  private async save(next: readonly DeviceGrant[]) {
     this.shutdown.signal.throwIfAborted();
     const temp = this.path + "." + NodeCrypto.randomUUID() + ".tmp";
 
@@ -126,18 +205,44 @@ export class DeviceDesktop {
       });
   }
 
-  async command(session: AuthenticatedSession, action: Action): Promise<DesktopCommandResult> {
-    const key = keyFor(session);
+  async command(
+    session: AuthenticatedSession,
+    action: Action,
+    approvedAt?: number,
+    devices: ReadonlyMap<string, string> = new Map(),
+  ): Promise<DesktopCommandResult> {
+    const sessionKey = keyFor(session);
+
+    const key =
+      session.subject === "cloud-connect" &&
+      session.method === "dpop-access-token" &&
+      session.proofKeyThumbprint &&
+      approvedAt !== undefined
+        ? connectKey(session.proofKeyThumbprint, approvedAt)
+        : sessionKey;
+
     const generation = this.generation;
     const code = pairingCode(key);
+
+    let clients: DeviceDesktopStatus["clients"];
+    let remote: DeviceDesktopStatus["remote"];
+    let requests: DeviceDesktopStatus["requests"];
 
     const result = (
       status: DeviceDesktopStatus["status"],
       display = "",
       detail = "",
-    ): DesktopCommandResult => ({
-      device: { status, code, display, detail },
-    });
+    ): DesktopCommandResult => {
+      let device: DeviceDesktopStatus = { status, code, display, detail };
+
+      if (clients) device = { ...device, clients };
+
+      if (requests) device = { ...device, requests };
+
+      if (remote) device = { ...device, remote, code: this.requests.get(key)?.challenge ?? code };
+
+      return { device };
+    };
 
     if (!eligible(session)) return result("denied");
 
@@ -157,6 +262,83 @@ export class DeviceDesktop {
     const now = this.host.now();
     const approved = grants.some((g) => g.key === key);
 
+    this.expire();
+    const connected = devices.has(key);
+    const approver = connected && grants.some((g) => g.key === key && g.approver);
+
+    const canRequest =
+      connected && !approved && grants.some((g) => g.approver && devices.has(g.key));
+
+    if (action.kind === "deviceApprove" || action.kind === "deviceDeny") {
+      if (!approver) return result("denied");
+      const target = Array.from(this.requests.values()).find((r) => r.id === action.id);
+
+      if (!target || target.key === key || !devices.has(target.key)) return result("denied");
+
+      if (action.kind === "deviceApprove") {
+        if (!display || this.live) return result("busy");
+
+        if (
+          target.challenge.replaceAll("-", "") !==
+          action.code.toUpperCase().replaceAll("-", "").trim()
+        ) {
+          this.requests.delete(target.key);
+
+          return result("denied");
+        }
+
+        if (grants.some((g) => g.key === target.key)) return result("denied");
+        this.requests.delete(target.key);
+        this.exclusive(() =>
+          this.save([...grants, { key: target.key, name: target.name, connect: true }]),
+        );
+        await this.settled();
+      } else {
+        this.requests.delete(target.key);
+      }
+
+      return this.command(session, { kind: "deviceStatus" }, approvedAt, devices);
+    }
+
+    if (action.kind === "deviceRequest") {
+      const name = devices.get(key);
+
+      if (!canRequest || !name || !display) return result("denied");
+      this.enqueue(key, name);
+    }
+
+    if (canRequest && display) remote = this.requests.has(key) ? "pending" : "available";
+
+    if (approver)
+      requests = Array.from(this.requests.values())
+        .filter((r) => devices.has(r.key) && r.key !== key)
+        .map(({ id, name }) => ({ id, name }));
+
+    if (action.kind === "deviceRevoke") {
+      if (!approved) return result("denied");
+      const remaining = grants.filter((g) => grantId(g) !== action.id);
+
+      if (remaining.length === grants.length) return result("unavailable");
+      this.requests.clear();
+      // Stop the shared stream and invalidate outstanding tickets before writing.
+      const live = this.live;
+
+      if (live) this.detach(live);
+      this.exclusive(async () => {
+        try {
+          await this.save(remaining);
+        } finally {
+          await live?.share.stop();
+        }
+      });
+      await this.settled();
+
+      return this.command(session, { kind: "deviceStatus" }, approvedAt, devices);
+    }
+
+    if (approved)
+      clients = grants.map((g) => ({ id: grantId(g), name: g.name, current: g.key === key }));
+
     if (action.kind === "deviceAccess") {
       if (this.live)
         return result("busy", display, "Disconnect sharing on the host before managing access.");
@@ -164,21 +346,21 @@ export class DeviceDesktop {
       if (now < this.nextPrompt)
         return result("busy", display, "Please wait before requesting access again.");
       this.nextPrompt = now + 5000;
-      this.exclusive(() => this.manage(display ? key : undefined));
+      this.exclusive(() => this.manage(display ? key : undefined, connected));
 
       return result("busy", display);
     }
 
     if (!display) {
-      return {
-        device: {
-          status: "unavailable",
-          display,
-          code: "",
-          detail: this.failure || detail,
-          revokeOnly: true,
-        },
+      const device: DeviceDesktopStatus = {
+        status: "unavailable",
+        display,
+        code: "",
+        detail: this.failure || detail,
+        revokeOnly: true,
       };
+
+      return { device: clients ? { ...device, clients } : device };
     }
 
     if (this.failure) return result("unavailable", display, this.failure);
@@ -191,20 +373,24 @@ export class DeviceDesktop {
       return result("unavailable", display, "The display changed. Check again.");
 
     for (const [id, permit] of this.permits) {
-      if (permit.expires <= now || permit.key === key) this.permits.delete(id);
+      if (permit.expires <= now || permit.key === sessionKey) this.permits.delete(id);
     }
 
     const id = "device-" + NodeCrypto.randomUUID();
-    this.permits.set(id, { key, display, expires: now + 30000 });
+    this.permits.set(id, { key: sessionKey, display, expires: now + 30000 });
 
     return { ...result("ready", display), id };
   }
 
-  private end(live: Live, localStop = false) {
-    if (this.live !== live) return;
+  private detach(live: Live) {
     this.live = null;
     live.viewers.close();
     live.abort.abort();
+  }
+
+  private end(live: Live, localStop = false) {
+    if (this.live !== live) return;
+    this.detach(live);
     this.exclusive(async () => {
       await live.share.stop();
 

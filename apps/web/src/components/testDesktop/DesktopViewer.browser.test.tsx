@@ -381,3 +381,107 @@ it("acknowledges video only after paint and returns to JPEG when the browser dec
     viewer.dispose();
   }
 });
+
+it("confirms remote revocation and refreshes desktop approvals without connecting", async () => {
+  const requests: unknown[] = [];
+  const id = "a".repeat(64);
+
+  await using _screen = await render(
+    <DeviceDesktop
+      host="Fixture"
+      environmentId={EnvironmentId.make("local")}
+      pending={false}
+      error={null}
+      run={async (action) => {
+        requests.push(action);
+        const device = { code: "", display: "fixture", detail: "" };
+
+        return action.kind === "deviceStatus"
+          ? {
+              device: {
+                ...device,
+                status: "ready",
+                clients: [{ id, name: "Laptop", current: true }],
+              },
+            }
+          : { device: { ...device, status: "disabled" } };
+      }}
+    />,
+  );
+
+  const revoke = page.getByRole("button", { name: "Revoke access" });
+  await expect.element(page.getByText("Laptop · This device")).toBeVisible();
+  await revoke.click();
+  await page.getByRole("button", { name: "Cancel" }).click();
+  expect(requests).toHaveLength(1);
+  await revoke.click();
+  await revoke.click();
+  await expect.element(page.getByText("Trusted desktop clients")).not.toBeInTheDocument();
+  expect(requests).toEqual([{ kind: "deviceStatus" }, { kind: "deviceRevoke", id }]);
+});
+
+it("sends the desktop decision only after the approver submits the requesting device code", async () => {
+  const requests: unknown[] = [];
+  const id = "868140ec-422c-4e7a-bf79-395138ccb846";
+
+  await using _screen = await render(
+    <DeviceDesktop
+      host="Fixture"
+      environmentId={EnvironmentId.make("local")}
+      pending={false}
+      error={null}
+      run={async (action) => {
+        requests.push(action);
+
+        return {
+          device: {
+            status: "ready",
+            display: "fixture",
+            code: "",
+            detail: "",
+            requests: action.kind === "deviceStatus" ? [{ id, name: "Phone" }] : [],
+          },
+        };
+      }}
+    />,
+  );
+
+  const code = page.getByRole("textbox", { name: "Client code" });
+  await code.fill("1234-5678-ABCD");
+  expect(requests).toEqual([{ kind: "deviceStatus" }]);
+  await page.getByRole("button", { name: "Approve access" }).click();
+  await expect.element(page.getByText("Desktop access requests (0)")).toBeVisible();
+  expect(requests.at(-1)).toEqual({ kind: "deviceApprove", id, code: "1234-5678-ABCD" });
+});
+
+it("shows a pending remote request separately from local approval and never starts a stream", async () => {
+  const actions: string[] = [];
+
+  await using _screen = await render(
+    <DeviceDesktop
+      host="Fixture"
+      environmentId={EnvironmentId.make("local")}
+      pending={false}
+      error={null}
+      run={async ({ kind }) => {
+        actions.push(kind);
+        const pending = kind === "deviceRequest";
+
+        return {
+          device: {
+            status: "approval",
+            display: "fixture",
+            detail: "",
+            remote: pending ? "pending" : "available",
+            code: pending ? "1111-2222-3333" : "fixture",
+          },
+        };
+      }}
+    />,
+  );
+
+  await page.getByRole("button", { name: "Request remote approval" }).click();
+  await expect.element(page.getByText("1111-2222-3333")).toBeVisible();
+  expect(page.getByRole("button", { name: "Open permissions on host" }).query()).toBeNull();
+  expect(actions).toEqual(["deviceStatus", "deviceRequest"]);
+});

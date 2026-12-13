@@ -12,7 +12,7 @@ If the host screen is unavailable or a virtual desktop needs setup, choose **Set
 
 ## Control the host computer
 
-Device Desktop starts off. It shares your real session, including open apps, notifications and any sensitive information on screen. People at the computer can see your actions. A trusted client can change real files and settings, so only approve devices you control. Agents have no Device Desktop controls.
+Device Desktop starts off. It shares your real session, including open apps, notifications and any sensitive information on screen. People at the computer can see your actions. A trusted client can change real files and settings, so only approve devices you control. An agent can request access for a paired T3 Connect device. It cannot approve the request, retrieve its code or open a stream through the desktop request tool.
 
 Start Winograd in an unlocked local session with one active display. This keeps the keyboard and mouse on the screen you can see. A virtual monitor can supply that display if your physical panel is off. Locking the session, disabling the last display or putting the host to sleep interrupts access. You can still use normal server features whenever the server is reachable.
 
@@ -28,6 +28,23 @@ Install host tools where the account running Winograd can find them. If you use 
 4. Choose **Disconnect** or close the viewer to leave your apps running. You can return from this client with **Connect** while its pairing remains valid. A replacement pairing or new client requires fresh approval.
 
 ### End sharing or revoke access
+
+T3 Connect remembers desktop approval when the same device renews its session. Removing a device from T3 Connect and adding it again requires fresh desktop approval. Clients approved on older builds may need one more approval after updating.
+
+### Approve another device remotely
+
+First pair the devices with T3 Connect. Choose one you control to review requests. Approve its desktop access on the host as described above. Open **Open permissions on host** again and select **Make approver** next to that client in the host window. On Windows or macOS, select the client and choose **Make or remove selected approver**. Only the host can assign this role. If you cannot see the option for an older approval, revoke that desktop approval and approve the client again through T3 Connect.
+
+1. On the requesting device, open **Device Desktop** and select **Request remote approval**. Alternatively, ask a Winograd agent on the host to “Request Device Desktop access for my iOS device.” The `t3_desktop_request` tool matches one paired device by OS. If there is no unique match, use the button on the requesting device.
+2. Open **Device Desktop** on the requesting device and choose **Check again** to see the five-minute code. Keep it out of chat.
+3. On the approver device, open **Device Desktop** and select **Check again**. Under **Desktop access requests**, verify the device and enter the code from its screen. Choose **Approve access** to allow ongoing control, or **Deny**. End active desktop sharing before approving. A wrong code, denial, or timeout requires a new request.
+4. On the requesting device, choose **Check again** and **Connect**. It can now control the desktop. It cannot approve other requests unless you separately designate it on the host.
+
+To withdraw approval authority without removing desktop access, choose **Remove approver** on the host. This leaves existing approvals in place. Review those separately.
+
+### Revoke desktop access
+
+On a trusted client, open **Device Desktop** → **Trusted desktop clients**. Choose **Revoke access** beside a device and confirm. This ends all current desktop streams. Other approved devices can reconnect immediately. Removing desktop access leaves the device’s T3 Connect pairing intact.
 
 Use **Disconnect** on the host's sharing indicator to end all viewers and review approved clients. To manage access while idle, open **Desktop** → **Device Desktop** → **Open permissions on host** in Winograd on the host itself. You can do this without a remote request, even with more than one monitor attached. With multiple monitors you can only remove access. In the host window select **Revoke** next to a client or **Turn off and remove all approvals**. Closing the viewer alone keeps the approval.
 
