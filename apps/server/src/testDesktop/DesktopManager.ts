@@ -292,6 +292,8 @@ export class DesktopManager {
       this.now,
     );
 
+    viewers.capture("virtual");
+
     this.running.set(id, { guest, viewers });
   }
 

@@ -4,7 +4,7 @@ import type { DesktopInput } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeProcess from "node:process";
-import { desktopFrames } from "./runtime/protocol.ts";
+import { capturePathTag, desktopFrames } from "./runtime/protocol.ts";
 import { desktop as wayland } from "./wayland/desktop.ts";
 import { portal } from "./wayland/portal.ts";
 import { desktop as native } from "./native/desktop.ts";
@@ -69,10 +69,19 @@ export async function inspectDisplay() {
   });
 }
 
+// The helper names its live capture path for viewer diagnostics. Diagnostics
+// must never end a share, so a malformed note is ignored.
+export function capturePath(note: Buffer) {
+  const path = note.length <= 33 ? note.toString("latin1", 1) : "";
+
+  return /^[a-z0-9-]{1,32}$/.test(path) ? path : undefined;
+}
+
 export async function shareDisplay(options: {
   display: string;
   signal: AbortSignal;
   frame: (data: Uint8Array) => void;
+  capture: (path: string) => void;
   ended: (localStop?: boolean) => void;
 }) {
   const { signal } = options;
@@ -111,7 +120,11 @@ export async function shareDisplay(options: {
     if (stopping) return;
 
     if (frame[0] === 1 && connected) options.frame(frame);
-    else if (frame[0] === 0 && frame.toString("ascii", 1) === "ready") {
+    else if (frame[0] === capturePathTag) {
+      const path = capturePath(frame);
+
+      if (path && connected) options.capture(path);
+    } else if (frame[0] === 0 && frame.toString("ascii", 1) === "ready") {
       connected = true;
       ready.resolve();
     } else if (frame[0] === 0 && frame.toString("ascii", 1) === "disconnect") end(true);

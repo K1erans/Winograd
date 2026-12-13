@@ -92,7 +92,7 @@ window.set_child(button)
 geometry=monitor.get_geometry()
 width,height=geometry.width,geometry.height
 active=visible=presented=False
-capturing=direct=None
+capturing=direct=capture_path=None
 last_frame=None
 idle=0
 retry=2000
@@ -104,6 +104,14 @@ def finish(local=False):
     if local:
         send(0,b'disconnect')
     return False
+
+# Name the live capture path before its first frame, for viewer diagnostics.
+def present(name,frame):
+    global capture_path
+    if capture_path!=name:
+        send(3,name)
+        capture_path=name
+    send(1,frame)
 
 def check():
     if not active or not window.get_mapped() or not unlocked():
@@ -123,7 +131,7 @@ def captured(process,result,timer):
             duplicate=last_frame==frame
             idle=idle+1 if duplicate else 0
             if not duplicate:
-                send(1,frame)
+                present(b'grim',frame)
             last_frame=frame
             presented=True
             GLib.timeout_add(150 if idle>10 else 1,capture)
@@ -155,7 +163,7 @@ inputs=deque()
 draining=False
 
 def command(fd,condition):
-    global pending,visible,last_frame,draining,direct,presented
+    global pending,visible,last_frame,draining,direct,presented,capture_path
     if condition & (GLib.IO_HUP | GLib.IO_ERR):
         return finish()
     try:
@@ -170,7 +178,7 @@ def command(fd,condition):
                 if visible==event['enabled']:
                     continue
                 visible=event['enabled']
-                last_frame=None
+                last_frame=capture_path=None
                 presented=False
                 if visible:
                     if not check():

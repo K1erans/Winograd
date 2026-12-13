@@ -403,12 +403,18 @@ export class DeviceDesktop {
     this.starting = true;
     const abort = new AbortController();
     let live: Live | undefined;
+    // Helpers name their capture path right after ready, before the viewers exist.
+    let capturePath: string | undefined;
 
     try {
       const share = await this.host.share({
         display,
         signal: AbortSignal.any([abort.signal, this.shutdown.signal]),
         frame: (data) => live?.viewers.emit(data),
+        capture: (path) => {
+          capturePath = path;
+          live?.viewers.capture(path);
+        },
         ended: (localStop) => {
           if (live) this.end(live, localStop);
           else abort.abort();
@@ -428,6 +434,7 @@ export class DeviceDesktop {
         },
       });
 
+      if (capturePath) viewers.capture(capturePath);
       live = { share, viewers, abort, display };
       this.live = live;
 

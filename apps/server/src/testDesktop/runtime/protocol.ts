@@ -47,6 +47,10 @@ export type GuestOutput =
   | Uint8Array
   | Exclude<typeof Reply.Type, { type: "ready" | "done" | "log" }>;
 
+// Helper tags are their own namespace: 0 text notes, 1 JPEG frames, 2 PCM audio.
+// A host helper names its live capture path (ASCII) when it changes.
+export const capturePathTag = 3;
+
 // The guest sends a tag followed by a big-endian byte count and that many bytes.
 // Preserve the tag for viewers, even when a read spans several packet boundaries.
 export function desktopFrames(deliver: (frame: Buffer) => void) {
@@ -68,7 +72,13 @@ export function desktopFrames(deliver: (frame: Buffer) => void) {
         const length = header.readUInt32BE(1);
         const tag = header.readUInt8(0);
 
-        if (tag > 2 || !length || length > 8 * 1024 * 1024)
+        // An empty capture-path note is only a useless note.
+        if (tag === capturePathTag && !length) {
+          used = 0;
+          continue;
+        }
+
+        if (tag > capturePathTag || !length || length > 8 * 1024 * 1024)
           throw new Error("Invalid desktop packet");
         buffer = Buffer.allocUnsafe(length + 1);
         buffer[0] = tag;

@@ -176,6 +176,7 @@ try:
         if windows:
             ctypes.windll.winmm.timeBeginPeriod(1)
         send(0,b'ready')
+        send(3,b'ddagrab' if windows else b'avfoundation')
         window.after(0,tick)
         window.mainloop()
 finally:

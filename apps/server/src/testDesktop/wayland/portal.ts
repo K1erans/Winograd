@@ -210,6 +210,7 @@ def ready():
         GLib.timeout_add(500,check)
         GLib.timeout_add_seconds(120,lambda: False if presented else finish())
         send(0,b'ready')
+        send(3,b'portal')
     return False
 
 button.connect('clicked',lambda *_: finish(True))

@@ -36,8 +36,10 @@ it("requires a local grant and a fresh connection per session, releases control 
         ? { action: "trust" as const, name: "Phone" }
         : { action: "disable" as const };
     },
-    share: async (args: { ended: () => void }) => {
+    share: async (args: { ended: () => void; capture: (path: string) => void }) => {
       ended = args.ended;
+      // Helpers name their capture path right after ready, before viewers exist.
+      args.capture("portal");
 
       return {
         input: (event: DesktopInput) => inputs.push(event),
@@ -75,6 +77,10 @@ it("requires a local grant and a fresh connection per session, releases control 
     await expect(host.attach(id, other, () => {})).rejects.toThrow();
     const viewer = await host.attach(id, session, (msg) => sent.push(msg));
     viewer.receive({ type: "visible", enabled: true });
+    viewer.receive({ type: "ping", time: 1 });
+    expect(sent).toContainEqual(
+      expect.objectContaining({ stats: expect.objectContaining({ capturePath: "portal" }) }),
+    );
     await expect(host.attach(id, session, () => {})).rejects.toThrow();
     expect((await host.command(session, { kind: "deviceAccess" })).device?.status).toBe("busy");
     expect(prompts).toBe(1);

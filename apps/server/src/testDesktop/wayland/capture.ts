@@ -120,7 +120,7 @@ class ScreenCopy(Wayland):
                         frame=self.compress()
                         if not check():
                             return False
-                        send(1,frame)
+                        present(b'screencopy',frame)
                         presented=True
                         retry=2000
                 elif op==1 and data!=words(0):
