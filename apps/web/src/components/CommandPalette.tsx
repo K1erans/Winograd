@@ -1780,6 +1780,20 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
+  if (activeThread?.projectId && previewPanelThreadRef) {
+    actionItems.push({
+      kind: "action",
+      value: "open-test-desktop",
+      title: gt`Open desktop`,
+      searchTerms: ["desktop", "linux", "test"],
+      icon: <MonitorIcon className={ITEM_ICON_CLASS} />,
+      shortcutCommand: "desktop.toggle",
+      run: async () => {
+        useRightPanelStore.getState().open(previewPanelThreadRef, "desktop");
+      },
+    });
+  }
+
   if (activeThreadPreviewOpen && previewBridge) {
     actionItems.push({
       kind: "action",

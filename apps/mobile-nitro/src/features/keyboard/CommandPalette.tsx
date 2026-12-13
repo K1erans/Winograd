@@ -1,3 +1,4 @@
+import { useCanUseDesktop } from "../../state/testDesktop.ts";
 import { canShareWithGuest } from "@t3tools/client-runtime/state/guest-share";
 import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
 import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
@@ -375,6 +376,7 @@ function CommandPaletteContent() {
     activeThreadRef !== null &&
     canShareWithGuest(guestSharePermitted, activeServerConfig ?? undefined);
 
+  const canUseDesktop = useCanUseDesktop(activeThreadRef?.environmentId ?? null);
   const canMoveWorkspace = useCanMoveThreadWorkspace(activeThreadRef?.environmentId ?? null);
 
   const contentMatchByKey = useMemo(
@@ -520,6 +522,16 @@ function CommandPaletteContent() {
     }
 
     if (activeThreadRef) {
+      if (canUseDesktop && activeProject) {
+        actions.push({
+          key: "desktop",
+          kind: "action",
+          title: m(msg("Desktop")),
+          searchTerms: ["linux", "desktop", "VM"],
+          run: () => openTabDetail("Chats", "ThreadDesktop", activeThreadRef),
+        });
+      }
+
       const threadActions = [
         ["files", m(msg("Go to file")), ["open", "files", "browse", "search"]],
         ["terminal", m(msg("Open terminal")), ["shell", "console"]],
@@ -629,6 +641,7 @@ function CommandPaletteContent() {
   }, [
     activeThread,
     activeThreadRef,
+    canUseDesktop,
     canMoveWorkspace,
     shareWithGuestAllowed,
     canTriage,

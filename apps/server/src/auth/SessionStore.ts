@@ -472,10 +472,11 @@ export class SessionStore extends Context.Service<
       SessionCredentialInternalError
     >;
     readonly streamChanges: Stream.Stream<SessionCredentialChange>;
-    /** Completes when a live socket's session is revoked or expires without a renewal for its DPoP key. */
+    /** A grant tied to one client session must end even if its DPoP key receives a successor. */
     readonly awaitInvalidation: (
       sessionId: AuthSessionId,
       proofKeyThumbprint?: string,
+      renewal?: "same-session",
     ) => Effect.Effect<void, SessionCredentialVerificationError>;
     readonly revoke: (
       sessionId: AuthSessionId,
@@ -1415,6 +1416,7 @@ const make = Effect.gen(function* () {
   const awaitInvalidation = Effect.fn(function* (
     sessionId: AuthSessionId,
     proofKeyThumbprint?: string,
+    renewal?: "same-session",
   ) {
     return yield* Effect.scoped(
       Effect.gen(function* () {
@@ -1488,6 +1490,8 @@ const make = Effect.gen(function* () {
             current = latest.value;
             continue;
           }
+
+          if (renewal === "same-session") return;
 
           const successorId =
             renewalKey === undefined ? undefined : latestSessionByProofKey.get(renewalKey);

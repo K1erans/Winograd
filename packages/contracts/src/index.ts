@@ -134,6 +134,8 @@ export * from "./browserImport.ts";
 
 export * from "./browserProfile.ts";
 
+export * from "./testDesktop.ts";
+
 export * from "./device.ts";
 
 export * from "./preview.ts";

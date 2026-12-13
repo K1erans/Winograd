@@ -46,8 +46,12 @@ export function resetSidebarFilters(): void {
   setSidebarViewFilter(DEFAULT_THREAD_LIST_FILTER);
 }
 
-export function useSidebarGroupBy() {
-  return useLocalStorage(SIDEBAR_GROUP_BY_KEY, DEFAULT_SIDEBAR_GROUP_BY, SidebarGroupBy);
+export function useSidebarGroupBy(browsingFolders: boolean) {
+  return useLocalStorage(
+    browsingFolders ? "t3code:sidebar:folder-group-by" : SIDEBAR_GROUP_BY_KEY,
+    browsingFolders ? "project" : DEFAULT_SIDEBAR_GROUP_BY,
+    SidebarGroupBy,
+  );
 }
 
 export function setSidebarGroupBy(groupBy: SidebarGroupBy): void {

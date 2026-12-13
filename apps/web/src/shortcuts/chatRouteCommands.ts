@@ -196,6 +196,13 @@ export function installChatRouteCommands(router: AnyRouter): () => void {
 
         startNewLocal(event);
       },
+      "desktop.toggle": (event) => {
+        const threadRef = readRouteThreadRef();
+
+        if (!threadRef || !readThreadShell(threadRef)?.projectId) return;
+        claim(event);
+        useRightPanelStore.getState().toggle(threadRef, "desktop");
+      },
       "preview.toggle": (event) => {
         claim(event);
         const threadRef = readRouteThreadRef();

@@ -67,6 +67,7 @@ import {
   useOptionalSplitView,
 } from "../../navigation/splitView.ts";
 import type { DetailRoutes } from "../../routes.ts";
+import { useCanUseDesktop } from "../../state/testDesktop.ts";
 import { useThreadDevicePreviewCount } from "../../state/device.ts";
 import { useCanMoveThreads } from "../../state/peerLinks.ts";
 import { useServerBrowserEnabled, useThreadServerBrowserTabCount } from "../../state/preview.ts";
@@ -711,6 +712,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     enabled: serverBrowserEnabled,
   });
 
+  const canUseDesktop = useCanUseDesktop(environmentId);
   const devicePreviewCount = useThreadDevicePreviewCount(environmentId, threadId);
   const openBrowserPreviewScreen = useOpenBrowserPreview(environmentId, threadId);
 
@@ -966,6 +968,9 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
             systemImage: "exclamationmark.triangle",
           },
         ]),
+    ...(canUseDesktop && cwd && !inspectorPreview
+      ? [{ id: "desktop", title: m(msg("Desktop")), systemImage: "desktopcomputer" }]
+      : []),
     ...(devicePreviewCount > 0 && inspectorPreview === undefined
       ? [
           {
@@ -1432,6 +1437,8 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
                         inspectorPreview?.onMaximize();
                       } else if (id === "host-pressure" && hostPressure !== null) {
                         showThreadHostPressureNote(hostPressure);
+                      } else if (id === "desktop") {
+                        navigation.push("ThreadDesktop", { environmentId, threadId });
                       } else if (id === "devices") {
                         openDevicePreview();
                       } else if (id === "browser") {

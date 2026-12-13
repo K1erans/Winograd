@@ -28,7 +28,7 @@ const FOLDER_DOT_LABEL = {
   working: msg({ context: "project folder status, read after its name" })`, working`,
 } as const;
 
-/** The status dot shared by folder, branch and shelf headers and the attention strip. */
+/** The status dot shared by folder and shelf headers and the attention strip. */
 export function SidebarStatusDot({
   dot,
   className,

@@ -18,6 +18,7 @@ const licenseGeneratorSource = path.join(
 );
 
 const escapedWorkspaceRoot = workspaceRoot.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const generatedDesktopStreamRoot = path.join(__dirname, ".generated", "desktop-stream");
 const generatedDeviceStreamRoot = path.join(__dirname, ".generated", "device-stream");
 const generatedPreviewStreamRoot = path.join(__dirname, ".generated", "preview-stream");
 
@@ -36,6 +37,7 @@ config.resolver = {
   extraNodeModules: {
     ...config.resolver?.extraNodeModules,
     "@t3tools/mobile-third-party-licenses": generatedLicenseModuleRoot,
+    "@t3tools/mobile-desktop-stream": generatedDesktopStreamRoot,
     "@t3tools/mobile-device-stream": generatedDeviceStreamRoot,
     "@t3tools/mobile-preview-stream": generatedPreviewStreamRoot,
   },
@@ -77,12 +79,15 @@ async function generateMobileThirdPartyLicenses() {
 }
 
 async function prepareStreamScripts() {
-  const { generateDeviceStreamScript, generatePreviewStreamScript } = await import(
-    pathToFileURL(path.join(__dirname, "scripts", "generate-device-stream.mts")).href
-  );
+  const { generateDesktopStreamScript, generateDeviceStreamScript, generatePreviewStreamScript } =
+    await import(pathToFileURL(path.join(__dirname, "scripts", "generate-device-stream.mts")).href);
 
   const generateAll = () =>
-    Promise.all([generateDeviceStreamScript(), generatePreviewStreamScript()]);
+    Promise.all([
+      generateDesktopStreamScript(),
+      generateDeviceStreamScript(),
+      generatePreviewStreamScript(),
+    ]);
 
   await generateAll();
 
@@ -99,6 +104,16 @@ async function prepareStreamScripts() {
         "apps/mobile/src/features/browser",
         ["preview-stream.browser.ts"],
         generatePreviewStreamScript,
+      ],
+      [
+        "apps/mobile/src/features/testDesktop",
+        ["desktop-stream.browser.ts", "desktop-controls.browser.ts"],
+        generateDesktopStreamScript,
+      ],
+      [
+        "packages/client-runtime/src/testDesktop",
+        ["viewer.ts", "input.ts"],
+        generateDesktopStreamScript,
       ],
       ["packages/client-runtime/src/device", ["stream.ts", "hubAccess.ts"], generateAll],
       [

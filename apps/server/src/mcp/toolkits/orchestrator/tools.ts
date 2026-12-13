@@ -45,6 +45,7 @@ import * as Schema from "effect/Schema";
 import * as Struct from "effect/Struct";
 
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
+import { TestDesktop } from "../../../testDesktop/TestDesktop.ts";
 import * as PeerForwarding from "../../../peer/PeerForwarding.ts";
 import * as PeerLinkRequests from "../../../peer/PeerLinkRequests.ts";
 import * as PeerLinks from "../../../peer/PeerLinks.ts";
@@ -343,6 +344,20 @@ const ThreadHandoffTool = Tool.make("t3_thread_handoff", {
   .annotate(Tool.OpenWorld, true)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWhileLinksOff);
 
+const DesktopRequestTool = Tool.make("t3_desktop_request", {
+  description:
+    "Only when asked, request Device Desktop access on this host for one existing T3 Connect device by OS (e.g. macOS or iOS). Request only. A host-designated approver must confirm in Device Desktop within five minutes. Never ask for or handle the code. If ambiguous, request from the target client instead.",
+  parameters: Schema.Struct({ os: TrimmedNonEmptyString }),
+  success: Schema.Struct({
+    status: Schema.Literals(["pending", "trusted", "unavailable", "ambiguous"]),
+  }),
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies: [...dependencies, TestDesktop],
+})
+  .annotate(Tool.Title, "Request desktop access")
+  .annotate(Tool.Destructive, false);
+
 const EnvironmentLinksTool = Tool.make("t3_environment_links", {
   description:
     "List linked environments (the user's other machines) and whether each answers now. Pass one's `environmentId` to a tool to act there; `delegate_task` takes `target.environmentId`. Expired: link it again with `t3_environment_link`.",
@@ -403,6 +418,7 @@ export const OrchestratorToolkit = Toolkit.make(
   ThreadSendTool,
   ThreadWaitTool,
   ThreadInterruptTool,
+  DesktopRequestTool,
   EnvironmentLinksTool,
   EnvironmentLinkTool,
   EnvironmentUnlinkTool,

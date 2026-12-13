@@ -36,7 +36,7 @@ If a turn fails because its workspace folder is missing, T3 pauses sending and s
 
 - **Resize or hide** (web/desktop): Drag the sidebar's right edge past its minimum width to hide it; hover the left window edge and click or drag the handle to bring it back.
 - **Drop files onto a thread** (web/desktop): Drag files from your computer onto any thread row to open it and attach them to its composer.
-- **Filter by project** (web/desktop): Choose a project in the header filter to show only its threads. `Cmd`-click or `Option`-click (`Ctrl`-click or `Alt`-click on Windows/Linux) adds or removes a project, as does `Cmd/Ctrl+Enter` or `Alt+Enter` on the highlighted row.
+- **Filter by project** (web/desktop): Choose a top-level project in the header filter to see its threads and sub-projects. `Cmd`-click or `Option`-click (`Ctrl`-click or `Alt`-click on Windows/Linux) adds or removes a project, as does `Cmd/Ctrl+Enter` or `Alt+Enter` on the highlighted row.
 - **Pin and reorder**: Pin a thread from its menu or drag threads between **Pinned**, **Active**, and **Settled** (or drag out of **Snoozed** to wake). On mobile, use **Arrange threads** or **Move up / Move down** in the thread menu. Custom order syncs across devices (requires an up-to-date server).
 - **Undo** (web/desktop): Unpinning, settling, snoozing, archiving, or discarding a draft shows a 5-second **Undo** toast (`mod+z`).
 - **Titles**: Choose **Regenerate title** from a thread's menu, or customize title style in **Settings → Threads → Text generation → Thread title instructions** (global or per-project).
@@ -48,6 +48,10 @@ Every thread you open gets a tab at the top of the conversation, like a browser;
 ### Topics, projects, and branches (web/desktop)
 
 By default the sidebar groups active threads by topic. To list them under their project instead, choose **Group by → Project** from the filter button next to **Search**. The choice is remembered on this device.
+
+When you select a project with sub-projects or copies on multiple machines, the sidebar defaults to **Group by Project**. You can change this view independently of **All projects**.
+
+Copies of the same repository share a folder. With the default grouping setting, folders with the same name on different machines also share a folder unless the name is ambiguous or the repositories differ. Use **+** beside a machine’s name to start a thread there. Each machine keeps its own files and threads.
 
 **Group by Topic.** Threads working toward the same goal share a topic. A topic needs at least two threads. Its header shows the topic's name, how many threads it holds, and a one-line summary, with the threads below it, newest first. Click a header to fold the topic. Folded topics are remembered on this device.
 

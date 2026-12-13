@@ -1,3 +1,4 @@
+import { TestDesktop } from "../testDesktop/TestDesktop.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
 import { NodeHttpServer } from "@effect/platform-node";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -694,7 +695,7 @@ const boxToolkitLayer = (thread: BoxThread) => {
   });
 
   return Layer.mergeAll(
-    McpHttpServer.layerOrchestratorToolkit,
+    McpHttpServer.layerOrchestratorToolkit.pipe(Layer.provide(Layer.mock(TestDesktop)({}))),
     McpHttpServer.layerThreadToolkit,
     McpHttpServer.layerProjectRegistration,
   ).pipe(
@@ -841,6 +842,7 @@ const makeLaptop = (
     );
 
     const layerHere = McpHttpServer.layerOrchestratorToolkit.pipe(
+      Layer.provide(Layer.mock(TestDesktop)({})),
       Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
       Layer.provideMerge(
         RemoteDelegation.layer.pipe(

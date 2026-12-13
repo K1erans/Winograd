@@ -1469,25 +1469,6 @@ describe("sidebar view", () => {
     await expect.element(screen.getByText("demo work")).toBeVisible();
   });
 
-  it("nests each thread under its branch line, which folds", async () => {
-    await using screen = await renderSidebarView([
-      thread("first on feature", { branch: "feature/x" }),
-      thread("second on feature", { branch: "feature/x" }),
-      thread("alone on main", { branch: "main" }),
-    ]);
-
-    const branch = screen.getByRole("button", { name: "Branch feature/x, 2 threads" });
-    await expect.element(branch).toHaveAttribute("aria-expanded", "true");
-    await expect.element(screen.getByText("second on feature")).toBeVisible();
-    expect(document.querySelectorAll('[data-testid="sidebar-branch-line"]')).toHaveLength(2);
-
-    await userEvent.click(branch);
-
-    await expect.element(branch).toHaveAttribute("aria-expanded", "false");
-    expect(screen.getByText("second on feature").query()).toBeNull();
-    await expect.element(screen.getByText("alone on main")).toBeVisible();
-  });
-
   it("moves a running thread out of its project folder into Working", async () => {
     onTestFinished(() => window.localStorage.removeItem("t3code:sidebar:working-expanded"));
 
@@ -1624,6 +1605,7 @@ describe("nested projects", () => {
     projects: ReadonlyArray<Project>,
     threads: ReadonlyArray<ReturnType<typeof thread>>,
     routeThread: ReturnType<typeof thread> | null = null,
+    handleNewThread = vi.fn().mockResolvedValue(null),
   ) {
     groupByProject();
     const previousSettings = getClientSettings();
@@ -1633,7 +1615,9 @@ describe("nested projects", () => {
     useUiStateStore.getState().setSidebarProjectScopeKeys([]);
 
     vi.mocked(usePrimaryEnvironmentId).mockReturnValue(environmentId);
-    vi.mocked(useConnectedEnvironmentIds).mockReturnValue([environmentId]);
+    vi.mocked(useConnectedEnvironmentIds).mockReturnValue([
+      ...new Set(projects.map((group) => group.environmentId)),
+    ]);
     vi.mocked(useProjects).mockReturnValue([...projects]);
     vi.mocked(useQuietThreadShells).mockReturnValue([...threads]);
 
@@ -1648,7 +1632,7 @@ describe("nested projects", () => {
       activeThread: null,
       defaultProjectRef: scopeProjectRef(environmentId, projects[0]!.id),
       defaultProjectFallbackReady: true,
-      handleNewThread: vi.fn().mockResolvedValue(null),
+      handleNewThread,
       routeDraftId: null,
       routeThreadRef: null,
     });
@@ -1663,23 +1647,68 @@ describe("nested projects", () => {
   const otherCourse = { ...project("other"), title: "Other" };
   const otherCo510 = { ...project("other-co510"), title: "CO510", parentProjectId: otherCourse.id };
 
-  it("names sub-projects by path in the Projects picker and finds them by an ancestor", async () => {
+  it("offers only roots in the Projects filter and lists even empty sub-projects under them", async () => {
     await using screen = await renderTree(
       [college, co510, otherCourse, otherCo510],
-      [thread("course notes", co510.id), thread("other notes", otherCo510.id)],
+      [thread("other notes", otherCo510.id)],
     );
 
     const trigger = screen.getByRole("combobox", { name: /^Projects/ });
     await userEvent.click(trigger);
-    await expect.element(page.getByRole("option", { name: /College \/ CO510$/ })).toBeVisible();
-    await expect.element(page.getByRole("option", { name: /Other \/ CO510$/ })).toBeVisible();
+    expect(page.getByRole("option", { name: /CO510/ }).query()).toBeNull();
 
     await userEvent.keyboard("College");
-    await expect.element(page.getByRole("option", { name: /College \/ CO510$/ })).toBeVisible();
-    expect(page.getByRole("option", { name: /Other \/ CO510$/ }).query()).toBeNull();
+    await expect.element(page.getByRole("option", { name: /College$/ })).toBeVisible();
+    expect(page.getByRole("option", { name: /CO510/ }).query()).toBeNull();
 
-    await userEvent.click(page.getByRole("option", { name: /College \/ CO510$/ }));
-    await expect.element(trigger).toHaveAttribute("aria-label", "Projects: College / CO510");
+    await userEvent.click(page.getByRole("option", { name: /College$/ }));
+    await expect.element(trigger).toHaveAttribute("aria-label", "Projects: College");
+    await expect.element(screen.getByText("other notes")).not.toBeInTheDocument();
+    expect(folderRow(screen, "CO510").dataset.sidebarParent).toBe(
+      folderRow(screen, "College").dataset.sidebarRow,
+    );
+  });
+
+  it("targets the chosen machine inside one project across devices", async () => {
+    const remote = EnvironmentId.make("remote");
+    const handleNewThread = vi.fn().mockResolvedValue(null);
+    const remoteCollege = { ...college, environmentId: remote };
+    vi.mocked(useEnvironmentIdentities).mockReturnValue([
+      { environmentId, label: "Laptop" },
+      { environmentId: remote, label: "Office" },
+    ]);
+    onTestFinished(() => vi.mocked(useEnvironmentIdentities).mockRestore());
+
+    await using screen = await renderTree(
+      [college, remoteCollege, { ...co510, environmentId: remote }],
+      [
+        { ...thread("term plan", college.id), branch: "feature/plan" },
+        { ...thread("course notes", co510.id), environmentId: remote, branch: "main" },
+      ],
+      null,
+      handleNewThread,
+    );
+
+    setSidebarGroupBy("topic");
+    await userEvent.click(screen.getByRole("combobox", { name: /^Projects/ }));
+    await expect.element(page.getByRole("option", { name: /College/ })).toBeVisible();
+    await userEvent.click(page.getByRole("option", { name: /College/ }));
+    await expect.element(screen.getByText("course notes")).toBeVisible();
+    await expect.element(screen.getByText("term plan")).toBeVisible();
+    const root = folderRow(screen, "College");
+    const office = folderRow(screen, "Office");
+    const laptop = folderRow(screen, "Laptop");
+    expect(laptop.dataset.sidebarParent).toBe(root.dataset.sidebarRow);
+    expect(screen.getByText("term plan").element().closest("[data-sidebar-row]")).toHaveAttribute(
+      "data-sidebar-parent",
+      laptop.dataset.sidebarRow,
+    );
+    expect(office.dataset.sidebarParent).toBe(root.dataset.sidebarRow);
+    expect(folderRow(screen, "CO510").dataset.sidebarParent).toBe(office.dataset.sidebarRow);
+    await userEvent.click(screen.getByRole("button", { name: "New thread in College / Office" }));
+    expect(handleNewThread).toHaveBeenCalledExactlyOnceWith(
+      scopeProjectRef(remote, remoteCollege.id),
+    );
   });
 
   it("keeps a parent's sub-projects and their threads when scoped to the parent", async () => {

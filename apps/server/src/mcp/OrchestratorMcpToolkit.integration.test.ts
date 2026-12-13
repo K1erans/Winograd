@@ -54,6 +54,7 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as McpHttpServer from "./McpHttpServer.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
+import { TestDesktop } from "../testDesktop/TestDesktop.ts";
 import * as PeerLinkRequests from "../peer/PeerLinkRequests.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
 import { Predicate } from "effect";
@@ -293,6 +294,12 @@ describe("orchestrator MCP toolkit", () => {
         Layer.provide(ServerSettings.layerTest()),
         Layer.provide(layerUnusedScheduledTaskStub),
         Layer.provide(Layer.mock(PeerForwarding.PeerForwarding)({})),
+        Layer.provide(
+          Layer.mock(TestDesktop)({
+            requestDesktop: (os) =>
+              Effect.succeed(os === "iOS" ? ("pending" as const) : ("ambiguous" as const)),
+          }),
+        ),
         Layer.provide(Layer.mock(PeerLinkRequests.PeerLinkRequests)({})),
         Layer.provide(Layer.mock(PeerLinks.PeerLinks)({})),
         Layer.provide(
@@ -385,6 +392,9 @@ describe("orchestrator MCP toolkit", () => {
               Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
               Effect.provideService(McpSchema.McpServerClient, client),
             );
+
+        const desktopRequest = yield* invoke("t3_desktop_request", { os: "iOS" });
+        expect(desktopRequest.structuredContent).toEqual({ status: "pending" });
 
         const delegationStartSequence = yield* orchestrator.getThreadEventSequence(parentThreadId);
 

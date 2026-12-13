@@ -11,11 +11,11 @@ With the chip on **Auto**, Jev, TypeSafe's decision model, reads your message an
 
 Routed threads start in the project's own folder, not in a new worktree. A routed thread shows **Routed by Jev** above your first message. Hover it to see how sure Jev was.
 
-When Jev doesn't run or can't answer, the message is sent as a chat. A toast titled **Sent as a chat** says why. Nothing is lost or retried.
+When Jev doesn't run or can't answer, the message is sent as a chat. A notification explains why. Nothing is lost or retried.
 
 - **Routing off**: the toast says Auto-routing isn't set up. Choose **Open settings** to turn on Jev.
 - **No API key**: the toast asks you to add a TypeSafe API key. Choose **Open settings** to add it.
-- **A rejected key**: the toast says TypeSafe rejected the key. Choose **Open settings** to check it.
+- **A rejected key**: **TypeSafe rejected the API key** stays visible until you dismiss it or choose **Open settings** to update the key for that environment.
 - **No answer in time**: the toast says Jev couldn't pick a project in time.
 
 ## When nothing matches

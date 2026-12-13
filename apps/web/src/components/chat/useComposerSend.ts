@@ -1867,7 +1867,9 @@ export function useComposerSend(input: ComposerSendInput) {
       setOptimisticUserMessages((existing) => [...existing, optimisticMessage]);
       setThreadError(threadIdForSend, null);
 
-      if (projectRouteNotice !== null) notifyProjectRouteNotice(projectRouteNotice, navigate);
+      if (projectRouteNotice !== null) {
+        notifyProjectRouteNotice(projectRouteNotice, environmentId, navigate);
+      }
 
       if (expiredTerminalContextCount > 0) {
         const toastCopy = buildExpiredTerminalContextToastCopy(

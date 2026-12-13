@@ -1,3 +1,5 @@
+import { useNavigation } from "@react-navigation/native";
+import { useCanUseDesktop } from "../../state/testDesktop";
 import { useGT, useMessages } from "gt-react-native";
 import { useAtomValue } from "@effect/atom-react";
 import { AuthOrchestrationOperateScope, EnvironmentId } from "@t3tools/contracts";
@@ -47,6 +49,8 @@ export function ThreadHeader(props: {
   const serverConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const openInEditor = useAtomCommand(shellEnvironment.openInEditor, { reportFailure: false });
+  const canUseDesktop = useCanUseDesktop(environmentId);
+  const navigation = useNavigation();
   const filesVisible = props.inspectorMode === "files" && panes.auxiliaryPaneVisible;
 
   const actions: AppBarAction[] = props.hasThreadCwd
@@ -61,6 +65,19 @@ export function ThreadHeader(props: {
         },
       ]
     : [];
+
+  if (!props.draft && props.hasThreadCwd && canUseDesktop) {
+    actions.push({
+      accessibilityLabel: gt`Desktop`,
+      icon: "desktopcomputer",
+      overflowOnly: true,
+      onPress: () =>
+        navigation.navigate("ThreadDesktop", {
+          environmentId,
+          threadId: props.gitControls.threadId,
+        }),
+    });
+  }
 
   if (props.codingTools && props.cwd && serverConfig?.availableEditors.includes("devin")) {
     actions.push({

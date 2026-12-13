@@ -3215,6 +3215,7 @@ export default function ChatView(props: ChatViewProps) {
   const {
     activateRightPanelSurfaceStable,
     addDeviceSurfaceStable,
+    addDesktopSurface,
     addDiffSurfaceStable,
     addFilesSurfaceStable,
     addPullRequestSurfaceStable,
@@ -4050,56 +4051,58 @@ export default function ChatView(props: ChatViewProps) {
     !isProviderSubagent &&
     activeThreadRef !== null;
 
-  const onAttachPreviewFile = useStableCallback(async (readFile: () => Promise<File>) => {
-    const draftKey = composerRef.current?.getAttachmentTargetKey();
+  const onAttachPreviewFile = useStableCallback(
+    async (readFile: () => Promise<File>, attached?: () => void) => {
+      const draftKey = composerRef.current?.getAttachmentTargetKey();
 
-    if (!canAttachPreviewFile || draftKey === undefined) return;
-    // Claims the clicked draft so it cannot be sent or stashed while the file is read.
-    pendingDraftWork.begin(draftKey);
+      if (!canAttachPreviewFile || draftKey === undefined) return;
+      // Claims the clicked draft so it cannot be sent or stashed while the file is read.
+      pendingDraftWork.begin(draftKey);
 
-    const attach = async () => {
-      const file = await readFile();
+      const attach = async () => {
+        const file = await readFile();
 
-      if (
-        currentRouteThreadKeyRef.current !== routeThreadKey ||
-        composerRef.current?.getAttachmentTargetKey() !== draftKey ||
-        !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)
-      )
-        return;
-
-      const staging = composerRef.current?.attachFilesToThread(routeThreadRef, [file], {
-        focus: false,
-      });
-
-      if (staging) {
-        await staging;
-
-        return;
-      }
-
-      toastManager.add({
-        type: "error",
-        title: gt`Unable to add to chat`,
-        description: gt`The chat isn't ready to accept input right now.`,
-      });
-    };
-
-    // A .finally() call, since the React Compiler cannot compile try/finally.
-    await attach()
-      .catch((cause: unknown) => {
         if (
           currentRouteThreadKeyRef.current !== routeThreadKey ||
-          composerRef.current?.getAttachmentTargetKey() !== draftKey
+          composerRef.current?.getAttachmentTargetKey() !== draftKey ||
+          !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)
         )
           return;
+
+        const staging = composerRef.current?.attachFilesToThread(routeThreadRef, [file], {
+          focus: false,
+        });
+
+        if (staging) {
+          if (await staging) attached?.();
+
+          return;
+        }
+
         toastManager.add({
           type: "error",
           title: gt`Unable to add to chat`,
-          description: thrownErrorMessage(cause, m) ?? gt`The attachment is unavailable.`,
+          description: gt`The chat isn't ready to accept input right now.`,
         });
-      })
-      .finally(() => pendingDraftWork.end(draftKey));
-  });
+      };
+
+      // A .finally() call, since the React Compiler cannot compile try/finally.
+      await attach()
+        .catch((cause: unknown) => {
+          if (
+            currentRouteThreadKeyRef.current !== routeThreadKey ||
+            composerRef.current?.getAttachmentTargetKey() !== draftKey
+          )
+            return;
+          toastManager.add({
+            type: "error",
+            title: gt`Unable to add to chat`,
+            description: thrownErrorMessage(cause, m) ?? gt`The attachment is unavailable.`,
+          });
+        })
+        .finally(() => pendingDraftWork.end(draftKey));
+    },
+  );
 
   const queuedRunsControl =
     isServerThread && activeThread ? (
@@ -5289,6 +5292,7 @@ export default function ChatView(props: ChatViewProps) {
           onAddPullRequest={addPullRequestSurfaceStable}
           onAddPullRequests={addPullRequestsSurfaceStable}
           onAddDevice={addDeviceSurfaceStable}
+          onAddDesktop={activeProject && activeThreadShell ? addDesktopSurface : undefined}
           onAddSideChat={sideChatsOffered ? openSideChatStable : undefined}
           browserAvailable={canOperatePreview && browserAvailable}
           terminalAvailable={terminalAvailable && canOperateTerminal}
