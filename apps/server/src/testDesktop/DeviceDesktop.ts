@@ -15,7 +15,7 @@ import {
 import type { AuthenticatedSession } from "../auth/EnvironmentAuth.ts";
 import { DesktopViewers } from "./DesktopViewers.ts";
 import { DeviceGrant, pairingCode, type askHost } from "./DevicePermissions.ts";
-import type { inspectDisplay, shareDisplay } from "./wayland/index.ts";
+import type { inspectDisplay, shareDisplay } from "./DeviceDisplay.ts";
 
 type Host = {
   approve: typeof askHost;
@@ -185,7 +185,7 @@ export class DeviceDesktop {
 
     if (!approved) return result(grants.length ? "approval" : "disabled", display);
 
-    if (action.kind !== "deviceConnect") return result("ready", display);
+    if (action.kind !== "deviceConnect") return result("ready", display, detail);
 
     if (action.display !== display || (this.live && this.live.display !== display))
       return result("unavailable", display, "The display changed. Check again.");
@@ -271,7 +271,12 @@ export class DeviceDesktop {
     this.permits.delete(id);
 
     if (permit.expires <= this.host.now() || this.pending || this.starting) throw unavailable();
-    const live = this.live ?? (await this.start(permit.display));
+    // A still picture may be replayed as soon as a second viewer joins.
+    // The session could have locked since its connection ticket was issued.
+    const existing = this.live;
+
+    if (existing && (await this.host.inspect()).display !== permit.display) throw unavailable();
+    const live = existing ?? (await this.start(permit.display));
 
     if (live !== this.live || live.display !== permit.display) throw unavailable();
     const viewer = live.viewers.join(send, false);
@@ -279,12 +284,17 @@ export class DeviceDesktop {
     return {
       leave: viewer.leave,
       receive: (message: Schema.Json) => {
-        if (!Predicate.isObject(message) || this.live !== live) return;
+        if (this.live !== live) return;
+
+        if (Predicate.isNumber(message)) return viewer.receive(message);
+
+        if (!Predicate.isObject(message)) return;
 
         switch (message.type) {
           case "take":
           case "release":
           case "visible":
+          case "video":
           case "ack":
           case "ping":
           case "key":

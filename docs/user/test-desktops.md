@@ -8,7 +8,13 @@ Open a project thread, open the right panel and choose **Desktop**. You can also
 
 Device Desktop starts off. It shares your real session, including open apps, notifications and any sensitive information on screen. People at the computer can see your actions. A trusted client can change real files and settings, so only approve devices you control. Agents have no Device Desktop controls.
 
-The host needs an active, unlocked local Linux session running Hyprland with its display on. Start Winograd from that session. It needs Python 3, PyGObject, GTK 4, gtk4-layer-shell, grim and wtype, plus a compositor that reports its lock state and supports screen capture and virtual input. Keep one display enabled so your keyboard and mouse always target the screen you can see. A headless server, locked screen or sleeping computer cannot provide Device Desktop. You can still use normal server features whenever the server is reachable.
+Start Winograd in an unlocked local session with one active display. This keeps the keyboard and mouse on the screen you can see. A virtual monitor can supply that display if your physical panel is off. Locking the session, disabling the last display or putting the host to sleep interrupts access. You can still use normal server features whenever the server is reachable.
+
+Install host tools where the account running Winograd can find them. If you use a Python virtual environment, start Winograd with that environment active.
+
+- **Windows** needs Python 3 with Tk and `pynput`, plus FFmpeg with Desktop Duplication (`ddagrab`). Use the local console session. Windows secure desktops such as elevation prompts interrupt sharing.
+- **macOS** needs Python 3 with Tk, `pynput` and the PyObjC Quartz, Cocoa and ApplicationServices frameworks, plus FFmpeg with AVFoundation. Allow Screen Recording and Accessibility for the host in System Settings and restart Winograd.
+- **Linux** needs an active Wayland session with systemd-logind, Python 3, PyGObject and GTK 4. On Hyprland, install gtk4-layer-shell, grim and wtype, plus libjpeg-turbo and libyuv for faster capture on scaled displays. Other Wayland desktops need Remote Desktop and ScreenCast portal support, libportal with Python introspection, and GStreamer with the PipeWire, base and good plugins. Approve the system prompt on the host when you connect and select the whole monitor with keyboard and pointer access.
 
 1. On a fully authorized [paired client](./remote-access.md), open **Desktop** and select **Device Desktop**. Check the host and display. Select **Open permissions on host** and note your client code.
 2. At the host, enter that code in the Winograd window, give this client a recognizable name and choose **Enable and trust this device**. Close any request you didn't initiate.
@@ -23,15 +29,30 @@ Changing displays or locking the computer ends sharing. Unlock it locally before
 
 ## Prepare a virtual desktop
 
-1. Choose the environment that hosts your project. Check the project and worktree shown before you launch. The host needs x86-64 Linux, KVM access and rootless Podman available to the account running Winograd.
+Use an x86-64 or ARM64 host. Virtual Desktop runs Linux apps on all three host platforms. To test a native Windows or macOS app, use Device Desktop on a computer running that OS.
+
+- **Linux** needs local rootless Podman and access to KVM for the account running Winograd.
+- **Windows and macOS** need the default local rootless Podman machine running for setup. If it exposes KVM, Winograd runs the guest there. Otherwise, install QEMU on the host before first setup for hardware acceleration. Enable Windows Hypervisor Platform on Windows. On macOS, use a build of QEMU with Hypervisor Framework support. Without either accelerator, software emulation can be very slow.
+
+1. Choose the environment that hosts your project. Check the project and worktree shown before you launch.
 2. Review the download size and storage location. Select **Set up** on the host you want to use. The first setup needs internet access to download the Linux tools. The test desktop itself runs offline.
 3. Choose **Run in new desktop** to explore a clean Linux desktop. To check the setup with an app, choose **Run command**, enter `mousepad`, review the file list and start the desktop.
 
+Check the storage location before resetting Podman. If it starts with `podman-machine-default`, keep that machine running. Removing it deletes the guest disks and snapshots stored there. With host QEMU, Winograd stores disks on the host and can reopen them with the Podman machine stopped. Reinstalling the desktop tools keeps the same storage location while you have saved desktops or snapshots.
+
 The host must stay awake, connected and running Winograd for remote access. Your viewing device needs no installation of the test application. The desktop runs in a separate virtual machine. It has its own files and screen, and agents have no desktop controls.
+
+## Check streaming performance
+
+Use Winograd for desktop or open the web app over HTTPS or localhost. For both modes, install FFmpeg on the host with an H.264 encoder. Winograd can use AV1 on supported Intel, AMD and NVIDIA GPUs on Windows and Linux when both FFmpeg and the viewer support it. It also supports hardware H.264 on Linux, Windows and macOS, with software H.264 as a fallback. If the viewer lacks WebCodecs or no suitable video encoder is available, the viewer uses JPEG, which can use more data and deliver fewer frames.
+
+The viewer shows the codec, video data rate, round-trip delay and frames drawn per second. It aims for 60 fps during motion. On a slow connection it reduces the bitrate and can temporarily send a lower-resolution picture. The desktop size and pointer positions stay the same. A still screen can show 0 fps and no video traffic. Audio, controls and connection overhead are separate. For a smoother picture on a slow host, reduce the display resolution.
+
+Existing virtual disks and snapshots keep their original capture software. They can use the new video stream. To get the updated capture software for new desktops on an older setup, save your work, remove the desktop tools under **Manage desktops**, then set up again. Keep any snapshots you need.
 
 ## Test a build
 
-Choose an executable in the host project or enter a command to run inside the desktop. Provide any additional project files or directories the app needs, one path per line. Review the list before starting. Use a self-contained Linux build or include its dependencies. Directory selection skips hidden entries and `node_modules`. The host rejects links and common credential files, but it cannot detect secrets embedded in ordinary files. Keep private data out of the selection. Changes in the desktop stay in its copy. If you rebuild or edit a file, choose **Review files** again before launching.
+Choose an executable in the host project or enter a command to run inside the desktop. Provide any additional project files or directories the app needs, one path per line. Review the list before starting. Use a Linux build for the architecture of the host's Podman engine and include its dependencies. Directory selection skips hidden entries and `node_modules`. The host rejects links and common credential files, but it cannot detect secrets embedded in ordinary files. Keep private data out of the selection. Changes in the desktop stay in its copy. If you rebuild or edit a file, choose **Review files** again before launching.
 
 Click the picture to type. Use **Release** to return keyboard control to Winograd. To try a second build without closing the first one, select **Manage desktops**, choose the other build and use **Open alongside**. **Restart app** can lose unsaved changes in the running app.
 

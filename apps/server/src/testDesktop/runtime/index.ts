@@ -1,17 +1,17 @@
 // @effect-diagnostics nodeBuiltinImport:off globalTimers:off
-// QEMU exposes one binary stdio channel and a private Unix monitor per VM.
+// Each VM has one binary guest channel and an independent private monitor.
 import * as Predicate from "effect/Predicate";
 import type { DesktopInput } from "@t3tools/contracts";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
-import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
-import * as NodeReadline from "node:readline";
 
 import { createBridge, type GuestOutput } from "./protocol.ts";
-import { desktopSetup, localPodman } from "./setup.ts";
+import { startHypervisor } from "./hypervisor.ts";
+import { desktopSetup, type Storage } from "./setup.ts";
+import { useMachine } from "./podman.ts";
 
 interface StartOptions {
   readonly id: string;
@@ -24,100 +24,146 @@ interface StartOptions {
   readonly exited: () => void;
 }
 
-// QEMU's stop command drains writes before it replies. Always resume the
-// original VM, including if disk space runs out while copying the snapshot.
-async function monitor(socketPath: string, command: "stop" | "cont") {
-  const socket = NodeNet.createConnection(socketPath);
-  socket.setTimeout(5000, () => socket.destroy(new Error("Desktop monitor timed out.")));
-  const lines = NodeReadline.createInterface({ input: socket });
+// Unix sockets cannot cross a Podman machine's shared filesystem. Only
+// acknowledge stop/continue after QEMU replies, ignoring unsolicited events.
+const monitorScript = String.raw`
+import json, socket, sys
+with socket.socket(socket.AF_UNIX) as client:
+    client.settimeout(5)
+    client.connect('/control/monitor')
+    with client.makefile('rb') as stream:
+        if 'QMP' not in json.loads(stream.readline()):
+            sys.exit(1)
+        for seq,cmd in enumerate(['qmp_capabilities',sys.argv[1]]):
+            client.sendall(json.dumps(dict(execute=cmd,id=seq)).encode()+b'\n')
+            while True:
+                reply=json.loads(stream.readline())
+                if 'error' in reply:
+                    sys.exit(1)
+                if reply.get('id')==seq and 'return' in reply:
+                    break
+`;
 
-  try {
-    for await (const line of lines) {
-      const response: unknown = JSON.parse(line);
+type Assets = ReturnType<typeof desktopSetup>;
 
-      if (!Predicate.isObject(response)) break;
+async function launchGuest(options: StartOptions, disk: string, assets: Assets, storage: Storage) {
+  const { signal, log } = options;
+  const name = "winograd-desktop-" + NodeCrypto.randomUUID();
+  const local = storage === "host";
+  const guest = storage === "volume" ? "/disk/guest.raw" : "/guest.raw";
 
-      if ("QMP" in response) socket.write('{"execute":"qmp_capabilities","id":1}\n');
+  const args = [
+    "-smp",
+    NodeOS.availableParallelism() >= 8 ? "4" : "2",
+    "-m",
+    "2048",
+    "-no-reboot",
+    "-kernel",
+    local ? NodePath.join(assets.image, "kernel") : "/boot/kernel",
+    "-initrd",
+    local ? NodePath.join(assets.image, "initrd") : "/boot/initrd",
+    "-append",
+    "root=/dev/vda rw panic=1",
+    // The guest listens on vport0p1. Register its controller before the disk.
+    "-device",
+    "virtio-serial-pci",
+    "-device",
+    "virtserialport,chardev=bridge,name=winograd",
+    ...(local
+      ? [
+          "-blockdev",
+          JSON.stringify({
+            driver: "qcow2",
+            "node-name": "guest",
+            backing: null,
+            file: { driver: "file", filename: disk },
+          }),
+          "-device",
+          "virtio-blk-pci,drive=guest",
+        ]
+      : ["-drive", "file=" + guest + ",if=virtio,format=raw"]),
+  ];
 
-      if ("error" in response) break;
-
-      if ("return" in response && "id" in response) {
-        if (response.id === 2) return;
-        socket.write(JSON.stringify({ execute: command, id: 2 }) + "\n");
-      }
-    }
-
-    throw new Error("Desktop monitor rejected snapshot command.");
-  } finally {
-    lines.close();
-    socket.destroy();
-  }
-}
-
-async function boot(options: StartOptions, disk: string, assets: ReturnType<typeof desktopSetup>) {
-  const { signal, log, emit, width, height } = options;
-  const imageId = await assets.imageId();
   signal.throwIfAborted();
-  const control = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "winograd-display-"));
-  const socketPath = NodePath.join(control, "monitor");
 
-  const child = localPodman([
+  if (local) return { ...(await startHypervisor(args, name, signal)), cleanup: undefined };
+  const imageId = await assets.imageId();
+  const { spawn, run, arm, kvm } = await assets.connect();
+  signal.throwIfAborted();
+
+  const monitor = (command: "stop" | "cont") =>
+    run(["exec", name, "python3", "-I", "-c", monitorScript, command], AbortSignal.timeout(10000));
+
+  if (!kvm) log("Nested KVM is unavailable. Using slower software emulation.");
+
+  const child = spawn([
     "run",
+    "--name",
+    name,
     "--rm",
     "--pull=never",
     "--network=none",
     "--http-proxy=false",
-    "--device=/dev/kvm",
+    ...(kvm ? ["--device=/dev/kvm"] : []),
     "--read-only",
     "--cap-drop=all",
     "--security-opt=no-new-privileges",
     "--log-driver=none",
+    "--tmpfs=/control:rw,noexec,nosuid,nodev,size=1m",
     "-i",
     "-v",
-    assets.image + ":/boot:ro,z",
+    assets.base + (useMachine ? ":/boot:ro" : ":/boot:ro,z"),
     "-v",
-    disk + ":/guest.raw:Z",
-    "-v",
-    control + ":/control:Z",
+    disk + (useMachine ? ":/disk" : ":/guest.raw:Z"),
     imageId,
-    "qemu-system-x86_64",
-    "-enable-kvm",
+    ...(arm ? ["qemu-system-aarch64", "-machine", "virt"] : ["qemu-system-x86_64"]),
+    "-accel",
+    kvm ? "kvm" : "tcg,thread=multi",
     "-cpu",
-    "host",
-    "-smp",
-    "2",
-    "-m",
-    "2048",
+    kvm ? "host" : "max",
     "-nodefaults",
     "-display",
     "none",
-    "-no-reboot",
     "-nic",
     "none",
-    "-kernel",
-    "/boot/kernel",
-    "-initrd",
-    "/boot/initrd",
-    "-append",
-    "root=/dev/vda rw panic=1",
-    "-drive",
-    "file=/guest.raw,if=virtio,format=raw",
-    "-device",
-    "virtio-serial-pci",
+    ...args,
     "-chardev",
     "stdio,id=bridge,signal=off",
-    "-device",
-    "virtserialport,chardev=bridge,name=winograd",
     "-qmp",
     "unix:/control/monitor,server=on,wait=off",
   ]);
 
-  const bridge = createBridge(child.stdin, emit, log);
-  const terminate = () => child.kill();
+  return {
+    child,
+    input: child.stdin,
+    output: child.stdout,
+    monitor,
+    cleanup: useMachine
+      ? () => run(["rm", "--force", "--ignore", name], AbortSignal.timeout(15000))
+      : undefined,
+  };
+}
+
+async function boot(options: StartOptions, disk: string, assets: Assets, storage: Storage) {
+  const { signal, log, emit, width, height } = options;
+
+  const { child, input, output, monitor, cleanup } = await launchGuest(
+    options,
+    disk,
+    assets,
+    storage,
+  );
+
+  const bridge = createBridge(input, emit, log);
+
+  const terminate = () => {
+    child.kill();
+  };
+
   child.once("error", bridge.close);
-  child.stdin.on("error", terminate);
+  input.on("error", terminate);
   child.stderr.resume();
-  child.stdout.on("data", (chunk: Buffer) => {
+  output.on("data", (chunk: Buffer) => {
     try {
       bridge.receive(chunk);
     } catch {
@@ -128,17 +174,24 @@ async function boot(options: StartOptions, disk: string, assets: ReturnType<type
   let started = false;
 
   const closed = new Promise<void>((resolve) => {
-    child.once("close", () => {
+    child.once("close", (code) => {
       signal.removeEventListener("abort", terminate);
       bridge.close();
 
-      if (started) options.exited();
-      resolve();
+      const finish = () => {
+        if (started) options.exited();
+        resolve();
+      };
+
+      // Killing a remote client leaves its container running inside the machine.
+      // Wait for the disk to be released before allowing a retry or discard.
+      if (cleanup && code !== 0) void cleanup().then(finish, finish);
+      else finish();
     });
-  }).finally(() => NodeFSP.rm(control, { force: true, recursive: true }));
+  });
 
   signal.addEventListener("abort", terminate, { once: true });
-  const deadline = setTimeout(terminate, 90000);
+  const deadline = setTimeout(terminate, storage === "volume" ? 240000 : 90000);
 
   try {
     if (signal.aborted) terminate();
@@ -169,10 +222,10 @@ async function boot(options: StartOptions, disk: string, assets: ReturnType<type
       await bridge.request({ type: "sync" });
 
       try {
-        await monitor(socketPath, "stop");
+        await monitor("stop");
         await copy();
       } finally {
-        await monitor(socketPath, "cont");
+        await monitor("cont");
       }
     },
     launch: bridge.launch,
@@ -190,13 +243,61 @@ export function createDesktopRuntime(root: string) {
   const disks = NodePath.join(root, "disks");
   const active = new Map<string, Awaited<ReturnType<typeof boot>>>();
 
-  function disk(id: string) {
+  function disk(id: string, storage: Storage) {
     if (!/^[a-zA-Z0-9_-]{1,128}$/.test(id)) throw new Error("Invalid desktop disk ID.");
 
-    return NodePath.join(disks, id + ".raw");
+    return storage === "volume"
+      ? assets.prefix + "-disk-" + id
+      : NodePath.join(disks, id + (storage === "host" ? ".qcow2" : ".raw"));
   }
 
-  async function copy(source: string, target: string) {
+  async function isDisk(path: string) {
+    try {
+      if (!(await NodeFSP.lstat(path)).isFile()) throw new Error("Invalid desktop disk.");
+
+      return true;
+    } catch (cause) {
+      if (Predicate.isObject(cause) && cause.code === "ENOENT") return false;
+      throw cause;
+    }
+  }
+
+  async function copy(source: string, target: string, storage: Storage) {
+    if (storage === "volume") {
+      const { run } = await assets.connect();
+
+      if (!(await assets.hasVolume(source))) throw new Error("Missing desktop disk.");
+      await run(["volume", "create", target]);
+
+      try {
+        await run([
+          "run",
+          "--rm",
+          "--pull=never",
+          "--network=none",
+          "--http-proxy=false",
+          "--read-only",
+          "--cap-drop=all",
+          "--security-opt=no-new-privileges",
+          "-v",
+          source + ":/from:ro",
+          "-v",
+          target + ":/to",
+          await assets.imageId(),
+          "cp",
+          "--reflink=auto",
+          "--sparse=always",
+          source === assets.base ? "/from/base.raw" : "/from/guest.raw",
+          "/to/guest.raw",
+        ]);
+      } catch (error) {
+        await assets.removeVolume(target);
+        throw error;
+      }
+
+      return;
+    }
+
     if (!(await NodeFSP.lstat(source)).isFile()) throw new Error("Invalid source disk.");
     const temporary = NodePath.join(disks, NodeCrypto.randomUUID() + ".tmp");
 
@@ -220,23 +321,28 @@ export function createDesktopRuntime(root: string) {
       const { id } = options;
 
       if (active.has(id)) throw new Error("Desktop is already running.");
-      const target = disk(id);
-      await NodeFSP.mkdir(disks, { recursive: true, mode: 0o700 });
+      const storage = await assets.storage();
+      const target = disk(id, storage);
 
-      const info = await NodeFSP.lstat(target).catch((cause: unknown) => {
-        if (Predicate.isObject(cause) && cause.code === "ENOENT") return null;
-        throw cause;
-      });
+      if (storage !== "volume") await NodeFSP.mkdir(disks, { recursive: true, mode: 0o700 });
+      const exists = storage === "volume" ? await assets.hasVolume(target) : await isDisk(target);
 
-      if (!info) {
+      if (!exists) {
         if (!options.create) {
           options.log("Saved disk missing. Restore a snapshot or create a new desktop.");
           throw new Error("Missing desktop disk.");
         }
 
         options.log("Preparing an independent desktop disk…");
-        await copy(NodePath.join(assets.image, "base.raw"), target);
-      } else if (!info.isFile()) throw new Error("Invalid desktop disk.");
+
+        const base =
+          storage === "volume"
+            ? assets.base
+            : NodePath.join(assets.image, storage === "host" ? "base.qcow2" : "base.raw");
+
+        await copy(base, target, storage);
+      }
+
       options.log("Starting the offline Linux desktop…");
 
       const vm = await boot(
@@ -249,6 +355,7 @@ export function createDesktopRuntime(root: string) {
         },
         target,
         assets,
+        storage,
       );
 
       active.set(id, vm);
@@ -257,17 +364,23 @@ export function createDesktopRuntime(root: string) {
     },
     async discard(id: string) {
       if (active.has(id)) throw new Error("Stop the desktop before discarding it.");
-      await NodeFSP.rm(disk(id), { force: true });
+
+      const storage = await assets.storage();
+      const target = disk(id, storage);
+
+      if (storage === "volume") await assets.removeVolume(target);
+      else await NodeFSP.rm(target, { force: true });
     },
     async clone(sourceId: string, targetId: string) {
       if (active.has(targetId) || sourceId === targetId)
         throw new Error("Invalid desktop destination.");
-      const from = disk(sourceId);
-      const to = disk(targetId);
+      const storage = await assets.storage();
+      const from = disk(sourceId, storage);
+      const to = disk(targetId, storage);
       const running = active.get(sourceId);
 
-      if (running) await running.snapshot(() => copy(from, to));
-      else await copy(from, to);
+      if (running) await running.snapshot(() => copy(from, to, storage));
+      else await copy(from, to, storage);
     },
   };
 }

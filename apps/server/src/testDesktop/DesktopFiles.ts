@@ -3,6 +3,7 @@
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
+import * as NodeProcess from "node:process";
 
 import { DesktopError, type DesktopLaunch } from "@t3tools/contracts";
 
@@ -11,8 +12,8 @@ const privateName =
 
 type ReviewedFile = { source: string; path: string; identity: string };
 
-const identity = (stat: NodeFS.Stats) =>
-  [stat.dev, stat.ino, stat.size, stat.mtimeMs, stat.ctimeMs].join(":");
+const identity = (stat: NodeFS.BigIntStats) =>
+  [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(":");
 
 const invalid = () => new DesktopError({ reason: "files" });
 
@@ -38,6 +39,10 @@ export async function planDesktopFiles(workspace: string, launch: DesktopLaunch)
             part === ".." ||
             part === "." ||
             privateName.test(part) ||
+            (NodePath.sep === "\\" &&
+              (part.includes(":") ||
+                /[. ]$/.test(part) ||
+                /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(part))) ||
             /[\\\x00-\x1f]/.test(part),
         ))
     ) {
@@ -47,11 +52,11 @@ export async function planDesktopFiles(workspace: string, launch: DesktopLaunch)
     }
 
     const source = NodePath.resolve(root, path);
-    const stat = await NodeFSP.lstat(source);
+    const stat = await NodeFSP.lstat(source, { bigint: true });
 
     if (
       stat.isSymbolicLink() ||
-      (stat.isFile() && stat.nlink !== 1) ||
+      (stat.isFile() && stat.nlink !== 1n) ||
       (!stat.isFile() && !stat.isDirectory()) ||
       (await NodeFSP.realpath(source)) !== source
     ) {
@@ -67,13 +72,13 @@ export async function planDesktopFiles(workspace: string, launch: DesktopLaunch)
     if (stat.isDirectory()) {
       for (const entry of await NodeFSP.readdir(source)) {
         if (entry === "node_modules" || entry.startsWith(".")) continue;
-        await visit(path === "." ? entry : NodePath.join(path, entry), false);
+        await visit(path === "." ? entry : NodePath.posix.join(path, entry), false);
       }
 
       return;
     }
 
-    bytes += stat.size;
+    bytes += Number(stat.size);
     nameBytes += Buffer.byteLength(path);
 
     if (files.size >= 5000 || bytes > 512 * 1024 * 1024 || nameBytes > 512 * 1024) throw invalid();
@@ -110,29 +115,31 @@ export async function withDesktopFiles<T>(
         NodeFS.constants.O_RDONLY | NodeFS.constants.O_NOFOLLOW | NodeFS.constants.O_NONBLOCK,
       );
 
-      const stat = await file.stat();
+      const stat = await file.stat({ bigint: true });
+      const handlePath = NodeProcess.platform === "linux" ? "/proc/self/fd/" + file.fd : source;
 
       if (
         !stat.isFile() ||
         identity(stat) !== reviewed ||
-        (await NodeFSP.realpath("/proc/self/fd/" + file.fd)) !== source ||
+        (await NodeFSP.realpath(handlePath)) !== source ||
         stat.size > remaining
       )
         throw invalid();
-      remaining -= stat.size;
+      const size = Number(stat.size);
+      remaining -= size;
       const target = NodePath.join(temp, path);
       await NodeFSP.mkdir(NodePath.dirname(target), { recursive: true, mode: 0o700 });
-      await using copy = await NodeFSP.open(target, "wx", stat.mode & 0o111 ? 0o700 : 0o600);
+      await using copy = await NodeFSP.open(target, "wx", stat.mode & 0o111n ? 0o700 : 0o600);
 
-      if (stat.size > 0) {
-        const buffer = Buffer.allocUnsafe(Math.min(stat.size, 128 * 1024));
+      if (size > 0) {
+        const buffer = Buffer.allocUnsafe(Math.min(size, 128 * 1024));
         let offset = 0;
 
-        while (offset < stat.size) {
+        while (offset < size) {
           const { bytesRead } = await file.read(
             buffer,
             0,
-            Math.min(buffer.length, stat.size - offset),
+            Math.min(buffer.length, size - offset),
             offset,
           );
 
@@ -142,7 +149,7 @@ export async function withDesktopFiles<T>(
         }
       }
 
-      if (identity(await file.stat()) !== reviewed) throw invalid();
+      if (identity(await file.stat({ bigint: true })) !== reviewed) throw invalid();
       copies.push({ source: target, path });
     }
 

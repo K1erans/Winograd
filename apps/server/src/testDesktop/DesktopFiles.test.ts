@@ -20,12 +20,15 @@ it("copies regular project files and excludes links, private metadata and creden
       await NodeFSP.writeFile(NodePath.join(root, path), "secret");
     const bytes = Buffer.alloc(260001, 254);
     await NodeFSP.writeFile(NodePath.join(root, "build"), bytes);
-    await NodeFSP.symlink(temp, NodePath.join(root, "outside"));
+    await NodeFSP.mkdir(NodePath.join(root, "assets"));
+    await NodeFSP.writeFile(NodePath.join(root, "assets", "icon"), "picture");
+    await NodeFSP.symlink(temp, NodePath.join(root, "outside"), "junction");
     const files = await planDesktopFiles(root, { kind: "build", path: "build", paths: ["."] });
-    expect(files.map((file) => file.path)).toEqual(["build"]);
+    expect(files.map((file) => file.path)).toEqual(["build", "assets/icon"]);
     await withDesktopFiles(temp, files, async (copies) => {
       expect(copies[0]?.source).not.toBe(NodePath.join(root, "build"));
       expect((await NodeFSP.readFile(copies[0]!.source)).equals(bytes)).toBe(true);
+      expect(await NodeFSP.readFile(copies[1]!.source, "utf8")).toBe("picture");
     });
 
     await NodeFSP.writeFile(NodePath.join(root, "build"), "changed");
@@ -37,6 +40,9 @@ it("copies regular project files and excludes links, private metadata and creden
       ".envrc",
       "../project/build",
       "outside/project/build",
+      "outside\\project\\build",
+      "C:/Windows",
+      "build::$DATA",
       ".git/config",
       ".env.local",
       "/etc/passwd",

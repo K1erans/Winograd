@@ -74,6 +74,7 @@ it("requires a local grant and a fresh connection per session, releases control 
     const id = (await host.command(session, command)).id!;
     await expect(host.attach(id, other, () => {})).rejects.toThrow();
     const viewer = await host.attach(id, session, (msg) => sent.push(msg));
+    viewer.receive({ type: "visible", enabled: true });
     await expect(host.attach(id, session, () => {})).rejects.toThrow();
     expect((await host.command(session, { kind: "deviceAccess" })).device?.status).toBe("busy");
     expect(prompts).toBe(1);
@@ -127,12 +128,14 @@ it("ends every viewer before local management, then revokes only the selected gr
 
       return { action: "revoke", index: 0 };
     },
-    share: async ({ ended }) => {
+    share: async ({ ended, frame }) => {
       disconnect = () => ended(true);
 
       return {
         input: () => {},
-        visible: () => {},
+        visible: (enabled) => {
+          if (enabled) frame(Uint8Array.of(1, 2));
+        },
         stop: async () => {
           events.push("stop");
         },
@@ -151,11 +154,26 @@ it("ends every viewer before local management, then revokes only the selected gr
     const connect = { kind: "deviceConnect", display } as const;
 
     for (const client of [session, other]) {
+      if (client === other) {
+        const stale = (await host.command(other, connect)).id!;
+        available = false;
+        const received: Uint8Array[] = [];
+        await expect(
+          host.attach(stale, other, (message) => {
+            if (message instanceof Uint8Array) received.push(message);
+          }),
+        ).rejects.toThrow();
+        expect(received).toEqual([]);
+        available = true;
+      }
+
       const permit = (await host.command(client, connect)).id!;
 
-      await host.attach(permit, client, (message) => {
+      const viewer = await host.attach(permit, client, (message) => {
         if (!(message instanceof Uint8Array) && message.type === "gone") events.push("gone");
       });
+
+      viewer.receive({ type: "visible", enabled: true });
     }
 
     disconnect();

@@ -2,6 +2,8 @@
 // Viewer IDs are assigned synchronously by the media socket callback.
 import * as NodeCrypto from "node:crypto";
 import type { GuestOutput } from "./runtime/protocol.ts";
+import { DesktopMedia } from "@t3tools/contracts/desktop-media";
+import { DesktopVideo } from "./DesktopVideo.ts";
 import { DesktopInput } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import * as Option from "effect/Option";
@@ -25,8 +27,7 @@ type Viewer = {
   visible: boolean;
   recording: boolean;
   audio: boolean;
-  awaiting: boolean;
-  pending: Uint8Array | null;
+  video: DesktopVideo;
 };
 
 const decodeInput = Schema.decodeUnknownOption(DesktopInput);
@@ -35,6 +36,9 @@ export class DesktopViewers {
   private readonly viewers = new Set<Viewer>();
   private owner: Viewer | null = null;
   private generation = 0;
+  private streaming = false;
+  private sound = false;
+  private latest: Uint8Array | undefined;
   private transfer: { type: "clipboard" | "file"; id: number; started: number } | null = null;
   private transferId = 0;
 
@@ -80,7 +84,14 @@ export class DesktopViewers {
       recording ||= viewer.recording;
     }
 
-    this.guest.stream(visible, audio);
+    if (visible !== this.streaming || audio !== this.sound) {
+      this.streaming = visible;
+      this.sound = audio;
+
+      if (!visible) this.latest = undefined;
+      this.guest.stream(visible, audio);
+    }
+
     this.guest.changed(this.viewers.size, recording);
   }
 
@@ -88,11 +99,12 @@ export class DesktopViewers {
     const viewer: Viewer = {
       id: NodeCrypto.randomUUID(),
       send,
-      visible: true,
+      // All clients send visibility on open, after optional codec negotiation.
+      // A JPEG sent before the keyframe can block a slow link for seconds.
+      visible: false,
       recording: false,
       audio: false,
-      awaiting: false,
-      pending: null,
+      video: new DesktopVideo(send, this.now),
     };
 
     this.viewers.add(viewer);
@@ -108,6 +120,8 @@ export class DesktopViewers {
       leave: () => {
         if (!this.viewers.delete(viewer)) return;
 
+        viewer.video.pause();
+
         if (viewer === this.owner) this.take(null);
         this.update();
       },
@@ -117,20 +131,32 @@ export class DesktopViewers {
   close() {
     this.take(null);
 
-    for (const viewer of this.viewers) viewer.send({ type: "gone" });
+    for (const viewer of this.viewers) {
+      viewer.video.pause();
+      viewer.send({ type: "gone" });
+    }
+
     this.viewers.clear();
     this.update();
   }
 
   private receive(viewer: Viewer, message: Schema.Json) {
+    if (Predicate.isNumber(message)) return viewer.video.acknowledge(message);
+
     if (!Predicate.isObject(message)) return;
 
     switch (message.type) {
-      case "ack":
-        viewer.awaiting = viewer.pending !== null;
+      case "video":
+        if (message.codec === "av1" || message.codec === "h264" || message.codec === "jpeg")
+          viewer.video.negotiate(message.codec);
 
-        if (viewer.pending) viewer.send(viewer.pending);
-        viewer.pending = null;
+        return;
+      case "ack":
+        if (message.frame === undefined || Predicate.isNumber(message.frame))
+          viewer.video.acknowledge(
+            message.frame,
+            Predicate.isNumber(message.deliveryMs) ? message.deliveryMs : undefined,
+          );
 
         return;
       case "ping":
@@ -149,11 +175,13 @@ export class DesktopViewers {
       case "visible":
       case "recording":
         if (!Predicate.isBoolean(message.enabled)) return;
+        const streaming = viewer.visible || viewer.recording;
         viewer[message.type] = message.enabled;
 
-        if (!viewer.visible) {
-          if (!viewer.recording) viewer.pending = null;
+        if (!viewer.visible && !viewer.recording) viewer.video.pause();
+        else if (!streaming && this.latest) viewer.video.offer(this.latest);
 
+        if (!viewer.visible) {
           if (viewer === this.owner) this.guest.input({ type: "releaseKeys" });
         }
 
@@ -189,17 +217,18 @@ export class DesktopViewers {
 
   emit(message: GuestOutput) {
     if (message instanceof Uint8Array) {
-      for (const viewer of this.viewers) {
-        if (!viewer.visible && !viewer.recording) continue;
+      if (message[0] === DesktopMedia.jpeg) {
+        if (!this.viewers.size || (this.latest && Buffer.compare(this.latest, message) === 0))
+          return;
 
-        if (message[0] === 2) {
-          if (viewer.audio) viewer.send(message);
-        } else if (message[0] === 1) {
-          if (viewer.awaiting) viewer.pending = message;
-          else {
-            viewer.awaiting = true;
-            viewer.send(message);
-          }
+        for (const viewer of this.viewers) {
+          if (!viewer.visible && !viewer.recording) continue;
+          this.latest = message;
+          viewer.video.offer(message);
+        }
+      } else if (message[0] === DesktopMedia.pcm) {
+        for (const viewer of this.viewers) {
+          if (viewer.audio && (viewer.visible || viewer.recording)) viewer.send(message);
         }
       }
 

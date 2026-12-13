@@ -4,7 +4,7 @@ import {
   type DesktopViewer,
 } from "@t3tools/client-runtime/test-desktop/viewer";
 import type { DesktopSession, EnvironmentId } from "@t3tools/contracts";
-import { T, useGT, Var } from "gt-react";
+import { T, useGT } from "gt-react";
 import {
   Camera,
   Circle,
@@ -24,6 +24,7 @@ import { Input } from "~/components/ui/input";
 import { readFileAsDataUrl } from "~/lib/imageCompression";
 import { desktopUrl } from "~/state/testDesktop";
 import { useStableCallback } from "~/hooks/useStableCallback";
+import { DesktopStreamStats } from "./DesktopStreamStats";
 import { CaptureReview } from "./CaptureReview";
 
 export type AttachFile = (read: () => Promise<File>, attached?: () => void) => Promise<void>;
@@ -80,6 +81,7 @@ export function DesktopScreen({
     if (!screen || (popup && screen.ownerDocument !== popup.document)) return;
 
     const client = createDesktopViewer({
+      video: true,
       canvas: screen,
       access: () => desktopUrl(environmentId, id),
       onState(next) {
@@ -238,13 +240,6 @@ export function DesktopScreen({
         <span className="min-w-12 flex-1 truncate font-medium">
           {session.name} · {session.build}
         </span>
-        {state.latency !== null ? (
-          <span className="text-muted-foreground">
-            <T>
-              <Var>{state.latency}</Var> ms · <Var>{state.fps}</Var> fps
-            </T>
-          </span>
-        ) : null}
         <Button
           size="compact"
           variant={state.control ? "outline" : "default"}
@@ -507,15 +502,16 @@ export function DesktopScreen({
           />
         ) : null}
       </div>
-      <div className="flex items-center gap-2 px-2 pb-2 text-muted-foreground">
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 px-2 pb-2 text-muted-foreground">
         {state.control ? (
           <span>{focused ? gt`Keyboard controls the desktop` : gt`Click the desktop to type`}</span>
         ) : (
           <span>{state.owner ? gt`Another viewer has control` : gt`Watching`}</span>
         )}
-        <span className="ml-auto">
+        <span className="ml-auto whitespace-nowrap tabular-nums">
           {session.width} × {session.height}
         </span>
+        <DesktopStreamStats state={state} />
       </div>
     </div>
   );
