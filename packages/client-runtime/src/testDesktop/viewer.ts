@@ -1,9 +1,12 @@
 // @effect-diagnostics globalTimers:off - Browser and mobile WebView media run outside the Effect runtime.
 import * as Predicate from "effect/Predicate";
 import type { DesktopInput } from "@t3tools/contracts";
-import { DesktopMedia, type DesktopVideoMessage } from "@t3tools/contracts/desktop-media";
-import { createDesktopDecoder, supportsDesktopAV1 } from "./decoder.ts";
+import type { DesktopServerStats } from "@t3tools/contracts/desktop-media";
+import { supportsDesktopAV1 } from "./decoder.ts";
 import { bindDesktopInput } from "./input.ts";
+import { createDesktopPainter, type DesktopDecodeTiming } from "./painter.ts";
+import type { DesktopOutgoing, DesktopStreamEvent } from "./streamSession.ts";
+import { startDesktopStream, type DesktopStreamTransport } from "./streamTransport.ts";
 
 export interface DesktopViewerState {
   readonly connected: boolean;
@@ -13,6 +16,19 @@ export interface DesktopViewerState {
   readonly fps: number;
   readonly codec: "AV1" | "H.264" | "JPEG" | null;
   readonly videoMbps: number;
+  // Connected, nothing painted and nothing captured (or no server stats) over the last interval.
+  readonly idle: boolean;
+  // Estimated capture-to-paint age; null without server stats.
+  readonly frameAgeMs: number | null;
+  readonly diagnostics: DesktopStreamDiagnostics | null;
+}
+
+export interface DesktopStreamDiagnostics {
+  // Null against a server that predates stats.
+  readonly server: DesktopServerStats | null;
+  readonly decodeMs: number | null;
+  readonly paintMs: number | null;
+  readonly rttMs: number | null;
 }
 
 interface ViewerOptions {
@@ -34,15 +50,39 @@ export const disconnectedDesktop: DesktopViewerState = {
   fps: 0,
   codec: null,
   videoMbps: 0,
+  idle: false,
+  frameAgeMs: null,
+  diagnostics: null,
 };
+
+// Stats ride the pong; anything malformed reads as a server without them.
+function isServerStats(value: unknown): value is DesktopServerStats {
+  return (
+    Predicate.hasProperty(value, "captureFps") &&
+    Predicate.isNumber(value.captureFps) &&
+    Predicate.hasProperty(value, "encodeFps") &&
+    Predicate.isNumber(value.encodeFps) &&
+    Predicate.hasProperty(value, "bitrateKbps") &&
+    Predicate.isNumber(value.bitrateKbps) &&
+    Predicate.hasProperty(value, "window") &&
+    Predicate.isNumber(value.window) &&
+    Predicate.hasProperty(value, "reduced") &&
+    Predicate.isBoolean(value.reduced) &&
+    Predicate.hasProperty(value, "capturePath") &&
+    (value.capturePath === null || Predicate.isString(value.capturePath)) &&
+    Predicate.hasProperty(value, "queueMs") &&
+    Predicate.isNumber(value.queueMs)
+  );
+}
 
 export function createDesktopViewer(options: ViewerOptions) {
   const { canvas, onError } = options;
-  const context = canvas.getContext("2d", { alpha: false });
   let state = disconnectedDesktop;
   let generation = 0;
-  let socket: WebSocket | null = null;
-  let decoder: ReturnType<typeof createDesktopDecoder> | undefined;
+  // The live connection's id; 0 while disconnected. Events from any other are stale.
+  let connection = 0;
+  let connections = 0;
+  let transport: DesktopStreamTransport | undefined;
   let audioContext: AudioContext | null = null;
   let playAt = 0;
   let epoch = 0;
@@ -59,6 +99,12 @@ export function createDesktopViewer(options: ViewerOptions) {
   let wantClipboard = false;
   let wantFile: string | null = null;
 
+  const painter = createDesktopPainter(canvas, () => {
+    frames++;
+  });
+
+  let timing: DesktopDecodeTiming = painter.timing();
+
   function update(next: DesktopViewerState) {
     if (!next.control) {
       wantClipboard = false;
@@ -69,15 +115,8 @@ export function createDesktopViewer(options: ViewerOptions) {
     options.onState(state);
   }
 
-  function send(
-    message:
-      | { type: "take" | "release" }
-      | DesktopVideoMessage
-      | { type: "ping"; time: number }
-      | { type: "visible" | "audio" | "recording"; enabled: boolean }
-      | (DesktopInput & { generation: number }),
-  ) {
-    if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message));
+  function send(message: DesktopOutgoing) {
+    if (connection) transport?.command({ type: "send", message });
   }
 
   function input(event: DesktopInput) {
@@ -116,11 +155,13 @@ export function createDesktopViewer(options: ViewerOptions) {
       }
     }
 
-    decoder?.visible(active || recording);
-    send({ type: "visible", enabled: active });
+    if (connection)
+      transport?.command({ type: "visible", enabled: active, decode: active || recording });
   }
 
-  canvas.ownerDocument.addEventListener("visibilitychange", syncVisibility);
+  // A pop-out can move the canvas to another document; unbind from the one bound here.
+  const visibilityDocument = canvas.ownerDocument;
+  visibilityDocument.addEventListener("visibilitychange", syncVisibility);
 
   function play(data: ArrayBuffer) {
     if (!audioContext || data.byteLength < 3 || data.byteLength % 2 !== 1) return;
@@ -139,29 +180,53 @@ export function createDesktopViewer(options: ViewerOptions) {
     playAt += buffer.duration;
   }
 
-  function receive(source: WebSocket, data: string | ArrayBuffer) {
-    if (source !== socket) return;
-    lastMessage = performance.now();
+  function opened() {
+    codec = null;
+    frames = videoBytes = 0;
+    measuredAt = performance.now();
+    syncVisibility();
 
-    if (data instanceof ArrayBuffer) {
-      const tag = new Uint8Array(data)[0];
+    if (audioContext) send({ type: "audio", enabled: true });
 
-      if (tag === DesktopMedia.pcm) play(data);
-      else if (tag === DesktopMedia.probe) decoder?.probe();
-      else if (
-        tag === DesktopMedia.avc ||
-        tag === DesktopMedia.av1Key ||
-        tag === DesktopMedia.av1Delta ||
-        tag === DesktopMedia.jpeg
-      ) {
-        codec = tag === DesktopMedia.avc ? "H.264" : tag === DesktopMedia.jpeg ? "JPEG" : "AV1";
-        videoBytes += data.byteLength;
-        decoder?.receive(data);
-      }
+    if (recording) send({ type: "recording", enabled: true });
+  }
+
+  function stream(event: DesktopStreamEvent) {
+    if (event.connection !== connection) {
+      if (event.type === "picture") event.picture.image.close();
 
       return;
     }
 
+    lastMessage = performance.now();
+
+    switch (event.type) {
+      case "open":
+        return opened();
+      case "closed":
+        return lost();
+      case "video":
+        if (event.codec) codec = event.codec;
+        videoBytes += event.bytes;
+
+        return;
+      case "picture":
+        return painter.present(event.picture);
+      case "pcm":
+        return play(event.data);
+      case "text":
+        try {
+          receive(event.data);
+        } catch {
+          lost();
+        }
+    }
+  }
+
+  // Starts the stream worker once per viewer; reconnects reuse it.
+  const started = startDesktopStream(options.video === true, stream);
+
+  function receive(data: string) {
     const event: unknown = JSON.parse(data);
 
     if (!Predicate.isObject(event) || !("type" in event)) return;
@@ -192,12 +257,28 @@ export function createDesktopViewer(options: ViewerOptions) {
         if ("time" in event && Predicate.isNumber(event.time)) {
           const now = performance.now();
           const duration = Math.max(1, now - measuredAt);
+          const rtt = now - event.time;
+          const server = "stats" in event && isServerStats(event.stats) ? event.stats : null;
+          // Any stats, even malformed, mean a server that paces from the ping's decode time.
+          transport?.command({ type: "hold", enabled: !("stats" in event) });
+          const present = timing.presentMs;
           update({
             ...state,
-            latency: Math.round(now - event.time),
+            latency: Math.round(rtt),
             fps: Math.round((frames * 1000) / duration),
             codec,
             videoMbps: (videoBytes * 8) / (duration * 1000),
+            idle: state.connected && frames === 0 && (!server || server.captureFps === 0),
+            frameAgeMs:
+              server && present !== undefined
+                ? Math.round(server.queueMs + rtt / 2 + present)
+                : null,
+            diagnostics: {
+              server,
+              decodeMs: timing.decodeMs ?? null,
+              paintMs: timing.paintMs ?? null,
+              rttMs: Math.round(rtt),
+            },
           });
           measuredAt = now;
           frames = videoBytes = 0;
@@ -235,13 +316,11 @@ export function createDesktopViewer(options: ViewerOptions) {
     bindings.reset();
     epoch++;
     clearTimeout(retry);
-    const old = socket;
-    socket = null;
-    decoder?.close();
-    decoder = undefined;
-    old?.close();
+    connection = 0;
+    transport?.command({ type: "close" });
+    painter.clear();
 
-    if (options.device) context?.clearRect(0, 0, canvas.width, canvas.height);
+    if (options.device) painter.erase();
 
     if (!disposed) update(disconnectedDesktop);
   }
@@ -265,9 +344,10 @@ export function createDesktopViewer(options: ViewerOptions) {
     const attempt = epoch;
 
     try {
-      const [url, av1] = await Promise.all([
+      const [url, av1, ready] = await Promise.all([
         options.access(refresh),
-        options.video ? supportsDesktopAV1() : false,
+        options.video ? supportsDesktopAV1() : undefined,
+        started,
       ]);
 
       if (disposed || attempt !== epoch) return;
@@ -281,39 +361,10 @@ export function createDesktopViewer(options: ViewerOptions) {
       const route = new URL(url);
 
       if (refresh) route.searchParams.set("watch", "1");
-      const source = new WebSocket(route.href);
-      socket = source;
-      decoder = createDesktopDecoder(canvas, send, () => {
-        frames++;
-      });
-      source.binaryType = "arraybuffer";
+      transport = ready;
+      connection = ++connections;
       lastMessage = performance.now();
-      source.onopen = () => {
-        if (socket !== source) return;
-
-        codec = null;
-        frames = videoBytes = 0;
-        measuredAt = performance.now();
-
-        if (options.video) decoder?.negotiate(av1);
-        syncVisibility();
-
-        if (audioContext) send({ type: "audio", enabled: true });
-
-        if (recording) send({ type: "recording", enabled: true });
-      };
-
-      source.onmessage = (event) => {
-        try {
-          receive(source, event.data);
-        } catch {
-          if (source === socket) lost();
-        }
-      };
-
-      source.onclose = source.onerror = () => {
-        if (socket === source) lost();
-      };
+      ready.command({ type: "open", connection, url: route.href, av1 });
     } catch {
       if (!disposed && attempt === epoch) lost();
     }
@@ -326,21 +377,25 @@ export function createDesktopViewer(options: ViewerOptions) {
   }
 
   const health = setInterval(() => {
-    if (!socket) return;
+    if (!connection) return;
     const time = performance.now();
 
     if (time - lastMessage > 12000) lost();
-    else send({ type: "ping", time });
+    else {
+      timing = painter.timing();
+      send({ type: "ping", time, decodeMs: timing.decodeMs, paintMs: timing.paintMs });
+    }
   }, 2000);
 
   function dispose() {
     if (disposed) return;
     disposed = true;
-    canvas.ownerDocument.removeEventListener("visibilitychange", syncVisibility);
+    visibilityDocument.removeEventListener("visibilitychange", syncVisibility);
     bindings.dispose();
     clearInterval(health);
     void audioContext?.close();
     disconnect();
+    void started.then((stream) => stream.close());
   }
 
   void connect(false);
@@ -348,11 +403,11 @@ export function createDesktopViewer(options: ViewerOptions) {
   return {
     input,
     prepareTransfer() {
-      const source = socket;
+      const source = connection;
       const ownerGeneration = generation;
 
       return (event: DesktopInput) => {
-        if (source === socket && generation === ownerGeneration) input(event);
+        if (source === connection && generation === ownerGeneration) input(event);
       };
     },
     reconnect,
