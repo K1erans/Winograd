@@ -9,6 +9,7 @@ import type { DesktopSession, EnvironmentId } from "@t3tools/contracts";
 import { T, useGT, useMessages } from "gt-react";
 import {
   Camera,
+  ChevronLeft,
   Circle,
   Maximize,
   Monitor,
@@ -24,6 +25,7 @@ import { createPortal } from "react-dom";
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
 import { readFileAsDataUrl } from "~/lib/imageCompression";
+import { cn } from "~/lib/utils";
 import { desktopUrl } from "~/state/testDesktop";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { DesktopStreamStats } from "./DesktopStreamStats";
@@ -35,14 +37,22 @@ import { useDesktopWindow } from "./useDesktopWindow";
 
 export type AttachFile = (read: () => Promise<File>, attached?: () => void) => Promise<void>;
 
+export function toggleDocumentFullscreen(element: Element) {
+  const doc = element.ownerDocument;
+  const change = doc.fullscreenElement ? doc.exitFullscreen() : element.requestFullscreen();
+  change.catch(() => undefined);
+}
+
 export function DesktopScreen({
   session,
   environmentId,
   visible,
   onAttachFile,
   onCapture,
+  onManage,
 }: {
   readonly onCapture: (id: string, active: boolean) => void;
+  readonly onManage: () => void;
   readonly session: DesktopSession;
   readonly environmentId: EnvironmentId;
   readonly visible: boolean;
@@ -52,6 +62,7 @@ export function DesktopScreen({
   const l = deviceDesktopLabels(useMessages());
   const canvas = useRef<HTMLCanvasElement>(null);
   const viewer = useRef<DesktopViewer | null>(null);
+  const viewerDocument = useRef<Document | null>(null);
   const recorder = useRef<MediaRecorder | null>(null);
   const [state, setState] = useState(disconnectedDesktop);
   const [lost, setLost] = useState(false);
@@ -66,8 +77,13 @@ export function DesktopScreen({
   const [clipboard, setClipboard] = useState<string | null>(null);
   const [fileName, setFileName] = useState("");
   const [international, setInternational] = useState("");
-  const { popup, open } = useDesktopWindow(() => setMuted(true));
-  const { fullscreen, poppedOut } = use(DesktopChrome);
+  const { fullscreen, poppedOut, onPoppedOut } = use(DesktopChrome);
+
+  const { popup, open } = useDesktopWindow(() => {
+    setMuted(true);
+    onPoppedOut(false);
+  });
+
   const { id } = session;
   const launchError = session.log.split("\n").find((line) => line.startsWith("Launch failed."));
   const pendingCapture = recording || !!capture;
@@ -120,6 +136,7 @@ export function DesktopScreen({
 
     client.trackpad(true);
     viewer.current = client;
+    viewerDocument.current = screen.ownerDocument;
     updateVisibility();
 
     return () => {
@@ -130,11 +147,24 @@ export function DesktopScreen({
       viewer.current = null;
     };
   }, [environmentId, id, popup, updateVisibility]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Stop requesting frames when the parent panel is hidden.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Stop requesting frames while the panel or the window now showing the canvas is hidden.
   useEffect(() => {
-    viewer.current?.visible(visible || !!popup);
-  }, [visible, popup]);
-  useDesktopKeyboardLock(canvas, state.control, popup);
+    const doc = canvas.current?.ownerDocument;
+    const sync = () => viewer.current?.visible(visible || !!popup);
+    sync();
+
+    // The viewer listens on the document it was created in; popping the panel out moves the canvas.
+    if (!doc || doc === viewerDocument.current) return;
+    doc.addEventListener("visibilitychange", sync);
+
+    return () => doc.removeEventListener("visibilitychange", sync);
+  }, [
+    visible,
+    popup,
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Popping the panel out moves the canvas to another window, so listen on its new document.
+    poppedOut,
+  ]);
+  const locked = useDesktopKeyboardLock(canvas, state.control, popup);
 
   async function popOut() {
     if (popup) {
@@ -147,8 +177,11 @@ export function DesktopScreen({
 
     const child = await open(session.name);
 
-    if (child) setMuted(true);
-    else if (child === null) setError(gt`Allow pop-ups to open the desktop in a separate window.`);
+    if (child) {
+      setMuted(true);
+      onPoppedOut(true);
+    } else if (child === null)
+      setError(gt`Allow pop-ups to open the desktop in a separate window.`);
   }
 
   function toggleRecording() {
@@ -235,14 +268,33 @@ export function DesktopScreen({
     <DesktopKeyboardButton open={keyboard} onOpenChange={setKeyboard} />
   ) : null;
 
+  const mute = (
+    <Button
+      size="icon-xs"
+      variant="ghost"
+      aria-label={muted ? gt`Unmute` : gt`Mute`}
+      onClick={() => {
+        viewer.current?.audio(muted);
+        setMuted(!muted);
+      }}
+    >
+      {muted ? <VolumeX /> : <Volume2 />}
+    </Button>
+  );
+
   const bare = fullscreen && visible && !popup;
 
   const content = (
     <div className="relative flex size-full min-h-0 min-w-0 flex-1 flex-col gap-1 overflow-hidden bg-background text-xs text-foreground">
       {bare ? (
-        <FullscreenBar title={session.name}>
+        <FullscreenBar title={session.name} locked={locked}>
           {control}
           {keys}
+          {mute}
+          <Button size="compact" variant="ghost" disabled={pendingCapture} onClick={onManage}>
+            <ChevronLeft />
+            {gt`Manage desktops`}
+          </Button>
         </FullscreenBar>
       ) : null}
       <div hidden={bare} className="flex flex-wrap items-center gap-1 px-2">
@@ -251,17 +303,7 @@ export function DesktopScreen({
         </span>
         {control}
         {keys}
-        <Button
-          size="icon-xs"
-          variant="ghost"
-          aria-label={muted ? gt`Unmute` : gt`Mute`}
-          onClick={() => {
-            viewer.current?.audio(muted);
-            setMuted(!muted);
-          }}
-        >
-          {muted ? <VolumeX /> : <Volume2 />}
-        </Button>
+        {mute}
         {/* Browsers block a window opened by the main window from a click inside the pop-out. */}
         {popup || !poppedOut ? (
           <Button
@@ -274,19 +316,20 @@ export function DesktopScreen({
             <PictureInPicture2 />
           </Button>
         ) : null}
-        <Button
-          size="icon-xs"
-          variant="ghost"
-          aria-label={gt`Full screen`}
-          onClick={(event) => {
-            const doc = event.currentTarget.ownerDocument;
+        {(popup?.document ?? document).fullscreenEnabled ? (
+          <Button
+            size="icon-xs"
+            variant="ghost"
+            aria-label={gt`Full screen`}
+            onClick={(event) => {
+              const element = event.currentTarget.parentElement?.parentElement;
 
-            if (doc.fullscreenElement) void doc.exitFullscreen();
-            else void event.currentTarget.parentElement?.parentElement?.requestFullscreen();
-          }}
-        >
-          <Maximize />
-        </Button>
+              if (element) toggleDocumentFullscreen(element);
+            }}
+          >
+            <Maximize />
+          </Button>
+        ) : null}
         <Button
           size="icon-xs"
           variant="ghost"
@@ -397,11 +440,12 @@ export function DesktopScreen({
               <Button
                 variant="outline"
                 size="compact"
-                onClick={async () => {
+                onClick={async (event) => {
                   const send = viewer.current?.prepareTransfer();
+                  const owner = event.currentTarget.ownerDocument.defaultView ?? window;
 
                   try {
-                    const text = await navigator.clipboard.readText();
+                    const text = await owner.navigator.clipboard.readText();
                     send?.({ type: "paste", text });
                   } catch {
                     setError(gt`Clipboard access denied.`);
@@ -423,9 +467,15 @@ export function DesktopScreen({
                 <span className="min-w-0 flex-1 truncate">{clipboard}</span>
                 <Button
                   size="compact"
-                  onClick={async () => {
-                    await navigator.clipboard.writeText(clipboard);
-                    setClipboard(null);
+                  onClick={async (event) => {
+                    const owner = event.currentTarget.ownerDocument.defaultView ?? window;
+
+                    try {
+                      await owner.navigator.clipboard.writeText(clipboard);
+                      setClipboard(null);
+                    } catch {
+                      setError(gt`Clipboard access denied.`);
+                    }
                   }}
                 >
                   <T>Copy</T>
@@ -477,7 +527,12 @@ export function DesktopScreen({
           </Button>
         </div>
       ) : null}
-      <div className="relative min-h-0 flex-1 overflow-auto scrollbar-gutter-both bg-black">
+      <div
+        className={cn(
+          "relative min-h-0 flex-1 overflow-auto scrollbar-gutter-both bg-black",
+          bare && "pt-2",
+        )}
+      >
         <div className="flex size-full">
           <canvas
             ref={canvas}

@@ -73,9 +73,12 @@ export function ConfirmDialogHost() {
   const focusConfirm = state.status !== "idle" && state.initialFocus === "confirm";
   const onCancel = () => respondToConfirmDialog(false);
   const onConfirm = () => respondToConfirmDialog(true);
+  const container = state.status === "idle" ? undefined : state.container;
 
   return (
     <AlertDialog
+      // Remounting per window leaves no backdrop behind in a window the dialog left.
+      key={container ? "window" : "main"}
       open={state.status === "confirming"}
       onOpenChange={(open) => {
         if (!open) onCancel();
@@ -84,7 +87,7 @@ export function ConfirmDialogHost() {
         if (!open) completeConfirmDialogClose();
       }}
     >
-      <AlertDialogPopup portalContainer={state.status === "idle" ? undefined : state.container}>
+      <AlertDialogPopup portalContainer={container}>
         <AlertDialogHeader>
           <AlertDialogTitle>{copy.title}</AlertDialogTitle>
           {copy.description ? (

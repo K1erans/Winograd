@@ -117,7 +117,7 @@ function SelectPopup({
   alignItemWithTrigger = true,
   matchTriggerWidth = true,
   anchor,
-  container,
+  portalContainer,
   ...props
 }: SelectPrimitive.Popup.Props & {
   side?: SelectPrimitive.Positioner.Props["side"];
@@ -127,10 +127,10 @@ function SelectPopup({
   alignItemWithTrigger?: SelectPrimitive.Positioner.Props["alignItemWithTrigger"];
   matchTriggerWidth?: boolean;
   anchor?: SelectPrimitive.Positioner.Props["anchor"];
-  container?: SelectPrimitive.Portal.Props["container"];
+  portalContainer?: SelectPrimitive.Portal.Props["container"];
 }) {
   return (
-    <SelectPrimitive.Portal container={container}>
+    <SelectPrimitive.Portal container={portalContainer}>
       <OpenPopupRegistration />
       <SelectPrimitive.Positioner
         align={align}

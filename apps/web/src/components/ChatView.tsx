@@ -439,6 +439,7 @@ import { observeResize } from "~/lib/observeResize";
 import { ThreadVisitWatermark } from "./chat/ThreadVisitWatermark";
 import { ChatTerminalDrawers } from "./chat/ChatTerminalDrawers";
 import { RightPanelTerminalReconciler } from "./PersistentThreadTerminals";
+import { DesktopPanelHost } from "./testDesktop/DesktopSlot";
 import { ChatRightPanel } from "./chat/ChatRightPanel";
 import type { RightPanelTabsHandle } from "./RightPanelTabs";
 import { useDraftEnvironmentRouting } from "./chat/useDraftEnvironmentRouting";
@@ -5232,6 +5233,10 @@ export default function ChatView(props: ChatViewProps) {
           <RightPanelTerminalReconciler threadRef={activeThreadRef} />
         ) : null}
       </div>
+
+      {activeThreadRef && !embedded ? (
+        <DesktopPanelHost key={activeThreadKey} threadRef={activeThreadRef} />
+      ) : null}
 
       {rightPanelPresent && activeThreadRef && !embedded ? (
         <ChatRightPanel

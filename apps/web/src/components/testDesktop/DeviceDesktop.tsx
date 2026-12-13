@@ -10,15 +10,16 @@ import type {
   DeviceDesktopStatus,
   EnvironmentId,
 } from "@t3tools/contracts";
-import { useGT, useMessages } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
 import { Maximize } from "lucide-react";
-import { use, useEffect, useRef, useState } from "react";
+import { use, useEffect, useRef, useState, type RefObject } from "react";
 import { Input } from "~/components/ui/input";
 import { Button } from "~/components/ui/button";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { cn } from "~/lib/utils";
 import { DesktopSetupButton } from "./DesktopSetupButton";
 import { DesktopStreamStats } from "./DesktopStreamStats";
+import { toggleDocumentFullscreen } from "./DesktopScreen";
 import { DesktopChrome, FullscreenBar } from "./FullscreenBar";
 import { DesktopKeyboard, DesktopKeyboardButton } from "./DesktopKeyboard";
 import { useDesktopKeyboardLock } from "./keyboardLock";
@@ -53,10 +54,12 @@ export function DeviceDesktop({
 }) {
   const l = deviceDesktopLabels(useMessages());
   const [status, setStatus] = useState<DeviceDesktopStatus>();
-  const [stream, setStream] = useState<{ id: string; display: string }>();
+  const [stream, setStream] = useState<{ id: string; display: string; dropped?: boolean }>();
   const [ended, setEnded] = useState(false);
   const [revoking, setRevoking] = useState<string>();
   const visibility = useRef(0);
+  const root = useRef<HTMLDivElement>(null);
+  const { poppedOut } = use(DesktopChrome);
 
   const request = useStableCallback(async (action: DeviceAction) => {
     const epoch = visibility.current;
@@ -67,34 +70,53 @@ export function DeviceDesktop({
     if (action.kind === "deviceConnect" && visibility.current !== epoch) return;
     setStatus(result?.device);
 
-    if (action.kind === "deviceConnect" && result?.id?.startsWith("device-") && !document.hidden) {
-      setStream({ id: result.id, display: action.display });
-    }
+    if (action.kind !== "deviceConnect") return;
+    const hidden = (root.current?.ownerDocument ?? document).hidden;
+
+    setStream(
+      result?.id?.startsWith("device-") && !hidden
+        ? { id: result.id, display: action.display }
+        : undefined,
+    );
   });
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Inspect this host when the user opens Device Desktop, without requesting a stream.
   useEffect(() => {
     void request({ kind: "deviceStatus" });
 
+    return () => {
+      visibility.current++;
+    };
+  }, [request]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Follow the visibility of whichever window shows the panel now.
+  useEffect(() => {
+    const doc = root.current?.ownerDocument;
+
     function changed() {
       visibility.current++;
     }
 
-    document.addEventListener("visibilitychange", changed);
+    doc?.addEventListener("visibilitychange", changed);
 
-    return () => {
-      document.removeEventListener("visibilitychange", changed);
-      changed();
-    };
-  }, [request]);
+    return () => doc?.removeEventListener("visibilitychange", changed);
+  }, [
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Popping the panel out moves this view to another window, so listen on its new document.
+    poppedOut,
+  ]);
 
   if (stream)
     return (
       <DeviceScreen
+        root={root}
         host={host}
         environmentId={environmentId}
         id={stream.id}
         display={stream.display}
+        dropped={!!stream.dropped}
+        pending={pending}
+        drop={() => setStream((current) => current && { ...current, dropped: true })}
+        reconnect={() => void request({ kind: "deviceConnect", display: stream.display })}
         disconnect={() => {
           setStream(undefined);
           setStatus(undefined);
@@ -104,7 +126,7 @@ export function DeviceDesktop({
     );
 
   return (
-    <div className="flex flex-col gap-3 overflow-y-auto px-3 pb-3">
+    <div ref={root} className="flex flex-col gap-3 overflow-y-auto px-3 pb-3">
       <div className="rounded-lg border p-3">
         {status?.display ? (
           <p className="mb-1 font-medium wrap-anywhere">
@@ -272,29 +294,41 @@ export function DeviceDesktop({
 }
 
 function DeviceScreen({
+  root,
   host,
   environmentId,
   id,
   display,
+  dropped,
+  pending,
+  drop,
+  reconnect,
   disconnect,
 }: {
+  root: RefObject<HTMLDivElement | null>;
   host: string;
   environmentId: EnvironmentId;
   id: string;
   display: string;
+  dropped: boolean;
+  pending: boolean;
+  drop: () => void;
+  reconnect: () => void;
   disconnect: () => void;
 }) {
   const l = deviceDesktopLabels(useMessages());
   const gt = useGT();
   const canvas = useRef<HTMLCanvasElement>(null);
   const viewer = useRef<DesktopViewer | null>(null);
+  const viewerDocument = useRef<Document | null>(null);
   const [state, setState] = useState(disconnectedDesktop);
   const [error, setError] = useState<string | null>(null);
   const [focused, setFocused] = useState(false);
   const [keyboard, setKeyboard] = useState(false);
-  const stop = useStableCallback(disconnect);
+  const stop = useStableCallback(drop);
   const textLimit = useStableCallback(() => setError(l.textLimit));
-  const { fullscreen } = use(DesktopChrome);
+  const { fullscreen, poppedOut } = use(DesktopChrome);
+  const locked = useDesktopKeyboardLock(canvas, state.control);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- A one-use grant belongs to this visible canvas and must be dropped on unmount.
   useEffect(() => {
     if (!canvas.current) return;
@@ -314,13 +348,26 @@ function DeviceScreen({
 
     client.trackpad(true);
     viewer.current = client;
+    viewerDocument.current = canvas.current.ownerDocument;
 
     return () => {
       client.dispose();
       viewer.current = null;
     };
   }, [environmentId, id, stop, textLimit]);
-  useDesktopKeyboardLock(canvas, state.control);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- The viewer only watches the window it started in; re-check visibility when the window now showing it changes.
+  useEffect(() => {
+    const doc = canvas.current?.ownerDocument;
+    const sync = () => viewer.current?.visible(true);
+
+    if (!doc || doc === viewerDocument.current) return;
+    doc.addEventListener("visibilitychange", sync);
+
+    return () => doc.removeEventListener("visibilitychange", sync);
+  }, [
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Popping the panel out moves the canvas to another window, so listen on its new document.
+    poppedOut,
+  ]);
 
   const control = (
     <Button
@@ -338,11 +385,17 @@ function DeviceScreen({
   ) : null;
 
   return (
-    <div className="relative flex min-h-0 flex-1 flex-col gap-2 bg-background text-xs text-foreground">
+    <div
+      ref={root}
+      className="relative flex min-h-0 flex-1 flex-col gap-2 bg-background text-xs text-foreground"
+    >
       {fullscreen ? (
-        <FullscreenBar title={host + " · " + display}>
+        <FullscreenBar title={host + " · " + display} locked={locked}>
           {control}
           {keys}
+          <Button size="compact" onClick={disconnect}>
+            {l.disconnect}
+          </Button>
         </FullscreenBar>
       ) : null}
       <div hidden={fullscreen} className="flex flex-wrap items-center gap-1 px-2">
@@ -351,19 +404,20 @@ function DeviceScreen({
         </span>
         {control}
         {keys}
-        <Button
-          size="icon-xs"
-          variant="ghost"
-          aria-label={gt`Full screen`}
-          onClick={(event) => {
-            const doc = event.currentTarget.ownerDocument;
+        {document.fullscreenEnabled ? (
+          <Button
+            size="icon-xs"
+            variant="ghost"
+            aria-label={gt`Full screen`}
+            onClick={(event) => {
+              const element = event.currentTarget.parentElement?.parentElement;
 
-            if (doc.fullscreenElement) void doc.exitFullscreen();
-            else void event.currentTarget.parentElement?.parentElement?.requestFullscreen();
-          }}
-        >
-          <Maximize />
-        </Button>
+              if (element) toggleDocumentFullscreen(element);
+            }}
+          >
+            <Maximize />
+          </Button>
+        ) : null}
         <Button size="compact" onClick={disconnect}>
           {l.disconnect}
         </Button>
@@ -373,7 +427,12 @@ function DeviceScreen({
           {error}
         </p>
       ) : null}
-      <div className="flex min-h-0 flex-1 overflow-auto scrollbar-gutter-both bg-black">
+      <div
+        className={cn(
+          "relative flex min-h-0 flex-1 overflow-auto scrollbar-gutter-both bg-black",
+          fullscreen && "pt-2",
+        )}
+      >
         <canvas
           ref={canvas}
           tabIndex={0}
@@ -387,6 +446,13 @@ function DeviceScreen({
             !state.connected && "invisible",
           )}
         />
+        {dropped ? (
+          <div className="absolute inset-0 grid place-items-center bg-black/70 text-white">
+            <Button variant="outline" size="compact" disabled={pending} onClick={reconnect}>
+              <T>Disconnected · Reconnect</T>
+            </Button>
+          </div>
+        ) : null}
       </div>
       {keyboard && state.control ? (
         <DesktopKeyboard input={(event) => viewer.current?.input(event)} />
@@ -396,15 +462,17 @@ function DeviceScreen({
         className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 px-2 pb-2 text-muted-foreground"
       >
         <span>
-          {!state.connected
-            ? l.connecting
-            : state.control
-              ? focused
-                ? gt`Keyboard controls the desktop`
-                : gt`Click the desktop to type`
-              : state.owner
-                ? gt`Another viewer has control`
-                : gt`Watching`}
+          {dropped
+            ? l.ended
+            : !state.connected
+              ? l.connecting
+              : state.control
+                ? focused
+                  ? gt`Keyboard controls the desktop`
+                  : gt`Click the desktop to type`
+                : state.owner
+                  ? gt`Another viewer has control`
+                  : gt`Watching`}
         </span>
         <DesktopStreamStats state={state} />
       </div>

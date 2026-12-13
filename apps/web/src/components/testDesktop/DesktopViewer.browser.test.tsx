@@ -1,6 +1,12 @@
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { EnvironmentId, type DesktopInput, type DesktopSession } from "@t3tools/contracts";
+import { ConfirmDialogHost } from "~/components/ConfirmDialogHost";
+import {
+  releaseConfirmDialogContainer,
+  requestConfirmDialog,
+  resetConfirmDialogForTests,
+} from "~/confirmDialog";
 import { DesktopScreen } from "./DesktopScreen";
 import { DeviceDesktop } from "./DeviceDesktop";
 import { DesktopKeyboard } from "./DesktopKeyboard";
@@ -10,7 +16,8 @@ import {
   type DesktopViewerState,
 } from "@t3tools/client-runtime/test-desktop/viewer";
 import { DesktopStreamStats } from "./DesktopStreamStats";
-import { fakeTimers, render, stubGlobal } from "../../../test/render";
+import { act, fakeTimers, render, stubGlobal } from "../../../test/render";
+import { useDesktopWindow } from "./useDesktopWindow";
 
 // These tests drive stubbed sockets and decoders, which a stream worker can't see; without
 // Worker the viewer runs the same stream session on the main thread.
@@ -934,6 +941,7 @@ it("takes control without a remote click, locks system keys only in full screen 
       visible
       onAttachFile={undefined}
       onCapture={() => {}}
+      onManage={() => {}}
     />,
   );
 
@@ -1038,4 +1046,95 @@ it("sends deletes, autocorrect and sticky shortcuts on punctuation from the soft
     { type: "text", text: "é" },
   ]);
   await expect.element(ctrl).toHaveAttribute("aria-pressed", "false");
+});
+
+it("keeps confirmations working when the pop-out owner unmounts mid-confirm", async () => {
+  resetConfirmDialogForTests();
+  let open: (() => Promise<Window | null | undefined>) | undefined;
+  let hidden = 0;
+
+  function Owner() {
+    const desktopWindow = useDesktopWindow(() => {
+      hidden++;
+
+      if (desktopWindow.popup) releaseConfirmDialogContainer(desktopWindow.popup.document.body);
+    });
+
+    open = () => desktopWindow.open("Desktops");
+
+    return null;
+  }
+
+  await using _host = await render(<ConfirmDialogHost />);
+  const owner = await render(<Owner />);
+  const child = await act(() => open?.());
+
+  if (!child) throw new Error("Pop-out blocked");
+  const first = requestConfirmDialog("Delete snapshot?", { container: child.document.body });
+  await vi.waitFor(() => expect(child.document.body.textContent).toContain("Delete snapshot?"));
+  await owner.unmount();
+  expect(child.closed).toBe(true);
+  expect(hidden).toBe(1);
+  // The pop-out took focus, so the main page paints no frames for Playwright's stability check.
+  await vi.waitFor(() =>
+    expect(document.querySelector('[role="alertdialog"]')?.textContent).toContain(
+      "Delete snapshot?",
+    ),
+  );
+  page
+    .getByRole("button", { name: "Cancel" })
+    .element()
+    .dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  expect(await first).toBe(false);
+  const next = requestConfirmDialog("Stop desktop?");
+  await vi.waitFor(() =>
+    expect(document.querySelector('[role="alertdialog"]')?.textContent).toContain("Stop desktop?"),
+  );
+  page
+    .getByRole("button", { name: "Confirm" })
+    .element()
+    .dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  expect(await next).toBe(true);
+  await owner[Symbol.asyncDispose]();
+});
+
+it("finishes pop-out confirms while the main window gets no animation frames", async () => {
+  resetConfirmDialogForTests();
+  let open: (() => Promise<Window | null | undefined>) | undefined;
+
+  function Owner() {
+    const desktopWindow = useDesktopWindow(() => {});
+    open = () => desktopWindow.open("Desktops");
+
+    return null;
+  }
+
+  await using _host = await render(<ConfirmDialogHost />);
+  // A minimized or covered main window is hidden and runs no animation frames.
+  const noFrames = () => 0;
+  using _frames = stubGlobal("requestAnimationFrame", noFrames);
+  Object.defineProperty(document, "hidden", { configurable: true, value: true });
+  using _hidden = { [Symbol.dispose]: () => Reflect.deleteProperty(document, "hidden") };
+  await using owner = await render(<Owner />);
+  const child = await act(() => open?.());
+
+  if (!child) throw new Error("Pop-out blocked");
+  const dialog = () => child.document.querySelector('[data-slot="alert-dialog-popup"]');
+
+  const answer = (name: string) =>
+    [...child.document.querySelectorAll("button")]
+      .find((button) => button.textContent === name)
+      ?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+
+  const first = requestConfirmDialog("Stop desktop?", { container: child.document.body });
+  await vi.waitFor(() => expect(dialog()?.textContent).toContain("Stop desktop?"));
+  answer("Cancel");
+  expect(await first).toBe(false);
+  await vi.waitFor(() => expect(dialog()).toBeNull());
+  const next = requestConfirmDialog("Delete snapshot?", { container: child.document.body });
+  await vi.waitFor(() => expect(dialog()?.textContent).toContain("Delete snapshot?"));
+  answer("Confirm");
+  expect(await next).toBe(true);
+  await owner.unmount();
+  expect(window.requestAnimationFrame).toBe(noFrames);
 });

@@ -14,6 +14,7 @@ import type {
 } from "@t3tools/contracts";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { lazy, Suspense } from "react";
+import { DesktopSlot } from "../testDesktop/DesktopSlot";
 import { LinkedThreadPane } from "./LinkedThreadPane";
 import SideThreadPane from "./SideThreadPane";
 import type { ComposerImageAttachment, DraftId } from "../../composerDraftStore";
@@ -45,8 +46,6 @@ const DiffPanel = lazy(() => import("../DiffPanel"));
 const DevicePanel = lazy(() =>
   import("../device/DevicePanel").then((module) => ({ default: module.DevicePanel })),
 );
-
-const DesktopPanel = lazy(() => import("../testDesktop/DesktopPanel"));
 
 const FilePreviewPanel = lazy(() => import("../files/FilePreviewPanel"));
 
@@ -306,14 +305,11 @@ export function RightPanelSurfaceContent(props: {
       );
     case "desktop":
       return (
-        <Suspense fallback={null}>
-          <DesktopPanel
-            key={JSON.stringify(threadRef)}
-            threadRef={threadRef}
-            visible={visible}
-            onAttachFile={props.files.onAttachFile}
-          />
-        </Suspense>
+        <DesktopSlot
+          threadRef={threadRef}
+          visible={visible}
+          onAttachFile={props.files.onAttachFile}
+        />
       );
     case "device":
       return (

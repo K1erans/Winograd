@@ -44,6 +44,17 @@ function resolvePendingConfirmations(confirmed: boolean): void {
   queuedConfirmations = [];
 }
 
+function windowDocument(container: HTMLElement | undefined): Document | undefined {
+  return container?.ownerDocument ?? globalThis.document;
+}
+
+/** A confirmation queued behind one in another window would otherwise wait unseen. */
+function focusOtherWindow(shownIn: HTMLElement | undefined, requestedIn: HTMLElement | undefined) {
+  const shownDocument = windowDocument(shownIn);
+
+  if (shownDocument !== windowDocument(requestedIn)) shownDocument?.defaultView?.focus();
+}
+
 export function readConfirmDialogState(): ConfirmDialogState {
   return state;
 }
@@ -80,6 +91,8 @@ export function requestConfirmDialog(
 
     if (activeConfirmation || state.status === "closing") {
       queuedConfirmations.push(pending);
+
+      if (state.status === "confirming") focusOtherWindow(state.container, pending.container);
 
       return;
     }
@@ -119,7 +132,11 @@ export function completeConfirmDialogClose(): void {
   publish({ ...shown(next), status: "confirming" });
 }
 
-/** Shows confirmations aimed at a closing window in the main window instead. */
+/**
+ * Shows confirmations aimed at a closing window in the main window instead. A
+ * dialog already closing there is finished: its exit animation never ends in a
+ * dead document.
+ */
 export function releaseConfirmDialogContainer(container: HTMLElement): void {
   const release = <C extends Confirmation>(item: C): C =>
     item.container === container ? { ...item, container: undefined } : item;
@@ -127,7 +144,10 @@ export function releaseConfirmDialogContainer(container: HTMLElement): void {
   activeConfirmation = activeConfirmation && release(activeConfirmation);
   queuedConfirmations = queuedConfirmations.map(release);
 
-  if (state.status !== "idle" && state.container === container) publish(release(state));
+  if (state.status === "idle" || state.container !== container) return;
+
+  if (state.status === "closing") completeConfirmDialogClose();
+  else publish(release(state));
 }
 
 export function resetConfirmDialogForTests(): void {

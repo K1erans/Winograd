@@ -2,7 +2,7 @@ import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environ
 import { desktopHostLabel, deviceDesktopLabels } from "@t3tools/client-runtime/test-desktop/mobile";
 import { DesktopSetupButton } from "./DesktopSetupButton";
 import { DeviceDesktop } from "./DeviceDesktop";
-import { randomUUID } from "~/lib/utils";
+import { cn, randomUUID } from "~/lib/utils";
 import { useAtomValue } from "@effect/atom-react";
 import { createDesktopEnvironmentAtoms } from "@t3tools/client-runtime/state/desktop";
 import {
@@ -59,8 +59,8 @@ import {
 import { formatEnvironmentQueryError, useEnvironmentQuery } from "~/state/query";
 import { useEnvironmentScope } from "~/state/session";
 import { useAtomCommand } from "~/state/use-atom-command";
-import { DesktopScreen, type AttachFile } from "./DesktopScreen";
-import { DesktopChrome, FullscreenBar } from "./FullscreenBar";
+import { DesktopScreen, toggleDocumentFullscreen, type AttachFile } from "./DesktopScreen";
+import { DesktopChrome } from "./FullscreenBar";
 import { useDesktopWindow } from "./useDesktopWindow";
 
 const desktops = createDesktopEnvironmentAtoms(connectionAtomRuntime);
@@ -68,6 +68,11 @@ const desktops = createDesktopEnvironmentAtoms(connectionAtomRuntime);
 type Run = (action: DesktopAction) => Promise<DesktopCommandResult | null>;
 
 type Props = { threadRef: ScopedThreadRef; visible: boolean; onAttachFile: AttachFile | undefined };
+
+type PanelProps = Props & {
+  slot: HTMLElement | null;
+  onPoppedOut: (poppedOut: boolean) => void;
+};
 
 type Target = { ref: ScopedThreadRef; session?: DesktopInventory[number] };
 
@@ -88,7 +93,7 @@ function useDesktopPermission(environmentId: EnvironmentId) {
   return allowed && readFiles && readThreads;
 }
 
-export default function DesktopPanel(props: Props) {
+export default function DesktopPanel(props: PanelProps) {
   const [target, setTarget] = useState<Target & { selection: number }>({
     ref: props.threadRef,
     selection: 0,
@@ -141,6 +146,7 @@ export default function DesktopPanel(props: Props) {
   const { popup, open } = useDesktopWindow(() => {
     releaseConfirmDialogContainer(container.ownerDocument.body);
     document.adoptNode(container);
+    props.onPoppedOut(false);
   });
 
   const root = useRef<HTMLDivElement>(null);
@@ -166,17 +172,14 @@ export default function DesktopPanel(props: Props) {
 
     const child = await open(gt`Desktops`);
     setBlocked(child === null);
-    child?.document.body.append(container);
+
+    if (!child) return;
+    child.document.body.append(container);
+    props.onPoppedOut(true);
   }
 
   function toggleFullscreen() {
-    const element = root.current;
-
-    if (!element) return;
-    const doc = element.ownerDocument;
-
-    if (doc.fullscreenElement) void doc.exitFullscreen();
-    else void element.requestFullscreen();
+    if (root.current) toggleDocumentFullscreen(root.current);
   }
 
   const switcher = (
@@ -213,14 +216,16 @@ export default function DesktopPanel(props: Props) {
       >
         {popup ? <Undo2 /> : <ExternalLink />}
       </Button>
-      <Button
-        size="icon-xs"
-        variant="ghost"
-        aria-label={fullscreen ? gt`Exit full screen` : gt`Full screen`}
-        onClick={toggleFullscreen}
-      >
-        {fullscreen ? <Minimize /> : <Maximize />}
-      </Button>
+      {(popup?.document ?? document).fullscreenEnabled ? (
+        <Button
+          size="icon-xs"
+          variant="ghost"
+          aria-label={fullscreen ? gt`Exit full screen` : gt`Full screen`}
+          onClick={toggleFullscreen}
+        >
+          {fullscreen ? <Minimize /> : <Maximize />}
+        </Button>
+      ) : null}
     </>
   );
 
@@ -229,12 +234,12 @@ export default function DesktopPanel(props: Props) {
       ref={root}
       className="group/panel relative flex size-full min-h-0 flex-col gap-2 overflow-hidden bg-background text-xs text-foreground"
     >
-      {fullscreen ? (
-        <div className="contents group-has-[[data-screen-bar]]/panel:hidden">
-          <FullscreenBar />
-        </div>
-      ) : null}
-      <div hidden={fullscreen} className="flex flex-wrap items-center gap-1 border-b px-3 py-2">
+      <div
+        className={cn(
+          "flex flex-wrap items-center gap-1 border-b px-3 py-2",
+          fullscreen && "group-has-[[data-screen-bar]]/panel:hidden",
+        )}
+      >
         {switcher}
         <div className="ml-auto flex gap-1">{actions}</div>
       </div>
@@ -251,7 +256,12 @@ export default function DesktopPanel(props: Props) {
           </Button>
         </div>
       ) : null}
-      <div hidden={fullscreen} className="flex shrink-0 items-center gap-2 px-3">
+      <div
+        className={cn(
+          "flex shrink-0 items-center gap-2 px-3",
+          fullscreen && "group-has-[[data-screen-bar]]/panel:hidden",
+        )}
+      >
         <div className="min-w-0 flex-1">
           <p className="truncate font-medium">
             {picking ? (device ? gt`Connected devices` : gt`Virtual desktops`) : hostLabel}
@@ -330,29 +340,47 @@ export default function DesktopPanel(props: Props) {
 
   return (
     <>
-      {popup ? (
-        <div className="flex size-full flex-col items-center justify-center gap-1 p-4 text-center text-xs text-muted-foreground">
-          <p className="font-medium text-foreground">
-            <T>Desktops are in a separate window</T>
-          </p>
-          <p>
-            <T>Streaming continues there.</T>
-          </p>
-          <Button variant="outline" size="compact" className="mt-2" onClick={() => popup.close()}>
-            <Undo2 />
-            <T>Return to thread</T>
-          </Button>
-        </div>
-      ) : (
-        <div
-          ref={(host) => {
-            if (host && container.parentNode !== host) host.append(container);
-          }}
-          className="size-full min-h-0"
-        />
-      )}
+      {props.slot
+        ? createPortal(
+            popup ? (
+              <div className="flex size-full flex-col items-center justify-center gap-1 p-4 text-center text-xs text-muted-foreground">
+                <p className="font-medium text-foreground">
+                  <T>Desktops are in a separate window</T>
+                </p>
+                <p>
+                  <T>Streaming continues there.</T>
+                </p>
+                <Button
+                  variant="outline"
+                  size="compact"
+                  className="mt-2"
+                  onClick={() => popup.close()}
+                >
+                  <Undo2 />
+                  <T>Return to thread</T>
+                </Button>
+              </div>
+            ) : (
+              <div
+                ref={(host) => {
+                  if (host && container.parentNode !== host) host.append(container);
+                }}
+                className="size-full min-h-0"
+              />
+            ),
+            props.slot,
+          )
+        : null}
       {createPortal(
-        <DesktopChrome value={{ fullscreen, poppedOut: !!popup, switcher, actions }}>
+        <DesktopChrome
+          value={{
+            fullscreen,
+            poppedOut: !!popup,
+            switcher,
+            actions,
+            onPoppedOut: props.onPoppedOut,
+          }}
+        >
           <WindowBody value={popup?.document.body}>{content}</WindowBody>
         </DesktopChrome>,
         container,
@@ -858,6 +886,7 @@ function Workspace({
                 session={session}
                 environmentId={environmentId}
                 visible={visible && !browsing}
+                onManage={() => setMenu(true)}
                 onCapture={onCapture}
                 onAttachFile={onAttachFile}
               />
@@ -1199,7 +1228,7 @@ function Launcher({
             <SelectTrigger size="compact" aria-label={gt`Start from`}>
               <SelectValue />
             </SelectTrigger>
-            <SelectPopup container={windowBody}>
+            <SelectPopup portalContainer={windowBody}>
               {options.map((item) => (
                 <SelectItem key={item.value} value={item.value}>
                   {item.label}
