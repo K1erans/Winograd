@@ -35,9 +35,12 @@ class ScreenCopy(Wayland):
         self.jpeg.tjDestroy(self.compressor)
 
     def fallback(self):
-        global direct
+        global direct,retry
         self.close()
         direct=None
+        # A reload or mode change fails one copy. Do not stay on grim for it.
+        GLib.timeout_add(retry,resume)
+        retry=min(retry*2,60000)
         return capture()
 
     def allocate(self,layout):
@@ -94,7 +97,7 @@ class ScreenCopy(Wayland):
         return False
 
     def event(self,fd,condition):
-        global presented
+        global presented,retry
         if condition & (GLib.IO_HUP|GLib.IO_ERR):
             return finish()
         try:
@@ -119,6 +122,7 @@ class ScreenCopy(Wayland):
                             return False
                         send(1,frame)
                         presented=True
+                        retry=2000
                 elif op==1 and data!=words(0):
                     return self.fallback()
                 elif op==2:

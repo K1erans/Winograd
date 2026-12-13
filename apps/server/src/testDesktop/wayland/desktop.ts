@@ -95,6 +95,7 @@ active=visible=presented=False
 capturing=direct=None
 last_frame=None
 idle=0
+retry=2000
 
 def finish(local=False):
     global active
@@ -138,6 +139,15 @@ def capture():
             capturing.communicate_async(None,None,captured,GLib.timeout_add(2000,finish))
         except Exception:
             finish()
+    return False
+
+def resume():
+    global direct
+    if active and visible and not direct:
+        try:
+            direct=ScreenCopy()
+        except Exception:
+            pass
     return False
 
 pending=b''
