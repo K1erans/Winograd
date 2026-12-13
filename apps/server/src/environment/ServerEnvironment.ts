@@ -228,7 +228,8 @@ export const make = Effect.gen(function* () {
   const capabilities: Types.Mutable<ExecutionEnvironmentDescriptor["capabilities"]> = {
     repositoryIdentity: true,
     testDesktop: true,
-    deviceDesktop: hostPlatform === "linux",
+    deviceDesktop:
+      hostPlatform === "linux" || hostPlatform === "darwin" || hostPlatform === "win32",
     connectionProbe: true,
     attachmentUploads: true,
     accessTokenRenewal: true,

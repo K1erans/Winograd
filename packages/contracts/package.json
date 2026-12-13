@@ -11,6 +11,10 @@
       "types": "./src/index.ts",
       "import": "./src/index.ts"
     },
+    "./desktop-media": {
+      "types": "./src/desktopMedia.ts",
+      "import": "./src/desktopMedia.ts"
+    },
     "./settings": {
       "types": "./src/settings.ts",
       "import": "./src/settings.ts"

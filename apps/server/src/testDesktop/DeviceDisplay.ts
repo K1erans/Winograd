@@ -1,11 +1,13 @@
 // @effect-diagnostics nodeBuiltinImport:off globalTimers:off
-// GTK and the native Wayland seat live only in this short-lived helper.
+// The indicator and input devices live in the same short-lived host helper.
 import type { DesktopInput } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeProcess from "node:process";
-import { desktopFrames } from "../runtime/protocol.ts";
-import { desktop } from "./desktop.ts";
+import { desktopFrames } from "./runtime/protocol.ts";
+import { desktop as wayland } from "./wayland/desktop.ts";
+import { portal } from "./wayland/portal.ts";
+import { desktop as native } from "./native/desktop.ts";
 
 const displayInfo = Schema.decodeUnknownSync(
   Schema.fromJsonString(
@@ -16,26 +18,30 @@ const displayInfo = Schema.decodeUnknownSync(
   ),
 );
 
-const helperEnvironment = () => ({
-  ...NodeProcess.env,
-  GDK_BACKEND: "wayland",
-  GSK_RENDERER: "cairo",
-});
+export const linux = NodeProcess.platform === "linux";
+const hyprland = Boolean(NodeProcess.env.HYPRLAND_INSTANCE_SIGNATURE);
+const desktop = linux ? (hyprland ? wayland : portal) : native;
+export const python = NodeProcess.platform === "win32" ? "python" : "python3";
+
+export const helperOptions = {
+  windowsHide: true,
+  env: linux
+    ? { ...NodeProcess.env, GDK_BACKEND: "wayland", GSK_RENDERER: "cairo" }
+    : NodeProcess.env,
+};
 
 export async function inspectDisplay() {
-  if (
-    NodeProcess.platform !== "linux" ||
-    !NodeProcess.env.WAYLAND_DISPLAY ||
-    !NodeProcess.env.XDG_RUNTIME_DIR
-  ) {
+  if (linux && (!NodeProcess.env.WAYLAND_DISPLAY || !NodeProcess.env.XDG_RUNTIME_DIR))
     return { display: "", detail: "Start Winograd in an active Linux Wayland session." };
-  }
+
+  if (!linux && NodeProcess.platform !== "darwin" && NodeProcess.platform !== "win32")
+    return { display: "", detail: "This host does not support Device Desktop." };
 
   return new Promise<ReturnType<typeof displayInfo>>((resolve) => {
     NodeChildProcess.execFile(
-      "python3",
+      python,
       ["-I", "-c", desktop],
-      { env: helperEnvironment(), timeout: 5000, maxBuffer: 65536 },
+      { ...helperOptions, timeout: 5000, maxBuffer: 65536 },
       (error, result) => {
         if (!error) {
           try {
@@ -49,7 +55,11 @@ export async function inspectDisplay() {
 
         resolve({
           display: "",
-          detail: "Check Python 3, PyGObject, GTK 4 and gtk4-layer-shell on the host.",
+          detail: !linux
+            ? "Check Python 3 with Tk, pynput and FFmpeg in the host session."
+            : hyprland
+              ? "Check Python 3, PyGObject, GTK 4 and gtk4-layer-shell on the host."
+              : "Check Python 3, PyGObject, GTK 4, libportal and GStreamer on the host.",
         });
       },
     );
@@ -65,8 +75,8 @@ export async function shareDisplay(options: {
   const { signal } = options;
   signal.throwIfAborted();
 
-  const child = NodeChildProcess.spawn("python3", ["-I", "-c", desktop, options.display], {
-    env: helperEnvironment(),
+  const child = NodeChildProcess.spawn(python, ["-I", "-c", desktop, options.display], {
+    ...helperOptions,
     stdio: ["pipe", "pipe", "ignore"],
   });
 
@@ -79,7 +89,9 @@ export async function shareDisplay(options: {
   const stop = () => {
     if (!stopping) {
       stopping = true;
-      child.kill();
+
+      if (linux) child.kill();
+      else child.stdin.end();
       deadline = setTimeout(() => child.kill("SIGKILL"), 1500);
     }
 

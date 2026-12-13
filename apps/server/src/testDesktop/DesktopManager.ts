@@ -491,7 +491,7 @@ export class DesktopManager {
           return {};
         case "removeSetup":
           if (this.installation || this.running.size || this.starting.size) throw busy();
-          await this.runtime.removeSetup();
+          await this.runtime.removeSetup(this.sessions.size > 0 || this.snapshots.size > 0);
           this.host = await this.runtime.inspect();
           this.publish();
 

@@ -62,6 +62,7 @@ export default function DesktopPanel(props: Props) {
   const readFiles = useEnvironmentScope(target.environmentId, AuthFilesystemReadScope);
   const readThreads = useEnvironmentScope(target.environmentId, AuthOrchestrationReadScope);
   const compatible = environment?.serverConfig?.environment.capabilities.testDesktop === true;
+  const platform = environment?.serverConfig?.environment.platform.os;
   const permitted = allowed && readFiles && readThreads;
   const [device, setDevice] = useState(false);
   const labels = deviceDesktopLabels(useMessages());
@@ -81,7 +82,8 @@ export default function DesktopPanel(props: Props) {
         <Monitor className="size-4 shrink-0 text-muted-foreground" />
         <div className="min-w-0 flex-1">
           <p className="truncate font-medium">
-            {environment?.label ?? target.environmentId} · Linux
+            {environment?.label ?? target.environmentId}
+            {device ? null : " · Linux"}
           </p>
           <p className="truncate text-muted-foreground">
             {project?.title} · {thread?.worktreePath ?? project?.workspaceRoot}
@@ -141,11 +143,14 @@ export default function DesktopPanel(props: Props) {
             host={desktopHostLabel(environment.label, target.environmentId)}
           />
         ) : (
-          <p className="px-3 text-muted-foreground">{labels.unsupported}</p>
+          <p className="px-3 text-muted-foreground">
+            <T>Connect to a project on a host that supports desktops.</T>
+          </p>
         ))
       ) : (
         <Workspace
           key={scopedThreadKey(target)}
+          linux={platform === "linux"}
           visible={props.visible}
           reviewing={reviewing}
           onCapture={onCapture}
@@ -250,6 +255,7 @@ function DeviceWorkspace({ threadRef, host }: { threadRef: ScopedThreadRef; host
 }
 
 function Workspace({
+  linux,
   threadRef,
   visible,
   onAttachFile,
@@ -257,6 +263,7 @@ function Workspace({
   reviewing,
   onCapture,
 }: Props & {
+  linux: boolean;
   scripts: readonly ProjectScript[];
   reviewing: boolean;
   onCapture: (id: string, active: boolean) => void;
@@ -349,9 +356,11 @@ function Workspace({
               <h2 className="text-sm font-medium">
                 <T>Set up Linux desktops</T>
               </h2>
-              <p className="text-muted-foreground">
-                <T>Requires Linux, KVM and rootless Podman. Downloads stay on this host.</T>
-              </p>
+              {linux ? (
+                <p className="text-muted-foreground">
+                  <T>Requires Linux, KVM and rootless Podman. Downloads stay on this host.</T>
+                </p>
+              ) : null}
               <div className="space-y-1 break-all font-mono text-muted-foreground">
                 <p>{host.source}</p>
                 <p>{host.download}</p>
@@ -684,14 +693,14 @@ function Launcher({
 
   const paths = files
     .split("\n")
-    .map((p) => p.trim())
+    .map((p) => p.trim().replaceAll("\\", "/"))
     .filter(Boolean);
 
   const launch = (
     {
       empty: { kind: "empty" },
       command: { kind: "command", command: command.trim(), paths },
-      build: { kind: "build", path: build.trim(), paths },
+      build: { kind: "build", path: build.trim().replaceAll("\\", "/"), paths },
     } as const
   )[mode];
 

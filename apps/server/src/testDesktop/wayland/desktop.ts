@@ -1,3 +1,5 @@
+import { sessionGuard } from "./session.ts";
+import { capture as screenCopy } from "./capture.ts";
 import { seat } from "./input.ts";
 
 // Run the native indicator, display connection and virtual seat in one child.
@@ -12,16 +14,9 @@ gi.require_version('Gtk','4.0')
 gi.require_version('Gdk','4.0')
 from gi.repository import Gtk4LayerShell as Layer, Gtk, Gdk, Gio, GLib
 ${seat}
+${screenCopy}
 
-def unavailable(reason):
-    if len(sys.argv)==1:
-        print(json.dumps(dict(display='',detail=reason)))
-    sys.exit(1 if len(sys.argv)>1 else 0)
-
-def login(path,iface,method,arg):
-    response = bus.call_sync('org.freedesktop.login1',path,iface,method,
-        GLib.Variant('(s)',(arg,)),None,Gio.DBusCallFlags.NONE,500,None)
-    return response.unpack()[0]
+${sessionGuard}
 
 def compositor(sock):
     pid,uid,_=struct.unpack('3i',sock.getsockopt(socket.SOL_SOCKET,socket.SO_PEERCRED,12))
@@ -31,9 +26,7 @@ def compositor(sock):
 
 def unlocked():
     try:
-        state=login(session,'org.freedesktop.DBus.Properties','GetAll','org.freedesktop.login1.Session')
-        if not (state['Active'] and not state['Remote'] and not state['LockedHint'] and state['Type']=='wayland'
-                and state['User'][0]==os.getuid()):
+        if not local_unlocked():
             return False
         # A compositor lock can precede (or never update) logind's LockedHint.
         # Match both sockets so a stale environment cannot check another session.
@@ -74,12 +67,6 @@ connector=monitor.get_connector()
 if not connector or (len(sys.argv)>1 and connector!=sys.argv[1]):
     unavailable('The selected display is unavailable.')
 try:
-    bus=Gio.bus_get_sync(Gio.BusType.SYSTEM,None)
-    session=login('/org/freedesktop/login1','org.freedesktop.login1.Manager','GetSession',
-        os.environ.get('XDG_SESSION_ID','auto'))
-except Exception:
-    unavailable('Sign in to a Wayland desktop on the host.')
-try:
     device=Wayland(connector)
 except Exception:
     unavailable('The compositor does not support screen capture and virtual input.')
@@ -105,14 +92,9 @@ window.set_child(button)
 geometry=monitor.get_geometry()
 width,height=geometry.width,geometry.height
 active=visible=presented=False
-capturing=None
+capturing=direct=None
 last_frame=None
 idle=0
-
-def send(tag,data):
-    sys.stdout.buffer.write(struct.pack('>BI',tag,len(data)))
-    sys.stdout.buffer.write(data)
-    sys.stdout.buffer.flush()
 
 def finish(local=False):
     global active
@@ -136,20 +118,20 @@ def captured(process,result,timer):
         frame=data.get_data()
         if not process.get_successful() or not frame or not check():
             return finish()
-        if visible:
+        if visible and not direct:
             duplicate=last_frame==frame
             idle=idle+1 if duplicate else 0
-            if not duplicate or idle%5==0:
+            if not duplicate:
                 send(1,frame)
             last_frame=frame
             presented=True
-            GLib.timeout_add(200 if idle>10 else 20,capture)
+            GLib.timeout_add(150 if idle>10 else 1,capture)
     except Exception:
         finish()
 
 def capture():
     global capturing
-    if visible and not capturing and check():
+    if visible and not capturing and not direct and check():
         try:
             capturing=Gio.Subprocess.new(['grim','-s','1','-c','-o',connector,'-t','jpeg','-'],
                 Gio.SubprocessFlags.STDOUT_PIPE)
@@ -163,7 +145,7 @@ inputs=deque()
 draining=False
 
 def command(fd,condition):
-    global pending,visible,last_frame,draining
+    global pending,visible,last_frame,draining,direct,presented
     if condition & (GLib.IO_HUP | GLib.IO_ERR):
         return finish()
     try:
@@ -179,9 +161,18 @@ def command(fd,condition):
                     continue
                 visible=event['enabled']
                 last_frame=None
+                presented=False
                 if visible:
-                    capture()
+                    if not check():
+                        return False
+                    try:
+                        direct=ScreenCopy()
+                    except Exception:
+                        capture()
                     continue
+                if direct:
+                    direct.close()
+                    direct=None
                 event={'type':'releaseKeys'}
             if event['type']=='releaseKeys':
                 # Control may already belong to a different viewer.
@@ -244,6 +235,8 @@ window.present()
 try:
     loop.run()
 finally:
+    if direct:
+        direct.close()
     if capturing:
         capturing.force_exit()
         capturing.wait(None)

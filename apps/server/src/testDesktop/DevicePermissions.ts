@@ -1,7 +1,9 @@
 // @effect-diagnostics nodeBuiltinImport:off
-// Only the host Wayland session can answer the native prompt. No grant response is accepted over RPC.
+// Only the local host session can answer the native prompt. No grant response is accepted over RPC.
 import * as NodeChildProcess from "node:child_process";
 import * as Schema from "effect/Schema";
+import { helperOptions, python, linux } from "./DeviceDisplay.ts";
+import { dialog as nativeDialog } from "./native/permissions.ts";
 
 export const DeviceGrant = Schema.Struct({
   key: Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/)),
@@ -34,10 +36,10 @@ export function askHost(options: {
 }): Promise<DeviceDecision | null> {
   return new Promise((resolve, reject) => {
     const child = NodeChildProcess.execFile(
-      "python3",
-      ["-I", "-c", dialog],
+      python,
+      ["-I", "-c", linux ? dialog : nativeDialog],
       {
-        env: { ...process.env, GDK_BACKEND: "wayland" },
+        ...helperOptions,
         signal: options.signal,
         timeout: 125000,
         maxBuffer: 16384,

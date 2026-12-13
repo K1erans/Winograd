@@ -1,10 +1,10 @@
 // Installed only in the guest. The virtio port is the sole link to the host.
-export const bridge = String.raw`import base64, json, os, pathlib, signal, struct, subprocess as sp, tempfile, threading, time
+export const bridge = String.raw`import base64, json, os, pathlib, select, signal, struct, subprocess as sp, tempfile, threading, time
 import gi
 gi.require_version("Gst", "1.0")
 from gi.repository import Gst
 from Xlib import X, XK, display
-from Xlib.ext import xtest
+from Xlib.ext import damage, xfixes, xtest
 
 Gst.init(None)
 channel = os.open('/dev/vport0p1', os.O_RDWR)
@@ -19,39 +19,81 @@ def send(tag, data):
 def reply(kind, **body):
     send(0, json.dumps(dict(type=kind, **body)).encode())
 
+# Wait between reads, not after acquiring a new picture. Sampling X at a
+# separate 60 Hz clock can skip a redraw even when the guest keeps up.
+class Changes:
+    def __init__(self):
+        self.connection = display.Display()
+        self.root = self.connection.screen().root
+        self.connection.damage_query_version()
+        self.connection.xfixes_query_version()
+        self.watch = self.root.damage_create(damage.DamageReportNonEmpty)
+        self.connection.xfixes_select_cursor_input(self.root, xfixes.XFixesDisplayCursorNotifyMask)
+        self.stopped = threading.Event()
+        self.previous = None
+        self.due = 0
+
+    def wait(self, changed):
+        if changed:
+            self.stopped.wait(max(0, self.due - time.monotonic()))
+        while not self.stopped.is_set():
+            point = self.root.query_pointer()
+            position = (point.root_x, point.root_y)
+            if self.connection.pending_events() or position != self.previous:
+                self.previous = position
+                while self.connection.pending_events():
+                    self.connection.next_event()
+                self.connection.damage_subtract(self.watch)
+                self.connection.sync()
+                # Keep a fixed clock through short scheduling delays. After a
+                # longer pause, resume immediately without building a backlog.
+                if changed:
+                    self.due = max(self.due + 1/60, time.monotonic())
+                return
+            # The cursor can move without an XDamage notification.
+            select.select([self.connection.fileno()], [], [], 1/60)
+
 def capture(source, tag):
     pipe = Gst.parse_launch(source + " ! appsink name=sink emit-signals=true sync=false max-buffers=1 drop=true")
+    changes = Changes() if tag == 1 else None
     previous = None
-    last = 0
     def sample(sink):
-        nonlocal previous, last
+        nonlocal previous
         buf = sink.emit("pull-sample").get_buffer()
         data = buf.extract_dup(0, buf.get_size())
-        if tag == 1:
-            now = time.monotonic()
-            if data == previous and now - last < 1:
-                return Gst.FlowReturn.OK
-            previous, last = data, now
-        elif not data.strip(b'\0'):
-            return Gst.FlowReturn.OK
-        send(tag, data)
+        if changes:
+            changed = data != previous
+            if changed:
+                send(tag, data)
+                previous = data
+            changes.wait(changed)
+        elif data.strip(b'\0'):
+            send(tag, data)
         return Gst.FlowReturn.OK
     pipe.get_by_name("sink").connect("new-sample", sample)
     if pipe.set_state(Gst.State.PLAYING) == Gst.StateChangeReturn.FAILURE:
         raise RuntimeError("Capture unavailable")
-    return pipe
+    def stop():
+        if changes:
+            changes.stopped.set()
+        pipe.set_state(Gst.State.NULL)
+        if changes:
+            changes.connection.close()
+    return stop
 
 video = audio = None
 def stream(visible, sound):
     global video, audio
     if not visible and video:
-        video.set_state(Gst.State.NULL)
+        video()
         video = None
     if not sound and audio:
-        audio.set_state(Gst.State.NULL)
+        audio()
         audio = None
     if visible and not video:
-        video = capture("ximagesrc use-damage=true show-pointer=true ! video/x-raw,framerate=60/1 ! videoconvert ! video/x-raw,format=I420 ! jpegenc quality=85", 1)
+        # Changes already waits for XDamage. Asking ximagesrc to track and
+        # reconstruct the same regions adds a second copy during scrolling.
+        video = capture("ximagesrc use-damage=false show-pointer=true ! video/x-raw,framerate=120/1 ! videoconvert n-threads=2 ! video/x-raw,format=I420 ! jpegenc quality=85", 1)
     if sound and not audio:
         audio = capture("pulsesrc device=desktop.monitor buffer-time=40000 latency-time=10000 ! audio/x-raw,format=S16LE,channels=1,rate=48000", 2)
 

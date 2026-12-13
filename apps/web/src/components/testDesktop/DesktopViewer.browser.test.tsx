@@ -244,3 +244,140 @@ it("requires approval and an explicit connection to the displayed host monitor",
   expect(closed).toBe(true);
   expect(document.querySelector("canvas")).toBeNull();
 });
+
+it("acknowledges video only after paint and returns to JPEG when the browser decoder fails", async () => {
+  await using _screen = await render(<canvas data-testid="video" />);
+  const canvas = document.querySelector("canvas");
+
+  if (!canvas) throw new Error("Missing canvas");
+  const sent: unknown[] = [];
+  const opened = Promise.withResolvers<Socket>();
+  let output: VideoFrameOutputCallback | undefined;
+  let decoded = 0;
+
+  class Socket {
+    static OPEN = 1;
+    readyState = 1;
+    onopen?: () => void;
+    onmessage?: (event: { data: ArrayBuffer | string }) => void;
+    constructor() {
+      opened.resolve(this);
+    }
+    send(data: string) {
+      sent.push(JSON.parse(data));
+    }
+    close() {}
+  }
+
+  class Decoder {
+    state: CodecState = "unconfigured";
+    static isConfigSupported() {
+      return Promise.resolve({ supported: true });
+    }
+    constructor(init: VideoDecoderInit) {
+      output = init.output;
+    }
+    configure({ codec }: VideoDecoderConfig) {
+      if (codec.startsWith("av01")) throw new Error("AV1 hardware unavailable");
+      this.state = "configured";
+    }
+    decode() {
+      if (decoded++ >= 2) throw new Error("Decoder unavailable");
+    }
+    close() {
+      this.state = "closed";
+    }
+  }
+
+  using _socket = stubGlobal("WebSocket", Socket);
+  using _decoder = stubGlobal("VideoDecoder", Decoder);
+
+  const viewer = createDesktopViewer({
+    canvas,
+    video: true,
+    access: async () => "ws://host/desktop",
+    onState: () => {},
+    onError: () => {},
+  });
+
+  try {
+    const socket = await opened.promise;
+    socket.onopen?.();
+    expect(sent).toContainEqual({ type: "video", codec: "av1" });
+
+    const packet = Uint8Array.of(
+      3,
+      0,
+      0,
+      0,
+      9,
+      0,
+      31,
+      0,
+      24,
+      0,
+      0,
+      1,
+      0x67,
+      0x42,
+      0xe0,
+      0x1e,
+      0,
+      0,
+      1,
+      0x65,
+      1,
+    );
+
+    const av1 = packet.slice();
+    av1[0] = 4;
+    const offered = sent.length;
+    socket.onmessage?.({ data: av1.buffer });
+    socket.onmessage?.({ data: av1.buffer });
+    expect(sent.slice(offered)).toEqual([{ type: "video", codec: "h264" }]);
+    socket.onmessage?.({ data: packet.buffer });
+    expect(sent.slice(offered)).toEqual([{ type: "video", codec: "h264" }]);
+    const source = document.createElement("canvas");
+    source.width = 32;
+    source.height = 24;
+    const ctx = source.getContext("2d")!;
+    ctx.fillStyle = "red";
+    ctx.fillRect(0, 0, 32, 24);
+    const frame = new VideoFrame(source, { timestamp: 9 });
+    output?.(frame);
+    expect(frame.codedWidth).toBe(0);
+    expect(canvas.width).toBe(31);
+    expect(canvas.getContext("2d")!.getImageData(5, 5, 1, 1).data[0]).toBe(255);
+    expect(sent.at(-1)).toBe(9);
+
+    packet[4] = 10;
+    socket.onmessage?.({ data: Uint8Array.of(6).buffer });
+    socket.onmessage?.({ data: packet.buffer });
+    source.width = 16;
+    source.height = 12;
+    ctx.fillStyle = "blue";
+    ctx.fillRect(0, 0, 16, 12);
+    output?.(new VideoFrame(source, { timestamp: 10 }));
+    expect(canvas.getContext("2d")!.getImageData(30, 23, 1, 1).data[2]).toBe(255);
+    expect(sent.at(-1)).toEqual({ type: "ack", frame: 10, deliveryMs: expect.any(Number) });
+    socket.onmessage?.({
+      data: JSON.stringify({ type: "control", viewer: "me", owner: "me", generation: 1 }),
+    });
+    const box = canvas.getBoundingClientRect();
+    canvas.dispatchEvent(
+      new PointerEvent("pointermove", {
+        clientX: box.right,
+        clientY: box.bottom,
+        pointerType: "mouse",
+      }),
+    );
+    expect(sent.at(-1)).toMatchObject({ type: "pointer", x: 30, y: 23 });
+    const before = sent.length;
+    packet[4] = 11;
+    socket.onmessage?.({ data: packet.buffer });
+    socket.onmessage?.({ data: packet.buffer });
+    expect(sent.slice(before)).toEqual([{ type: "video", codec: "jpeg" }]);
+  } finally {
+    viewer.dispose();
+  }
+});

@@ -1,10 +1,10 @@
 import { bridge } from "./guest.ts";
 
 // The base digest fixes the apt trust roots. Debian authenticates the package indexes and hashes.
-export const containerfile = String.raw`
-FROM docker.io/library/debian@sha256:ab3b3c8c5159eebfca4376430132d53c4d425f869c765ecbe47177a030da575d
+export const containerfile = (arm: boolean, host = false) => String.raw`
+FROM docker.io/library/debian@sha256:${arm ? "65d15c0ac2dd6639a130a05ffaf36b9d60697ef8d07125d79aecaaa9871bc97b" : "ab3b3c8c5159eebfca4376430132d53c4d425f869c765ecbe47177a030da575d"}
 RUN apt-get -o Acquire::Retries=3 update && DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 install -y --no-install-recommends \
-  qemu-system-x86 seabios e2fsprogs linux-image-cloud-amd64 initramfs-tools systemd-sysv dbus-x11 \
+  ${host ? "qemu-utils" : arm ? "qemu-system-arm" : "qemu-system-x86 seabios"} linux-image-cloud-${arm ? "arm64" : "amd64"} e2fsprogs initramfs-tools systemd-sysv dbus-x11 \
   xserver-xorg-core xserver-xorg-video-dummy x11-xserver-utils xauth xclip xdotool xfce4 xfce4-terminal mousepad \
   pulseaudio pulseaudio-utils python3-xlib python3-gi gir1.2-gstreamer-1.0 gstreamer1.0-plugins-good \
   fonts-dejavu-core adwaita-icon-theme ca-certificates nodejs python3-tk && rm -rf /var/lib/apt/lists/*
@@ -80,7 +80,9 @@ cp /boot/vmlinuz-* /out/kernel
 cp /boot/initrd.img-* /out/initrd
 mkdir -p /tmp/root/{dev,proc,sys,run,tmp,root}
 chmod 1777 /tmp/root/tmp
-tar -C / --exclude=etc/resolv.conf --exclude=etc/hostname --exclude=etc/hosts --exclude=etc/machine-id --exclude=var/lib/dbus/machine-id --exclude=var/log --exclude=var/cache --exclude=boot -cf - bin etc home lib lib64 opt sbin usr var | tar -C /tmp/root -xf -
+extra=
+if [ -e /lib64 ]; then extra=lib64; fi
+tar -C / --exclude=etc/resolv.conf --exclude=etc/hostname --exclude=etc/hosts --exclude=etc/machine-id --exclude=var/lib/dbus/machine-id --exclude=var/log --exclude=var/cache --exclude=boot -cf - bin etc home lib $extra opt sbin usr var | tar -C /tmp/root -xf -
 echo winograd >/tmp/root/etc/hostname
 echo '127.0.0.1 localhost winograd' >/tmp/root/etc/hosts
 touch /tmp/root/etc/machine-id

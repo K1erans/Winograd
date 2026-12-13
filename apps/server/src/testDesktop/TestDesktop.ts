@@ -21,7 +21,7 @@ import * as ThreadManagementService from "../orchestration-v2/ThreadManagementSe
 import * as ProjectService from "../project/ProjectService.ts";
 import { DeviceDesktop } from "./DeviceDesktop.ts";
 import { askHost } from "./DevicePermissions.ts";
-import { inspectDisplay, shareDisplay } from "./wayland/index.ts";
+import { inspectDisplay, shareDisplay } from "./DeviceDisplay.ts";
 import { DesktopManager } from "./DesktopManager.ts";
 import { createDesktopRuntime } from "./runtime/index.ts";
 

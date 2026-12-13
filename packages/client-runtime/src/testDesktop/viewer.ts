@@ -1,6 +1,8 @@
 // @effect-diagnostics globalTimers:off - Browser and mobile WebView media run outside the Effect runtime.
 import * as Predicate from "effect/Predicate";
 import type { DesktopInput } from "@t3tools/contracts";
+import { DesktopMedia, type DesktopVideoMessage } from "@t3tools/contracts/desktop-media";
+import { createDesktopDecoder, supportsDesktopAV1 } from "./decoder.ts";
 import { bindDesktopInput } from "./input.ts";
 
 export interface DesktopViewerState {
@@ -9,10 +11,13 @@ export interface DesktopViewerState {
   readonly owner: string | null;
   readonly latency: number | null;
   readonly fps: number;
+  readonly codec: "AV1" | "H.264" | "JPEG" | null;
+  readonly videoMbps: number;
 }
 
 interface ViewerOptions {
   readonly canvas: HTMLCanvasElement;
+  readonly video?: boolean;
   readonly access: (refresh: boolean) => Promise<string | null>;
   readonly onState: (state: DesktopViewerState) => void;
   readonly onError: (message: string) => void;
@@ -27,6 +32,8 @@ export const disconnectedDesktop: DesktopViewerState = {
   owner: null,
   latency: null,
   fps: 0,
+  codec: null,
+  videoMbps: 0,
 };
 
 export function createDesktopViewer(options: ViewerOptions) {
@@ -35,12 +42,15 @@ export function createDesktopViewer(options: ViewerOptions) {
   let state = disconnectedDesktop;
   let generation = 0;
   let socket: WebSocket | null = null;
+  let decoder: ReturnType<typeof createDesktopDecoder> | undefined;
   let audioContext: AudioContext | null = null;
   let playAt = 0;
   let epoch = 0;
   let retry: ReturnType<typeof setTimeout> | undefined;
   let failures = 0;
   let frames = 0;
+  let videoBytes = 0;
+  let codec: DesktopViewerState["codec"] = null;
   let measuredAt = performance.now();
   let lastMessage = measuredAt;
   let recording = false;
@@ -61,7 +71,8 @@ export function createDesktopViewer(options: ViewerOptions) {
 
   function send(
     message:
-      | { type: "take" | "release" | "ack" }
+      | { type: "take" | "release" }
+      | DesktopVideoMessage
       | { type: "ping"; time: number }
       | { type: "visible" | "audio" | "recording"; enabled: boolean }
       | (DesktopInput & { generation: number }),
@@ -105,6 +116,7 @@ export function createDesktopViewer(options: ViewerOptions) {
       }
     }
 
+    decoder?.visible(active || recording);
     send({ type: "visible", enabled: active });
   }
 
@@ -127,28 +139,6 @@ export function createDesktopViewer(options: ViewerOptions) {
     playAt += buffer.duration;
   }
 
-  async function paint(source: WebSocket, data: ArrayBuffer) {
-    try {
-      const image = await createImageBitmap(
-        new Blob([new Uint8Array(data, 1)], { type: "image/jpeg" }),
-      );
-
-      if (socket === source) {
-        if (canvas.width !== image.width) canvas.width = image.width;
-
-        if (canvas.height !== image.height) canvas.height = image.height;
-        context?.drawImage(image, 0, 0);
-        frames++;
-      }
-
-      image.close();
-    } catch {
-      // A damaged JPEG is disposable. Request the latest frame.
-    } finally {
-      if (socket === source) send({ type: "ack" });
-    }
-  }
-
   function receive(source: WebSocket, data: string | ArrayBuffer) {
     if (source !== socket) return;
     lastMessage = performance.now();
@@ -156,9 +146,18 @@ export function createDesktopViewer(options: ViewerOptions) {
     if (data instanceof ArrayBuffer) {
       const tag = new Uint8Array(data)[0];
 
-      if (tag === 1) void paint(source, data);
-
-      if (tag === 2) play(data);
+      if (tag === DesktopMedia.pcm) play(data);
+      else if (tag === DesktopMedia.probe) decoder?.probe();
+      else if (
+        tag === DesktopMedia.avc ||
+        tag === DesktopMedia.av1Key ||
+        tag === DesktopMedia.av1Delta ||
+        tag === DesktopMedia.jpeg
+      ) {
+        codec = tag === DesktopMedia.avc ? "H.264" : tag === DesktopMedia.jpeg ? "JPEG" : "AV1";
+        videoBytes += data.byteLength;
+        decoder?.receive(data);
+      }
 
       return;
     }
@@ -192,13 +191,16 @@ export function createDesktopViewer(options: ViewerOptions) {
       case "pong":
         if ("time" in event && Predicate.isNumber(event.time)) {
           const now = performance.now();
+          const duration = Math.max(1, now - measuredAt);
           update({
             ...state,
             latency: Math.round(now - event.time),
-            fps: Math.round((frames * 1000) / Math.max(1, now - measuredAt)),
+            fps: Math.round((frames * 1000) / duration),
+            codec,
+            videoMbps: (videoBytes * 8) / (duration * 1000),
           });
           measuredAt = now;
-          frames = 0;
+          frames = videoBytes = 0;
         }
 
         break;
@@ -235,6 +237,8 @@ export function createDesktopViewer(options: ViewerOptions) {
     clearTimeout(retry);
     const old = socket;
     socket = null;
+    decoder?.close();
+    decoder = undefined;
     old?.close();
 
     if (options.device) context?.clearRect(0, 0, canvas.width, canvas.height);
@@ -261,7 +265,10 @@ export function createDesktopViewer(options: ViewerOptions) {
     const attempt = epoch;
 
     try {
-      const url = await options.access(refresh);
+      const [url, av1] = await Promise.all([
+        options.access(refresh),
+        options.video ? supportsDesktopAV1() : false,
+      ]);
 
       if (disposed || attempt !== epoch) return;
 
@@ -276,10 +283,19 @@ export function createDesktopViewer(options: ViewerOptions) {
       if (refresh) route.searchParams.set("watch", "1");
       const source = new WebSocket(route.href);
       socket = source;
+      decoder = createDesktopDecoder(canvas, send, () => {
+        frames++;
+      });
       source.binaryType = "arraybuffer";
       lastMessage = performance.now();
       source.onopen = () => {
         if (socket !== source) return;
+
+        codec = null;
+        frames = videoBytes = 0;
+        measuredAt = performance.now();
+
+        if (options.video) decoder?.negotiate(av1);
         syncVisibility();
 
         if (audioContext) send({ type: "audio", enabled: true });

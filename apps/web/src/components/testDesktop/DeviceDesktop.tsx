@@ -15,6 +15,7 @@ import { Maximize } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "~/components/ui/button";
 import { useStableCallback } from "~/hooks/useStableCallback";
+import { DesktopStreamStats } from "./DesktopStreamStats";
 import { desktopUrl } from "~/state/testDesktop";
 
 type DeviceAction = Extract<
@@ -172,6 +173,7 @@ function DeviceScreen({
     if (!canvas.current) return;
 
     const client = createDesktopViewer({
+      video: true,
       canvas: canvas.current,
       access: () => desktopUrl(environmentId, id),
       onState: setState,
@@ -191,7 +193,7 @@ function DeviceScreen({
     <div className="flex min-h-0 flex-1 flex-col gap-2 bg-background text-xs text-foreground">
       <div className="flex flex-wrap items-center gap-1 px-2">
         <span className="min-w-28 flex-1 wrap-anywhere font-medium">
-          {l.device} · {host} · {display}
+          {l.device} · {host} · <span className="inline-block max-w-full">{display}</span>
         </span>
         <Button
           size="compact"
@@ -232,17 +234,20 @@ function DeviceScreen({
           className="m-auto max-h-full max-w-full shrink-0 touch-none focus:outline-none"
         />
       </div>
-      <p className="px-2 pb-2 text-muted-foreground">
-        {!state.connected
-          ? l.connecting
-          : state.control
-            ? focused
-              ? gt`Keyboard controls the desktop`
-              : gt`Click the desktop to type`
-            : state.owner
-              ? gt`Another viewer has control`
-              : gt`Watching`}
-      </p>
+      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 px-2 pb-2 text-muted-foreground">
+        <span>
+          {!state.connected
+            ? l.connecting
+            : state.control
+              ? focused
+                ? gt`Keyboard controls the desktop`
+                : gt`Click the desktop to type`
+              : state.owner
+                ? gt`Another viewer has control`
+                : gt`Watching`}
+        </span>
+        <DesktopStreamStats state={state} />
+      </div>
     </div>
   );
 }
