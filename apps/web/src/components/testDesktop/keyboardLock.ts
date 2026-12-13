@@ -31,17 +31,20 @@ export function useDesktopKeyboardLock(
       ?.keyboard;
 
     let locked = false;
+    let attempt = {};
 
     const sync = () => {
       const full = !!doc.fullscreenElement?.contains(screen);
 
       if (full !== locked) {
         locked = full;
+        const current = {};
+        attempt = current;
 
         if (full) {
           void keyboard?.lock?.().then(
             () => {
-              if (locked) setHeld(true);
+              if (current === attempt) setHeld(true);
             },
             () => {},
           );
@@ -61,7 +64,7 @@ export function useDesktopKeyboardLock(
       doc.removeEventListener("fullscreenchange", sync);
 
       if (locked) keyboard?.unlock?.();
-      locked = false;
+      attempt = {};
       setHeld(false);
     };
   }, [

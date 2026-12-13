@@ -365,7 +365,8 @@ function DeviceScreen({
 
     return () => doc.removeEventListener("visibilitychange", sync);
   }, [
-    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Popping the panel out moves the canvas to another window, so listen on its new document.
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- A reconnect starts a new viewer and popping the panel out moves the canvas, so listen on its new document.
+    id,
     poppedOut,
   ]);
 
