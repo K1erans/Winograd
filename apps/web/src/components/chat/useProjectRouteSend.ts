@@ -79,34 +79,49 @@ const NOTICE_DESCRIPTIONS = {
     "Auto-routing isn't set up. Turn on Jev in Settings → Chat to route new chats to a project.",
   ),
   missingKey: msg("Add a TypeSafe API key in Settings → Chat to route chats with Jev."),
-  keyRejected: msg("TypeSafe rejected the API key. Check it in Settings → Chat."),
+  keyRejected: msg(
+    "Your message was sent as a chat. Update the key to route new chats to projects.",
+  ),
   unavailable: msg("Jev couldn't pick a project in time."),
 } satisfies Record<ProjectRouteNotice, string>;
 
 /** Why an Auto send went out as a chat. A cause the user can fix links to the routing setting. */
 export function notifyProjectRouteNotice(
   notice: ProjectRouteNotice,
+  environmentId: EnvironmentId,
   navigate: ReturnType<typeof useNavigate>,
 ) {
-  const toastId = toastManager.add(
-    stackedThreadToast({
-      type: "info",
-      title: m(msg("Sent as a chat")),
-      description: m(NOTICE_DESCRIPTIONS[notice]),
-      ...(notice !== "unavailable" && {
-        actionProps: {
-          children: m(msg("Open settings")),
-          onClick: () => {
-            toastManager.close(toastId);
-            void navigate({
-              to: "/settings/chat",
-              hash: "project-routing",
-              hashScrollIntoView: false,
-            });
-          },
+  const rejected = notice === "keyRejected";
+
+  const toast = stackedThreadToast({
+    type: rejected ? "error" : "info",
+    title: rejected ? m(msg("TypeSafe rejected the API key")) : m(msg("Sent as a chat")),
+    description: m(NOTICE_DESCRIPTIONS[notice]),
+    ...(notice !== "unavailable" && {
+      actionProps: {
+        children: m(msg("Open settings")),
+        onClick: () => {
+          toastManager.close(toastId);
+          void navigate({
+            to: "/settings/chat",
+            search: { machine: environmentId },
+            hash: notice === "disabled" ? "project-routing" : "project-routing-api-key",
+            hashScrollIntoView: false,
+          });
         },
-      }),
+      },
     }),
+  });
+
+  const toastId = toastManager.add(
+    rejected
+      ? {
+          ...toast,
+          id: `project-routing-key-rejected:${environmentId}`,
+          timeout: 0,
+          data: { ...toast.data, hideCopyButton: true },
+        }
+      : toast,
   );
 }
 
