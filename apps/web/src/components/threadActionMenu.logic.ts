@@ -21,6 +21,7 @@ export type ThreadActionMenuId =
   | `snooze:${string}`
   | "unsnooze"
   | "rename"
+  | "note"
   | "regenerate-title"
   | "remove-from-topic"
   | "mark-unread"
@@ -133,6 +134,7 @@ export interface ThreadActionMenuState {
   readonly canMoveWorkspace?: boolean;
   /** A chat with its own folder, on a server that can promote it. */
   readonly canTurnIntoProject?: boolean;
+  readonly hasNote?: boolean;
   readonly hasTopic?: boolean;
   readonly canRemoveFromTopic?: boolean;
 }
@@ -238,6 +240,11 @@ export function buildThreadActionMenuItems(
       icon: "pencil",
       disabled: state.canRename === false,
       separatorBefore: true,
+    },
+    {
+      id: "note",
+      label: state.hasNote ? resolve(msg("Edit note…")) : resolve(msg("Add note…")),
+      icon: "sticky-note",
     },
     ...(state.supports.titleRegeneration
       ? [

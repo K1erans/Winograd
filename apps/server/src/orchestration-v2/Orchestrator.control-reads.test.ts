@@ -718,6 +718,18 @@ it.effect(
         assert.equal(shell.autoSettleDisabledAt == null, enabled);
       }
 
+      for (const note of ["Waiting on the API review", null]) {
+        yield* orchestrator.dispatch({
+          type: "thread.note.set",
+          commandId: CommandId.make(`note-${note ?? "clear"}`),
+          threadId,
+          note,
+        });
+        const shell = yield* projections.getThreadShell(threadId);
+        assert.ok(shell);
+        assert.equal(shell.note, note ?? undefined);
+      }
+
       yield* sql`INSERT INTO orchestration_v2_projection_messages
       (message_id, thread_id, run_id, node_id, role, streaming, created_at, updated_at, payload_json)
       VALUES ('obsolete', ${threadId}, NULL, NULL, 'assistant', 0, ${DateTime.formatIso(now)}, ${DateTime.formatIso(now)}, '{"obsolete":true}')`;

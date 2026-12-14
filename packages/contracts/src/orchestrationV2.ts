@@ -598,6 +598,12 @@ export function missingWorkspacePath(message: string | null | undefined): string
     : cwd;
 }
 
+export const THREAD_NOTE_MAX_LENGTH = 500;
+
+export const ThreadNote = TrimmedNonEmptyString.check(Schema.isMaxLength(THREAD_NOTE_MAX_LENGTH));
+
+export type ThreadNote = typeof ThreadNote.Type;
+
 export const OrchestrationV2AppThread = Schema.Struct({
   ...OrchestrationV2CreationFields,
   id: ThreadId,
@@ -659,6 +665,8 @@ export const OrchestrationV2AppThread = Schema.Struct({
   topic: Schema.optional(StoredThreadTopic),
   /** Set when the user removed the thread from a topic; no topic is assigned afterwards. */
   topicExcludedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
+  /** The user's own note on the thread, shown under its row in the sidebar. */
+  note: Schema.optional(Schema.NullOr(Schema.String)),
   /** MCP servers and skills this thread switches on or off. Absent: tools follow settings. */
   toolOverrides: Schema.optional(ThreadToolOverrides),
   lastVisitedAt: Schema.NullOr(Schema.DateTimeUtc).pipe(
@@ -2488,6 +2496,7 @@ export const OrchestrationV2DomainEvent = Schema.Union([
       "thread.active-reordered",
       "thread.tags-updated",
       "thread.topic-updated",
+      "thread.note-updated",
       "thread.tool-overrides-updated",
       "thread.visited",
       "thread.marked-unread",
@@ -2781,6 +2790,8 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   topic: Schema.optional(StoredThreadTopic),
   /** Set when the user removed the thread from a topic; no topic is assigned afterwards. */
   topicExcludedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
+  /** The user's own note on the thread, shown under its row in the sidebar. */
+  note: Schema.optional(Schema.NullOr(Schema.String)),
   /** MCP servers and skills this thread switches on or off. Absent: tools follow settings. */
   toolOverrides: Schema.optional(ThreadToolOverrides),
   lastVisitedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
@@ -3516,6 +3527,7 @@ export const OrchestrationV2DomainEventJson = Schema.Union([
       "thread.active-reordered",
       "thread.tags-updated",
       "thread.topic-updated",
+      "thread.note-updated",
       "thread.tool-overrides-updated",
       "thread.visited",
       "thread.marked-unread",
@@ -3815,6 +3827,13 @@ export const OrchestrationV2Command = Schema.Union([
     type: Schema.Literal("thread.topic.exclude"),
     commandId: CommandId,
     threadId: ThreadId,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("thread.note.set"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    /** Null clears the note. */
+    note: Schema.NullOr(ThreadNote),
   }),
   Schema.Struct({
     /** Replaces the thread's tool switches; the next turn starts a session with them. */

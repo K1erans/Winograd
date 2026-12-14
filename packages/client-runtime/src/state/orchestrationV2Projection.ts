@@ -388,6 +388,7 @@ export function applyOrchestrationV2ProjectionEvent(
     case "thread.visited":
     case "thread.tags-updated":
     case "thread.topic-updated":
+    case "thread.note-updated":
     case "thread.tool-overrides-updated":
     case "thread.marked-unread":
       return { ...projection, thread: event.payload };

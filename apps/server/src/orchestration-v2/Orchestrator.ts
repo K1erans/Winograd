@@ -745,6 +745,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "thread.tag.set":
     case "thread.topic.set":
     case "thread.topic.exclude":
+    case "thread.note.set":
     case "thread.tool-overrides.set":
     case "thread.visit":
     case "thread.mark-unread":
@@ -5399,6 +5400,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           | "thread.tag.set"
           | "thread.topic.set"
           | "thread.topic.exclude"
+          | "thread.note.set"
           | "thread.tool-overrides.set"
           | "thread.active.reorder"
           | "thread.mark-unread"
@@ -6347,6 +6349,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         case "thread.topic.exclude":
           return { ...thread, topic: null, topicExcludedAt: thread.topicExcludedAt ?? now };
 
+        case "thread.note.set":
+          return { ...thread, note: command.note };
+
         case "thread.mark-unread": {
           // Retire the wake before rewinding the visit, preserving its settlement timer.
           const snoozeExpired =
@@ -6945,6 +6950,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         case "thread.topic.set":
         case "thread.topic.exclude":
           return "thread.topic-updated" as const;
+        case "thread.note.set":
+          return "thread.note-updated" as const;
         case "thread.tool-overrides.set":
           return "thread.tool-overrides-updated" as const;
         case "thread.mark-unread":
@@ -19833,6 +19840,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "thread.tag.set":
       case "thread.topic.set":
       case "thread.topic.exclude":
+      case "thread.note.set":
       case "thread.tool-overrides.set":
       case "thread.mark-unread":
       case "thread.pull-request.link":

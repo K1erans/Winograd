@@ -61,6 +61,7 @@ import {
   reorderPinnedThread,
   reorderActiveThread,
   setThreadAutoSettle,
+  setThreadNote,
   settleThread,
   snoozeThread,
   startThreadTurn,
@@ -374,6 +375,12 @@ export function createThreadEnvironmentAtoms<R, E>(
     setAutoSettle: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:set-auto-settle",
       execute: withShellReceipt(setThreadAutoSettle),
+      scheduler,
+      concurrency,
+    }),
+    setNote: createEnvironmentCommand(runtime, {
+      label: "environment-data:commands:thread:set-note",
+      execute: withShellReceipt(setThreadNote),
       scheduler,
       concurrency,
     }),
@@ -761,6 +768,10 @@ export function createThreadEnvironmentAtoms<R, E>(
     setAutoSettle: optimistic.wrap(commands.setAutoSettle, (thread, input, now) => ({
       ...thread,
       autoSettleDisabledAt: input.enabled ? null : (thread.autoSettleDisabledAt ?? now),
+    })),
+    setNote: optimistic.wrap(commands.setNote, (thread, input) => ({
+      ...thread,
+      note: input.note,
     })),
     pin: optimistic.wrap(commands.pin, (thread, input, now) =>
       thread.settledOverride === "settled"

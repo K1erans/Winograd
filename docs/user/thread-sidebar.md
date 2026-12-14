@@ -40,6 +40,7 @@ If a turn fails because its workspace folder is missing, T3 pauses sending and s
 - **Pin and reorder**: Pin a thread from its menu or drag threads between **Pinned**, **Active**, and **Settled** (or drag out of **Snoozed** to wake). On mobile, use **Arrange threads** or **Move up / Move down** in the thread menu. Custom order syncs across devices (requires an up-to-date server).
 - **Undo** (web/desktop): Unpinning, settling, snoozing, archiving, or discarding a draft shows a 5-second **Undo** toast (`mod+z`).
 - **Titles**: Choose **Regenerate title** from a thread's menu, or customize title style in **Settings → Threads → Text generation → Thread title instructions** (global or per-project).
+- **Notes** (web/desktop): Right-click a thread and choose **Add note…** to pin a short reminder under its title in the sidebar, such as what's left to do. Notes sync to every device connected to that machine. Choose **Edit note…** and clear the text to remove one.
 
 ### Thread tabs (web/desktop)
 
@@ -56,6 +57,7 @@ Copies of the same repository share a folder. With the default grouping setting,
 **Group by Topic.** Threads working toward the same goal share a topic. A topic needs at least two threads. Its header shows the topic's name, how many threads it holds, and a one-line summary, with the threads below it, newest first. Click a header to fold the topic. Folded topics are remembered on this device.
 
 - **Placement**: T3 Code places a thread in a topic once its title is generated. The first time you run a version with topics, it also groups threads from the last 30 days.
+- **Group by hand**: Drag a thread onto another ungrouped thread to name a new topic for the two, or onto a topic's header or one of its threads to add it to that topic.
 - **Rename**: Choose **Rename topic** from the header's menu. T3 Code keeps your name.
 - **Remove**: Choose **Remove from topic** in a thread's menu to take it out for good.
 - **Limits**: Topics never span machines. Subagents, scheduled runs, and archived threads are never grouped. A thread that belongs to no topic is an ordinary row in the same list.

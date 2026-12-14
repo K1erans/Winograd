@@ -3,6 +3,7 @@ import { translatableMessage } from "../errors/translatable.ts";
 import { remapComposerContextAttachments } from "@t3tools/shared/composerContextReferences";
 import {
   type ThreadLinkedPullRequest,
+  type ThreadNote,
   CommandId,
   CheckpointId,
   CheckpointScopeId,
@@ -750,6 +751,21 @@ export const setThreadAutoSettle = Effect.fn("EnvironmentCommands.setThreadAutoS
     commandId: yield* allocateCommandId(input),
     threadId: input.threadId,
     enabled: input.enabled,
+  });
+});
+
+export interface SetThreadNoteInput extends ThreadCommandInput {
+  readonly note: ThreadNote | null;
+}
+
+export const setThreadNote = Effect.fn("EnvironmentCommands.setThreadNote")(function* (
+  input: SetThreadNoteInput,
+) {
+  return yield* dispatch({
+    type: "thread.note.set",
+    commandId: yield* allocateCommandId(input),
+    threadId: input.threadId,
+    note: input.note,
   });
 });
 

@@ -43,6 +43,7 @@ import type { TimestampFormat } from "@t3tools/contracts/settings";
 import {
   AlarmClockIcon,
   AlarmClockOffIcon,
+  StickyNoteIcon,
   ArrowRightLeftIcon,
   BotIcon,
   CheckIcon,
@@ -1958,18 +1959,32 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   // A growing title is hinted at one line: a card that has not painted yet can be one line short.
   // Summed in px at the 16px default, then set in rem so the card grows with the interface font
   // size like its contents do.
-  const cardHeight = `${sidebarCardHeightRem({
-    middleFolds,
-    bottomFolds,
-    titleLine,
-    reservesWrappedTitle: titleWraps && !titleGrows,
-  })}rem`;
+  const cardHeight = `${
+    sidebarCardHeightRem({
+      middleFolds,
+      bottomFolds,
+      titleLine,
+      reservesWrappedTitle: titleWraps && !titleGrows,
+    }) + (thread.note ? 1.125 : 0)
+  }rem`;
 
   const shows = (id: SidebarRowItemId) => !props.layout.hidden.some((token) => token.id === id);
+
+  // One 18px line (2px gap + 16px text); the height hints below add the same.
+  const noteLine = thread.note ? (
+    <p className="mt-0.5 flex h-4 min-w-0 items-center gap-1 text-secondary-label text-xs">
+      <StickyNoteIcon aria-hidden className="size-3 shrink-0" />
+      <span className="truncate" dir={textDirection(thread.note)}>
+        {thread.note}
+      </span>
+    </p>
+  ) : null;
 
   if (variant !== "card") {
     const multiline = variant === "folder-multiline";
     const inFolder = variant === "folder" || multiline;
+    const stacked = multiline || noteLine !== null;
+    const metaShown = multiline && metaLine !== null;
 
     return (
       <li
@@ -1978,7 +1993,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         {...(fileDropHandlers ?? {})}
         className={cn(
           "list-none [content-visibility:auto] [contain-intrinsic-size:auto_--spacing(9)]",
-          metaLine !== null && multiline && "[contain-intrinsic-size:auto_--spacing(13.5)]",
+          (metaShown || noteLine !== null) && "[contain-intrinsic-size:auto_--spacing(13.5)]",
+          metaShown && noteLine !== null && "[contain-intrinsic-size:auto_--spacing(18)]",
           sortable?.isDragging && "relative z-20",
         )}
       >
@@ -1999,7 +2015,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               aria-busy={isRegeneratingTitle || undefined}
               className={cn(
                 rowSurfaceClassName,
-                multiline
+                stacked
                   ? "flex flex-col justify-center px-2.5 py-1.5"
                   : "flex h-9 items-center gap-2.5 px-2.5",
                 // Lines titles up with the folder name, past its chevron and icon.
@@ -2016,7 +2032,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           }
         >
           {/* `contents` keeps one-line rows a single flex row. */}
-          <div className={multiline ? "flex h-6 min-w-0 items-center gap-2.5" : "contents"}>
+          <div className={stacked ? "flex h-6 min-w-0 items-center gap-2.5" : "contents"}>
             {inFolder ? null : (
               <span
                 className={cn(
@@ -2217,6 +2233,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             {props.sweepAction !== null ? dragDestination : null}
           </div>
           {multiline ? metaLine : null}
+          {noteLine === null ? null : (
+            <div className={inFolder ? undefined : props.project ? "ps-6.5" : "ps-2.5"}>
+              {noteLine}
+            </div>
+          )}
         </ThreadHoverCardTrigger>
       </li>
     );
@@ -2412,6 +2433,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             </div>
           )}
           {metaLine}
+          {noteLine}
         </div>
       </ThreadHoverCardTrigger>
     </li>

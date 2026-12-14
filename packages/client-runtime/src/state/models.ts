@@ -255,6 +255,7 @@ export interface EnvironmentThreadShell {
    */
   readonly lastVisitedAt?: string | null;
   readonly topic?: OrchestrationV2ThreadShell["topic"];
+  readonly note?: string;
   /** Server-tracked open history for search ranking. */
   readonly opens?: import("@t3tools/contracts").OrchestrationV2ThreadOpens | null;
   readonly titleRegeneration?: { readonly requestId: string; readonly startedAt: string } | null;
@@ -441,6 +442,8 @@ export function presentThreadShell(
   if (thread.lastVisitedAt !== undefined) shell.lastVisitedAt = nullableIso(thread.lastVisitedAt);
 
   if (thread.topic != null) shell.topic = thread.topic;
+
+  if (thread.note) shell.note = thread.note;
 
   return shell;
 }

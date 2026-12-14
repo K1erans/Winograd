@@ -222,6 +222,7 @@ import {
   readCanMoveThreadWorkspace,
 } from "../state/threadWorkspace";
 import { openThreadHandoffDialog, readCanMoveThreads } from "../state/threadHandoff";
+import { openThreadNoteDialog } from "../state/threadNote";
 import {
   buildThreadRouteParams,
   resolveActiveThreadRouteRef,
@@ -3877,6 +3878,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 threadCanStartHandoff(thread.handoff) &&
                 readCanMoveThreads(threadRef.environmentId),
               canTurnIntoProject: canTurnThreadIntoProject(threadRef),
+              hasNote: thread.note !== undefined,
               hasTopic: thread.topic != null,
               canRemoveFromTopic: readEnvironmentScope(
                 threadRef.environmentId,
@@ -4012,6 +4014,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
 
           case "rename":
             startThreadRename(threadRef, thread.title);
+
+            return;
+          case "note":
+            openThreadNoteDialog(threadRef);
 
             return;
           case "share-guest":

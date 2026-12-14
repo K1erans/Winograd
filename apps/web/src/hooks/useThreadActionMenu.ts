@@ -39,6 +39,7 @@ import {
   readCanMoveThreadWorkspace,
 } from "../state/threadWorkspace";
 import { openThreadHandoffDialog, readCanMoveThreads } from "../state/threadHandoff";
+import { openThreadNoteDialog } from "../state/threadNote";
 import { threadEnvironment } from "../state/threads";
 import { threadTriagePermitted, useOrchestrationCommand } from "../state/use-orchestration-command";
 import { readEnvironmentScope } from "../state/session";
@@ -179,6 +180,7 @@ export function useThreadActionMenu(input: {
       canContinueElsewhere:
         threadCanStartHandoff(thread.handoff) && readCanMoveThreads(threadRef.environmentId),
       canTurnIntoProject: canTurnThreadIntoProject(threadRef),
+      hasNote: thread.note !== undefined,
       hasTopic: thread.topic != null,
       canRemoveFromTopic: readEnvironmentScope(
         threadRef.environmentId,
@@ -314,6 +316,10 @@ export function useThreadActionMenu(input: {
           return;
         case "rename":
           onStartRename?.();
+
+          return;
+        case "note":
+          openThreadNoteDialog(threadRef);
 
           return;
         case "regenerate-title": {

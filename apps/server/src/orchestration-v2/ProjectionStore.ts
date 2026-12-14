@@ -1163,6 +1163,7 @@ export function applyToProjection(
     case "thread.active-reordered":
     case "thread.tags-updated":
     case "thread.topic-updated":
+    case "thread.note-updated":
     case "thread.tool-overrides-updated":
     case "thread.pull-request-synced":
     case "thread.issue-synced":
@@ -2069,6 +2070,7 @@ function optionalThreadShellFields(
   | "toolOverrides"
   | "topic"
   | "topicExcludedAt"
+  | "note"
 > {
   const fields: Types.Mutable<ReturnType<typeof optionalThreadShellFields>> = {};
 
@@ -2097,6 +2099,8 @@ function optionalThreadShellFields(
   if (thread.toolOverrides !== undefined) fields.toolOverrides = thread.toolOverrides;
 
   if (thread.topic) fields.topic = thread.topic;
+
+  if (thread.note) fields.note = thread.note;
 
   if (thread.topicExcludedAt != null) fields.topicExcludedAt = thread.topicExcludedAt;
 
@@ -2888,6 +2892,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             case "thread.active-reordered":
             case "thread.tags-updated":
             case "thread.topic-updated":
+            case "thread.note-updated":
             case "thread.tool-overrides-updated":
             case "thread.visited":
             case "thread.marked-unread":
@@ -3821,6 +3826,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             event.type !== "thread.active-reordered" &&
             event.type !== "thread.tags-updated" &&
             event.type !== "thread.topic-updated" &&
+            event.type !== "thread.note-updated" &&
             event.type !== "thread.tool-overrides-updated" &&
             event.type !== "thread.visited" &&
             event.type !== "thread.visit-recorded" &&
