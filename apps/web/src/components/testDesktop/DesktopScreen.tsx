@@ -283,6 +283,8 @@ export function DesktopScreen({
   );
 
   const bare = fullscreen && visible && !popup;
+  // QEMU draws a machine desktop, so it has no guest helper for audio, resizing or files.
+  const machine = !!session.machine;
 
   const content = (
     <div className="relative flex size-full min-h-0 min-w-0 flex-1 flex-col gap-1 overflow-hidden bg-background text-xs text-foreground">
@@ -290,7 +292,7 @@ export function DesktopScreen({
         <FullscreenBar title={session.name} locked={locked}>
           {control}
           {keys}
-          {mute}
+          {machine ? null : mute}
           <Button size="compact" variant="ghost" disabled={pendingCapture} onClick={onManage}>
             <ChevronLeft />
             {gt`Manage desktops`}
@@ -303,7 +305,7 @@ export function DesktopScreen({
         </span>
         {control}
         {keys}
-        {mute}
+        {machine ? null : mute}
         {/* Browsers block a window opened by the main window from a click inside the pop-out. */}
         {popup || !poppedOut ? (
           <Button
@@ -365,11 +367,14 @@ export function DesktopScreen({
               <Monitor />
               {actual ? gt`Fit` : gt`Actual pixels`}
             </Button>
-            {[
-              [1280, 720],
-              [1600, 900],
-              [1920, 1080],
-            ].map(([width = 1280, height = 720]) => (
+            {(machine
+              ? []
+              : [
+                  [1280, 720],
+                  [1600, 900],
+                  [1920, 1080],
+                ]
+            ).map(([width = 1280, height = 720]) => (
               <Button
                 variant="ghost"
                 size="compact"
@@ -404,6 +409,7 @@ export function DesktopScreen({
           <fieldset disabled={!state.control} className="space-y-2">
             <div className="flex flex-wrap gap-1">
               {Object.entries({
+                "Ctrl+Alt+Del": ["ControlLeft", "AltLeft", "Delete"],
                 "Alt+Tab": ["AltLeft", "Tab"],
                 "Alt+F4": ["AltLeft", "F4"],
                 "Ctrl+Esc": ["ControlLeft", "Escape"],
@@ -411,11 +417,13 @@ export function DesktopScreen({
                 "Ctrl+S": ["ControlLeft", "KeyS"],
                 "Ctrl+Shift+S": ["ControlLeft", "ShiftLeft", "KeyS"],
                 Super: ["MetaLeft"],
-              }).map(([label, codes]) => (
-                <Button variant="outline" size="xs" key={label} onClick={() => shortcut(codes)}>
-                  {label}
-                </Button>
-              ))}
+              })
+                .filter(([label]) => machine || label !== "Ctrl+Alt+Del")
+                .map(([label, codes]) => (
+                  <Button variant="outline" size="xs" key={label} onClick={() => shortcut(codes)}>
+                    {label}
+                  </Button>
+                ))}
             </div>
             <div className="flex items-center gap-1">
               <Input
@@ -452,15 +460,17 @@ export function DesktopScreen({
                   }
                 }}
               >
-                <T>Send clipboard</T>
+                {machine ? gt`Type clipboard` : gt`Send clipboard`}
               </Button>
-              <Button
-                variant="outline"
-                size="compact"
-                onClick={() => viewer.current?.input({ type: "copy" })}
-              >
-                <T>Read clipboard</T>
-              </Button>
+              {machine ? null : (
+                <Button
+                  variant="outline"
+                  size="compact"
+                  onClick={() => viewer.current?.input({ type: "copy" })}
+                >
+                  <T>Read clipboard</T>
+                </Button>
+              )}
             </div>
             {clipboard !== null ? (
               <div className="flex items-center gap-1">
@@ -485,37 +495,49 @@ export function DesktopScreen({
                 </Button>
               </div>
             ) : null}
-            <p className="text-muted-foreground">
-              <T>Transfer one file at a time through Desktop/Transfers.</T>
-            </p>
-            <Input
-              type="file"
-              size="compact"
-              nativeInput
-              aria-label={gt`Upload to desktop`}
-              onChange={(e) => {
-                const file = e.target.files?.[0];
+            {machine ? (
+              <p className="text-muted-foreground">
+                <T>
+                  This desktop runs its own operating system, so file transfers are unavailable.
+                </T>
+              </p>
+            ) : (
+              <>
+                <p className="text-muted-foreground">
+                  <T>Transfer one file at a time through Desktop/Transfers.</T>
+                </p>
+                <Input
+                  type="file"
+                  size="compact"
+                  nativeInput
+                  aria-label={gt`Upload to desktop`}
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
 
-                if (file) void upload(file);
-                e.target.value = "";
-              }}
-            />
-            <div className="flex items-center gap-1">
-              <Input
-                size="compact"
-                value={fileName}
-                placeholder={gt`File name in Transfers`}
-                onChange={(e) => setFileName(e.target.value)}
-              />
-              <Button
-                size="compact"
-                variant="outline"
-                disabled={!fileName.trim()}
-                onClick={() => viewer.current?.input({ type: "download", name: fileName.trim() })}
-              >
-                <T>Download</T>
-              </Button>
-            </div>
+                    if (file) void upload(file);
+                    e.target.value = "";
+                  }}
+                />
+                <div className="flex items-center gap-1">
+                  <Input
+                    size="compact"
+                    value={fileName}
+                    placeholder={gt`File name in Transfers`}
+                    onChange={(e) => setFileName(e.target.value)}
+                  />
+                  <Button
+                    size="compact"
+                    variant="outline"
+                    disabled={!fileName.trim()}
+                    onClick={() =>
+                      viewer.current?.input({ type: "download", name: fileName.trim() })
+                    }
+                  >
+                    <T>Download</T>
+                  </Button>
+                </div>
+              </>
+            )}
           </fieldset>
         </div>
       ) : null}

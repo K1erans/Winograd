@@ -47,6 +47,10 @@ it("deduplicates launches and expires detached guests without deleting kept desk
     clone: async (_source: string, target: string) => {
       disks.add(target);
     },
+    machines: false,
+    importIso: async () => 0,
+    receiveIso: async () => {},
+    removeIso: async () => {},
   };
 
   const projectId = ProjectId.make("project");
@@ -140,6 +144,111 @@ it("deduplicates launches and expires detached guests without deleting kept desk
     expect(disks.size).toBe(2);
     await next.command(context, { kind: "discard", id: copy });
     expect(disks).toEqual(new Set([snapshotId]));
+    await next.close();
+  } finally {
+    await NodeFSP.rm(root, { recursive: true, force: true });
+  }
+});
+
+it("boots machine desktops and their snapshot copies with the same machine and never mixes them with Linux disks", async () => {
+  const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "desktop-machine-"));
+  const booted = new Map<string, unknown>();
+  const iso = NodePath.join(root, "setup.iso");
+  await NodeFSP.writeFile(iso, "installer");
+
+  const runtime = {
+    inspect: async () => ({
+      status: "ready" as const,
+      log: "",
+      source: "",
+      location: "",
+      download: "",
+    }),
+    setup: async () => {},
+    removeSetup: async () => {},
+    start: async ({ id, machine }: { id: string; machine?: unknown }) => {
+      booted.set(id, machine);
+
+      return {
+        snapshot: async (copy: () => Promise<void>) => copy(),
+        launch: async () => {},
+        input: () => {},
+        stream: () => {},
+        stop: async () => {},
+      };
+    },
+    discard: async () => {},
+    clone: async () => {},
+    machines: true,
+    importIso: async (_id: string, source: string) => (await NodeFSP.stat(source)).size,
+    receiveIso: async () => {},
+    removeIso: async () => {},
+  };
+
+  const context = {
+    projectId: ProjectId.make("project"),
+    threadId: ThreadId.make("thread"),
+    workspace: root,
+  };
+
+  const manager = new DesktopManager(root, runtime);
+  const execute = (action: DesktopAction) => manager.command(context, action);
+
+  const launch = (name: string, extra: Partial<Extract<DesktopAction, { kind: "launch" }>> = {}) =>
+    execute({
+      kind: "launch",
+      name,
+      requestId: NodeCrypto.randomUUID(),
+      idleHours: 1,
+      launch: { kind: "empty" },
+      ...extra,
+    });
+
+  try {
+    const { id: isoId } = await execute({ kind: "addIso", path: "setup.iso" });
+
+    if (!isoId) throw new Error("Missing image");
+
+    const machine = {
+      os: "windows",
+      isoId,
+      network: false,
+      memoryMb: 4096,
+      cpus: 2,
+      diskGb: 64,
+    } as const;
+
+    const { id } = await launch("Windows", { machine });
+
+    if (!id) throw new Error("Missing desktop");
+    await manager.settled(id);
+    expect(booted.get(id)).toEqual(machine);
+    expect(manager.state(context.projectId).isos).toEqual([
+      { id: isoId, name: "setup.iso", size: 9 },
+    ]);
+    await expect(execute({ kind: "deleteIso", isoId })).rejects.toMatchObject({ reason: "busy" });
+    const { id: snapshotId } = await execute({ kind: "snapshot", id, name: "Installed" });
+
+    if (!snapshotId) throw new Error("Missing snapshot");
+    const { id: copy } = await launch("Copy", { snapshotId });
+
+    if (!copy) throw new Error("Missing copy");
+    await manager.settled(copy);
+    expect(booted.get(copy)).toEqual(machine);
+    const { id: linux } = await launch("Linux");
+
+    if (!linux) throw new Error("Missing Linux desktop");
+    await manager.settled(linux);
+    expect(booted.get(linux)).toBeUndefined();
+    await execute({ kind: "stop", id: linux });
+    await expect(execute({ kind: "restore", id: linux, snapshotId })).rejects.toMatchObject({
+      reason: "unavailable",
+    });
+    await manager.close();
+
+    const next = new DesktopManager(root, runtime);
+    await next.init();
+    expect(next.state(context.projectId).snapshots[0]?.machine).toEqual(machine);
     await next.close();
   } finally {
     await NodeFSP.rm(root, { recursive: true, force: true });

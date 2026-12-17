@@ -9,6 +9,7 @@ import {
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
+import * as Stream from "effect/Stream";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import * as Socket from "effect/socket/Socket";
 import {
@@ -146,9 +147,42 @@ const handle = Effect.fn("DesktopStream.handle")(function* (
   );
 });
 
+const isoName = /^[^/\\\x00-\x1f]{1,128}$/;
+
+// Installer images are gigabytes, so they stream to disk instead of riding the RPC socket.
+const upload = Effect.fn("DesktopStream.upload")(function* (
+  desktop: TestDesktop.TestDesktop["Service"],
+) {
+  const request = yield* HttpServerRequest.HttpServerRequest;
+  const url = requestUrl(request);
+
+  if (Option.isNone(url)) return HttpServerResponse.empty({ status: 404 });
+  const session = yield* authenticateMediaRequest(AuthEnvironmentMaintainScope);
+
+  for (const scope of [AuthFilesystemReadScope, AuthOrchestrationReadScope] as const) {
+    if (!session.scopes.includes(scope)) return yield* failEnvironmentScopeRequired(scope);
+  }
+
+  const size = Number(request.headers["content-length"]);
+  const name = url.value.searchParams.get("name") ?? "";
+
+  if (!Number.isSafeInteger(size) || size <= 0 || size > 64 * 1024 ** 3 || !isoName.test(name))
+    return HttpServerResponse.text("Send an image up to 64 GiB with its name.", { status: 400 });
+
+  const body = yield* Stream.toAsyncIterableEffect(request.stream);
+
+  return yield* desktop.uploadIso(name, size, body).pipe(
+    Effect.map((id) => HttpServerResponse.jsonUnsafe({ id })),
+    Effect.catch((error) =>
+      Effect.succeed(HttpServerResponse.text(error.message, { status: 400 })),
+    ),
+  );
+});
+
 export const routeLayer = HttpRouter.use((router) =>
   Effect.gen(function* () {
     const desktop = yield* TestDesktop.TestDesktop;
+    yield* router.add("POST", `${prefix}iso`, upload(desktop));
     yield* router.add("GET", `${prefix}*`, handle(desktop));
   }),
 );

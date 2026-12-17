@@ -11,6 +11,8 @@ import {
   type DesktopAction,
   type DesktopCommandResult,
   type DesktopLaunch,
+  type DesktopIso,
+  type DesktopMachine,
   type DesktopInventory,
   type EnvironmentId,
   type ThreadId,
@@ -32,6 +34,7 @@ import {
   Play,
   Plus,
   Undo2,
+  Upload,
   X,
 } from "lucide-react";
 import { useStableCallback } from "~/hooks/useStableCallback";
@@ -59,6 +62,8 @@ import {
 import { formatEnvironmentQueryError, useEnvironmentQuery } from "~/state/query";
 import { useEnvironmentScope } from "~/state/session";
 import { useAtomCommand } from "~/state/use-atom-command";
+import { uploadDesktopIso } from "~/state/testDesktop";
+import { Switch } from "~/components/ui/switch";
 import { DesktopScreen, toggleDocumentFullscreen, type AttachFile } from "./DesktopScreen";
 import { DesktopChrome } from "./FullscreenBar";
 import { useDesktopWindow } from "./useDesktopWindow";
@@ -731,7 +736,10 @@ function Workspace({
 
   const show = useStableCallback((id: string, alongside = false) => {
     if (reviewing) return;
-    setIds((current) => (alongside && current[0] && current[0] !== id ? [current[0], id] : [id]));
+    // Four desktops fit the panel's grid and the host's running limit.
+    setIds((current) =>
+      alongside ? [...current.filter((item) => item !== id), id].slice(-4) : [id],
+    );
     setMenu(false);
   });
 
@@ -807,7 +815,7 @@ function Workspace({
               key={session.id}
               session={session}
               state={state}
-              selected={ids[0]}
+              open={ids}
               show={show}
               run={run}
               pending={pending}
@@ -878,7 +886,14 @@ function Workspace({
         </div>
       </div>
       <div hidden={browsing} className="@container min-h-0 flex-1">
-        <div className="flex size-full min-h-0 flex-col gap-1 @min-[720px]:flex-row">
+        <div
+          className={cn(
+            "size-full min-h-0 gap-1",
+            open.length > 2
+              ? "grid auto-rows-fr @min-[720px]:grid-cols-2"
+              : "flex flex-col @min-[720px]:flex-row",
+          )}
+        >
           {open.map((session) =>
             session.status === "running" ? (
               <DesktopScreen
@@ -895,7 +910,7 @@ function Workspace({
                 <SessionCard
                   session={session}
                   state={state}
-                  selected={ids[0]}
+                  open={ids}
                   show={show}
                   run={run}
                   pending={pending}
@@ -912,14 +927,14 @@ function Workspace({
 function SessionCard({
   session,
   state,
-  selected,
+  open,
   run,
   show,
   pending,
 }: {
   session: DesktopSession;
   state: DesktopState;
-  selected: string | undefined;
+  open: readonly string[];
   run: Run;
   show: (id: string, alongside?: boolean) => void;
   pending: boolean;
@@ -1002,10 +1017,10 @@ function SessionCard({
         </details>
       ) : null}
       <fieldset disabled={pending} className="flex flex-wrap gap-1">
-        {status === "running" && selected && selected !== id ? (
+        {status === "running" && open.length > 0 && !open.includes(id) ? (
           <Button size="compact" variant="outline" onClick={() => show(id, true)}>
             <Layers />
-            <T>Compare</T>
+            <T>Open alongside</T>
           </Button>
         ) : null}
         {!session.kept ? (
@@ -1134,7 +1149,16 @@ function Launcher({
   const [hours, setHours] = useState(() => localStorage.getItem(key) ?? "24");
   const pendingLaunch = useRef<{ key: string; id: string } | null>(null);
   const [name, setName] = useState("Linux");
-  const [mode, setMode] = useState<DesktopLaunch["kind"]>("empty");
+  const [mode, setMode] = useState<DesktopLaunch["kind"] | "iso">("empty");
+
+  const [machine, setMachine] = useState<DesktopMachine>({
+    os: "windows",
+    network: false,
+    memoryMb: 4096,
+    cpus: 2,
+    diskGb: 64,
+  });
+
   const [command, setCommand] = useState("");
   const [build, setBuild] = useState("");
   const [files, setFiles] = useState("");
@@ -1154,16 +1178,18 @@ function Launcher({
   const launch = (
     {
       empty: { kind: "empty" },
+      iso: { kind: "empty" },
       command: { kind: "command", command: command.trim(), paths },
       build: { kind: "build", path: build.trim().replaceAll("\\", "/"), paths },
     } as const
   )[mode];
 
   const planKey = JSON.stringify(launch);
-  const ready = mode === "empty" || plan?.key === planKey;
+  const iso = mode === "iso";
+  const ready = mode === "empty" || (iso && !!machine.isoId) || plan?.key === planKey;
   const idleHours = Number(hours);
   const valid = Number.isInteger(idleHours) && idleHours >= 1 && idleHours <= 8760 && !!name.trim();
-  const snapshot = state.snapshots.find((s) => s.id === snapshotId);
+  const snapshot = iso ? undefined : state.snapshots.find((s) => s.id === snapshotId);
 
   const options = [
     { value: "", label: gt`Clean desktop` },
@@ -1171,7 +1197,13 @@ function Launcher({
   ];
 
   async function start(alongside: boolean) {
-    const identity = JSON.stringify([planKey, name.trim(), idleHours, snapshot?.id]);
+    const identity = JSON.stringify([
+      planKey,
+      name.trim(),
+      idleHours,
+      snapshot?.id,
+      iso ? machine : null,
+    ]);
 
     if (pendingLaunch.current?.key !== identity)
       pendingLaunch.current = { key: identity, id: randomUUID() };
@@ -1184,7 +1216,12 @@ function Launcher({
       idleHours,
     } as const;
 
-    const reviewed = mode !== "empty" && plan ? { ...action, manifest: plan.manifest } : action;
+    const reviewed = iso
+      ? { ...action, machine }
+      : mode !== "empty" && plan
+        ? { ...action, manifest: plan.manifest }
+        : action;
+
     const result = await run(snapshot ? { ...reviewed, snapshotId: snapshot.id } : reviewed);
 
     if (result?.id) {
@@ -1218,7 +1255,7 @@ function Launcher({
           </span>
         </label>
       </div>
-      {state.snapshots.length > 0 ? (
+      {state.snapshots.length > 0 && !iso ? (
         <div className="flex items-center gap-1">
           <Select
             items={options}
@@ -1257,18 +1294,44 @@ function Launcher({
         </div>
       ) : null}
       <div className="flex flex-wrap gap-1">
-        {(["empty", "command", "build"] as const).map((kind) => (
-          <Button
-            key={kind}
-            size="compact"
-            variant={kind === mode ? "secondary" : "ghost-muted"}
-            aria-pressed={kind === mode}
-            onClick={() => setMode(kind)}
-          >
-            {{ empty: gt`Empty`, command: gt`Run command`, build: gt`Existing build` }[kind]}
-          </Button>
-        ))}
+        {(["empty", "command", "build", ...(state.isos ? (["iso"] as const) : [])] as const).map(
+          (kind) => (
+            <Button
+              key={kind}
+              size="compact"
+              variant={kind === mode ? "secondary" : "ghost-muted"}
+              aria-pressed={kind === mode}
+              onClick={() => {
+                setMode(kind);
+
+                if (name === "Linux" && kind === "iso") setName(osNames[machine.os]);
+                else if (mode === "iso" && name === osNames[machine.os]) setName("Linux");
+              }}
+            >
+              {
+                {
+                  empty: gt`Empty`,
+                  command: gt`Run command`,
+                  build: gt`Existing build`,
+                  iso: gt`Install from ISO`,
+                }[kind]
+              }
+            </Button>
+          ),
+        )}
       </div>
+      {iso && state.isos ? (
+        <MachineFields
+          isos={state.isos}
+          machine={machine}
+          threadRef={threadRef}
+          run={run}
+          onChange={(next) => {
+            if (name === osNames[machine.os]) setName(osNames[next.os]);
+            setMachine(next);
+          }}
+        />
+      ) : null}
       {mode === "command" ? (
         <>
           {scripts.length ? (
@@ -1303,7 +1366,7 @@ function Launcher({
           placeholder={gt`Executable path in this project`}
         />
       ) : null}
-      {mode !== "empty" ? (
+      {mode === "command" || mode === "build" ? (
         <>
           <Textarea
             size="sm"
@@ -1325,7 +1388,7 @@ function Launcher({
         </>
       ) : null}
       <div className="flex flex-wrap gap-2">
-        {mode !== "empty" ? (
+        {mode === "command" || mode === "build" ? (
           <Button
             size="compact"
             disabled={mode === "build" ? !build.trim() : !command.trim()}
@@ -1356,7 +1419,7 @@ function Launcher({
                   <Layers />
                   <T>Open alongside</T>
                 </Button>
-                {mode !== "empty" && !snapshot && plan ? (
+                {(mode === "command" || mode === "build") && !snapshot && plan ? (
                   <Button
                     size="compact"
                     variant="outline"
@@ -1385,5 +1448,230 @@ function Launcher({
         ) : null}
       </div>
     </fieldset>
+  );
+}
+
+const osNames = { windows: "Windows", linux: "Linux", other: "ISO" } as const;
+
+const sizes = {
+  memoryMb: [2048, 4096, 8192, 16384],
+  cpus: [1, 2, 4, 8],
+  diskGb: [32, 64, 128, 256],
+} as const;
+
+function MachineFields({
+  isos,
+  machine,
+  threadRef,
+  run,
+  onChange,
+}: {
+  isos: readonly DesktopIso[];
+  machine: DesktopMachine;
+  threadRef: ScopedThreadRef;
+  run: Run;
+  onChange: (machine: DesktopMachine) => void;
+}) {
+  const gt = useGT();
+  const requestConfirm = useConfirm();
+  const windowBody = use(WindowBody);
+  const [hostPath, setHostPath] = useState("");
+  const [upload, setUpload] = useState<{ name: string; progress: number } | null>(null);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+  const cancel = useRef<AbortController | null>(null);
+  const picker = useRef<HTMLInputElement>(null);
+  const selected = isos.find((iso) => iso.id === machine.isoId);
+
+  function send(file: File) {
+    const abort = new AbortController();
+    cancel.current = abort;
+    setUploadError(null);
+    setUpload({ name: file.name, progress: 0 });
+
+    void uploadDesktopIso(
+      threadRef.environmentId,
+      file,
+      (progress) => setUpload({ name: file.name, progress }),
+      abort.signal,
+    )
+      .then(
+        (isoId) => onChange({ ...machine, isoId }),
+        () => {
+          if (!abort.signal.aborted)
+            setUploadError(gt`Upload failed. Check the connection and the host disk.`);
+        },
+      )
+      .finally(() => setUpload(null));
+  }
+
+  const choice = <K extends keyof typeof sizes>(
+    key: K,
+    label: string,
+    format: (value: number) => string,
+  ) => (
+    <label className="flex min-w-0 flex-col gap-1 text-muted-foreground">
+      {label}
+      <Select
+        items={sizes[key].map((value) => ({ value: String(value), label: format(value) }))}
+        value={String(machine[key])}
+        onValueChange={(value) => onChange({ ...machine, [key]: Number(value) })}
+      >
+        <SelectTrigger size="compact">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectPopup portalContainer={windowBody}>
+          {sizes[key].map((value) => (
+            <SelectItem key={value} value={String(value)}>
+              {format(value)}
+            </SelectItem>
+          ))}
+        </SelectPopup>
+      </Select>
+    </label>
+  );
+
+  return (
+    <div className="space-y-3">
+      <div className="flex flex-wrap gap-1">
+        {(["windows", "linux", "other"] as const).map((os) => (
+          <Button
+            key={os}
+            size="compact"
+            variant={os === machine.os ? "secondary" : "ghost-muted"}
+            aria-pressed={os === machine.os}
+            onClick={() =>
+              onChange({
+                ...machine,
+                os,
+                memoryMb: os === "windows" ? 4096 : 2048,
+                diskGb: os === "windows" ? 64 : 32,
+              })
+            }
+          >
+            {{ windows: "Windows", linux: "Linux", other: gt`Other` }[os]}
+          </Button>
+        ))}
+      </div>
+      <div className="flex items-center gap-1">
+        <Select
+          items={isos.map((iso) => ({ value: iso.id, label: iso.name }))}
+          value={selected?.id ?? null}
+          onValueChange={(value) => {
+            if (value) onChange({ ...machine, isoId: value });
+          }}
+        >
+          <SelectTrigger size="compact" aria-label={gt`Installer image`}>
+            <SelectValue placeholder={isos.length ? gt`Choose an ISO` : gt`Upload or add an ISO`} />
+          </SelectTrigger>
+          <SelectPopup portalContainer={windowBody}>
+            {isos.map((iso) => (
+              <SelectItem key={iso.id} value={iso.id}>
+                {iso.name} · {(iso.size / 1024 ** 3).toFixed(1)} GB
+              </SelectItem>
+            ))}
+          </SelectPopup>
+        </Select>
+        {selected ? (
+          <Button
+            size="icon-sm"
+            variant="ghost-destructive"
+            aria-label={gt`Delete ISO`}
+            onClick={async () => {
+              if (
+                await requestConfirm(
+                  gt`Delete ${{ name: selected.name }} from this host? Desktops installed from it keep their disks.`,
+                  { variant: "destructive" },
+                )
+              )
+                await run({ kind: "deleteIso", isoId: selected.id });
+            }}
+          >
+            <X />
+          </Button>
+        ) : null}
+      </div>
+      {upload ? (
+        <div className="flex items-center gap-2">
+          <span className="min-w-0 flex-1 truncate" role="status">
+            {gt`Uploading ${{ name: upload.name }} · ${{ percent: Math.floor(upload.progress * 100) }}%`}
+          </span>
+          <Button size="compact" variant="outline" onClick={() => cancel.current?.abort()}>
+            <T>Cancel</T>
+          </Button>
+        </div>
+      ) : (
+        <div className="flex flex-wrap items-center gap-1">
+          <Button size="compact" variant="outline" onClick={() => picker.current?.click()}>
+            <Upload />
+            <T>Upload ISO</T>
+          </Button>
+          <input
+            ref={picker}
+            type="file"
+            accept=".iso,.img"
+            hidden
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+
+              if (file) send(file);
+              e.target.value = "";
+            }}
+          />
+          <Input
+            size="compact"
+            font="mono"
+            className="min-w-40 flex-1"
+            value={hostPath}
+            onChange={(e) => setHostPath(e.target.value)}
+            placeholder={gt`Or a path on the host`}
+          />
+          <Button
+            size="compact"
+            variant="outline"
+            disabled={!hostPath.trim()}
+            onClick={async () => {
+              const result = await run({ kind: "addIso", path: hostPath.trim() });
+
+              if (result?.id) {
+                setHostPath("");
+                onChange({ ...machine, isoId: result.id });
+              }
+            }}
+          >
+            <T>Add</T>
+          </Button>
+        </div>
+      )}
+      {uploadError ? (
+        <p role="alert" className="text-destructive">
+          {uploadError}
+        </p>
+      ) : null}
+      <div className="grid grid-cols-3 gap-2">
+        {choice("memoryMb", gt`Memory`, (value) => value / 1024 + " GB")}
+        {choice("cpus", gt`Processors`, String)}
+        {choice("diskGb", gt`Disk`, (value) => value + " GB")}
+      </div>
+      <label className="flex items-center gap-2">
+        <Switch
+          size="sm"
+          checked={machine.network}
+          onCheckedChange={(network) => onChange({ ...machine, network })}
+        />
+        <span>
+          <T>Internet access</T>
+        </span>
+      </label>
+      <p className="text-muted-foreground">
+        {machine.os === "windows" ? (
+          <T>
+            Windows gets UEFI with Secure Boot and a TPM 2.0. Without internet, choose the offline
+            account option during setup.
+          </T>
+        ) : (
+          <T>The machine boots the ISO under UEFI. Disks grow as the guest writes.</T>
+        )}
+      </p>
+    </div>
   );
 }

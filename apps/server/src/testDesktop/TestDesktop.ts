@@ -39,6 +39,11 @@ export class TestDesktop extends Context.Service<
     ) => Effect.Effect<DesktopCommandResult, DesktopError>;
     readonly inventory: Stream.Stream<DesktopInventory, DesktopError>;
     readonly state: (threadId: ThreadId) => Stream.Stream<DesktopState, DesktopError>;
+    readonly uploadIso: (
+      name: string,
+      size: number,
+      body: AsyncIterable<Uint8Array>,
+    ) => Effect.Effect<string, DesktopError>;
     readonly attach: (
       ...args: [...Parameters<DesktopManager["attach"]>, AuthenticatedSession]
     ) => Effect.Effect<ReturnType<DesktopManager["attach"]>, DesktopError, Scope.Scope>;
@@ -238,7 +243,13 @@ const make = Effect.gen(function* () {
     },
   );
 
-  return TestDesktop.of({ command, inventory, state, attach, requestDesktop });
+  const uploadIso: TestDesktop["Service"]["uploadIso"] = (name, size, body) =>
+    Effect.tryPromise({
+      try: () => manager.uploadIso(name, size, body),
+      catch: (cause) => (isDesktopError(cause) ? cause : new DesktopError({ reason: "files" })),
+    }).pipe(Effect.withSpan("TestDesktop.uploadIso"));
+
+  return TestDesktop.of({ command, inventory, state, attach, requestDesktop, uploadIso });
 });
 
 export const layer = Layer.effect(TestDesktop, make);

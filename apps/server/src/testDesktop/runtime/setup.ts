@@ -5,9 +5,11 @@ import type { DesktopHost } from "@t3tools/contracts";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
+import * as NodeProcess from "node:process";
 
 import { hostAcceleration } from "./hypervisor.ts";
 import { containerfile, prepareDisk } from "./image.ts";
+import { machineContainerfile } from "./machine.ts";
 import { connectPodman, useMachine, type Podman } from "./podman.ts";
 
 export type Storage = "linux" | "host" | "volume";
@@ -189,6 +191,56 @@ export function desktopSetup(root: string) {
     }
   }
 
+  // Machine desktops need firmware and a TPM, not the Linux desktop. Build that
+  // image on first use so existing setups keep working without a reinstall.
+  const machineDir = NodePath.join(root, "machine");
+  let machineBuild: Promise<string> | undefined;
+
+  async function buildMachineImage(log: (line: string) => void) {
+    const { run } = await connect();
+    const saved = await NodeFSP.readFile(NodePath.join(machineDir, "id"), "utf8").catch(() => "");
+
+    if (/^[a-f0-9]{64}$/.test(saved)) {
+      try {
+        await run(["image", "exists", saved], AbortSignal.timeout(5000));
+
+        return saved;
+      } catch {
+        // Rebuild an image that was pruned from the engine.
+      }
+    }
+
+    log("Preparing UEFI and TPM tools for installer images (one-time, about 100 MB)…");
+    await NodeFSP.mkdir(machineDir, { recursive: true, mode: 0o700 });
+    await NodeFSP.writeFile(NodePath.join(machineDir, "Containerfile"), machineContainerfile);
+    await run(
+      ["build", "--pull=missing", "--tag", tag + "-machine", machineDir],
+      AbortSignal.timeout(1800000),
+      "",
+      log,
+    );
+
+    const id = (await run(["image", "inspect", "--format", "{{.Id}}", tag + "-machine"]))
+      .trim()
+      .replace(/^sha256:/, "");
+
+    if (!/^[a-f0-9]{64}$/.test(id)) throw new Error("Invalid machine image");
+    await NodeFSP.writeFile(NodePath.join(machineDir, "id"), id);
+
+    return id;
+  }
+
+  function machineImageId(log: (line: string) => void) {
+    machineBuild ??= buildMachineImage(log).finally(() => {
+      machineBuild = undefined;
+    });
+
+    return machineBuild;
+  }
+
+  // Installer images need local bind mounts and an x86-64 KVM host.
+  const machines = !useMachine && NodeProcess.arch === "x64";
+
   async function hasVolume(name: string) {
     const { run } = await connect();
 
@@ -209,6 +261,11 @@ export function desktopSetup(root: string) {
     await NodeFSP.rm(image, { recursive: true, force: true });
 
     if (useMachine && !hasSavedDisks) await NodeFSP.rm(selection, { force: true });
+
+    if (machines) {
+      await run(["rmi", "--ignore", "--no-prune", tag + "-machine"]);
+      await NodeFSP.rm(machineDir, { recursive: true, force: true });
+    }
   }
 
   return {
@@ -223,5 +280,7 @@ export function desktopSetup(root: string) {
     inspect,
     setup,
     removeSetup,
+    machines,
+    machineImageId,
   };
 }

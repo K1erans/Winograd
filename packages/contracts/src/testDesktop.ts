@@ -23,11 +23,33 @@ export const DesktopHost = Schema.Struct({
 
 export type DesktopHost = typeof DesktopHost.Type;
 
+// A machine desktop boots its own firmware and installer instead of the
+// prepared Linux image, so it has no in-guest helper.
+export const DesktopMachine = Schema.Struct({
+  os: Schema.Literals(["windows", "linux", "other"]),
+  isoId: Schema.optionalKey(Id),
+  network: Schema.Boolean,
+  memoryMb: Schema.Int.check(Schema.isBetween({ minimum: 1024, maximum: 65536 })),
+  cpus: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 16 })),
+  diskGb: Schema.Int.check(Schema.isBetween({ minimum: 8, maximum: 1024 })),
+});
+
+export type DesktopMachine = typeof DesktopMachine.Type;
+
+export const DesktopIso = Schema.Struct({
+  id: Id,
+  name: Name,
+  size: Schema.Int,
+});
+
+export type DesktopIso = typeof DesktopIso.Type;
+
 const DesktopIdentity = {
   id: Id,
   name: Name,
   build: Schema.String,
   projectId: ProjectId,
+  machine: Schema.optionalKey(DesktopMachine),
   ...Display,
 };
 
@@ -65,6 +87,8 @@ export const DesktopState = Schema.Struct({
   host: DesktopHost,
   sessions: Schema.Array(DesktopSession),
   snapshots: Schema.Array(DesktopSnapshot),
+  // Present only when the host can boot installer images.
+  isos: Schema.optionalKey(Schema.Array(DesktopIso)),
 });
 
 export type DesktopState = typeof DesktopState.Type;
@@ -126,6 +150,7 @@ export const DesktopAction = Schema.Union([
     launch: DesktopLaunch,
     idleHours: IdleHours,
     snapshotId: Schema.optionalKey(Id),
+    machine: Schema.optionalKey(DesktopMachine),
   }),
   Schema.Struct({
     kind: Schema.Literals(["stop", "cancel", "discard", "resume", "keep", "extend"]),
@@ -140,6 +165,8 @@ export const DesktopAction = Schema.Union([
   }),
   Schema.Struct({ kind: Schema.Literal("restore"), id: Id, snapshotId: Id }),
   Schema.Struct({ kind: Schema.Literal("deleteSnapshot"), snapshotId: Id }),
+  Schema.Struct({ kind: Schema.Literal("addIso"), path: Path }),
+  Schema.Struct({ kind: Schema.Literal("deleteIso"), isoId: Id }),
 ]);
 
 export type DesktopAction = typeof DesktopAction.Type;
