@@ -23041,7 +23041,7 @@
   "bcb1de3cdcaa1d9f": "App neu starten",
   "0f88d2a4ea1f73d9": "ISO hochladen",
   "3c723b486e748ae0": "Internetzugang",
-  "3779ba9a3ab3fd5e": "Windows erhält UEFI mit Secure Boot und ein TPM 2.0. Windows 11 Home und Pro benötigen bei der Einrichtung meist Internetzugang und ein Microsoft-Konto.",
+  "6f56a75ed5c47411": "Windows erhält UEFI mit Secure Boot und ein TPM 2.0. Die Einrichtung von Windows 11 Home und Pro benötigt meist Internetzugang und ein Microsoft-Konto. Ob ein lokales Konto angeboten wird, hängt von Edition und Build ab.",
   "f2f8e8f5d312f484": "Die Maschine startet die ISO unter UEFI. Datenträger wachsen, während das Gastsystem schreibt.",
   "30ae9461fdd22e0f": "Zugriff auf Zwischenablage verweigert.",
   "8c776fb5bceb9a97": "Zwischenablage tippen",

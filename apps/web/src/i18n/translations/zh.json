@@ -21437,7 +21437,7 @@
   "bcb1de3cdcaa1d9f": "重启应用",
   "0f88d2a4ea1f73d9": "上传 ISO",
   "3c723b486e748ae0": "互联网访问",
-  "3779ba9a3ab3fd5e": "Windows 将获得支持安全启动的 UEFI 和 TPM 2.0。Windows 11 家庭版和专业版在安装时通常需要互联网访问和 Microsoft 帐户。",
+  "6f56a75ed5c47411": "Windows 将获得支持安全启动的 UEFI 和 TPM 2.0。Windows 11 家庭版和专业版的安装通常需要互联网访问和 Microsoft 帐户。是否提供本地帐户取决于版本和内部版本号。",
   "f2f8e8f5d312f484": "该机器以 UEFI 方式从 ISO 启动。磁盘会随客户机写入而增长。",
   "30ae9461fdd22e0f": "剪贴板访问被拒绝。",
   "8c776fb5bceb9a97": "输入剪贴板",

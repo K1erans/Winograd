@@ -21831,7 +21831,7 @@
   "bcb1de3cdcaa1d9f": "앱 다시 시작",
   "0f88d2a4ea1f73d9": "ISO 업로드",
   "3c723b486e748ae0": "인터넷 액세스",
-  "3779ba9a3ab3fd5e": "Windows에는 보안 부팅을 지원하는 UEFI와 TPM 2.0이 제공됩니다. Windows 11 Home과 Pro는 설치 중에 보통 인터넷 액세스와 Microsoft 계정이 필요합니다.",
+  "6f56a75ed5c47411": "Windows에는 보안 부팅을 지원하는 UEFI와 TPM 2.0이 제공됩니다. Windows 11 Home과 Pro 설치에는 보통 인터넷 액세스와 Microsoft 계정이 필요합니다. 로컬 계정을 사용할 수 있는지는 에디션과 빌드에 따라 다릅니다.",
   "f2f8e8f5d312f484": "머신은 UEFI로 ISO를 부팅합니다. 디스크는 게스트가 쓰는 만큼 커집니다.",
   "30ae9461fdd22e0f": "클립보드 접근이 거부되었습니다.",
   "8c776fb5bceb9a97": "클립보드 입력",

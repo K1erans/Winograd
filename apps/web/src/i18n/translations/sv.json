@@ -22817,7 +22817,7 @@
   "bcb1de3cdcaa1d9f": "Starta om app",
   "0f88d2a4ea1f73d9": "Ladda upp ISO",
   "3c723b486e748ae0": "Internetåtkomst",
-  "3779ba9a3ab3fd5e": "Windows får UEFI med säker start och ett TPM 2.0. Windows 11 Home och Pro kräver oftast internetåtkomst och ett Microsoft-konto under installationen.",
+  "6f56a75ed5c47411": "Windows får UEFI med säker start och ett TPM 2.0. Installationen av Windows 11 Home och Pro kräver oftast internetåtkomst och ett Microsoft-konto. Om ett lokalt konto erbjuds beror på utgåva och version.",
   "f2f8e8f5d312f484": "Maskinen startar ISO-filen med UEFI. Diskarna växer när gästen skriver.",
   "30ae9461fdd22e0f": "Åtkomst till urklipp nekades.",
   "8c776fb5bceb9a97": "Skriv urklipp",

@@ -22947,7 +22947,7 @@
   "bcb1de3cdcaa1d9f": "Reiniciar aplicación",
   "0f88d2a4ea1f73d9": "Subir ISO",
   "3c723b486e748ae0": "Acceso a internet",
-  "3779ba9a3ab3fd5e": "Windows recibe UEFI con arranque seguro y un TPM 2.0. Windows 11 Home y Pro suelen necesitar acceso a internet y una cuenta Microsoft durante la instalación.",
+  "6f56a75ed5c47411": "Windows recibe UEFI con arranque seguro y un TPM 2.0. La instalación de Windows 11 Home y Pro suele necesitar acceso a internet y una cuenta Microsoft. Que se ofrezca una cuenta local depende de la edición y la compilación.",
   "f2f8e8f5d312f484": "La máquina arranca la ISO con UEFI. Los discos crecen a medida que el invitado escribe.",
   "30ae9461fdd22e0f": "Acceso al portapapeles denegado.",
   "8c776fb5bceb9a97": "Escribir portapapeles",

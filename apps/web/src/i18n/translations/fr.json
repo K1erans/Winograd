@@ -23076,7 +23076,7 @@
   "bcb1de3cdcaa1d9f": "Redémarrer l’application",
   "0f88d2a4ea1f73d9": "Téléverser une ISO",
   "3c723b486e748ae0": "Accès à Internet",
-  "3779ba9a3ab3fd5e": "Windows dispose de l’UEFI avec Secure Boot et d’un TPM 2.0. Windows 11 Famille et Professionnel nécessitent généralement un accès à Internet et un compte Microsoft pendant l’installation.",
+  "6f56a75ed5c47411": "Windows dispose de l’UEFI avec Secure Boot et d’un TPM 2.0. L’installation de Windows 11 Famille et Professionnel nécessite généralement un accès à Internet et un compte Microsoft. La possibilité d’utiliser un compte local dépend de l’édition et de la build.",
   "f2f8e8f5d312f484": "La machine démarre l’ISO en UEFI. Les disques s’agrandissent à mesure que l’invité écrit.",
   "30ae9461fdd22e0f": "Accès au presse-papiers refusé.",
   "8c776fb5bceb9a97": "Taper le presse-papiers",

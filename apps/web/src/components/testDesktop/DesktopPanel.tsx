@@ -1678,8 +1678,9 @@ function MachineFields({
       <p className="text-muted-foreground">
         {machine.os === "windows" ? (
           <T>
-            Windows gets UEFI with Secure Boot and a TPM 2.0. Windows 11 Home and Pro usually need
-            internet access and a Microsoft account during setup.
+            Windows gets UEFI with Secure Boot and a TPM 2.0. Windows 11 Home and Pro setup usually
+            needs internet access and a Microsoft account. Whether a local account is offered
+            depends on the edition and build.
           </T>
         ) : (
           <T>The machine boots the ISO under UEFI. Disks grow as the guest writes.</T>
