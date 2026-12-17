@@ -329,7 +329,7 @@ def worker(target):
         except BaseException as error:
             if qemu.poll() is None:
                 try:
-                    reply('log', text='Desktop bridge stopped: ' + repr(error)[:300])
+                    reply('log', text='Desktop bridge stopped: ' + type(error).__name__)
                 finally:
                     terminate()
     return run

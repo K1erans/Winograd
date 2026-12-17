@@ -550,7 +550,8 @@ export function createDesktopRuntime(root: string) {
             received += chunk.byteLength;
 
             if (received > size) throw new Error("Upload larger than declared.");
-            await file.write(chunk);
+            // write() may store only part of a chunk when the disk fills; writeFile() finishes it or throws.
+            await file.writeFile(chunk);
           }
         } finally {
           await file.close();

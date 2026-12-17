@@ -232,6 +232,8 @@ export function desktopSetup(root: string) {
 
   // One shared build serves every launch, and each caller stops waiting on its own abort.
   function machineImageId(log: (line: string) => void, signal: AbortSignal) {
+    if (signal.aborted) return Promise.reject(signal.reason);
+
     const build = (machineBuild ??= buildMachineImage(log).finally(() => {
       machineBuild = undefined;
     }));
@@ -239,7 +241,6 @@ export function desktopSetup(root: string) {
     return new Promise<string>((resolve, reject) => {
       const abort = () => reject(signal.reason);
 
-      if (signal.aborted) return abort();
       signal.addEventListener("abort", abort, { once: true });
       build.then(resolve, reject).finally(() => signal.removeEventListener("abort", abort));
     });

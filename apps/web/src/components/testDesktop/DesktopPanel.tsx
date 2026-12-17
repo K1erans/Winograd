@@ -1494,6 +1494,9 @@ function MachineFields({
   const picker = useRef<HTMLInputElement>(null);
   const selected = isos.find((iso) => iso.id === machine.isoId);
 
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- an upload left running after unmount has no progress or Cancel to show.
+  useEffect(() => () => cancel.current?.abort(), []);
+
   function send(file: File) {
     const abort = new AbortController();
     cancel.current = abort;
