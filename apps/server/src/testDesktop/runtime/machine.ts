@@ -321,8 +321,21 @@ def commands():
             reply('error', **({'transfer': m['transfer']} if 'transfer' in m else {}), message=t + ': ' + str(error)[:200])
     qemu.terminate()
 
-threading.Thread(target=commands, daemon=True).start()
-threading.Thread(target=updates, daemon=True).start()
+# SystemExit or an exception only ends its own thread, so stop the machine instead of freezing it.
+def worker(target):
+    def run():
+        try:
+            target()
+        except BaseException as error:
+            if qemu.poll() is None:
+                try:
+                    reply('log', text='Desktop bridge stopped: ' + repr(error)[:300])
+                finally:
+                    terminate()
+    return run
+
+threading.Thread(target=worker(commands), daemon=True).start()
+threading.Thread(target=worker(updates), daemon=True).start()
 reply('ready')
 qemu.wait()
 terminate()

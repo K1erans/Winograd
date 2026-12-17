@@ -71,7 +71,7 @@ On an x86-64 Linux host, choose **Install from ISO** to boot your own installer 
 
 1. Choose **Upload ISO** to send an image from the device you are using, or enter the path of an `.iso` already on the host and choose **Add**. Uploads go straight to the host's desktop storage. Keep the panel open until the upload finishes.
 2. Choose **Windows**, **Linux** or **Other**, then the memory, processors and disk size. The disk only uses host space as the guest writes to it.
-3. Turn on **Internet access** if the installer needs it. ISO desktops are offline by default, like other virtual desktops. To set up Windows 11 offline, choose the option for an offline or local account during setup.
+3. Turn on **Internet access** if the installer needs it. ISO desktops are offline by default, like other virtual desktops. Windows 11 Home and Pro for personal use usually need internet access and a Microsoft account during setup. Whether setup offers a local account depends on the edition and build.
 4. Choose **Run in new desktop** and follow the installer. Windows desktops get UEFI with Secure Boot and a TPM 2.0. Use **Ctrl+Alt+Del** under **Desktop tools** when Windows asks for it.
 
 ISO desktops show the guest's own screen. Change the resolution inside the guest. Mouse, keyboard and **Type clipboard** work, but audio, clipboard reading, file transfers and **Run command** need the Linux desktop helper and are unavailable. The keyboard uses a US layout. **Stop** asks the guest to shut down and turns it off after a minute. Snapshots, **Resume** and **Discard** work as they do for Linux desktops. The installer image stays attached, so you can delete it from the ISO list once setup finishes. A snapshot of an ISO desktop can only replace another ISO desktop.

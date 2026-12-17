@@ -230,12 +230,19 @@ export function desktopSetup(root: string) {
     return id;
   }
 
-  function machineImageId(log: (line: string) => void) {
-    machineBuild ??= buildMachineImage(log).finally(() => {
+  // One shared build serves every launch, and each caller stops waiting on its own abort.
+  function machineImageId(log: (line: string) => void, signal: AbortSignal) {
+    const build = (machineBuild ??= buildMachineImage(log).finally(() => {
       machineBuild = undefined;
-    });
+    }));
 
-    return machineBuild;
+    return new Promise<string>((resolve, reject) => {
+      const abort = () => reject(signal.reason);
+
+      if (signal.aborted) return abort();
+      signal.addEventListener("abort", abort, { once: true });
+      build.then(resolve, reject).finally(() => signal.removeEventListener("abort", abort));
+    });
   }
 
   // Installer images need local bind mounts and an x86-64 KVM host.

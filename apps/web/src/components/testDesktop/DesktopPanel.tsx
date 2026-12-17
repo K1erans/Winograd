@@ -1186,7 +1186,12 @@ function Launcher({
 
   const planKey = JSON.stringify(launch);
   const iso = mode === "iso";
-  const ready = mode === "empty" || (iso && !!machine.isoId) || plan?.key === planKey;
+
+  const ready =
+    mode === "empty" ||
+    (iso && !!state.isos?.some((item) => item.id === machine.isoId)) ||
+    plan?.key === planKey;
+
   const idleHours = Number(hours);
   const valid = Number.isInteger(idleHours) && idleHours >= 1 && idleHours <= 8760 && !!name.trim();
   const snapshot = iso ? undefined : state.snapshots.find((s) => s.id === snapshotId);
@@ -1326,6 +1331,7 @@ function Launcher({
           machine={machine}
           threadRef={threadRef}
           run={run}
+          onIso={(isoId) => setMachine((current) => ({ ...current, isoId }))}
           onChange={(next) => {
             if (name === osNames[machine.os]) setName(osNames[next.os]);
             setMachine(next);
@@ -1419,7 +1425,10 @@ function Launcher({
                   <Layers />
                   <T>Open alongside</T>
                 </Button>
-                {(mode === "command" || mode === "build") && !snapshot && plan ? (
+                {(mode === "command" || mode === "build") &&
+                !snapshot &&
+                plan &&
+                !selection.machine ? (
                   <Button
                     size="compact"
                     variant="outline"
@@ -1465,12 +1474,15 @@ function MachineFields({
   threadRef,
   run,
   onChange,
+  onIso,
 }: {
   isos: readonly DesktopIso[];
   machine: DesktopMachine;
   threadRef: ScopedThreadRef;
   run: Run;
   onChange: (machine: DesktopMachine) => void;
+  // Uploads finish later, so they set only the image and keep settings changed meanwhile.
+  onIso: (isoId: string) => void;
 }) {
   const gt = useGT();
   const requestConfirm = useConfirm();
@@ -1494,13 +1506,10 @@ function MachineFields({
       (progress) => setUpload({ name: file.name, progress }),
       abort.signal,
     )
-      .then(
-        (isoId) => onChange({ ...machine, isoId }),
-        () => {
-          if (!abort.signal.aborted)
-            setUploadError(gt`Upload failed. Check the connection and the host disk.`);
-        },
-      )
+      .then(onIso, () => {
+        if (!abort.signal.aborted)
+          setUploadError(gt`Upload failed. Check the connection and the host disk.`);
+      })
       .finally(() => setUpload(null));
   }
 
@@ -1557,7 +1566,7 @@ function MachineFields({
           items={isos.map((iso) => ({ value: iso.id, label: iso.name }))}
           value={selected?.id ?? null}
           onValueChange={(value) => {
-            if (value) onChange({ ...machine, isoId: value });
+            if (value) onIso(value);
           }}
         >
           <SelectTrigger size="compact" aria-label={gt`Installer image`}>
@@ -1617,14 +1626,15 @@ function MachineFields({
               e.target.value = "";
             }}
           />
-          <Input
-            size="compact"
-            font="mono"
-            className="min-w-40 flex-1"
-            value={hostPath}
-            onChange={(e) => setHostPath(e.target.value)}
-            placeholder={gt`Or a path on the host`}
-          />
+          <div className="min-w-40 flex-1">
+            <Input
+              size="compact"
+              font="mono"
+              value={hostPath}
+              onChange={(e) => setHostPath(e.target.value)}
+              placeholder={gt`Or a path on the host`}
+            />
+          </div>
           <Button
             size="compact"
             variant="outline"
@@ -1634,7 +1644,7 @@ function MachineFields({
 
               if (result?.id) {
                 setHostPath("");
-                onChange({ ...machine, isoId: result.id });
+                onIso(result.id);
               }
             }}
           >
@@ -1665,8 +1675,8 @@ function MachineFields({
       <p className="text-muted-foreground">
         {machine.os === "windows" ? (
           <T>
-            Windows gets UEFI with Secure Boot and a TPM 2.0. Without internet, choose the offline
-            account option during setup.
+            Windows gets UEFI with Secure Boot and a TPM 2.0. Windows 11 Home and Pro usually need
+            internet access and a Microsoft account during setup.
           </T>
         ) : (
           <T>The machine boots the ISO under UEFI. Disks grow as the guest writes.</T>

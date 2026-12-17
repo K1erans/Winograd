@@ -22986,7 +22986,7 @@
   "bcb1de3cdcaa1d9f": "Reiniciar aplicativo",
   "0f88d2a4ea1f73d9": "Enviar ISO",
   "3c723b486e748ae0": "Acesso à internet",
-  "c8b5bd173c5856d4": "O Windows recebe UEFI com Inicialização Segura e um TPM 2.0. Sem internet, escolha a opção de conta offline durante a instalação.",
+  "3779ba9a3ab3fd5e": "O Windows recebe UEFI com Inicialização Segura e um TPM 2.0. O Windows 11 Home e Pro geralmente precisam de acesso à internet e de uma conta Microsoft durante a instalação.",
   "f2f8e8f5d312f484": "A máquina inicializa a ISO com UEFI. Os discos crescem conforme o convidado grava dados.",
   "30ae9461fdd22e0f": "Acesso à área de transferência negado.",
   "8c776fb5bceb9a97": "Digitar área de transferência",

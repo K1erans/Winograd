@@ -417,6 +417,12 @@ export class DesktopManager {
 
   private addIso(iso: DesktopIso) {
     return this.exclusive(async () => {
+      // Earlier checks ran before a long transfer, so concurrent uploads can pass them together.
+      if (this.isos.size >= 50) {
+        await this.runtime.removeIso(iso.id);
+        throw new DesktopError({ reason: "limit" });
+      }
+
       this.isos.set(iso.id, iso);
 
       try {

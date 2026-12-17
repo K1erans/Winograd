@@ -24586,7 +24586,7 @@
   "bcb1de3cdcaa1d9f": "Uruchom ponownie",
   "0f88d2a4ea1f73d9": "Prześlij ISO",
   "3c723b486e748ae0": "Dostęp do internetu",
-  "c8b5bd173c5856d4": "Windows otrzymuje UEFI z Secure Boot i TPM 2.0. Bez internetu wybierz podczas instalacji opcję konta offline.",
+  "3779ba9a3ab3fd5e": "Windows otrzymuje UEFI z Secure Boot i TPM 2.0. Windows 11 Home i Pro zwykle wymagają podczas instalacji dostępu do internetu i konta Microsoft.",
   "f2f8e8f5d312f484": "Maszyna uruchamia ISO w trybie UEFI. Dyski rosną w miarę zapisywania danych przez system gościa.",
   "30ae9461fdd22e0f": "Odmowa dostępu do schowka.",
   "8c776fb5bceb9a97": "Wpisz schowek",

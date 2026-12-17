@@ -22651,7 +22651,7 @@
   "bcb1de3cdcaa1d9f": "Restart app",
   "0f88d2a4ea1f73d9": "Upload ISO",
   "3c723b486e748ae0": "Internet access",
-  "c8b5bd173c5856d4": "Windows gets UEFI with Secure Boot and a TPM 2.0. Without internet, choose the offline account option during setup.",
+  "3779ba9a3ab3fd5e": "Windows gets UEFI with Secure Boot and a TPM 2.0. Windows 11 Home and Pro usually need internet access and a Microsoft account during setup.",
   "f2f8e8f5d312f484": "The machine boots the ISO under UEFI. Disks grow as the guest writes.",
   "30ae9461fdd22e0f": "Clipboard access denied.",
   "8c776fb5bceb9a97": "Type clipboard",

@@ -77,6 +77,9 @@ export async function uploadDesktopIso(
 
     request.onerror = () => reject(new Error("network"));
     request.onabort = () => reject(new Error("abort"));
+
+    // Cancel can arrive while media access is still resolving.
+    if (signal.aborted) return reject(new Error("abort"));
     signal.addEventListener("abort", () => request.abort(), { once: true });
     request.send(file);
   });

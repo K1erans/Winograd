@@ -2,17 +2,21 @@
 // Each VM has one binary guest channel and an independent private monitor.
 import * as Predicate from "effect/Predicate";
 import type { DesktopInput, DesktopMachine } from "@t3tools/contracts";
+import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import * as NodeUtil from "node:util";
 
 import { createBridge, type GuestOutput } from "./protocol.ts";
 import { startHypervisor } from "./hypervisor.ts";
 import { machineArgs, machineBridge, machineVars } from "./machine.ts";
 import { desktopSetup, type Storage } from "./setup.ts";
 import { useMachine } from "./podman.ts";
+
+const execFile = NodeUtil.promisify(NodeChildProcess.execFile);
 
 interface StartOptions {
   readonly id: string;
@@ -68,7 +72,7 @@ async function launchMachine(
 ) {
   const { signal, log, machine } = options;
   const name = "winograd-desktop-" + NodeCrypto.randomUUID();
-  const image = await assets.machineImageId(log);
+  const image = await assets.machineImageId(log, signal);
   const { spawn, run, kvm } = await assets.connect();
   signal.throwIfAborted();
 
@@ -376,11 +380,16 @@ export function createDesktopRuntime(root: string) {
         await NodeFSP.rename(temporary, stateDir(target));
       }
 
-      await NodeFSP.copyFile(
-        source,
-        temporary,
-        NodeFS.constants.COPYFILE_FICLONE | NodeFS.constants.COPYFILE_EXCL,
-      );
+      // Without reflinks, a plain copy would fill every hole of a sparse disk.
+      if (storage === "linux")
+        await execFile("cp", ["--reflink=auto", "--sparse=always", source, temporary]);
+      else
+        await NodeFSP.copyFile(
+          source,
+          temporary,
+          NodeFS.constants.COPYFILE_FICLONE | NodeFS.constants.COPYFILE_EXCL,
+        );
+
       await NodeFSP.rename(temporary, target);
     } finally {
       await NodeFSP.rm(temporary, { recursive: true, force: true });
@@ -388,9 +397,14 @@ export function createDesktopRuntime(root: string) {
   }
 
   // A blank disk and fresh firmware variables for an installer to fill.
-  async function blank(target: string, machine: DesktopMachine, log: (line: string) => void) {
+  async function blank(
+    target: string,
+    machine: DesktopMachine,
+    log: (line: string) => void,
+    signal: AbortSignal,
+  ) {
     const { run } = await assets.connect();
-    const image = await assets.machineImageId(log);
+    const image = await assets.machineImageId(log, signal);
     const state = stateDir(target);
     await NodeFSP.rm(state, { recursive: true, force: true });
     await NodeFSP.mkdir(state, { mode: 0o700 });
@@ -450,7 +464,7 @@ export function createDesktopRuntime(root: string) {
 
       if (!exists && options.create && options.machine) {
         options.log("Preparing an empty " + options.machine.diskGb + " GB disk…");
-        await blank(target, options.machine, options.log);
+        await blank(target, options.machine, options.log, options.signal);
       } else if (!exists) {
         if (!options.create) {
           options.log("Saved disk missing. Restore a snapshot or create a new desktop.");
@@ -531,17 +545,17 @@ export function createDesktopRuntime(root: string) {
       let received = 0;
 
       try {
-        for await (const chunk of body) {
-          received += chunk.byteLength;
+        try {
+          for await (const chunk of body) {
+            received += chunk.byteLength;
 
-          if (received > size) throw new Error("Upload larger than declared.");
-          await file.write(chunk);
+            if (received > size) throw new Error("Upload larger than declared.");
+            await file.write(chunk);
+          }
+        } finally {
+          await file.close();
         }
-      } finally {
-        await file.close();
-      }
 
-      try {
         if (received !== size) throw new Error("Upload incomplete.");
         await NodeFSP.rename(part, iso(id));
       } finally {
