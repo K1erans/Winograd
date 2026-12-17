@@ -52,7 +52,7 @@ Changing displays or locking the computer ends sharing. Unlock it locally before
 
 ## Prepare a virtual desktop
 
-Use an x86-64 or ARM64 host. Virtual Desktop runs Linux apps on all three host platforms. To test a native Windows or macOS app, use Device Desktop on a computer running that OS.
+Use an x86-64 or ARM64 host. Virtual Desktop runs Linux apps on all three host platforms. On an x86-64 Linux host you can also [install an operating system from an ISO](#install-from-an-iso), including Windows. To test a macOS app, use Device Desktop on a Mac.
 
 - **Linux** needs local rootless Podman and access to KVM for the account running Winograd.
 - **Windows and macOS** need the default local rootless Podman machine running for setup. If it exposes KVM, Winograd runs the guest there. Otherwise, install QEMU on the host before first setup for hardware acceleration. Enable Windows Hypervisor Platform on Windows. On macOS, use a build of QEMU with Hypervisor Framework support. Without either accelerator, software emulation can be very slow.
@@ -64,6 +64,23 @@ Use an x86-64 or ARM64 host. Virtual Desktop runs Linux apps on all three host p
 Check the storage location before resetting Podman. If it starts with `podman-machine-default`, keep that machine running. Removing it deletes the guest disks and snapshots stored there. With host QEMU, Winograd stores disks on the host and can reopen them with the Podman machine stopped. Reinstalling the desktop tools keeps the same storage location while you have saved desktops or snapshots.
 
 The host must stay awake, connected and running Winograd for remote access. Your viewing device needs no installation of the test application. The desktop runs in a separate virtual machine. It has its own files and screen, and agents have no desktop controls.
+
+## Install from an ISO
+
+On an x86-64 Linux host, choose **Install from ISO** to boot your own installer image, such as Windows 10 or 11 or another Linux distribution. Set up Linux desktops first. The first ISO desktop downloads about 100 MB of firmware and TPM tools.
+
+1. Choose **Upload ISO** to send an image from the device you are using, or enter the path of an `.iso` already on the host and choose **Add**. Uploads go straight to the host's desktop storage. Keep the panel open until the upload finishes.
+2. Choose **Windows**, **Linux** or **Other**, then the memory, processors and disk size. The disk only uses host space as the guest writes to it.
+3. Turn on **Internet access** if the installer needs it. ISO desktops are offline by default, like other virtual desktops. Windows 11 Home and Pro for personal use usually need internet access and a Microsoft account during setup. Whether setup offers a local account depends on the edition and build.
+4. Choose **Run in new desktop** and follow the installer. Windows desktops get UEFI with Secure Boot and a TPM 2.0. Use **Ctrl+Alt+Del** under **Desktop tools** when Windows asks for it.
+
+ISO desktops show the guest's own screen. Change the resolution inside the guest. Mouse, keyboard and **Type clipboard** work, but audio, clipboard reading, file transfers and **Run command** need the Linux desktop helper and are unavailable. The keyboard uses a US layout. **Stop** asks the guest to shut down and turns it off after a minute. Snapshots, **Resume** and **Discard** work as they do for Linux desktops. The installer image stays attached, so you can delete it from the ISO list once setup finishes. A snapshot of an ISO desktop can only replace another ISO desktop.
+
+On the phone apps you can view and control ISO desktops. Start them from Winograd on a computer.
+
+## Run several desktops
+
+A host runs up to four desktops at once. Each **Run in new desktop** starts another one and leaves the others running. Use the buttons above the screen to switch between running desktops, or **Open alongside** to show up to four in a grid.
 
 ## Check streaming performance
 
