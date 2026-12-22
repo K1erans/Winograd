@@ -765,6 +765,41 @@ it("/side sends the draft's attachments and context, and keeps them when it does
   );
 });
 
+it("Ask in side chat starts a side chat with the citation in its unsent, focused draft", async () => {
+  await page.viewport(1400, 900);
+  const thread = threadWithHistory("side-selection", 1);
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+
+  const answer = page.getByText(`Answer 0 for ${thread.id}.`);
+  await expect.element(answer).toBeVisible();
+  await userEvent.tripleClick(answer);
+  const ask = page.getByRole("button", { name: "Ask in side chat" });
+  await ask.click();
+
+  const pane = page.getByTestId("side-thread-pane");
+  await expect
+    .element(pane.getByRole("link", { name: /^View cited assistant text/ }))
+    .toBeVisible();
+  await vi.waitFor(() =>
+    expect(document.activeElement?.closest("[data-testid='side-thread-pane']")).not.toBeNull(),
+  );
+  expect(dispatchedCommands().map((command) => command.type)).toContain("thread.fork");
+  expect(dispatchedCommands().map((command) => command.type)).not.toContain("message.dispatch");
+  await expect.element(ask).not.toBeInTheDocument();
+});
+
 it("/fork from the command menu leaves a draft with an image alone, as sending /fork does", async () => {
   await page.viewport(1400, 900);
   const thread = threadWithHistory("fork-attachments", 1);

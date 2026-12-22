@@ -26,6 +26,7 @@ import {
 } from "@t3tools/client-runtime/unconfirmed-side-chat-fork";
 import { useRef } from "react";
 
+import { focusSideChatComposerOnOpen } from "~/lib/sideChatPane";
 import { newMessageId, newThreadId, randomUUID } from "~/lib/utils";
 import { requestConfirmDialog } from "../../confirmDialog";
 import { useComposerDraftStore } from "../../composerDraftStore";
@@ -214,7 +215,10 @@ export function useSideChat(input: {
     } else {
       const drafts = useComposerDraftStore.getState();
       if (modelSelection !== undefined) drafts.setModelSelection(targetRef, modelSelection);
-      if (draft !== undefined) drafts.setPrompt(targetRef, draft);
+      if (draft !== undefined) {
+        drafts.setPrompt(targetRef, draft);
+        focusSideChatComposerOnOpen(targetRef);
+      }
     }
     useRightPanelStore.getState().openThread(threadRef, targetThreadId);
     return true;

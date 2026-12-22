@@ -2097,15 +2097,3 @@ export function selectSelectedRightPanelSurface(
 
   return state.surfaces.find((surface) => surface.id === state.activeSurfaceId) ?? null;
 }
-
-/** The surface open below the active one, while it is still open and not itself active. */
-export function selectSplitRightPanelSurface(
-  byThreadKey: Record<string, ThreadRightPanelState>,
-  ref: ScopedThreadRef | null | undefined,
-): RightPanelSurface | null {
-  const state = selectThreadRightPanelState(byThreadKey, ref);
-
-  if (!state.isOpen || state.splitSurfaceId === state.activeSurfaceId) return null;
-
-  return state.surfaces.find((surface) => surface.id === state.splitSurfaceId) ?? null;
-}

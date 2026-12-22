@@ -269,6 +269,7 @@ import { toastManager } from "./ui/toast";
 import { projectScriptIdFromCommand } from "~/projectScripts";
 import { newMessageId } from "~/lib/utils";
 import {
+  consumeSideChatComposerFocus,
   isInSideChatPane,
   resolveThreadOpenRoute,
   type SideChatParentPanel,
@@ -3098,6 +3099,15 @@ export default function ChatView(props: ChatViewProps) {
     !embedded,
     terminalUiState.terminalOpen,
     isCoarsePointer ? ignoreComposerFocus : focusComposerStable,
+  );
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- focuses a side chat's composer once its pane mounts, after a start that left a draft there
+  useEffect(
+    () =>
+      embedded && activeThreadRef
+        ? consumeSideChatComposerFocus(activeThreadRef, focusComposerStable)
+        : undefined,
+    [embedded, activeThreadRef, focusComposerStable],
   );
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- window focus listener that refocuses the composer after the window regains focus on a fine pointer
